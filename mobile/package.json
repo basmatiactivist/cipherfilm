@@ -4,21 +4,21 @@
   "main": "index.js",
   "dependencies": {
     "@maplibre/maplibre-react-native": "11.5.1",
-    "expo": "~58.0.26",
+    "expo": "~58.1.0",
     "expo-asset": "58.0.21",
     "expo-background-task": "~58.0.13",
     "expo-build-properties": "~58.0.12",
     "expo-constants": "~58.0.14",
     "expo-file-system": "~58.0.13",
     "expo-font": "~58.0.11",
-    "expo-image": "~58.0.18",
+    "expo-image": "~58.0.19",
     "expo-image-manipulator": "~58.0.16",
     "expo-keep-awake": "~58.0.3",
     "expo-linking": "~58.0.17",
     "expo-local-authentication": "~58.0.3",
-    "expo-router": "~58.0.32",
+    "expo-router": "~58.0.33",
     "expo-secure-store": "~58.0.3",
-    "expo-sharing": "~58.0.23",
+    "expo-sharing": "~58.0.24",
     "expo-status-bar": "~58.0.4",
     "expo-system-ui": "~58.0.7",
     "expo-task-manager": "~58.0.13",
@@ -29,13 +29,13 @@
     "react-native-paper": "^5.15.5",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
-    "react-native-svg": "15.16.1"
+    "react-native-svg": "15.16.2"
   },
   "devDependencies": {
     "@types/geojson": "7946.0.16",
-    "@types/react": "~19.3.0",
+    "@types/react": "~19.3.3",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",

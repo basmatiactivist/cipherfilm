@@ -124,7 +124,7 @@ test.describe.serial("trips and recaps", () => {
   test("2024 in review", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, IVY, IVY_PW);
-    const year = page.getByRole("button", { name: /^2024 in review/ });
+    const year = page.getByRole("button", { name: /^2024 in review/i });
     await expect(year).toBeVisible({ timeout: 30_000 });
     await year.click();
     // the card plays the year as a story; its end slide leads to the page with everything

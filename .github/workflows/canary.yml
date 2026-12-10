@@ -134,7 +134,9 @@ jobs:
           plat=$(printf '%s\n' "$list" | grep -oE "platforms;android-$api(\.[0-9]+)?\b" | sort -V | tail -1)
           test -n "$api" && test -n "$plat"
           yes | "$SDKM" --licenses >/dev/null
-          "$SDKM" --install "$plat" >/dev/null
+          # the list can name a platform as android-38.0 while only android-38 installs (and the other way round)
+          "$SDKM" --install "$plat" >/dev/null 2>&1 || "$SDKM" --install "platforms;android-$api" >/dev/null
+          test -d "$ANDROID_HOME/platforms/android-$api" || test -d "$ANDROID_HOME/platforms/${plat#platforms;}"
           echo "api=$api" | tee -a "$GITHUB_OUTPUT"
       - name: Install the NDK (pinned hash)
         run: |

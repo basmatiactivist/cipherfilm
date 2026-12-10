@@ -49,8 +49,11 @@ test.describe.serial("design fixes", () => {
     await expect(add).toBeEnabled();
     // the bar no longer eats a sixth of the screen
     expect((await page.locator(".selbar").boundingBox())!.height).toBeLessThan(120);
-    // photos start higher on the screen than before (was ~360px)
-    expect((await page.locator("button.tile").first().boundingBox())!.y).toBeLessThan(330);
+    // photos start higher on the screen than before (was ~360px); the memory rows above the timeline (on this day, and
+    // from December the year review) come on top of that
+    let rows = 0;
+    for (const m of await page.locator("section.memories").all()) rows += (await m.boundingBox())?.height ?? 0;
+    expect((await page.locator("button.tile").first().boundingBox())!.y - rows).toBeLessThan(330);
     await ctx.close();
   });
 

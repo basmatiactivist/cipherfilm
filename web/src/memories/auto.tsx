@@ -120,10 +120,11 @@ export function RecapRow(p: { items: Item[]; onOpen: (year: number) => void }) {
       <ul class="memrow">
         {cards.map((c) => (
           <li key={c.year}>
-            <button class="memcard" onClick={() => p.onOpen(c.year)} aria-label={`${c.year} in review, ${n(c.count, "item", "items")}`}>
+            <button class="memcard" onClick={() => p.onOpen(c.year)}>
               <span class="cover"><Tile plain item={c.cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /></span>
               <span class="memago">{c.year}</span>
-              <span class="small">In review</span>
+              {/* the name read out is the text shown, plus the count (WCAG 2.5.3: a spoken command uses what is seen) */}
+              <span class="small"><span class="sr"> </span>In review<span class="sr">, {n(c.count, "item", "items")}</span></span>
             </button>
           </li>
         ))}

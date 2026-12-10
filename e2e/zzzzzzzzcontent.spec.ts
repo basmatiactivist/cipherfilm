@@ -48,7 +48,7 @@ async function signIn(page: Page) {
   await page.getByLabel("E-mail").fill(CAROL);
   await page.getByLabel("Password").fill(CAROL_PW);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
 }
 
 test.describe.serial("search by what is in a photo", () => {
@@ -68,8 +68,8 @@ test.describe.serial("search by what is in a photo", () => {
 
     // a fresh sign-in reads the index; the settings say what can be searched
     await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
-    const all = await page.locator(".tile").count();
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
+    const all = await page.locator("button.tile").count();
     const search = page.getByLabel("Search your photos");
     // nothing goes to Hugging Face before the yes (docs/MODELS.md): the first search asks
     const hf: string[] = [];
@@ -85,38 +85,38 @@ test.describe.serial("search by what is in a photo", () => {
     const more = page.getByRole("button", { name: /^More similar photos/ });
     await expect(more).toHaveText("More similar photos (2)", { timeout: 240_000 }); // the first search downloads the 258 MB model
     expect(hf.length).toBeGreaterThan(0);
-    await expect(page.locator(".tile")).toHaveCount(1);
-    await expect(page.locator(".tile").first()).toHaveAttribute("data-id", items[0].id);
+    await expect(page.locator("button.tile")).toHaveCount(1);
+    await expect(page.locator("button.tile").first()).toHaveAttribute("data-id", items[0].id);
     await more.click();
-    await expect(page.locator(".tile")).toHaveCount(3);
-    await expect(page.locator(".tile").nth(1)).toHaveAttribute("data-id", items[2].id); // half dog: the more similar one
+    await expect(page.locator("button.tile")).toHaveCount(3);
+    await expect(page.locator("button.tile").nth(1)).toHaveAttribute("data-id", items[2].id); // half dog: the more similar one
     await expect(page.locator(".dayhead")).toHaveCount(0);
     await page.getByRole("button", { name: "Hide similar photos" }).click();
-    await expect(page.locator(".tile")).toHaveCount(1);
+    await expect(page.locator("button.tile")).toHaveCount(1);
     await search.fill("city at night");
-    await expect(page.locator(".tile").first()).toHaveAttribute("data-id", items[1].id, { timeout: 30_000 });
-    await expect(page.locator(".tile")).toHaveCount(1);
+    await expect(page.locator("button.tile").first()).toHaveAttribute("data-id", items[1].id, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(1);
     await expect(more).toHaveText("More similar photos (2)");
     await search.fill("");
-    await expect(page.locator(".tile")).toHaveCount(all);
+    await expect(page.locator("button.tile")).toHaveCount(all);
 
     // real photos (image vectors by the Python reference, scripts/content-cut.py --fixture): northern lights, beach
     // umbrellas, a ski slope. "northern lights" finds one; "dog" none closely, so the most similar show at once
     const IMG: Record<string, number[]> = JSON.parse(readFileSync(join(__dirname, "fixtures", "clip-images.json"), "utf8"));
     for (const [i, v] of [IMG["northern lights"], IMG["beach umbrellas"], IMG["ski slope"]].entries()) await putEntry(page, me, items[i].id, "laionb32/1", v);
     await page.reload();
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     await search.fill("northern lights");
     await expect(more).toHaveText("More similar photos (2)", { timeout: 60_000 });
-    await expect(page.locator(".tile")).toHaveCount(1);
-    await expect(page.locator(".tile").first()).toHaveAttribute("data-id", items[0].id);
+    await expect(page.locator("button.tile")).toHaveCount(1);
+    await expect(page.locator("button.tile").first()).toHaveAttribute("data-id", items[0].id);
     await search.fill("dog");
     await expect(page.getByText("No close matches for “dog”. These are the most similar photos.")).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(".tile")).toHaveCount(3);
-    await expect(page.locator(".tile").first()).toHaveAttribute("data-id", items[1].id); // the beach is the nearest
+    await expect(page.locator("button.tile")).toHaveCount(3);
+    await expect(page.locator("button.tile").first()).toHaveAttribute("data-id", items[1].id); // the beach is the nearest
     await expect(more).toHaveCount(0);
     await search.fill("");
-    await expect(page.locator(".tile")).toHaveCount(all);
+    await expect(page.locator("button.tile")).toHaveCount(all);
 
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Account" }).click();
@@ -158,16 +158,16 @@ test.describe.serial("search by what is in a photo", () => {
     await putEntry(page, me, items[0].id, "laionb32/1", REF["dog"]);
     await putEntry(page, me, items[1].id, "laionb32/1", explicitVec);
     await page.reload();
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     const search = page.getByLabel("Search your photos");
     await search.fill("dog");
     const ok = page.getByRole("button", { name: "Download and turn on" });
     if (await ok.waitFor({ timeout: 10_000 }).then(() => true, () => false)) await ok.click(); // a new browser: asked first
     // filtered: the explicit photo is left out, and explicit words find nothing
-    await expect(page.locator(".tile")).toHaveCount(1, { timeout: 240_000 });
-    await expect(page.locator(`.tile[data-id="${items[0].id}"]`)).toBeVisible();
+    await expect(page.locator("button.tile")).toHaveCount(1, { timeout: 240_000 });
+    await expect(page.locator(`button.tile[data-id="${items[0].id}"]`)).toBeVisible();
     await search.fill("nude");
-    await expect(page.locator(".tile")).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(0, { timeout: 30_000 });
 
     // the admin allows it and carol turns it on: everything is found, nothing is indexed again
     expect((await allow(true)).ok()).toBeTruthy();
@@ -182,14 +182,14 @@ test.describe.serial("search by what is in a photo", () => {
     await search.fill("dog");
     // the explicit photo isn't a dog: one of the similar photos
     await page.getByRole("button", { name: "More similar photos (1)" }).click({ timeout: 60_000 });
-    await expect(page.locator(".tile")).toHaveCount(2);
+    await expect(page.locator("button.tile")).toHaveCount(2);
     // off again: filtered again, and the index stays
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Account" }).click();
     await page.getByText("Search", { exact: true }).click();
     await page.getByRole("switch", { name: "Explicit search" }).uncheck();
     await search.fill("dog");
-    await expect(page.locator(".tile")).toHaveCount(1, { timeout: 60_000 });
+    await expect(page.locator("button.tile")).toHaveCount(1, { timeout: 60_000 });
     expect((await (await page.request.get("/api/index?model=laionb32")).json()).entries).toHaveLength(2);
 
     expect((await page.request.delete("/api/index", { headers: { "X-CSRF-Token": me.csrf } })).ok()).toBeTruthy();
@@ -214,24 +214,24 @@ test.describe.serial("search by what is in a photo", () => {
     const sizes = (await (await page.request.get("/api/index?model=laionb32")).json()).entries.map((e: { data_enc: string }) => e.data_enc.length);
     expect(new Set(sizes).size).toBe(1);
     await page.reload();
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     const search = page.getByLabel("Search your photos");
     // the words are in the photo's text: found without the image model (no download needed for it)
     await search.fill("zurich gleis");
-    await expect(page.locator(`.tile[data-id="${items[0].id}"]`)).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(`.tile[data-id="${items[1].id}"]`)).toHaveCount(0);
+    await expect(page.locator(`button.tile[data-id="${items[0].id}"]`)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(`button.tile[data-id="${items[1].id}"]`)).toHaveCount(0);
     // a year range is a filter: a chip, removable; the words stay
     await search.fill("bakery 1990-2099");
     const chip = page.getByRole("list", { name: "Search filters" }).getByRole("listitem");
     await expect(chip).toHaveText("1990–2099");
-    await expect(page.locator(`.tile[data-id="${items[0].id}"]`)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(`button.tile[data-id="${items[0].id}"]`)).toBeVisible({ timeout: 30_000 });
     await search.fill("bakery 1990-1991");
-    await expect(page.locator(`.tile[data-id="${items[0].id}"]`)).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator(`button.tile[data-id="${items[0].id}"]`)).toHaveCount(0, { timeout: 30_000 });
     await page.getByRole("button", { name: "Remove filter 1990–1991" }).click();
     await expect(search).toHaveValue("bakery");
     await expect(page.getByRole("list", { name: "Search filters" })).toHaveCount(0);
     // the photo's details show what matched
-    await page.locator(`.tile[data-id="${items[0].id}"]`).click();
+    await page.locator(`button.tile[data-id="${items[0].id}"]`).click();
     await page.getByRole("button", { name: "Show info" }).click();
     await expect(page.getByRole("complementary", { name: "Details" }).getByText("Text found")).toBeVisible();
     await expect(page.getByRole("complementary", { name: "Details" }).getByText(/BAKERY OPEN Zürich/)).toBeVisible();

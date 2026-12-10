@@ -54,18 +54,18 @@ for (const size of SIZES) {
     test("library, select mode, lightbox, albums, trash, account", async ({ browser }) => {
       const { ctx, page } = await newPage(browser, size);
       await signIn(page, ERIN, ERIN_PW);
-      await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
       await scan(page, `${size.name} timeline`);
       await noHorizontalScroll(page, `${size.name} timeline`);
 
       await page.getByRole("button", { name: "Select" }).click();
-      await page.locator(".tile").first().click();
+      await page.locator("button.tile").first().click();
       await expect(page.locator(".selbar").getByRole("button", { name: "Add to album" })).toBeEnabled();
       await page.waitForTimeout(500); // let the 0.15s colour transition finish so axe doesn't measure a half-faded button
       await scan(page, `${size.name} select mode`);
       await page.locator(".selbar").getByRole("button", { name: "Done" }).click();
 
-      await page.locator(".tile").first().click();
+      await page.locator("button.tile").first().click();
       await expect(page.locator("dialog.lightbox")).toBeVisible();
       await scan(page, `${size.name} lightbox`);
       await page.keyboard.press("Escape");

@@ -61,7 +61,7 @@ test.describe.serial("video", () => {
       ...(real ? [{ name: "clip.webm", mimeType: "video/webm", buffer: webm }] : []),
       { name: "broken.mp4", mimeType: "video/mp4", buffer: garbage },
     ]);
-    await expect(page.locator(".tile")).toHaveCount(real ? 2 : 1, { timeout: 60_000 });
+    await expect(page.locator("button.tile")).toHaveCount(real ? 2 : 1, { timeout: 60_000 });
     // the playable video got a poster frame; the broken one falls back to a placeholder
     if (real) {
       await expect(page.getByRole("button", { name: "Open clip.webm" }).locator("img")).toBeVisible({ timeout: 15_000 });

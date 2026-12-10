@@ -12,7 +12,7 @@ const TOKEN = process.env.SETUP_TOKEN ?? "";
 test.skip(!process.env.LOADBENCH, "set LOADBENCH=<label> to run the load benchmark");
 
 async function firstThumb(page: Page): Promise<number> {
-  await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>(".tile img")].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 60_000 });
+  await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("button.tile img")].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 60_000 });
   return page.evaluate(() => Math.round(performance.now()));
 }
 
@@ -75,7 +75,7 @@ test("load benchmark: first thumbnails and lightbox paging", async ({ browser })
   // lightbox: open the first photo, page 12 forward and 12 back, timing until each preview is on screen
   let previews = 0;
   page.on("request", (r) => { if (/\/api\/items\/[^/]+\/preview/.test(r.url())) previews++; });
-  await page.locator(".tile[data-id]").first().click();
+  await page.locator("button.tile[data-id]").first().click();
   const shown = () => page.waitForFunction(() => { const i = document.querySelector<HTMLImageElement>(".lightbox .stage img"); return !!i && i.complete && i.naturalWidth > 0 && i.src.startsWith("blob:"); });
   await shown();
   const step = async (key: string) => {

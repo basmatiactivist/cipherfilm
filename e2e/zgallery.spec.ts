@@ -29,7 +29,7 @@ async function signIn(page: Page, email: string, pw: string) {
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 }
 
-const tile = (page: Page, n: number) => page.locator(".tile").nth(n);
+const tile = (page: Page, n: number) => page.locator("button.tile").nth(n);
 
 test.describe.serial("gallery", () => {
   test("dave joins and uploads three photos", async ({ browser }) => {
@@ -53,7 +53,7 @@ test.describe.serial("gallery", () => {
       { name: "two.heic", mimeType: "image/heic", buffer: heic },
       { name: "three.png", mimeType: "image/png", buffer: png },
     ]);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 60_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 60_000 });
     await expect(page.locator(".dayhead")).toHaveCount(1); // all captured "today" by file date
     await ctx.close();
   });
@@ -61,7 +61,7 @@ test.describe.serial("gallery", () => {
   test("lightbox: keyboard, swipe, back button, download", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, DAVE, DAVE_PW);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
     await tile(page, 0).click();
     const dlg = page.locator("dialog.lightbox");
     await expect(dlg).toBeVisible();
@@ -88,14 +88,14 @@ test.describe.serial("gallery", () => {
     await expect(dlg).toBeVisible();
     await page.goBack();
     await expect(dlg).toHaveCount(0);
-    await expect(page.locator(".tile").first()).toBeVisible(); // still unlocked after back
+    await expect(page.locator("button.tile").first()).toBeVisible(); // still unlocked after back
     await ctx.close();
   });
 
   test("albums: create, add (one photo in two albums), rename, remove, delete keeps photos", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, DAVE, DAVE_PW);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
 
     await page.getByRole("button", { name: "Select" }).click();
     await tile(page, 0).click();
@@ -130,7 +130,7 @@ test.describe.serial("gallery", () => {
     await page.getByLabel("Album name").fill("Holidays");
     await page.getByRole("button", { name: "Save name" }).click();
     await expect(page.getByRole("heading", { name: "Holidays" })).toBeVisible();
-    await expect(page.locator(".tile")).toHaveCount(2);
+    await expect(page.locator("button.tile")).toHaveCount(2);
     // Select all picks every photo in the album for the selection actions
     await page.getByRole("button", { name: "Select all" }).click();
     await expect(page.locator(".selcount")).toHaveText("2 selected");
@@ -139,13 +139,13 @@ test.describe.serial("gallery", () => {
     await page.getByRole("button", { name: "Select", exact: true }).click();
     await tile(page, 0).click();
     await page.getByRole("button", { name: "Remove from album" }).click();
-    await expect(page.locator(".tile")).toHaveCount(1);
+    await expect(page.locator("button.tile")).toHaveCount(1);
     await page.getByRole("button", { name: "Delete album…" }).click();
     await page.getByRole("button", { name: "Delete album", exact: true }).click();
     await expect(page.getByRole("button", { name: "Holidays" })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Timeline" }).click();
-    await expect(page.locator(".tile")).toHaveCount(3);
+    await expect(page.locator("button.tile")).toHaveCount(3);
     await ctx.close();
   });
 
@@ -177,27 +177,27 @@ test.describe.serial("gallery", () => {
     });
     expect(made).toBe(400);
     await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Show them" }).click(); // unreadable items are hidden until asked for
-    const inDom = await page.locator(".tile").count();
+    const inDom = await page.locator("button.tile").count();
     expect(inDom).toBeLessThan(120);
     expect(await page.locator(".timeline").evaluate((e) => e.getBoundingClientRect().height)).toBeGreaterThan(5000);
-    await expect(page.locator(".tile .ph.bad").first()).toContainText("verified");
+    await expect(page.locator("button.tile .ph.bad").first()).toContainText("verified");
 
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await expect.poll(() => page.locator(".tile").count()).toBeGreaterThan(0);
-    expect(await page.locator(".tile").count()).toBeLessThan(120);
+    await expect.poll(() => page.locator("button.tile").count()).toBeGreaterThan(0);
+    expect(await page.locator("button.tile").count()).toBeLessThan(120);
     await ctx.close();
   });
 
   test("phone: justified rows fit the width, lightbox fits, no horizontal scroll", async ({ browser }) => {
     const { ctx, page } = await newPage(browser, { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     await signIn(page, DAVE, DAVE_PW);
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
-    const xs = new Set(await page.locator(".tile").evaluateAll((els) => els.slice(0, 6).map((e) => Math.round(e.getBoundingClientRect().left))));
+    const xs = new Set(await page.locator("button.tile").evaluateAll((els) => els.slice(0, 6).map((e) => Math.round(e.getBoundingClientRect().left))));
     expect(xs.size).toBeGreaterThanOrEqual(2); // rows hold several photos side by side
-    expect(await page.locator(".tile").evaluateAll((els) => els.slice(0, 6).every((e) => e.getBoundingClientRect().right <= 376))).toBe(true);
+    expect(await page.locator("button.tile").evaluateAll((els) => els.slice(0, 6).every((e) => e.getBoundingClientRect().right <= 376))).toBe(true);
     await page.screenshot({ path: "test-results/phone-timeline.png" });
     await ctx.close();
   });

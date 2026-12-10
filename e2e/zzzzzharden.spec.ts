@@ -113,14 +113,14 @@ test.describe.serial("hardening", () => {
   test("a server error is explained in plain words and nothing is lost", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page);
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
-    const n = await page.locator(".tile").count();
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
+    const n = await page.locator("button.tile").count();
     await page.route("**/api/items/trash", (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "server error" }) }));
     await page.getByRole("button", { name: "Select" }).click();
-    await page.locator(".tile").first().click();
+    await page.locator("button.tile").first().click();
     await page.locator(".selbar").getByRole("button", { name: "Move to trash" }).click();
     await expect(page.getByRole("alert")).toContainText("The server had a problem");
-    await expect(page.locator(".tile")).toHaveCount(n);
+    await expect(page.locator("button.tile")).toHaveCount(n);
     await expect(page.locator(".selbar")).toBeVisible(); // selection is kept so they can try again
     await ctx.close();
   });
@@ -128,7 +128,7 @@ test.describe.serial("hardening", () => {
   test("an expired session returns to sign-in with an explanation", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page);
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     await page.route("**/api/albums", (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "not signed in" }) }));
     await page.getByRole("button", { name: "Albums" }).click();
     // the page's title takes the focus a frame after the switch; typing before that would lose the name

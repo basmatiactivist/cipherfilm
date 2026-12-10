@@ -46,7 +46,7 @@ async function signIn(page: Page, email: string, pw: string) {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 }
-const tile = (page: Page, n: number) => page.locator(".tile").nth(n);
+const tile = (page: Page, n: number) => page.locator("button.tile").nth(n);
 const selbar = (page: Page) => page.locator(".selbar");
 
 test.describe.serial("manage", () => {
@@ -71,14 +71,14 @@ test.describe.serial("manage", () => {
       { name: "a.png", mimeType: "image/png", buffer: Buffer.concat([png, Buffer.from("x")]) },
       { name: "b.heic", mimeType: "image/heic", buffer: heic },
     ]);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 60_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 60_000 });
     await ctx.close();
   });
 
   test("ZIP of a selection: streamed, every file intact, duplicate names kept", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FRANK, FRANK_PW);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
     await page.getByRole("button", { name: "Select" }).click();
     for (let i = 0; i < 3; i++) await tile(page, i).click();
     const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), selbar(page).getByRole("button", { name: "Download as ZIP" }).click()]);
@@ -94,7 +94,7 @@ test.describe.serial("manage", () => {
   test("album ZIP is named after the album", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FRANK, FRANK_PW);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
     await page.getByRole("button", { name: "Select" }).click();
     await tile(page, 0).click();
     await tile(page, 1).click();
@@ -114,7 +114,7 @@ test.describe.serial("manage", () => {
   test("trash: move, restore, from the lightbox, delete forever, empty", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FRANK, FRANK_PW);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
     const ids: string[] = await page.evaluate(async () => (await (await fetch("/api/items")).json()).items.map((i: any) => i.id));
 
     // move one to the trash from the selection bar
@@ -122,25 +122,25 @@ test.describe.serial("manage", () => {
     await tile(page, 0).click();
     await selbar(page).getByRole("button", { name: "Move to trash" }).click();
     await expect(page.getByRole("status")).toContainText("1 moved to the trash");
-    await expect(page.locator(".tile")).toHaveCount(2);
+    await expect(page.locator("button.tile")).toHaveCount(2);
     await expect(page.getByRole("button", { name: /Trash \(1\)/ })).toBeVisible();
 
     // trash view explains the 30 days; restore brings it back
     await page.getByRole("button", { name: /Trash/ }).click();
     await expect(page.locator(".trashnote")).toContainText("30 days");
-    await expect(page.locator(".tile")).toHaveCount(1);
+    await expect(page.locator("button.tile")).toHaveCount(1);
     await page.getByRole("button", { name: "Select" }).click();
     await tile(page, 0).click();
     await selbar(page).getByRole("button", { name: "Restore" }).click();
     await expect(page.getByRole("heading", { name: "The trash is empty" })).toBeVisible();
     await page.getByRole("button", { name: "Timeline" }).click();
-    await expect(page.locator(".tile")).toHaveCount(3);
+    await expect(page.locator("button.tile")).toHaveCount(3);
 
     // trash from the lightbox
     await tile(page, 0).click();
     await page.locator("dialog.lightbox").getByRole("button", { name: "Move to trash" }).click();
     await expect(page.locator("dialog")).toHaveCount(0);
-    await expect(page.locator(".tile")).toHaveCount(2);
+    await expect(page.locator("button.tile")).toHaveCount(2);
 
     // delete forever needs a confirmation, and removes the data from the server
     await page.getByRole("button", { name: /Trash/ }).click();
@@ -162,7 +162,7 @@ test.describe.serial("manage", () => {
     await page.getByRole("button", { name: "Empty trash", exact: true }).click();
     await expect(page.getByRole("heading", { name: "The trash is empty" })).toBeVisible();
     await page.getByRole("button", { name: "Timeline" }).click();
-    await expect(page.locator(".tile")).toHaveCount(1);
+    await expect(page.locator("button.tile")).toHaveCount(1);
     await ctx.close();
   });
 

@@ -86,20 +86,20 @@ test("a change on one device shows on the other within seconds, without a reload
     await phone.page.locator('input[type="file"]').setInputFiles([{ name: "live.png", mimeType: "image/png", buffer: png }]);
     await done;
     return Date.now();
-  }, () => expect(web.page.locator(".tile")).toHaveCount(1, { timeout: 5000 }));
+  }, () => expect(web.page.locator("button.tile")).toHaveCount(1, { timeout: 5000 }));
 
   const id: string = await phone.page.evaluate(async () => (await (await fetch("/api/items")).json()).items[0].id);
   await timed("trash", async () => { expect(await post(phone.page, "/api/items/trash", { item_ids: [id] })).toBe(200); return Date.now(); },
     async () => {
-      await expect(web.page.locator(".tile")).toHaveCount(0, { timeout: 5000 });
+      await expect(web.page.locator("button.tile")).toHaveCount(0, { timeout: 5000 });
       await expect(web.page.getByRole("button", { name: "Trash (1)" })).toBeVisible({ timeout: 5000 });
     });
   await timed("restore", async () => { expect(await post(phone.page, "/api/items/restore", { item_ids: [id] })).toBe(200); return Date.now(); },
-    () => expect(web.page.locator(".tile")).toHaveCount(1, { timeout: 5000 }));
+    () => expect(web.page.locator("button.tile")).toHaveCount(1, { timeout: 5000 }));
   await timed("favorite", async () => { expect(await post(phone.page, "/api/items/favorite", { item_ids: [id], favorite: true })).toBe(200); return Date.now(); },
     async () => {
       await web.page.getByRole("button", { name: "Favorites" }).click();
-      await expect(web.page.locator(".tile")).toHaveCount(1, { timeout: 5000 });
+      await expect(web.page.locator("button.tile")).toHaveCount(1, { timeout: 5000 });
     });
 
   expect(navigations).toBe(0); // all without a reload

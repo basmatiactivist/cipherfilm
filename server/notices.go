@@ -37,6 +37,7 @@ const (
 	noticeTOTPRemoved    = "totp_removed"
 	noticePasskeyAdded   = "passkey_added"
 	noticePasskeyRemoved = "passkey_removed"
+	noticePasskeyUnlock  = "passkey_unlock" // a passkey may now sign in and unlock the library on its own
 	noticeRecoveryCodes  = "recovery_codes"
 	noticeTwoFactorOff   = "2fa_off"
 	noticesKept          = 50
@@ -50,12 +51,12 @@ const (
 
 // the kinds a notice can have (checked here; the table has no CHECK, so a new kind needs no table rebuild)
 var noticeKinds = map[string]bool{noticeSignIn: true, noticeTwoFactorReset: true, noticePasswordUsed: true,
-	noticeTOTPAdded: true, noticeTOTPRemoved: true, noticePasskeyAdded: true, noticePasskeyRemoved: true,
+	noticeTOTPAdded: true, noticeTOTPRemoved: true, noticePasskeyAdded: true, noticePasskeyRemoved: true, noticePasskeyUnlock: true,
 	noticeRecoveryCodes: true, noticeTwoFactorOff: true, noticeRecoveryKey: true}
 
 // factorKinds are the notices about the person's own changes to two-step sign-in and the recovery key (SQL list for
 // shownTo).
-const factorKinds = `'totp_added','totp_removed','passkey_added','passkey_removed','recovery_codes','2fa_off','recovery_key'`
+const factorKinds = `'totp_added','totp_removed','passkey_added','passkey_removed','passkey_unlock','recovery_codes','2fa_off','recovery_key'`
 
 func (a *App) noticeRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/me/notices", a.auth(false, a.listNotices))

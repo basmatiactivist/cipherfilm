@@ -33,7 +33,7 @@ async function more(page: Page, action: string) {
   await selbar(page).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menu", { name: "More actions" }).getByRole("menuitem", { name: action, exact: true }).click();
 }
-const tileOf = (page: Page, name: string) => page.locator(`.tile[aria-label*="${name}"]`);
+const tileOf = (page: Page, name: string) => page.locator(`button.tile[aria-label*="${name}"]`);
 async function selectOnly(page: Page, name: string) {
   await page.locator(".pagehead").getByRole("button", { name: "Select", exact: true }).click();
   await tileOf(page, name).click();
@@ -72,7 +72,7 @@ test.describe.serial("archive and locked folder", () => {
       { name: "receipt.png", mimeType: "image/png", buffer: png },
       { name: "private.png", mimeType: "image/png", buffer: png },
     ]);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 60_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 60_000 });
     await selectOnly(page, "private.png");
     await selbar(page).getByRole("button", { name: "Add to album" }).click();
     await page.getByLabel("New album name").fill("Trip");
@@ -84,11 +84,11 @@ test.describe.serial("archive and locked folder", () => {
   test("archive: out of the timeline, still in search and the Archive view", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FERN, FERN_PW);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
     await selectOnly(page, "receipt.png");
     await more(page, "Archive");
     await expect(page.getByText("Archived.")).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(".tile")).toHaveCount(2);
+    await expect(page.locator("button.tile")).toHaveCount(2);
     await expect(tileOf(page, "receipt.png")).toHaveCount(0);
 
     await page.getByLabel("Search your photos").fill("receipt");
@@ -96,27 +96,27 @@ test.describe.serial("archive and locked folder", () => {
     await page.getByLabel("Search your photos").fill("");
 
     await nav(page, "Archive");
-    await expect(page.locator(".tile")).toHaveCount(1);
+    await expect(page.locator("button.tile")).toHaveCount(1);
     await expect(tileOf(page, "receipt.png")).toHaveCount(1);
 
     // another session sees the same: the folder is in the item's (encrypted) metadata, not in this browser
     const other = await newPage(browser);
     await signIn(other.page, FERN, FERN_PW);
-    await expect(other.page.locator(".tile")).toHaveCount(2, { timeout: 30_000 });
+    await expect(other.page.locator("button.tile")).toHaveCount(2, { timeout: 30_000 });
     await other.ctx.close();
 
     await selectOnly(page, "receipt.png");
     await more(page, "Unarchive");
     await expect(page.getByText("Back in the timeline.")).toBeVisible({ timeout: 15_000 });
     await nav(page, "Timeline");
-    await expect(page.locator(".tile")).toHaveCount(3);
+    await expect(page.locator("button.tile")).toHaveCount(3);
     await ctx.close();
   });
 
   test("locked folder: nowhere else, password every time, nothing in the picture cache", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FERN, FERN_PW);
-    await expect(page.locator(".tile")).toHaveCount(3, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
     const id = await idOf(page, "private.png");
     expect(id).toMatch(/^[0-9a-f]{32}$/);
     await expect.poll(async () => (await storedPictures(page)).some((p) => p.includes(id!)), { timeout: 15_000 }).toBe(true);
@@ -124,14 +124,14 @@ test.describe.serial("archive and locked folder", () => {
     await selectOnly(page, "private.png");
     await more(page, "Move to locked folder");
     await expect(page.getByText("Moved to the locked folder.")).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(".tile")).toHaveCount(2);
+    await expect(page.locator("button.tile")).toHaveCount(2);
     // its stored pictures went with it
     expect((await storedPictures(page)).filter((p) => p.includes(id!))).toEqual([]);
 
     // not in search, not in the album (which keeps it: the album shows no item and counts none)
     await page.getByLabel("Search your photos").fill("private");
     await expect(page.getByText(/Nothing matches/)).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator(".tile")).toHaveCount(0);
+    await expect(page.locator("button.tile")).toHaveCount(0);
     await page.getByLabel("Search your photos").fill("");
     await nav(page, "Albums");
     await expect(page.getByRole("button", { name: /Trip/ })).toContainText("0 items");
@@ -140,14 +140,14 @@ test.describe.serial("archive and locked folder", () => {
 
     // the folder asks for the password; a wrong one doesn't open it
     await nav(page, "Locked folder");
-    await expect(page.locator(".tile")).toHaveCount(0);
+    await expect(page.locator("button.tile")).toHaveCount(0);
     await page.getByLabel("Password").fill("not-the-password");
     await page.getByRole("button", { name: "Open locked folder" }).click();
     await expect(page.getByText("That password isn't right.")).toBeVisible({ timeout: 30_000 });
     await page.getByLabel("Password").fill(FERN_PW);
     await page.getByRole("button", { name: "Open locked folder" }).click();
     await expect(tileOf(page, "private.png")).toHaveCount(1, { timeout: 30_000 });
-    await expect(page.locator(".tile")).toHaveCount(1);
+    await expect(page.locator("button.tile")).toHaveCount(1);
 
     // its picture opens, and is not stored
     await tileOf(page, "private.png").click();
@@ -161,7 +161,7 @@ test.describe.serial("archive and locked folder", () => {
     await nav(page, "Timeline");
     await nav(page, "Locked folder");
     await expect(page.getByRole("button", { name: "Open locked folder" })).toBeVisible();
-    await expect(page.locator(".tile")).toHaveCount(0);
+    await expect(page.locator("button.tile")).toHaveCount(0);
     await page.getByLabel("Password").fill(FERN_PW);
     await page.getByRole("button", { name: "Open locked folder" }).click();
     await expect(tileOf(page, "private.png")).toHaveCount(1, { timeout: 30_000 });
@@ -173,7 +173,7 @@ test.describe.serial("archive and locked folder", () => {
     await nav(page, "Albums");
     await expect(page.getByRole("button", { name: /Trip/ })).toContainText("1 item");
     await nav(page, "Timeline");
-    await expect(page.locator(".tile")).toHaveCount(3);
+    await expect(page.locator("button.tile")).toHaveCount(3);
     await ctx.close();
   });
 });

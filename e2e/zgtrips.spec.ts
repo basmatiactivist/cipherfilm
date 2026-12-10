@@ -114,7 +114,7 @@ test.describe.serial("trips and recaps", () => {
     await expect(page.getByRole("button", { name: "Open the album" })).toBeVisible();
     await page.getByRole("button", { name: "Open the album" }).click();
     await expect(page.locator("h1.pagetitle")).toHaveText("Rome, May 2024");
-    await expect(page.locator(".timeline .tile").first()).toBeVisible();
+    await expect(page.locator(".timeline button.tile").first()).toBeVisible();
     await page.getByRole("button", { name: "All albums" }).click();
     await expect(page.getByRole("list", { name: "Albums" }).getByRole("button", { name: /Rome, May 2024/ })).toContainText("6 items");
     await expect(trips.getByRole("button", { name: /Saved/ })).toBeVisible();
@@ -124,7 +124,7 @@ test.describe.serial("trips and recaps", () => {
   test("2024 in review", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, IVY, IVY_PW);
-    const year = page.getByRole("button", { name: /^2024 in review/ });
+    const year = page.getByRole("button", { name: /^2024 in review/i });
     await expect(year).toBeVisible({ timeout: 30_000 });
     await year.click();
     // the card plays the year as a story; its end slide leads to the page with everything

@@ -30,6 +30,8 @@ type softKey struct {
 	rpID   string // what the authenticator hashes into its data ("" = the challenge's)
 	count  uint32
 	user   []byte
+	noUV   bool // the authenticator didn't verify the person (only presence)
+	leak   bool // the client sends the PRF output along, as it must never do
 }
 
 func newSoftKey(t *testing.T) *softKey {
@@ -99,7 +101,11 @@ func (k *softKey) get(opts map[string]any) map[string]any {
 	if k.rpID != "" {
 		rp = k.rpID
 	}
-	ad := k.authData(rp, 0x01|0x04, false)
+	flags := byte(0x01 | 0x04)
+	if k.noUV {
+		flags = 0x01
+	}
+	ad := k.authData(rp, flags, false)
 	cd := clientData("webauthn.get", opts["challenge"].(string), k.origin)
 	h := sha256.Sum256(cd)
 	digest := sha256.Sum256(append(append([]byte{}, ad...), h[:]...))
@@ -107,10 +113,14 @@ func (k *softKey) get(opts map[string]any) map[string]any {
 	if err != nil {
 		k.t.Fatal(err)
 	}
+	ext := map[string]any{}
+	if k.leak {
+		ext["prf"] = map[string]any{"results": map[string]any{"first": b64u.EncodeToString(randBytes(32))}}
+	}
 	return map[string]any{"id": b64u.EncodeToString(k.id), "rawId": b64u.EncodeToString(k.id), "type": "public-key",
 		"response": map[string]any{"clientDataJSON": b64u.EncodeToString(cd), "authenticatorData": b64u.EncodeToString(ad),
 			"signature": b64u.EncodeToString(sig), "userHandle": b64u.EncodeToString(k.user)},
-		"clientExtensionResults": map[string]any{}}
+		"clientExtensionResults": ext}
 }
 
 // ---- helpers ----

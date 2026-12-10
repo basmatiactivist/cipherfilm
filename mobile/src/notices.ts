@@ -8,10 +8,10 @@
 import { locale, t } from "./i18n";
 
 /** Changes to two-step sign-in made on one of the account's devices (`device` made them). */
-export type TwoStepChange = "totp_added" | "totp_removed" | "passkey_added" | "passkey_removed" | "recovery_codes" | "2fa_off";
+export type TwoStepChange = "totp_added" | "totp_removed" | "passkey_added" | "passkey_removed" | "passkey_unlock" | "recovery_codes" | "2fa_off";
 export type NoticeKind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | TwoStepChange;
 export interface Notice { id: number; kind: NoticeKind; device: string; at: number }
-const CHANGES = new Set<string>(["totp_added", "totp_removed", "passkey_added", "passkey_removed", "recovery_codes", "2fa_off"]);
+const CHANGES = new Set<string>(["totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off"]);
 const KINDS = new Set<string>(["sign_in", "2fa_reset", "password_used", "recovery_key", ...CHANGES]);
 /** Whether the notice is a change to two-step sign-in made on a device of the account. */
 export const isTwoStepChange = (k: NoticeKind): k is TwoStepChange => CHANGES.has(k);
@@ -52,6 +52,7 @@ export function noticeText(n: Notice): string {
     case "totp_removed": return t("The authenticator app was removed from two-step sign-in on {device}, {time}. Not you?", { device, time });
     case "passkey_added": return t("A passkey was added to two-step sign-in on {device}, {time}. Not you?", { device, time });
     case "passkey_removed": return t("A passkey was removed from two-step sign-in on {device}, {time}. Not you?", { device, time });
+    case "passkey_unlock": return t("A passkey was allowed to sign in and unlock your library without the password on {device}, {time}. Not you?", { device, time });
     case "recovery_codes": return t("New recovery codes were made on {device}, {time}; the old ones no longer work. Not you?", { device, time });
     case "2fa_off": return t("Two-step sign-in was turned off on {device}, {time}. Not you?", { device, time });
   }

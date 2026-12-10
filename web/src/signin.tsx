@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import * as auth from "./auth";
 import { mem } from "./state";
 import { Card, ErrorLine, Field, Submit, VersionLine, useAction } from "./components";
@@ -40,6 +40,7 @@ export function Login({ nav, onDone, notice }: { nav: Nav; onDone: () => void; n
         <ErrorLine text={error} />
         <Submit busy={busy} label="Sign in" busyLabel="Signing in…" />
       </form>
+      {passkeysSupported() && <PasskeySignIn busy={busy} run={run} onDone={onDone} />}
       <p class="aside"><a href="/recover" onClick={(e) => { e.preventDefault(); nav("/recover"); }}>Forgot your password? Use your recovery key</a></p>
       <VersionLine server={auth.serverVersion} />
     </Card>
@@ -49,6 +50,16 @@ export function Login({ nav, onDone, notice }: { nav: Nav; onDone: () => void; n
 export function Unlock({ onDone, onSignOut }: { onDone: () => void; onSignOut: () => void }) {
   const [pw, setPw] = useState("");
   const { busy, error, run } = useAction();
+  // offered only when one of the account's passkeys unlocks here (the server gives a challenge then); fetched ahead, so
+  // the browser's dialog opens right on the tap, and again after each try (a challenge is answered once)
+  const [canKey, setCanKey] = useState(false);
+  const ready = useRef<Promise<{ options: Record<string, unknown> }> | null>(null);
+  useEffect(() => {
+    if (busy || ready.current || !passkeysSupported()) return;
+    const p = auth.preparePasskeyUnlock();
+    ready.current = p;
+    p.then(() => setCanKey(true), () => { if (ready.current === p) ready.current = null; });
+  }, [busy]);
   return (
     <Card title="Unlock your library" sealed>
       <p>Signed in as <strong class="email">{mem.me!.user.email}</strong>. Enter your password to unlock.</p>
@@ -58,6 +69,7 @@ export function Unlock({ onDone, onSignOut }: { onDone: () => void; onSignOut: (
         <ErrorLine text={error} />
         <Submit busy={busy} label="Unlock" busyLabel="Unlocking…" />
       </form>
+      {canKey && <div class="row"><button type="button" class="btn secondary" disabled={busy} onClick={() => run(async () => { const p = ready.current; ready.current = null; await auth.unlockWithPasskey(p ?? undefined); onDone(); })}>Unlock with a passkey</button></div>}
       <p class="aside"><button class="link" onClick={onSignOut}>Sign out instead</button></p>
     </Card>
   );
@@ -115,5 +127,20 @@ function CodeForm({ step, onDone, onRestart }: { step: auth.CodeStep; onDone: ()
       </p>
       <p class="hint small">Lost your phone, your passkeys and your recovery codes? Ask your administrator to turn off two-step sign-in for your account.</p>
     </Card>
+  );
+}
+
+/** Signing in with a passkey alone (docs/CRYPTO.md, passkey unlock): no e-mail, no password. Works only with a passkey
+ *  whose unlock was turned on under Two-step sign-in; any other gets a plain answer. */
+function PasskeySignIn({ busy, run, onDone }: { busy: boolean; run: (f: () => Promise<void>) => void; onDone: () => void }) {
+  const ready = useRef<ReturnType<typeof auth.preparePasskeySignIn> | null>(null);
+  const prepare = () => { if (!ready.current) { ready.current = auth.preparePasskeySignIn(); ready.current.catch(() => { ready.current = null; }); } };
+  useEffect(() => { if (!busy) prepare(); }, [busy]);
+  return (
+    <div class="row passkey-signin">
+      <button type="button" class="btn secondary" disabled={busy} onClick={() => run(async () => { const p = ready.current; ready.current = null; await auth.loginWithPasskey(p ?? undefined); onDone(); })}>
+        Use a passkey
+      </button>
+    </div>
   );
 }

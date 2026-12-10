@@ -178,6 +178,8 @@ public enum Passkeys {
     public let here: Bool
     public let created_at: Int64
     public let last_used_at: Int64
+    /** it signs in and unlocks without the password (passkey unlock; older servers leave it out) */
+    public let unlock: Bool?
   }
 
   public static func list(api: API) async throws -> [Item] {
@@ -218,9 +220,12 @@ public enum Passkeys {
 
   /** The address of the server's /passkey page with what to do ("get" or "create") and the options in the fragment,
    *  which the browser never sends to the server. */
-  public static func handoffURL(server: URL, op: String, options: Data) throws -> URL {
+  public static func handoffURL(server: URL, op: String, options: Data, unlockKey: Data? = nil) throws -> URL {
     guard op == "get" || op == "create", let o = try? JSONSerialization.jsonObject(with: options) else { throw noAnswer }
-    let frag = b64url(try JSONSerialization.data(withJSONObject: ["op": op, "options": o]))
+    var h: [String: Any] = ["op": op, "options": o]
+    // an unlock: the one-time public key the page seals the passkey's secret to (passkey unlock)
+    if let unlockKey { guard op == "get", unlockKey.count == 32 else { throw noAnswer }; h["pk"] = b64url(unlockKey) }
+    let frag = b64url(try JSONSerialization.data(withJSONObject: h))
     guard var c = URLComponents(url: server, resolvingAgainstBaseURL: false), c.scheme == "https" else {
       throw APIError(status: -1, message: "Passkeys need the server's https address.")
     }
@@ -254,6 +259,89 @@ public enum Passkeys {
       throw APIError(status: -1, message: "The passkey answer wasn't made for this server. Nothing was sent.")
     }
     return d
+  }
+
+  // ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §5) ----
+
+  public static let noSecret = "This passkey can't unlock your library: the password manager it's in doesn't support it. It still works as the second step of a sign-in."
+
+  /** Takes the passkey's sealed secret off the page's answer and opens it with this request's one-time key: the answer
+   *  without it (what goes to the server) and the secret (nil: the provider has none). The caller zeroes the secret. */
+  public static func splitSecret(_ answer: Data, pair: (pk: Data, sk: Data)) throws -> (answer: Data, secret: Data?) {
+    guard var a = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] else { throw noAnswer }
+    let sealed = (a.removeValue(forKey: "sealed_prf") as? String).flatMap(unb64url)
+    a["clientExtensionResults"] = [String: Any]()
+    let out = try JSONSerialization.data(withJSONObject: a)
+    guard let sealed, let secret = try? Sodium.boxSealOpen(sealed, pk: pair.pk, sk: pair.sk), secret.count == 32 else { return (out, nil) }
+    return (out, secret)
+  }
+
+  public struct Copy: Decodable, Sendable { public let wrapped_master_prf: String; public let cred_id: String }
+
+  /** A sign-in with a passkey alone: its challenge (any passkey of this name answers) and the token it belongs to. */
+  public static func signInChallenge(api: API) async throws -> (options: Data, token: String) {
+    let d = try await api.json("POST", "/api/auth/passkey/begin", body: [String: Any]())
+    guard let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let token = obj["token"] as? String else { throw noAnswer }
+    return (try options(d), token)
+  }
+
+  /** Sends the answer; a passkey that unlocks starts a session, and the master key is opened here with its secret. */
+  public static func signIn(api: API, token: String, answer: Data, secret: Data) async throws -> (Me, Data) {
+    guard let cred = try? JSONSerialization.jsonObject(with: answer) else { throw noAnswer }
+    let body: Data
+    do {
+      body = try await api.json("POST", "/api/auth/passkey", body: ["token": token, "credential": cred])
+    } catch let e as APIError {
+      throw problem(e)
+    }
+    let me = try JSONDecoder().decode(Me.self, from: body)
+    let copy = try JSONDecoder().decode(Copy.self, from: body)
+    api.csrf = me.csrf
+    do {
+      var master = try Crypto.unlockWithPasskey(email: me.user.email, credId: copy.cred_id, prf: secret, wrapped: copy.wrapped_master_prf)
+      do {
+        var pair = try Crypto.accountKeyPair(wrappedPrivkey: B64.decode(me.wrapped_privkey), masterKey: master, email: me.user.email)
+        Sodium.memzero(&pair.sk)
+      } catch {
+        Sodium.memzero(&master)
+        throw error
+      }
+      return (me, master)
+    } catch {
+      _ = try? await api.json("POST", "/api/auth/logout") // a session this Mac can't use
+      throw APIError(status: -1, message: "This passkey's copy of your key couldn't be opened. Sign in with your password.")
+    }
+  }
+
+  /** Letting one passkey unlock: checks the password; the options only that passkey answers. */
+  public static func beginUnlock(api: API, me: Me, password: String, id: String) async throws -> Data {
+    guard ServerId.valid(id) else { throw APIError(status: -1, message: "That passkey can't be changed from here.") }
+    let proof = try Account.proof(me: me, password: password)
+    return try options(try await api.json("POST", "/api/me/passkeys/\(id)/unlock/begin", body: ["current_auth": proof]))
+  }
+
+  public static func finishUnlock(api: API, me: Me, id: String, master: Data, answer: Data, secret: Data) async throws {
+    guard ServerId.valid(id), let a = try? JSONSerialization.jsonObject(with: answer) as? [String: Any], let rawId = a["rawId"] as? String else { throw noAnswer }
+    let wrapped = try Crypto.wrapForPasskey(email: me.user.email, credId: rawId, master: master, prf: secret)
+    do {
+      _ = try await api.json("PUT", "/api/me/passkeys/\(id)/unlock", body: ["credential": a, "wrapped_master_prf": wrapped])
+    } catch let e as APIError {
+      throw problem(e)
+    }
+  }
+
+  public static func removeUnlock(api: API, id: String) async throws {
+    guard ServerId.valid(id) else { throw APIError(status: -1, message: "That passkey can't be changed from here.") }
+    _ = try await api.json("DELETE", "/api/me/passkeys/\(id)/unlock", body: [String: Any]())
+  }
+
+  static func problem(_ e: APIError) -> APIError {
+    switch e.code {
+    case "passkey_no_unlock": return APIError(status: e.status, message: "This passkey only confirms a sign-in with your password. Sign in with your password, or let it unlock in Settings › Security.", code: e.code)
+    case "wrong_passkey": return APIError(status: e.status, message: "That passkey wasn't accepted. Try again, or sign in with your password.", code: e.code)
+    case "passkey_expired": return APIError(status: e.status, message: "That took too long. Try again.", code: e.code)
+    default: return e
+    }
   }
 
   /** "https://host" or "https://host:port", as a browser writes a page's origin into a passkey's client data. */
@@ -376,7 +464,7 @@ public struct Notice: Decodable, Sendable, Equatable, Identifiable {
   public init(id: Int64, kind: String, device: String, at: Int64) { self.id = id; self.kind = kind; self.device = device; self.at = at }
 
   public static let kinds: Set<String> = ["sign_in", "2fa_reset", "password_used", "totp_added", "totp_removed",
-                                           "passkey_added", "passkey_removed", "recovery_codes", "2fa_off", "recovery_key"]
+                                           "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off", "recovery_key"]
   public var date: Date { Date(timeIntervalSince1970: TimeInterval(at)) }
   /** a sign-in notice leads to the device list */
   public var reviewDevices: Bool { kind == "sign_in" }
@@ -399,6 +487,7 @@ public struct Notice: Decodable, Sendable, Equatable, Identifiable {
     case "totp_removed": return "The authenticator app was removed from two-step sign-in on \(on), \(time). Not you?"
     case "passkey_added": return "A passkey was added to two-step sign-in on \(on), \(time). Not you?"
     case "passkey_removed": return "A passkey was removed from two-step sign-in on \(on), \(time). Not you?"
+    case "passkey_unlock": return "A passkey was allowed to sign in and unlock your library without the password on \(on), \(time). Not you?"
     case "recovery_codes": return "New recovery codes were made on \(on), \(time); the old ones no longer work. Not you?"
     case "2fa_off": return "Two-step sign-in was turned off on \(on), \(time). Not you?"
     case "recovery_key": return "A new recovery key was made on \(on), \(time); the old one no longer works. Not you? Make a new one in Cipherfilm in the browser."
@@ -450,7 +539,7 @@ public struct NoticeAlerts: Codable, Equatable, Sendable {
     switch n.kind {
     case "sign_in": return "New sign-in to Cipherfilm"
     case "2fa_reset", "2fa_off": return "Two-step sign-in turned off"
-    case "totp_added", "totp_removed", "passkey_added", "passkey_removed": return "Two-step sign-in changed"
+    case "totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock": return "Two-step sign-in changed"
     case "recovery_codes": return "New recovery codes made"
     case "recovery_key": return "New recovery key made"
     default: return "Unfinished sign-in to Cipherfilm"

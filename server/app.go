@@ -66,6 +66,10 @@ type App struct {
 	android    androidApps      // the apps that may use this server's passkeys (passkeys.go)
 	waProof    *challengeStore  // passkey challenges of signed-in sessions, answered instead of a code
 	waReg      *challengeStore  // passkeys being added, per session
+	waUnlock   *challengeStore  // passkeys being made able to unlock, per session (passkeyunlock.go)
+	waLogin    *challengeStore  // sign-ins with a passkey alone, per token (passkeyunlock.go)
+	waOpen     *challengeStore  // signed-in sessions unlocking with a passkey, per session (passkeyunlock.go)
+	pkBegin    *limiter         // challenges for a sign-in with a passkey alone, per source (every sign-in page asks one)
 	resMu      sync.Mutex       // guards reserved
 	auxMu      sync.Mutex       // pairs a thumbnail or preview count with its file
 	reserved   map[string]int64 // in-flight upload bytes per user
@@ -163,6 +167,10 @@ func newApp(dataDir string) (*App, error) {
 		android:    android,
 		waProof:    newChallengeStore(),
 		waReg:      newChallengeStore(),
+		waUnlock:   newChallengeStore(),
+		waLogin:    newChallengeStore(),
+		waOpen:     newChallengeStore(),
+		pkBegin:    newLimiter(15*time.Minute, 300),
 		now:        time.Now,
 		reserved:   map[string]int64{},
 		lists:      map[string]chan struct{}{},

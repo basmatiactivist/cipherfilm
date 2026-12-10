@@ -140,6 +140,16 @@ CREATE TABLE IF NOT EXISTS passkeys (
   last_used_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id, rp_id);
+-- passkeys that can sign in and unlock without the password (passkeyunlock.go): the master key wrapped under a key
+-- from the passkey's PRF output (docs/CRYPTO.md), which only the client can open; it goes with its passkey
+CREATE TABLE IF NOT EXISTS passkey_unlock (
+  passkey_id TEXT PRIMARY KEY REFERENCES passkeys(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  salt_v INTEGER NOT NULL,
+  wrapped TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS passkey_unlock_user ON passkey_unlock(user_id);
 -- what the person's devices show once (notices.go): a new sign-in, two-step sign-in turned off by an admin, a password
 -- step without a right code; kind is checked in notices.go (a CHECK here would need a table rebuild for every new one)
 CREATE TABLE IF NOT EXISTS notices (

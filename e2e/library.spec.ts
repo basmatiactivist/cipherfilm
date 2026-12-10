@@ -85,17 +85,17 @@ test.describe.serial("library", () => {
       { name: "plain.png", mimeType: "image/png", buffer: png },
       { name: "holiday.mp4", mimeType: "video/mp4", buffer: video },
     ]);
-    const tiles = page.locator(".tile");
+    const tiles = page.locator("button.tile");
     await expect(tiles).toHaveCount(4, { timeout: 90_000 });
     await expect(page.locator(".jobs")).toHaveCount(0);
 
     // every image tile (JPEG, HEIC via WASM, PNG) shows a decrypted, decodable thumbnail
-    const imgs = page.locator(".tile img");
+    const imgs = page.locator("button.tile img");
     await expect(imgs).toHaveCount(3, { timeout: 30_000 });
     for (const img of await imgs.all()) {
       await expect.poll(() => img.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0)).toBe(true);
     }
-    await expect(page.locator(".tile .ph", { hasText: "Video" })).toHaveCount(1);
+    await expect(page.locator("button.tile .ph", { hasText: "Video" })).toHaveCount(1);
     await expect(page.getByRole("button", { name: `Open ${MARKER_NAME}.jpg` })).toBeVisible();
 
     // download originals and compare bytes
@@ -129,7 +129,7 @@ test.describe.serial("library", () => {
 
     // survives a reload
     await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
-    await expect(page.locator(".tile")).toHaveCount(4, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(4, { timeout: 30_000 });
 
     mkdirSync("test-results", { recursive: true });
     writeFileSync("test-results/markers.txt", [MARKER_NAME, MARKER_EXIF].join("\n") + "\n");
@@ -155,7 +155,7 @@ test.describe.serial("library", () => {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     const page = await ctx.newPage();
     await signIn(page, CAROL, CAROL_PW);
-    await expect(page.locator(".tile")).toHaveCount(4, { timeout: 30_000 });
+    await expect(page.locator("button.tile")).toHaveCount(4, { timeout: 30_000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
     await page.screenshot({ path: "test-results/phone-library.png" });
     await ctx.close();

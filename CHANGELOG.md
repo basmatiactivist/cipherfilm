@@ -7,6 +7,39 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-10
+
+### Added
+- Passkey unlock on the web, Android and the Mac: a passkey can sign in and open the library on its own, without the
+  e-mail, the password or a code, when its password manager or device supports it (the WebAuthn PRF extension, which
+  the passkey managers of recent phones and computers have). Off until
+  turned on per passkey under Two-step sign-in, after the password; the master key is wrapped with a secret only the
+  passkey can produce, on the device. On the web and the Mac (and Android for a server on a private network) the
+  server's own page asks for that secret, so there the server is trusted as for the web app; with Android's own passkey
+  dialog the server can't open the copy (docs/THREAT_MODEL.md). Anyone who can use such a
+  passkey can open the photos; with a synced passkey that includes every device of that account, which the apps say
+  where it is turned on. A passkey without the extension stays a second step only. The password and recovery key keep
+  working; changing the password or recovering the account turns every passkey's unlock off, and turning it on is
+  announced on the account's other devices. The admin overview counts passkeys that unlock. Needs the server of this
+  release.
+
+### Security
+- Server image: Go 1.27.4 (CVE-2026-97054, a denial of service in Go's HTTP/1 server with oversized requests) and
+  busybox 1.37.0-r32 (CVE-2026-140044; the image runs no busybox web server, so it was not reachable).
+- Android app dependencies brought up to fixed releases: cross-spawn, ws, minimatch and terser (build tools only; none
+  of them ship in the app).
+
+### Changed
+- Dependency updates for the web app, the Android app, the server, the decrypt and upload tools, the build actions,
+  the end-to-end test stack and the Caddy images.
+
+### Fixed
+- Web: a screen reader named the year review card ("Your years", shown from December) differently from what it
+  shows; it now reads the shown text and the number of photos.
+- End-to-end tests: from December the year review card ("Your years") is shown above the timeline and was counted as
+  a photo; the tests now count only the library's own tiles. The weekly check against the newest Android version also
+  installs that version's platform under either of its names.
+
 ## [2.11.1] - 2026-11-21
 
 ### Fixed

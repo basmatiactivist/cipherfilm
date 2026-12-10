@@ -7,11 +7,13 @@ public enum CTX {
   public static let albumName = "ALBUMNAM", itemMeta = "ITEMMETA", itemThumb = "ITEMTHMB", itemPrev = "ITEMPREV", itemSeg = "ITEMSEGM"
   public static let people = "PEOPLEST"
   public static let reviews = "REVIEWST"
+  public static let prfWrap = "PRFWRAP1"
 }
 
 public enum Label {
   public static let masterPw = "wrap/master/pw", masterRecovery = "wrap/master/recovery", privkey = "wrap/privkey"
   public static let itemKey = "wrap/item", meta = "meta"
+  public static let masterPrf = "wrap/master/prf"
 }
 
 public struct KdfParams: Codable, Sendable, Equatable {
@@ -70,6 +72,35 @@ public enum Crypto {
 
   public static func unlockMasterKey(email: String, kek: Data, wrappedMasterPw: String) throws -> Data {
     try open(B64.decode(wrappedMasterPw), key: kek, label: Label.masterPw, owner: normEmail(email))
+  }
+
+  // ---- passkey unlock (docs/CRYPTO.md §1, §5): the master key wrapped under KDF(prf, "PRFWRAP1", 1) ----
+
+  /** The PRF salt every passkey is asked to evaluate: SHA-256("cipherfilm prf unlock v1"), as the server's and web's. */
+  public static var prfSalt: Data { Sodium.sha256(Data("cipherfilm prf unlock v1".utf8)) }
+
+  static func prfOwner(_ email: String, _ credId: String) -> String { normEmail(email) + "\u{0}" + credId }
+
+  public static func prfWrapKey(_ prf: Data) throws -> Data {
+    guard prf.count == 32 else { throw CryptoError.failed("this passkey gave no usable secret") }
+    return Sodium.subkey(prf, CTX.prfWrap, 1)
+  }
+
+  /** The master key wrapped for one passkey (credId: its credential id, base64url), opened again before it is sent. */
+  public static func wrapForPasskey(email: String, credId: String, master: Data, prf: Data) throws -> String {
+    var key = try prfWrapKey(prf)
+    defer { Sodium.memzero(&key) }
+    let blob = seal(master, key: key, label: Label.masterPrf, owner: prfOwner(email, credId))
+    var back = try open(blob, key: key, label: Label.masterPrf, owner: prfOwner(email, credId))
+    defer { Sodium.memzero(&back) }
+    guard Sodium.equal(back, master) else { throw CryptoError.failed("the passkey copy didn't check out") }
+    return B64.encode(blob)
+  }
+
+  public static func unlockWithPasskey(email: String, credId: String, prf: Data, wrapped: String) throws -> Data {
+    var key = try prfWrapKey(prf)
+    defer { Sodium.memzero(&key) }
+    return try open(B64.decode(wrapped), key: key, label: Label.masterPrf, owner: prfOwner(email, credId))
   }
 
   /** The account's key pair, opened with the master key; the public half is computed, not taken from the server. */

@@ -9,7 +9,7 @@
 import { api } from "./api";
 
 /** The changes to two-step sign-in that the account's other devices hear about. */
-const TWO_FACTOR = ["totp_added", "totp_removed", "passkey_added", "passkey_removed", "recovery_codes", "2fa_off"] as const;
+const TWO_FACTOR = ["totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off"] as const;
 export type Kind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | (typeof TWO_FACTOR)[number];
 export interface Notice { id: number; kind: Kind; device: string; at: number }
 
@@ -39,6 +39,7 @@ export function noticeText(n: Notice): string {
     case "totp_removed": return `The authenticator app was removed from two-step sign-in ${on}. Not you?`;
     case "passkey_added": return `A passkey was added to two-step sign-in ${on}. Not you?`;
     case "passkey_removed": return `A passkey was removed from two-step sign-in ${on}. Not you?`;
+    case "passkey_unlock": return `A passkey was allowed to sign in and unlock your library without the password ${on}. Not you?`;
     case "recovery_codes": return `New recovery codes were made ${on}; the old ones no longer work. Not you?`;
     case "2fa_off": return `Two-step sign-in was turned off ${on}. Not you?`;
     case "recovery_key": return `A new recovery key was made ${on}; the old one no longer works. Not you?`;

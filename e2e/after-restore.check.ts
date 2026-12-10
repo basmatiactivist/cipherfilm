@@ -8,8 +8,8 @@ test("a restored account still signs in and can read its encrypted library", asy
   await page.getByLabel("Password").fill(pw("frank"));
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(".tile")).toHaveCount(1, { timeout: 30_000 });
-  await expect(page.locator(".tile img")).toBeVisible({ timeout: 15_000 }); // thumbnail decrypts with the restored keys
-  await page.locator(".tile").first().click();
+  await expect(page.locator("button.tile")).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.locator("button.tile img")).toBeVisible({ timeout: 15_000 }); // thumbnail decrypts with the restored keys
+  await page.locator("button.tile").first().click();
   await expect(page.locator("dialog.lightbox .stage img")).toBeVisible({ timeout: 15_000 }); // the full photo decrypts too
 });

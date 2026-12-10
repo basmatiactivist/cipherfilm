@@ -335,6 +335,12 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		fail(w, 409, "your password was changed on another device; sign in with the new one")
 		return
 	}
+	// a passkey that could unlock alone stops doing so: whoever turned that on may have had the old password (the
+	// person turns it on again for their own passkeys); the passkeys stay a second step
+	if _, err := tx.Exec(`DELETE FROM passkey_unlock WHERE user_id=?`, u.ID); err != nil {
+		fail(w, 500, "server error")
+		return
+	}
 	// sign out every other session
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=? AND id_hash<>?`, u.ID, s.IDHash); err != nil {
 		fail(w, 500, "server error")
@@ -643,6 +649,12 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if rowsAffected(res, nil) != 1 { // the recovery key changed since the ticket was opened
 		fail(w, 403, "recovery session expired, start again")
+		return
+	}
+	// the account was taken back: no passkey unlocks alone any more (an attacker's passkey with its unlock turned on
+	// would otherwise still sign in and open the library); the passkeys stay a second step
+	if _, err := tx.Exec(`DELETE FROM passkey_unlock WHERE user_id=?`, t.userID); err != nil {
+		fail(w, 500, "server error")
 		return
 	}
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, t.userID); err != nil {

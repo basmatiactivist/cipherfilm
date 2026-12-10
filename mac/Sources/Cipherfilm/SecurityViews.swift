@@ -73,6 +73,7 @@ struct TwoFactorSection: View {
   @State private var setup = false
   @State private var action: ProofSheet.Mode?
   @State private var shownCodes: [String]?
+  @State private var unlockKey: Passkeys.Item?
 
   private var on: Bool { status?.enabled ?? false }
   private var hasApp: Bool { status?.hasApp ?? false }
@@ -102,8 +103,14 @@ struct TwoFactorSection: View {
                   Text(k.name).font(Typo.body)
                   Text(k.last_used_at > 0 ? "Last used \(Date(timeIntervalSince1970: TimeInterval(k.last_used_at)).formatted(date: .abbreviated, time: .omitted))" + (k.here ? "" : " · \(k.rp_id)")
                        : "Not used yet" + (k.here ? "" : " · \(k.rp_id)")).font(Typo.caption).foregroundStyle(Ink.muted)
+                  if k.unlock == true { Text("Signs in and unlocks without your password").font(Typo.caption).foregroundStyle(Ink.muted) }
                 }
                 Spacer()
+                if k.unlock == true {
+                  Button("Stop Unlocking") { stopUnlock(k) }
+                } else if k.here {
+                  Button("Unlock with It…") { unlockKey = k }
+                }
                 Button("Remove…") { action = .removeKey(k) }
               }
             }
@@ -133,12 +140,22 @@ struct TwoFactorSection: View {
     .sheet(item: $action, onDismiss: { Task { await load() } }) { m in
       ProofSheet(mode: m, on: on, hasApp: hasApp, hasPasskey: hereKeys, onlyStep: keys.count == 1 && !hasApp) { codes in shownCodes = codes }.environment(model)
     }
+    .sheet(item: $unlockKey, onDismiss: { Task { await load() } }) { k in
+      UnlockPasskeySheet(key: k).environment(model)
+    }
     .sheet(isPresented: Binding(get: { shownCodes != nil }, set: { if !$0 { shownCodes = nil } })) {
       VStack(alignment: .leading, spacing: 14) {
         RecoveryCodesView(codes: shownCodes ?? [], fresh: true)
         HStack { Spacer(); Button("I Saved Them") { shownCodes = nil }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction) }
       }
       .padding(24).frame(width: 460).background(Ink.card)
+    }
+  }
+
+  private func stopUnlock(_ k: Passkeys.Item) {
+    guard let api = model.api else { return }
+    Task {
+      do { try await Passkeys.removeUnlock(api: api, id: k.id); await load() } catch { self.error = say(error) }
     }
   }
 
@@ -150,6 +167,46 @@ struct TwoFactorSection: View {
       error = nil
     } catch { self.error = say(error) }
     await model.refreshMe()
+  }
+}
+
+/** Letting a passkey sign in and unlock without the password (passkey unlock): what it means, the password, then the
+ *  passkey in the browser. A provider without the secret (PRF) leaves it a second step only. */
+struct UnlockPasskeySheet: View {
+  let key: Passkeys.Item
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+  @State private var password = ""
+  @State private var busy = false
+  @State private var error: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Unlock with \(key.name)").font(Typo.dialog)
+      Text("This passkey can then sign you in and unlock your photos on its own, without your password and without a code.")
+        .font(Typo.body).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+      Text("Anyone who can use this passkey can open your photos. If it syncs (in a password manager or your account on other devices), that includes every device of that account. On this Mac the passkey is asked for on your server's own page, so you trust the server with it as you do in the browser. Your password and recovery key keep working; changing your password turns this off.")
+        .font(Typo.caption).foregroundStyle(Ink.danger).fixedSize(horizontal: false, vertical: true)
+      SecureField("Your password", text: $password).textContentType(.password).onSubmit(go)
+      if let error { Note(text: error) }
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.buttonStyle(SecondaryButton()).keyboardShortcut(.cancelAction).disabled(busy)
+        Button(action: go) { BusyLabel(busy, "Continue in the Browser", "Waiting for the browser…") }.buttonStyle(PrimaryButton())
+          .disabled(busy || password.isEmpty).keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(24).frame(width: 480).background(Ink.card)
+  }
+
+  private func go() {
+    guard !password.isEmpty, !busy else { return }
+    busy = true; error = nil
+    let pw = password
+    Task {
+      do { try await model.letPasskeyUnlock(id: key.id, password: pw); password = ""; dismiss() } catch { self.error = say(error) }
+      busy = false
+    }
   }
 }
 

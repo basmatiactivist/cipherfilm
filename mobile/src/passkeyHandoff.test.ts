@@ -36,6 +36,10 @@ describe("passkeys through the browser", () => {
     const json = JSON.parse(atob(frag.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((frag.length + 3) % 4)));
     expect(json).toEqual({ op: "get", options: { challenge: "abc", rpId: "photos.example.org" }, app: "android", state: "0123456789abcdef0123456789abcdef" });
     expect(() => h.handoffUrl("http://photos.example.org", "get", {}, "x")).toThrow();
+    // an unlock adds the one-time public key the page seals the passkey's secret to
+    const k = "A".repeat(43);
+    const f2 = h.handoffUrl("https://photos.example.org", "get", { challenge: "abc" }, "0123456789abcdef0123456789abcdef", k).split("#")[1];
+    expect(JSON.parse(atob(f2.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((f2.length + 3) % 4))).pk).toBe(k);
   });
 
   it("takes only its own return address, and reads the state and the answer from it", () => {

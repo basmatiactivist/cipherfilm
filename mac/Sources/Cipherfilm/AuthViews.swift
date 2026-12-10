@@ -108,6 +108,9 @@ struct SignInView: View {
       Button(action: go) { BusyLabel(busy, "Sign in", "Signing in…").frame(maxWidth: .infinity) }
         .buttonStyle(PrimaryButton()).disabled(busy || email.isEmpty || password.isEmpty)
         .keyboardShortcut(.defaultAction)
+      // a passkey whose unlock is on signs in and unlocks alone (passkey unlock), in the browser
+      Button(action: usePasskey) { BusyLabel(false, "Use a Passkey", "").frame(maxWidth: .infinity) }
+        .buttonStyle(SecondaryButton()).disabled(busy)
       Button("Use another server") { model.forgetServer() }.buttonStyle(TextLink()).font(Typo.caption)
     }
   }
@@ -116,6 +119,14 @@ struct SignInView: View {
     busy = true; error = nil
     Task {
       do { try await model.login(email: email, password: password); password = "" } catch { self.error = error.localizedDescription }
+      busy = false
+    }
+  }
+
+  private func usePasskey() {
+    busy = true; error = nil
+    Task {
+      do { try await model.signInWithPasskey() } catch { self.error = error.localizedDescription }
       busy = false
     }
   }

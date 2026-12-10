@@ -319,6 +319,17 @@ func carryAccounts(tx *sql.Tx) error {
 				return err
 			}
 		}
+		// and which of them unlock (deleted above with their passkeys), from a replaced database that had them
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='passkey_unlock'`).Scan(&tables); err != nil {
+			return err
+		}
+		if tables == 1 {
+			if _, err := tx.Exec(`INSERT INTO main.passkey_unlock(passkey_id,user_id,salt_v,wrapped,created_at)
+				SELECT passkey_id,user_id,salt_v,wrapped,created_at FROM prev.passkey_unlock
+				WHERE passkey_id IN (SELECT id FROM main.passkeys) AND passkey_id NOT IN (SELECT passkey_id FROM main.passkey_unlock)`); err != nil {
+				return err
+			}
+		}
 	}
 	for _, e := range disabled {
 		fmt.Println("stays disabled (disabled or deleted after the backup):", e)

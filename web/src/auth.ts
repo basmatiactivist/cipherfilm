@@ -1,8 +1,8 @@
 import { api, ApiError, dropRequests, setCsrf } from "./api";
 import { getSodium } from "./crypto/sodium";
 import {
-  createAccount, finishRecovery, type NewAccount, newRecoveryKit, loginProof, normEmail, recoveryProof, rewrapForPassword,
-  unlockMasterKey, unlockWithRecovery,
+  createAccount, finishRecovery, type NewAccount, newRecoveryKit, loginProof, normEmail, prfSalt, recoveryProof, rewrapForPassword,
+  unlockMasterKey, unlockWithPasskey as openWithPasskey, unlockWithRecovery, wrapForPasskey,
 } from "./crypto/account";
 import type { KdfParams } from "./crypto/kdf";
 import { dropMasterKey, mem, Me } from "./state";
@@ -15,7 +15,7 @@ import { forgetKeptForGood, keepKey, keptKey } from "./keep";
 import { open, LABEL } from "./crypto/wrap";
 import { announce, sameSession } from "./tabs";
 import { forgetBrowserAlerts } from "./noticeAlerts";
-import { getPasskey } from "./passkeys";
+import { beginUnlock, finishUnlock, getPasskey, getPasskeyWithSecret, NO_SECRET } from "./passkeys";
 import { httpsMap } from "./places/mapHosts";
 import { type SecondStep, stepFields } from "./twofactor";
 
@@ -462,3 +462,101 @@ export async function rotateRecoveryKey(currentPassword: string): Promise<Pendin
 }
 
 export const loadUsage = () => api<{ used_bytes: number; quota_bytes: number; unlimited: boolean }>("GET", "/api/me/usage");
+
+// ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §5) ----
+
+type PasskeyCopy = { wrapped_master_prf: string; cred_id: string; prf_salt_v?: number };
+type Options = Record<string, unknown>;
+
+/** Opens a passkey's copy of the master key and checks it is the account's (it opens the private key). */
+async function openCopy(me: Me, copy: PasskeyCopy, secret: Uint8Array): Promise<Uint8Array> {
+  const s = await getSodium();
+  let key: Uint8Array;
+  try {
+    key = openWithPasskey(s, me.user.email, copy.cred_id, secret, copy.wrapped_master_prf);
+  } catch {
+    throw new Error("This passkey's copy of your key couldn't be opened. Sign in with your password, then turn the passkey's unlock off and on again.");
+  }
+  if (!(await opensAccount(me, key))) { s.memzero(key); throw new Error("This passkey's copy of your key doesn't fit your account. Sign in with your password."); }
+  return key;
+}
+
+const passkeyProblem = (e: unknown): Error => {
+  if (e instanceof ApiError && e.code === "passkey_no_unlock") return new Error("This passkey only confirms a sign-in with your password. Sign in with your password, or turn on its unlock under Account, Two-step sign-in.");
+  if (e instanceof ApiError && e.code === "wrong_passkey") return new Error("That passkey wasn't accepted. Try again, or sign in with your password.");
+  if (e instanceof ApiError && e.code === "passkey_expired") return new Error("That took too long. Try again.");
+  return e instanceof Error ? e : new Error(String(e));
+};
+
+/** The challenge for a sign-in with a passkey alone, fetched ahead so the browser's dialog opens right on the tap. */
+export const preparePasskeySignIn = () => api<{ options: Options; token: string }>("POST", "/api/auth/passkey/begin", {});
+
+/** Signs in and unlocks with a passkey alone: no e-mail, no password. */
+export async function loginWithPasskey(prepared?: Promise<{ options: Options; token: string }>): Promise<void> {
+  const s = await getSodium();
+  const { options, token } = await (prepared ?? preparePasskeySignIn());
+  clearPlayer();
+  const { answer, secret } = await getPasskeyWithSecret(options, prfSalt(s));
+  if (!secret) throw new Error(NO_SECRET);
+  try {
+    let me: Me & PasskeyCopy;
+    try {
+      me = await api<Me & PasskeyCopy>("POST", "/api/auth/passkey", { token, credential: answer });
+    } catch (e) {
+      throw passkeyProblem(e);
+    }
+    const { wrapped_master_prf, cred_id, prf_salt_v: _, ...rest } = me;
+    let key: Uint8Array;
+    try {
+      key = await openCopy(rest, { wrapped_master_prf, cred_id }, secret);
+    } catch (e) {
+      // the server started a session this browser can't use: end it
+      setCsrf(me.csrf);
+      await api("POST", "/api/auth/logout", undefined, { timeout: 10_000 }).catch(() => {});
+      setCsrf("");
+      throw e;
+    }
+    await signedIn(rest, key);
+  } finally {
+    s.memzero(secret);
+  }
+}
+
+/** The challenge for unlocking this signed-in browser with a passkey (fetched ahead, as above). */
+export const preparePasskeyUnlock = () => api<{ options: Options }>("POST", "/api/me/unlock/passkey/begin", {});
+
+/** Unlocks the signed-in library with one of the account's unlocking passkeys; the session stays the same. */
+export async function unlockWithPasskey(prepared?: Promise<{ options: Options }>): Promise<void> {
+  const s = await getSodium();
+  const me = mem.me!;
+  const { options } = await (prepared ?? preparePasskeyUnlock()).catch((e) => { throw passkeyProblem(e); });
+  const { answer, secret } = await getPasskeyWithSecret(options, prfSalt(s));
+  if (!secret) throw new Error(NO_SECRET);
+  try {
+    const copy = await api<PasskeyCopy>("POST", "/api/me/unlock/passkey", { credential: answer }).catch((e) => { throw passkeyProblem(e); });
+    mem.masterKey = await openCopy(me, copy, secret);
+  } finally {
+    s.memzero(secret);
+  }
+  await kept(me.user.id, mem.masterKey);
+}
+
+/** Step 1 of letting a passkey unlock: checks the password; the options for that passkey's answer. */
+export async function beginPasskeyUnlock(id: string, password: string): Promise<Options> {
+  return beginUnlock(id, await passwordProof(password));
+}
+
+/** Step 2 (on a tap): the passkey answers, the master key is wrapped with its secret here and the copy is stored. */
+export async function finishPasskeyUnlock(id: string, options: Options): Promise<void> {
+  const s = await getSodium();
+  const me = mem.me!;
+  if (!mem.masterKey) throw new Error("Unlock your library first.");
+  const { answer, secret } = await getPasskeyWithSecret(options, prfSalt(s));
+  if (!secret) throw new Error(NO_SECRET);
+  try {
+    const wrapped = wrapForPasskey(s, me.user.email, String(answer.rawId), mem.masterKey, secret);
+    await finishUnlock(id, answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+  } finally {
+    s.memzero(secret);
+  }
+}

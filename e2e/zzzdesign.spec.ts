@@ -33,9 +33,9 @@ test.describe.serial("design fixes", () => {
   test("selection bar: readable buttons, 44px targets, one compact row group", async ({ browser }) => {
     const { ctx, page } = await newPage(browser, { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     await signIn(page, ERIN, ERIN_PW);
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Select" }).click();
-    await page.locator(".tile").first().click();
+    await page.locator("button.tile").first().click();
     const add = page.locator(".selbar").getByRole("button", { name: "Add to album" });
     await expect(add).toBeEnabled();
     await page.waitForTimeout(500); // let the 0.15s colour transition finish before measuring
@@ -44,13 +44,16 @@ test.describe.serial("design fixes", () => {
     await page.getByRole("button", { name: "Select" }).click(); // nothing selected: the disabled state must be readable too
     await page.waitForTimeout(500);
     expect(await contrast(page, ".selbar .btn.small:not(.secondary)")).toBeGreaterThanOrEqual(4.5);
-    await page.locator(".tile").first().click();
+    await page.locator("button.tile").first().click();
     for (const b of await page.locator(".selbar .btn").all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await expect(add).toBeEnabled();
     // the bar no longer eats a sixth of the screen
     expect((await page.locator(".selbar").boundingBox())!.height).toBeLessThan(120);
-    // photos start higher on the screen than before (was ~360px)
-    expect((await page.locator(".tile").first().boundingBox())!.y).toBeLessThan(330);
+    // photos start higher on the screen than before (was ~360px); the memory rows above the timeline (on this day, and
+    // from December the year review) come on top of that
+    let rows = 0;
+    for (const m of await page.locator("section.memories").all()) rows += (await m.boundingBox())?.height ?? 0;
+    expect((await page.locator("button.tile").first().boundingBox())!.y - rows).toBeLessThan(330);
     await ctx.close();
   });
 
@@ -100,14 +103,14 @@ test.describe.serial("design fixes", () => {
   test("trash has an undo", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FRANK, FRANK_PW);
-    await expect(page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });
-    const before = await page.locator(".tile").count();
+    await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
+    const before = await page.locator("button.tile").count();
     await page.getByRole("button", { name: "Select" }).click();
-    await page.locator(".tile").first().click();
+    await page.locator("button.tile").first().click();
     await page.locator(".selbar").getByRole("button", { name: "Move to trash" }).click();
-    await expect(page.locator(".tile")).toHaveCount(before - 1);
+    await expect(page.locator("button.tile")).toHaveCount(before - 1);
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.locator(".tile")).toHaveCount(before);
+    await expect(page.locator("button.tile")).toHaveCount(before);
     await ctx.close();
   });
 

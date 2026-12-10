@@ -71,10 +71,11 @@ export async function newState(): Promise<string> {
 }
 
 /** The /passkey page's address with what to do, the options and the request's state in the fragment. */
-export function handoffUrl(server: string, op: "get" | "create", options: J, state: string): string {
+export function handoffUrl(server: string, op: "get" | "create", options: J, state: string, pk?: string): string {
   const base = server.replace(/\/+$/, "");
   if (!/^https:\/\//i.test(base)) throw new Error(t("Passkeys need the server's https address. Use a code instead."));
-  return `${base}/passkey#${b64u(JSON.stringify({ op, options, app: appName(), state }))}`;
+  // pk: an unlock (passkey unlock): the one-time public key the page seals the passkey's secret to
+  return `${base}/passkey#${b64u(JSON.stringify({ op, options, app: appName(), state, ...(pk ? { pk } : {}) }))}`;
 }
 
 /** Whether an address that opened the app is the /passkey page's answer. */
@@ -147,9 +148,9 @@ function phone(): Platform {
   };
 }
 
-export async function viaBrowserPasskey(server: string, op: "get" | "create", options: J, p: Platform = phone()): Promise<J> {
+export async function viaBrowserPasskey(server: string, op: "get" | "create", options: J, p: Platform = phone(), pk?: string): Promise<J> {
   const state = await newState();
-  const url = handoffUrl(server, op, options, state);
+  const url = handoffUrl(server, op, options, state, pk);
   waiting?.done(null);
   return new Promise<J>((resolve, reject) => {
     let left = false;

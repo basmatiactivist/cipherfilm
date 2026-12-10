@@ -34,6 +34,7 @@ export function open(s: Sodium, blob: Uint8Array, key: Uint8Array, label: string
 export const LABEL = {
   masterPw: "wrap/master/pw",
   masterRecovery: "wrap/master/recovery",
+  masterPrf: "wrap/master/prf",
   privkey: "wrap/privkey",
   itemKey: "wrap/item",
   meta: "meta",

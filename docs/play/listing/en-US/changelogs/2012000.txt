@@ -1,0 +1,3 @@
+New: passkey unlock. A passkey can sign you in and open your photos without the password, if your password manager supports it. Turn it on per passkey in Account › Two-step sign-in. Changing your password turns it off again.
+Security and dependency updates.
+Needs the Cipherfilm server 2.12: https://cipherfilm.app

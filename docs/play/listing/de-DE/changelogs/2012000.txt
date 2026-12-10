@@ -1,0 +1,3 @@
+Neu: Entsperren mit Passkey. Ein Passkey kann Sie ohne Passwort anmelden und Ihre Fotos öffnen, wenn Ihr Passwortmanager das unterstützt. Pro Passkey einschalten unter Konto › Anmeldung in zwei Schritten. Eine Passwortänderung schaltet es wieder aus.
+Sicherheits- und Abhängigkeits-Updates.
+Benötigt den Cipherfilm-Server 2.12: https://cipherfilm.app/de

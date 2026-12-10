@@ -5,7 +5,7 @@ import { api } from "./api";
 
 type J = Record<string, any>;
 
-export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number; unlock?: boolean }
 
 const fromB64u = (s: string): Uint8Array<ArrayBuffer> => {
   const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
@@ -23,14 +23,21 @@ export const toB64u = (buf: ArrayBuffer | ArrayBufferView): string => {
 
 const descriptors = (l?: J[]) => l?.map((d) => ({ ...d, id: fromB64u(d.id) }));
 
-/** The server's creation options as navigator.credentials.create wants them. */
+/** The server's creation options as navigator.credentials.create wants them. The PRF extension is always asked for
+ *  (and nothing else): a security key turns hmac-secret on only when the passkey is made, and without it the passkey
+ *  could never unlock later (passkey unlock). */
 export function creationOptions(o: J): PublicKeyCredentialCreationOptions {
-  return { ...o, challenge: fromB64u(o.challenge), user: { ...o.user, id: fromB64u(o.user.id) }, excludeCredentials: descriptors(o.excludeCredentials) } as unknown as PublicKeyCredentialCreationOptions;
+  return { ...o, challenge: fromB64u(o.challenge), user: { ...o.user, id: fromB64u(o.user.id) }, excludeCredentials: descriptors(o.excludeCredentials), extensions: { prf: {} } } as unknown as PublicKeyCredentialCreationOptions;
 }
 
-/** The server's request options as navigator.credentials.get wants them. */
-export function requestOptions(o: J): PublicKeyCredentialRequestOptions {
-  return { ...o, challenge: fromB64u(o.challenge), allowCredentials: descriptors(o.allowCredentials) } as unknown as PublicKeyCredentialRequestOptions;
+/** The server's request options as navigator.credentials.get wants them. The PRF salt, when asked for, is always this
+ *  app's own (prfSalt), never one the server chose. */
+export function requestOptions(o: J, salt?: Uint8Array): PublicKeyCredentialRequestOptions {
+  const out: J = { ...o, challenge: fromB64u(o.challenge), allowCredentials: descriptors(o.allowCredentials) };
+  const { prf: _, ...ext } = (o.extensions ?? {}) as J;
+  out.extensions = salt ? { ...ext, prf: { eval: { first: new Uint8Array(salt) } } } : Object.keys(ext).length ? ext : undefined;
+  if (!out.extensions) delete out.extensions;
+  return out as unknown as PublicKeyCredentialRequestOptions;
 }
 
 /** A new or used passkey's answer, as JSON for the server. */
@@ -74,6 +81,25 @@ export async function getPasskey(options: J): Promise<J> {
   if (!c) throw new Error("No passkey was used. Try again, or use a code instead.");
   return credentialJSON(c as PublicKeyCredential);
 }
+
+/** A passkey's answer plus the secret its provider derived for the PRF salt (null: the provider has none). The secret
+ *  stays here: credentialJSON never sends extension results. The caller zeroes it. */
+export async function getPasskeyWithSecret(options: J, salt: Uint8Array): Promise<{ answer: J; secret: Uint8Array | null }> {
+  let c: Credential | null;
+  try {
+    c = await navigator.credentials.get({ publicKey: requestOptions(options, salt) });
+  } catch (e) {
+    throw passkeyFailure(e);
+  }
+  if (!c) throw new Error("No passkey was used. Try again.");
+  const pc = c as PublicKeyCredential;
+  const first = (pc.getClientExtensionResults() as J).prf?.results?.first as ArrayBuffer | ArrayBufferView | undefined;
+  const secret = first ? new Uint8Array(first instanceof ArrayBuffer ? first : first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength)) : null;
+  return { answer: credentialJSON(pc), secret: secret && secret.length === 32 ? secret : null };
+}
+
+/** What to say when a passkey's provider gave no secret for the salt (no PRF). */
+export const NO_SECRET = "This passkey can't unlock your library: the password manager or device it's in doesn't support it. It still works as the second step of a sign-in.";
 
 /** Asks the browser to make a passkey for the server's creation options. */
 export async function createPasskey(options: J): Promise<J> {
@@ -133,7 +159,7 @@ const RETURN: Record<HandoffApp, string> = {
 /** What an app hands to /passkey in the address's fragment (never sent to the server): what to do, the options, which
  *  app it is, and (the Android app) a random state its answer must carry back, so the app takes only the answer to its
  *  own request. */
-export interface Handoff { op: "get" | "create"; options: J; app: HandoffApp; state?: string }
+export interface Handoff { op: "get" | "create"; options: J; app: HandoffApp; state?: string; pk?: string }
 
 const own = (o: unknown, k: string) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
 /** Only the fields the server's options have (server/passkeys.go): a link made by someone else can't add a user name
@@ -155,7 +181,9 @@ export function readHandoff(hash: string): Handoff | null {
     const app: unknown = h.app === undefined ? "mac" : h.app;
     if (typeof app !== "string" || !own(RETURN, app)) return null;
     if (h.state !== undefined && !(typeof h.state === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(h.state))) return null;
-    return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}) };
+    // pk: an unlock (passkey unlock): the app's one-time public key, which the passkey's secret is sealed to
+    if (h.pk !== undefined && !(h.op === "get" && typeof h.pk === "string" && /^[A-Za-z0-9_-]{43}$/.test(h.pk))) return null;
+    return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), ...(h.pk ? { pk: h.pk } : {}) };
   } catch { /* not a hand-off */ }
   return null;
 }
@@ -166,3 +194,14 @@ export function handoffReturn(answer: J | null, error = "", app: HandoffApp = "m
   const body = answer ? toB64u(new TextEncoder().encode(JSON.stringify(answer))) : "error=" + encodeURIComponent(error || "cancelled");
   return RETURN[app] + (state ? `s=${state}&` + (answer ? `a=${body}` : body) : body);
 }
+
+// ---- unlocking with a passkey (server/passkeyunlock.go) ----
+
+/** Starts letting one passkey unlock the library: checks the password; the options for that passkey's answer. */
+export const beginUnlock = async (id: string, currentAuth: string): Promise<J> =>
+  (await api<{ options: J }>("POST", `/api/me/passkeys/${encodeURIComponent(id)}/unlock/begin`, { current_auth: currentAuth })).options;
+
+export const finishUnlock = (id: string, credential: J, wrapped: string) =>
+  api("PUT", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, { credential, wrapped_master_prf: wrapped });
+
+export const removeUnlock = (id: string) => api("DELETE", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, {});

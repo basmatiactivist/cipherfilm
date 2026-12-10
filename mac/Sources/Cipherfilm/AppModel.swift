@@ -189,6 +189,29 @@ final class AppModel {
     }
   }
 
+  /** Signs in and unlocks with a passkey alone (passkey unlock), in the browser: no e-mail, no password. */
+  func signInWithPasskey() async throws {
+    guard let api else { return }
+    codeStep?.abandon(); codeStep = nil
+    let (options, token) = try await Passkeys.signInChallenge(api: api)
+    var (answer, secret) = try await PasskeyBrowser.shared.unlock(server: api.base, options: options)
+    guard var s = secret else { throw APIError(status: -1, message: Passkeys.noSecret) }
+    defer { Sodium.memzero(&s); secret = nil }
+    let (me, master) = try await Passkeys.signIn(api: api, token: token, answer: answer, secret: s)
+    answer = Data()
+    adopt(me, master: master)
+  }
+
+  /** Lets one passkey sign in and unlock: the password, then that passkey in the browser; the copy is made here. */
+  func letPasskeyUnlock(id: String, password: String) async throws {
+    guard let api, let me, let master = try? vault?.masterKey() else { throw APIError(status: -1, message: "Unlock your library first.") }
+    let options = try await Passkeys.beginUnlock(api: api, me: me, password: password, id: id)
+    let (answer, secret) = try await PasskeyBrowser.shared.unlock(server: api.base, options: options)
+    guard var s = secret else { throw APIError(status: -1, message: Passkeys.noSecret) }
+    defer { Sodium.memzero(&s) }
+    try await Passkeys.finishUnlock(api: api, me: me, id: id, master: master, answer: answer, secret: s)
+  }
+
   /** Back to the password: the key the password made is forgotten. */
   func startOver() {
     codeStep?.abandon()

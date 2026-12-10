@@ -8,7 +8,7 @@ import { locale, t, tn } from "./i18n";
 
 export interface AdminUser {
   id: string; email: string; role: string; status: string; created_at: number; last_login_at: number;
-  quota_bytes: number; used_bytes: number; item_count: number; nsfw: boolean; two_factor?: boolean;
+  quota_bytes: number; used_bytes: number; item_count: number; nsfw: boolean; two_factor?: boolean; passkey_unlock?: number;
 }
 export interface AdminInvite { id: string; email: string; expires_at: number; quota_bytes: number }
 export interface AuditEntry { at: number; actor: string; action: string; target: string; detail: string }
@@ -115,6 +115,7 @@ export function badges(u: AdminUser, explicitShown: boolean): string[] {
     u.status === "active" ? "" : t("disabled"),
     explicitShown && u.nsfw ? t("explicit search") : "",
     u.two_factor ? t("two-step sign-in") : "",
+    u.passkey_unlock ? t("passkey unlock") : "",
   ].filter(Boolean);
 }
 

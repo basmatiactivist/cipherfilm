@@ -3,13 +3,13 @@
 import { useSyncExternalStore } from "react";
 import * as SecureStore from "expo-secure-store";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
-import { loginProof, normEmail, unlockMasterKey } from "@crypto/account";
+import { loginProof, normEmail, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey } from "@crypto/account";
 import { open, LABEL } from "@crypto/wrap";
 import type { KdfParams } from "@crypto/kdf";
 import { api, ApiError, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { t } from "./i18n";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
-import { getPasskey } from "./passkeys";
+import { beginUnlock, finishUnlock, getPasskey, noSecret, passkeyWithSecret } from "./passkeys";
 import { httpsMap } from "@places/mapHosts";
 
 export interface Me {
@@ -467,3 +467,61 @@ export async function deleteAccount(password: string, second?: () => Promise<Ste
 
 /** Shown wherever a demo login looks at its photos, so nobody takes it for their own library. */
 export const demoNote = () => t("Public demo · read-only · resets every hour");
+
+// ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §5) ----
+
+type PasskeyCopy = { wrapped_master_prf: string; cred_id: string; prf_salt_v?: number };
+
+function passkeyProblem(e: unknown): Error {
+  const code = e instanceof ApiError ? (e.body as { code?: string } | null)?.code : undefined;
+  if (code === "passkey_no_unlock") return new Error(t("This passkey only confirms a sign-in with your password. Sign in with your password, or let the passkey unlock under Account, Two-step sign-in."));
+  if (code === "wrong_passkey") return new Error(t("That passkey wasn't accepted. Try again, or sign in with your password."));
+  if (code === "passkey_expired") return new Error(t("That took too long. Try again."));
+  return e instanceof Error ? e : new Error(String(e));
+}
+
+/** Signs in and unlocks with a passkey alone: no e-mail, no password (a passkey whose unlock was turned on). */
+export async function loginWithPasskey(): Promise<void> {
+  const s = await getSodium();
+  setServer(state.server);
+  const { options, token } = await api<{ options: Record<string, unknown>; token: string }>("POST", "/api/auth/passkey/begin", {}).catch((e) => { throw passkeyProblem(e); });
+  const { answer, secret } = await passkeyWithSecret(options);
+  if (!secret) throw new Error(noSecret());
+  try {
+    const me = await api<Me & PasskeyCopy>("POST", "/api/auth/passkey", { token, credential: answer }).catch((e) => { throw passkeyProblem(e); });
+    const { wrapped_master_prf, cred_id, prf_salt_v: _, ...rest } = me;
+    let key: Uint8Array | null = null;
+    try { key = openWithPasskey(s, rest.user.email, cred_id, secret, wrapped_master_prf); } catch { key = null; }
+    if (!key || !(await checkKey(rest, key))) {
+      if (key) s.memzero(key);
+      // a session this phone can't use: end it
+      setCsrf(rest.csrf);
+      await api("POST", "/api/auth/logout", {}).catch(() => {});
+      setCsrf("");
+      throw new Error(t("This passkey's copy of your key couldn't be opened. Sign in with your password."));
+    }
+    handedOver(); // the cookie is this account's now
+    adopt(rest, key);
+    set({ biometric: (await SecureStore.getItemAsync(bioName(rest.user.id))) === "1" });
+  } finally {
+    s.memzero(secret);
+  }
+}
+
+/** Lets one of the account's passkeys sign in and unlock: the password, then that passkey on this phone; the master
+ *  key is wrapped here with the passkey's secret and only that copy goes to the server. */
+export async function letPasskeyUnlock(id: string, password: string): Promise<void> {
+  const s = await getSodium();
+  const me = state.me;
+  const master = state.masterKey;
+  if (!me || !master) throw new Error(t("Sign in first."));
+  const options = await beginUnlock(id, await passwordProof(password));
+  const { answer, secret } = await passkeyWithSecret(options);
+  if (!secret) throw new Error(noSecret());
+  try {
+    const wrapped = wrapForPasskey(s, me.user.email, String(answer.rawId), master, secret);
+    await finishUnlock(id, answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+  } finally {
+    s.memzero(secret);
+  }
+}

@@ -1,0 +1,9 @@
+{
+ "email": "Vector.User@Example.com",
+ "cred_id": "HXUX4bUa9ageLU8L4aqX5g",
+ "salt": "d757ad769808103354e16da42935cfb32d6d33fc8ffc579765a0a027087ddc19",
+ "prf": "Rqf8EDhdDdsd0W0GV40Wg0TFv45ESISzz95IBj_3Ztg",
+ "wrap_key": "50ccf23b566aa9f4b85efcbed168591ba4f4b0643ddae714cfef370e6f96b71b",
+ "master_key": "677ca05b89625f75e2ae1adfee7ef048dda125cf5d6ab074c8d0b21a345a75df",
+ "wrapped_master_prf": "Ac5hDixAiV2AdoqJzwepj-1zJ44PHDwrTEV5yUhIFp4d6JDPX1dXZfpVlVmzIPw1Nb8jdTgKc5lnYzVYGBUak4FV2S3zeXz5gQ"
+}

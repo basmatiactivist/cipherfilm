@@ -117,3 +117,45 @@ export async function newRecoveryKit(s: Sodium, email: string, masterKey: Uint8A
   for (const k of [recoveryKey, recAuth, recWrap]) s.memzero(k);
   return kit;
 }
+
+// ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §1) ----
+
+/** The PRF salt every passkey is asked to evaluate (version 1): SHA-256("cipherfilm prf unlock v1"), as the server's. */
+export function prfSalt(s: Sodium): Uint8Array {
+  return s.from_hex("d757ad769808103354e16da42935cfb32d6d33fc8ffc579765a0a027087ddc19");
+}
+
+/** The owner a passkey's copy of the master key is bound to: the e-mail and the credential id (base64url). */
+const prfOwner = (email: string, credId: string) => normEmail(email) + "\0" + credId;
+
+/** The wrapping key from a passkey's PRF output (32 bytes). The caller zeroes both. */
+export function prfWrapKey(s: Sodium, prf: Uint8Array): Uint8Array {
+  if (prf.length !== 32) throw new Error("this passkey gave no usable secret");
+  return subkey(s, prf, CTX.prfWrap, 1);
+}
+
+/** The master key wrapped for one passkey (wrapped_master_prf), checked by opening it again before it is sent. */
+export function wrapForPasskey(s: Sodium, email: string, credId: string, masterKey: Uint8Array, prf: Uint8Array): string {
+  const key = prfWrapKey(s, prf);
+  try {
+    const blob = seal(s, masterKey, key, LABEL.masterPrf, prfOwner(email, credId));
+    const back = open(s, blob, key, LABEL.masterPrf, prfOwner(email, credId));
+    let diff = back.length ^ masterKey.length;
+    for (let i = 0; i < Math.min(back.length, masterKey.length); i++) diff |= back[i] ^ masterKey[i];
+    if (diff !== 0) throw new Error("the passkey copy didn't check out");
+    s.memzero(back);
+    return b64(s, blob);
+  } finally {
+    s.memzero(key);
+  }
+}
+
+/** Opens a passkey's copy of the master key with that passkey's PRF output. */
+export function unlockWithPasskey(s: Sodium, email: string, credId: string, prf: Uint8Array, wrapped: string): Uint8Array {
+  const key = prfWrapKey(s, prf);
+  try {
+    return open(s, unb64(s, wrapped), key, LABEL.masterPrf, prfOwner(email, credId));
+  } finally {
+    s.memzero(key);
+  }
+}

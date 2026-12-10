@@ -3,7 +3,7 @@ import { Keyboard } from "react-native";
 import { router } from "expo-router";
 import { Button, Portal, Text } from "react-native-paper";
 import { Column, Field, type FieldHandle, Lead, Problem, Screen, Title, useAppTheme, Dialog } from "../ui";
-import { CodeExpired, type CodeStep, declineBiometric, enableBiometric, login, offerBiometric, useSession } from "../session";
+import { CodeExpired, type CodeStep, declineBiometric, enableBiometric, login, loginWithPasskey, offerBiometric, useSession } from "../session";
 import { cleanCode, codeReady, firstWay } from "../twoStep";
 import { passkeysSupported } from "../passkeys";
 import { useAction } from "../useAction";
@@ -104,6 +104,10 @@ export default function SignIn() {
         <Field inputRef={passwordField} label={t("Password")} value={password} onChangeText={setPassword} password textContentType="password" autoComplete="current-password" returnKeyType="go" onSubmitEditing={go}
           hint={busy ? t("Unlocking…") : undefined} />
         <Button mode="contained" onPress={go} icon={busy ? busyIcon : undefined} disabled={busy || !email || !password} contentStyle={{ height: 48 }}>{t("Sign in")}</Button>
+        {canPasskey ? (
+          // a passkey whose unlock is on signs in and unlocks alone (docs/CRYPTO.md, passkey unlock)
+          <Button mode="outlined" onPress={() => run(async () => { Keyboard.dismiss(); await loginWithPasskey(); await signedIn(); })} disabled={busy} style={{ marginTop: 8 }}>{t("Use a passkey")}</Button>
+        ) : null}
         <Button mode="text" onPress={() => router.push("/server")} style={{ marginTop: 8 }}>{t("Use a different address")}</Button>
         <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 24 }}>
           {t("New here, or forgot your password? Use Cipherfilm in the browser.")}

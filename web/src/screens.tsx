@@ -276,7 +276,7 @@ function DeleteAccount() {
 
 /** Two-step sign-in: a code from an authenticator app, or a passkey, at every new sign-in. Unlocking this browser again
  *  doesn't ask. */
-type TfMode = "" | "setup" | "qr" | "off" | "new" | "codes" | "addkey" | "removeapp" | { remove: pk.Passkey } | { rename: pk.Passkey };
+type TfMode = "" | "setup" | "qr" | "off" | "new" | "codes" | "addkey" | "removeapp" | { remove: pk.Passkey } | { rename: pk.Passkey } | { unlock: pk.Passkey };
 
 function TwoFactorPanel({ open }: { open?: boolean }) {
   const [st, setSt] = useState<tf.TwoFactorStatus | null>(null);
@@ -356,8 +356,12 @@ function TwoFactorPanel({ open }: { open?: boolean }) {
                   <div class="devtext">
                     <strong>{k.name}</strong>
                     <p class="small">Added {new Date(k.created_at * 1000).toLocaleDateString()}{k.last_used_at ? `, last used ${new Date(k.last_used_at * 1000).toLocaleDateString()}` : ", not used yet"}{k.here ? "" : ` · for ${k.rp_id}`}</p>
+                    {k.unlock && <p class="small">Signs in and unlocks your library without your password.</p>}
                   </div>
                   <div class="row">
+                    {k.unlock
+                      ? <button class="btn secondary" disabled={busy} onClick={() => run(async () => { await pk.removeUnlock(k.id); done(); })}>Stop unlocking</button>
+                      : canPasskey && k.here && <button class="btn secondary" onClick={() => setMode({ unlock: k })}>Unlock with it…</button>}
                     <button class="btn secondary" onClick={() => setMode({ rename: k })}>Rename</button>
                     <button class="btn secondary warn" onClick={() => setMode({ remove: k })}>Remove…</button>
                   </div>
@@ -406,6 +410,8 @@ function TwoFactorPanel({ open }: { open?: boolean }) {
         keys.length === 1 && !totp ? `Removing "${mode.remove.name}", your only second step, turns two-step sign-in off.` : `Remove "${mode.remove.name}"? It can't be used to sign in any more.`,
         "Remove", async (p) => { await pk.remove(mode.remove.id, p); done(); }, true)}
       {typeof mode === "object" && "rename" in mode && <RenamePasskey key={mode.rename.id} k={mode.rename} onDone={done} onCancel={reset} />}
+      {typeof mode === "object" && "unlock" in mode && <UnlockPasskey key={mode.unlock.id} k={mode.unlock} onDone={done} onCancel={reset} />}
+      {mode === "" && error && <ErrorLine text={error} />}
     </Acc>
   );
 }
@@ -510,6 +516,42 @@ function AddPasskey(p: { second: boolean; passkey: boolean; onDone: (codes: stri
       <div class="row">
         <button class="btn" disabled={busy} onClick={() => run(async () => p.onDone(await pk.finishAdd(options, name)))}>{busy ? "Waiting…" : "Create the passkey"}</button>
         <button class="btn secondary" onClick={p.onCancel}>Cancel</button>
+      </div>
+    </>
+  );
+}
+
+/** Letting a passkey sign in and unlock without the password: what that means, the password, then the passkey (on a tap,
+ *  so the browser's dialog may open). A provider without the secret (PRF) leaves it a second step only. */
+function UnlockPasskey(p: { k: pk.Passkey; onDone: () => void; onCancel: () => void }) {
+  const [pw, setPw] = useState("");
+  const [options, setOptions] = useState<Record<string, unknown> | null>(null);
+  const { busy, error, run } = useAction();
+  if (!options) {
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); run(async () => { setOptions(await auth.beginPasskeyUnlock(p.k.id, pw)); setPw(""); }); }}>
+        <p>"{p.k.name}" can then sign you in and unlock your photos on its own, without your password and without a code.</p>
+        <p class="warning small">Anyone who can use this passkey can open your photos. If it syncs (in a password manager, or your phone's or computer's account), that includes every device of that account. Your password and recovery key keep working.</p>
+        <Field label="Your password" id="pk-unlock-pw" type="password" value={pw} onInput={setPw} autocomplete="current-password" autofocus />
+        <ErrorLine text={error} />
+        <div class="row">
+          <Submit busy={busy} label="Continue" busyLabel="Checking…" />
+          <button type="button" class="btn secondary" onClick={p.onCancel}>Cancel</button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <>
+      <p>Confirm with "{p.k.name}". Your browser or password manager will ask for it.</p>
+      <ErrorLine text={error} />
+      <div class="row">
+        <button class="btn" disabled={busy} onClick={() => run(async () => {
+          // a challenge is answered once: a failed try starts again from the password
+          try { await auth.finishPasskeyUnlock(p.k.id, options); } catch (e) { setOptions(null); throw e; }
+          p.onDone();
+        })}>{busy ? "Waiting…" : "Use the passkey"}</button>
+        <button type="button" class="btn secondary" onClick={p.onCancel}>Cancel</button>
       </div>
     </>
   );
@@ -749,7 +791,7 @@ function Acc(p: { icon: IconName; title: string; sub: string; children: any; ope
   );
 }
 
-interface AdminUser { id: string; email: string; role: string; status: string; created_at: number; last_login_at: number; quota_bytes: number; used_bytes: number; item_count: number; nsfw: boolean; two_factor?: boolean }
+interface AdminUser { id: string; email: string; role: string; status: string; created_at: number; last_login_at: number; quota_bytes: number; used_bytes: number; item_count: number; nsfw: boolean; two_factor?: boolean; passkey_unlock?: number }
 
 
 function Storage({ u, onSaved }: { u: AdminUser; onSaved: () => void }) {
@@ -917,7 +959,7 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
               <span class="avatar" aria-hidden="true">{u.email.slice(0, 1).toUpperCase()}</span>
               <div class="pmain">
                 <strong class="email">{u.email}</strong>
-                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span><span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}<span class="small">{ago(u.last_login_at)}</span></span>
+                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span><span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">passkey unlock</span>}<span class="small">{ago(u.last_login_at)}</span></span>
                 <Storage u={u} onSaved={changed} />
               </div>
               <div class="pactions">
@@ -1058,16 +1100,33 @@ export function PasskeyHandoff() {
   return (
     <Card title={h.op === "get" ? L.confirmTitle : L.createTitle} sealed>
       <p class="lead">{L.asked(where)}</p>
+      {h.pk && <p class="warning small">{L.unlocks}</p>}
       <p class="small">{location.host}</p>
       <ErrorLine text={error} />
       <div class="row">
-        <button class="btn" disabled={busy} onClick={() => run(async () => back(h.op === "get" ? await pk.getPasskey(h.options) : await pk.createPasskey(h.options)))}>
+        <button class="btn" disabled={busy} onClick={() => run(async () => back(h.pk ? await unlockAnswer(h.options, h.pk) : h.op === "get" ? await pk.getPasskey(h.options) : await pk.createPasskey(h.options)))}>
           {busy ? L.waiting : h.op === "get" ? L.use : L.create}
         </button>
         <button class="btn secondary" onClick={() => back(null, "cancelled")}>{L.cancel}</button>
       </div>
     </Card>
   );
+}
+
+/** An unlock for an app (passkey unlock): the passkey's answer, and its secret for the PRF salt sealed to the app's
+ *  one-time public key (crypto_box_seal), so it never travels in the clear in the address back to the app. The answer
+ *  itself carries no extension results (credentialJSON); the app takes "sealed_prf" off before it goes to the server. */
+async function unlockAnswer(options: Record<string, unknown>, appKey: string): Promise<Record<string, unknown>> {
+  const { getSodium, unb64 } = await import("./crypto/sodium");
+  const { prfSalt } = await import("./crypto/account");
+  const s = await getSodium();
+  const { answer, secret } = await pk.getPasskeyWithSecret(options, prfSalt(s));
+  if (!secret) throw new Error(pk.NO_SECRET);
+  try {
+    return { ...answer, sealed_prf: pk.toB64u(s.crypto_box_seal(secret, unb64(s, appKey))) };
+  } finally {
+    s.memzero(secret);
+  }
 }
 
 /** The /passkey page's words: German for a German browser (the apps that open it speak German then), else English. */
@@ -1078,6 +1137,7 @@ const PASSKEY_PAGE = {
     goBack: (w: string) => `Go back to the Cipherfilm app ${w} to continue.`, confirmTitle: "Confirm your sign-in", createTitle: "Create a passkey",
     asked: (w: string) => `The Cipherfilm app ${w} asked for this. Continue only if you just started it there.`,
     waiting: "Waiting…", use: "Use your passkey", create: "Create the passkey", cancel: "Cancel",
+    unlocks: "This signs the app in and unlocks your photos there, without your password.",
   },
   de: {
     nothing: "Die Cipherfilm-App auf Ihrem Mac oder Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
@@ -1085,6 +1145,7 @@ const PASSKEY_PAGE = {
     goBack: (w: string) => `Gehen Sie zurück zur Cipherfilm-App ${w}, um weiterzumachen.`, confirmTitle: "Anmeldung bestätigen", createTitle: "Passkey erstellen",
     asked: (w: string) => `Die Cipherfilm-App ${w} hat das angefordert. Fahren Sie nur fort, wenn Sie es dort gerade gestartet haben.`,
     waiting: "Warten …", use: "Passkey verwenden", create: "Passkey erstellen", cancel: "Abbrechen",
+    unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort.",
   },
 };
 const L = (typeof navigator !== "undefined" && /^de\b/i.test(navigator.language ?? "")) ? PASSKEY_PAGE.de : PASSKEY_PAGE.en;

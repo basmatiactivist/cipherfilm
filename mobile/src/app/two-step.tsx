@@ -11,7 +11,7 @@ import Svg, { Path, Rect } from "react-native-svg";
 import { encodeQR, qrPath } from "@crypto/qr";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api } from "../api";
-import { passwordProof, refreshMe, useSession } from "../session";
+import { letPasskeyUnlock, passwordProof, refreshMe, useSession } from "../session";
 import * as pk from "../passkeys";
 import { Field, Problem, useAppTheme, Dialog } from "../ui";
 import { Icon } from "../icons";
@@ -27,7 +27,7 @@ import { NoticeAlertsHint } from "../NoticeAlertsSetting";
 interface Status { enabled: boolean; recovery_codes_left: number; available: boolean; totp?: boolean; passkeys?: number }
 interface Setup { secret: string; uri: string }
 /** What the password dialog is for. */
-type Ask = "setup" | "codes" | "off" | "addkey" | "removeapp" | { remove: pk.Passkey } | null;
+type Ask = "setup" | "codes" | "off" | "addkey" | "removeapp" | { remove: pk.Passkey } | { unlock: pk.Passkey } | null;
 
 export default function TwoStep() {
   const th = useAppTheme();
@@ -57,12 +57,20 @@ export default function TwoStep() {
   const canPasskey = pk.passkeysSupported();
   const ways: Ways = { totp, passkey: canPasskey && keys.some((k) => k.here) };
   // while two-step sign-in is on, every change also needs a second step (setting it up the first time doesn't)
-  const second = ask !== null && on;
+  // (letting a passkey unlock needs only the password: that passkey itself answers next)
+  const unlocking = !!ask && typeof ask === "object" && "unlock" in ask;
+  const second = ask !== null && on && !unlocking;
   const buttons = stepButtons(ways, step.recovery);
 
   const closeAsk = () => { if (!dialog.busy) { setAsk(null); setPassword(""); step.reset(); dialog.setError(undefined); } };
   const showCodes = (c: string[] | null | undefined) => { if (c && c.length) setCodes(c); };
   const confirm = (withPasskey: boolean) => dialog.run(async () => {
+    if (ask && typeof ask === "object" && "unlock" in ask) {
+      await letPasskeyUnlock(ask.unlock.id, password);
+      setAsk(null); setPassword("");
+      await load();
+      return;
+    }
     const proof: pk.Proof = withStep({ current_auth: await passwordProof(password) }, second ? await takeStep(step, withPasskey) : null);
     try {
       await change(proof);
@@ -86,7 +94,7 @@ export default function TwoStep() {
       await api("POST", "/api/me/2fa/totp/remove", proof);
     } else if (ask === "addkey") {
       showCodes(await pk.add(proof, name.trim() || t("Passkey on this phone")));
-    } else if (ask && typeof ask === "object") {
+    } else if (ask && typeof ask === "object" && "remove" in ask) {
       await pk.remove(ask.remove.id, proof);
     }
   };
@@ -100,8 +108,10 @@ export default function TwoStep() {
   });
   const methods = [totp ? t("a code from your authenticator app") : "", keys.length ? t("a passkey") : ""].filter(Boolean).join(t(" or "));
   const title = ask === "off" ? t("Turn off two-step sign-in?") : ask === "codes" ? t("New recovery codes") : ask === "addkey" ? t("Add a passkey")
-    : ask === "removeapp" ? t("Remove the authenticator app?") : ask && typeof ask === "object" ? t("Remove {name}?", { name: ask.remove.name }) : t("Enter your password");
-  const danger = ask === "off" || ask === "removeapp" || (!!ask && typeof ask === "object");
+    : ask === "removeapp" ? t("Remove the authenticator app?") : ask && typeof ask === "object" && "remove" in ask ? t("Remove {name}?", { name: ask.remove.name })
+    : ask && typeof ask === "object" ? t("Unlock with {name}?", { name: ask.unlock.name }) : t("Enter your password");
+  const danger = ask === "off" || ask === "removeapp" || (!!ask && typeof ask === "object" && "remove" in ask);
+  const stopUnlock = (k: pk.Passkey) => page.run(async () => { await pk.removeUnlock(k.id); await fetchStatus(); });
 
   return (
     <View style={{ flex: 1, backgroundColor: th.colors.background }}>
@@ -152,6 +162,12 @@ export default function TwoStep() {
                     right={() => <View style={st.icon}><Icon name="trash" color={th.colors.onSurfaceVariant} /></View>}
                     onPress={() => setAsk({ remove: k })} style={st.item} accessibilityHint={t("Remove")} />
                 ))}
+                {canPasskey ? keys.filter((k) => k.here).map((k) => (
+                  <List.Item key={"u" + k.id} title={k.unlock ? t("{name} unlocks without the password", { name: k.name }) : t("Unlock with {name}", { name: k.name })}
+                    description={k.unlock ? t("Tap to make it a second step only again") : t("Sign in and unlock with this passkey alone")} descriptionNumberOfLines={3}
+                    left={() => <View style={st.icon}><Icon name={k.unlock ? "unlock" : "lock"} color={th.colors.primary} /></View>}
+                    onPress={() => (k.unlock ? stopUnlock(k) : setAsk({ unlock: k }))} disabled={page.busy} style={st.item} />
+                )) : null}
                 {canPasskey ? (
                   <List.Item title={t("Add a passkey")} description={t("From your password manager or a security key")}
                     left={() => <View style={st.icon}><Icon name="plus" color={th.colors.primary} /></View>} onPress={() => { setName(t("Passkey on this phone")); setAsk("addkey"); }} style={st.item} />
@@ -181,7 +197,8 @@ export default function TwoStep() {
           <Dialog.Title>{title}</Dialog.Title>
           <Dialog.Content>
             {ask === "removeapp" ? <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("A new sign-in then asks for a passkey (or a recovery code).")}</Text> : null}
-            {ask && typeof ask === "object" && keys.length === 1 && !totp ? <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("It's your only second step: two-step sign-in turns off.")}</Text> : null}
+            {unlocking ? <Text variant="bodyMedium" style={{ marginBottom: 8, color: th.colors.error }}>{t("Anyone who can use this passkey can open your photos, without your password. If it syncs (a password manager, your Google account), that includes every device of that account. Your password and recovery key keep working.")}</Text> : null}
+            {ask && typeof ask === "object" && "remove" in ask && keys.length === 1 && !totp ? <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("It's your only second step: two-step sign-in turns off.")}</Text> : null}
             {ask === "addkey" ? <Field label={t("Name")} value={name} onChangeText={setName} maxLength={64} /> : null}
             <Field label={t("Password")} value={password} onChangeText={setPassword} password textContentType="password" autoComplete="current-password" autoFocus={ask !== "addkey"}
               // Enter goes on, where that needs only the password (not while a code is still to be typed)

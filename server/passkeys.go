@@ -284,6 +284,7 @@ type waChallenge struct {
 	twoFactorAtBegin bool
 	totpAtBegin      string
 	keysAtBegin      []string
+	passkeyID        string // the passkey whose unlock is being added (passkeyunlock.go)
 	expires          time.Time
 }
 
@@ -315,6 +316,12 @@ func (c *challengeStore) take(key string, now time.Time) *waChallenge {
 		return nil
 	}
 	return x
+}
+
+func (c *challengeStore) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.m)
 }
 
 func (c *challengeStore) dropUser(userID string) {
@@ -407,6 +414,7 @@ func (a *App) passkeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/me/passkeys/register/finish", a.auth(false, a.passkeyRegisterFinish))
 	m.HandleFunc("PATCH /api/me/passkeys/{id}", a.auth(false, a.passkeyRename))
 	m.HandleFunc("DELETE /api/me/passkeys/{id}", a.auth(false, a.passkeyDelete))
+	a.passkeyUnlockRoutes(m)
 }
 
 func failNoRP(w http.ResponseWriter) {
@@ -487,6 +495,7 @@ type passkeyView struct {
 	Here     bool   `json:"here"` // made for the name this request reached the server by
 	Created  int64  `json:"created_at"`
 	LastUsed int64  `json:"last_used_at"`
+	Unlock   bool   `json:"unlock"` // it can sign in and unlock without the password (passkeyunlock.go)
 }
 
 func (a *App) passkeyList(w http.ResponseWriter, r *http.Request, u *user, s *session) {
@@ -497,8 +506,9 @@ func (a *App) passkeyList(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	name, _, rpErr := a.rpName(r)
 	out := []passkeyView{}
+	unlock := a.unlockSet(u.ID)
 	for _, p := range l {
-		out = append(out, passkeyView{p.ID, p.Name, p.RPID, p.RPID == name, p.Created, p.LastUsed})
+		out = append(out, passkeyView{p.ID, p.Name, p.RPID, p.RPID == name, p.Created, p.LastUsed, unlock[p.ID]})
 	}
 	writeJSON(w, 200, map[string]any{"passkeys": out, "available": rpErr == nil && !a.isDemo(u), "max": passkeyMax})
 }
@@ -674,7 +684,7 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 		a.audit(u.Email, "added a passkey", u.Email, "")
 	}
 	a.factorNotice(u, s, r, noticePasskeyAdded)
-	out := map[string]any{"passkey": passkeyView{id, name, ch.rpID, true, now, 0}}
+	out := map[string]any{"passkey": passkeyView{id, name, ch.rpID, true, now, 0, false}}
 	if first {
 		out["recovery_codes"] = codes
 	}
@@ -782,6 +792,7 @@ func (a *App) removePasskey(r *http.Request, userID, id string) (off bool, err e
 		a.pending.dropUser(userID, a.now())
 		a.waProof.dropUser(userID)
 		a.waReg.dropUser(userID)
+		a.waUnlock.dropUser(userID)
 	}
 	return on == 0, nil
 }

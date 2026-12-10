@@ -108,6 +108,7 @@ export const deAdmin: Record<string, string> = {
   "disabled": "gesperrt",
   "explicit search": "explizite Suche",
   "two-step sign-in": "Anmeldung in zwei Schritten",
+  "passkey unlock": "Entsperren mit Passkey",
   "{n} person": "{n} Person",
   "{n} people": "{n} Personen",
   "{people} · {stored} stored · {items}": "{people} · {stored} gespeichert · {items}",

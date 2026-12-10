@@ -12,11 +12,21 @@ describe("passkey options", () => {
     expect(bytes(c.user.id)).toEqual([255, 239]);
     expect(bytes(c.excludeCredentials![0].id)).toEqual([4, 5]);
     expect(c.rp.id).toBe("photos.test");
+    // PRF asked for at creation, so the passkey can unlock later; nothing else the server might add
+    expect(creationOptions({ challenge: "AQID", user: { id: "AQ" }, extensions: { credProps: true } }).extensions).toEqual({ prf: {} });
     const r = requestOptions({ challenge: "AQID", rpId: "photos.test", allowCredentials: [{ type: "public-key", id: "BAU", transports: ["internal"] }] });
     expect(bytes(r.challenge)).toEqual([1, 2, 3]);
     expect(bytes(r.allowCredentials![0].id)).toEqual([4, 5]);
     expect(r.allowCredentials![0].transports).toEqual(["internal"]);
     expect(requestOptions({ challenge: "AQID" }).allowCredentials).toBeUndefined();
+  });
+
+  it("asks for the PRF secret only with this app's own salt, never the server's", () => {
+    const o = { challenge: "AQID", extensions: { prf: { eval: { first: "BAU" } } } };
+    expect(requestOptions(o).extensions).toBeUndefined();
+    const salt = new Uint8Array([9, 9]);
+    const r = requestOptions(o, salt) as unknown as { extensions: { prf: { eval: { first: Uint8Array } } } };
+    expect(Array.from(r.extensions.prf.eval.first)).toEqual([9, 9]);
   });
 
   it("encodes base64url without padding", () => {
@@ -94,5 +104,13 @@ describe("the hand-off page and links made by someone else", () => {
     for (const bad of ["short", "has space and is long enough", "a&b=cdefghijklmnopq", 7]) {
       expect(readHandoff(frag({ op: "get", app: "android", state: bad, options: { challenge: "c" } }))).toBeNull();
     }
+  });
+
+  it("takes an unlock's one-time key only for a get, and only of the right form", () => {
+    const key = "A".repeat(43);
+    expect(readHandoff(frag({ op: "get", app: "mac", pk: key, options: { challenge: "c" } }))?.pk).toBe(key);
+    expect(readHandoff(frag({ op: "create", app: "mac", pk: key, options: { challenge: "c" } }))).toBeNull();
+    expect(readHandoff(frag({ op: "get", app: "mac", pk: "short", options: { challenge: "c" } }))).toBeNull();
+    expect(readHandoff(frag({ op: "get", app: "mac", options: { challenge: "c" } }))?.pk).toBeUndefined();
   });
 });

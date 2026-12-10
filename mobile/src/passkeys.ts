@@ -5,9 +5,11 @@ import { api, server } from "./api";
 import { passkeyFor, passkeyTrouble } from "./twoStep";
 import { rememberBrowser, viaBrowser, viaBrowserPasskey } from "./passkeyHandoff";
 import { t } from "./i18n";
+import { getSodium } from "@crypto/sodium";
+import { prfSalt } from "@crypto/account";
 
 type J = Record<string, unknown>;
-export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number; unlock?: boolean }
 /** What a change to two-step sign-in sends: the password proof and the second step, a code or a passkey's answer. */
 export interface Proof { current_auth: string; code?: string; passkey?: J }
 
@@ -51,7 +53,8 @@ async function passkey(op: "get" | "create", options: J): Promise<J> {
 }
 
 export const getPasskey = (options: J): Promise<J> => passkey("get", options);
-const createPasskey = (options: J): Promise<J> => passkey("create", options);
+/** PRF is asked for when the passkey is made (a security key turns hmac-secret on only then), so it can unlock later. */
+const createPasskey = (options: J): Promise<J> => passkey("create", { ...options, extensions: { prf: {} } });
 
 export const list = () => api<{ passkeys: Passkey[]; available: boolean }>("GET", "/api/me/passkeys");
 export const remove = (id: string, proof: Proof) => api<{ two_factor: boolean }>("DELETE", `/api/me/passkeys/${encodeURIComponent(id)}`, proof);
@@ -69,3 +72,59 @@ export async function add(proof: Proof, name: string): Promise<string[] | null> 
   const r = await api<{ recovery_codes?: string[] }>("POST", "/api/me/passkeys/register/finish", { name, credential });
   return r.recovery_codes ?? null;
 }
+
+// ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §5) ----
+
+export const noSecret = () => t("This passkey can't unlock your library: the password manager it's in doesn't support it. It still works as the second step of a sign-in.");
+
+const b64uOf = (s: Awaited<ReturnType<typeof getSodium>>, u: Uint8Array) => s.to_base64(u, s.base64_variants.URLSAFE_NO_PADDING);
+
+/** A passkey's answer and the secret its provider derived for this app's PRF salt (null: the provider has none). The
+ *  salt is always this app's own, never the server's. The secret never goes to the server: Android's answer carries it
+ *  in its extension results, which are taken off here; through the browser it comes back sealed to a one-time key of
+ *  this request (the /passkey page, web/src/screens.tsx). The caller zeroes it. */
+export async function passkeyWithSecret(options: J): Promise<{ answer: J; secret: Uint8Array | null }> {
+  ownServer(options, false);
+  const s = await getSodium();
+  const opts: J = { ...options, extensions: { prf: { eval: { first: b64uOf(s, prfSalt(s)) } } } };
+  const srv = server();
+  const viaPage = async (): Promise<{ answer: J; secret: Uint8Array | null }> => {
+    const kp = s.crypto_box_keypair();
+    try {
+      const { sealed_prf: sealed, ...answer } = await viaBrowserPasskey(srv, "get", options, undefined, b64uOf(s, kp.publicKey));
+      let secret: Uint8Array | null = null;
+      if (typeof sealed === "string") {
+        try { secret = s.crypto_box_seal_open(s.from_base64(sealed, s.base64_variants.URLSAFE_NO_PADDING), kp.publicKey, kp.privateKey); } catch { secret = null; }
+      }
+      return { answer, secret: secret && secret.length === 32 ? secret : null };
+    } finally {
+      s.memzero(kp.privateKey);
+    }
+  };
+  const native = async (): Promise<{ answer: J; secret: Uint8Array | null }> => {
+    const answer = JSON.parse(await N.passkeyGet(JSON.stringify(opts))) as J;
+    const first = ((answer.clientExtensionResults as J | undefined)?.prf as J | undefined)?.results as J | undefined;
+    answer.clientExtensionResults = {}; // the secret stays on this phone
+    let secret: Uint8Array | null = null;
+    if (first && typeof first.first === "string") {
+      try { secret = s.from_base64(first.first.replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_"), s.base64_variants.URLSAFE_NO_PADDING); } catch { secret = null; }
+    }
+    return { answer, secret: secret && secret.length === 32 ? secret : null };
+  };
+  if (await viaBrowser(srv)) {
+    try { return await viaPage(); } catch (e) { throw passkeyError(e); }
+  }
+  try {
+    return await native();
+  } catch (e) {
+    if (passkeyTrouble(e) !== "server") throw passkeyError(e);
+    rememberBrowser(srv);
+    try { return await viaPage(); } catch (e2) { throw passkeyError(e2); }
+  }
+}
+
+export const beginUnlock = async (id: string, currentAuth: string): Promise<J> =>
+  (await api<{ options: J }>("POST", `/api/me/passkeys/${encodeURIComponent(id)}/unlock/begin`, { current_auth: currentAuth })).options;
+export const finishUnlock = (id: string, credential: J, wrapped: string) =>
+  api("PUT", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, { credential, wrapped_master_prf: wrapped });
+export const removeUnlock = (id: string) => api("DELETE", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, {});

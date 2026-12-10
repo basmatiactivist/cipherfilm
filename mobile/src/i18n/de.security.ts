@@ -187,4 +187,19 @@ export const deSecurity: Record<string, string> = {
   "New recovery key made": "Neuer Wiederherstellungsschlüssel erstellt",
   "New sign-in to Cipherfilm": "Neue Anmeldung bei Cipherfilm",
   "Security notice from Cipherfilm": "Sicherheitshinweis von Cipherfilm",
+  // passkey unlock (session.ts loginWithPasskey, app/two-step.tsx)
+  "This passkey can't unlock your library: the password manager it's in doesn't support it. It still works as the second step of a sign-in.":
+    "Dieser Passkey kann Ihre Mediathek nicht entsperren: Der Passwortmanager, in dem er liegt, unterstützt das nicht. Als zweiter Schritt einer Anmeldung funktioniert er weiterhin.",
+  "This passkey only confirms a sign-in with your password. Sign in with your password, or let the passkey unlock under Account, Two-step sign-in.":
+    "Dieser Passkey bestätigt nur eine Anmeldung mit Ihrem Passwort. Melden Sie sich mit Ihrem Passwort an, oder lassen Sie den Passkey unter Konto › Anmeldung in zwei Schritten entsperren.",
+  "That passkey wasn't accepted. Try again, or sign in with your password.": "Dieser Passkey wurde nicht akzeptiert. Versuchen Sie es noch einmal, oder melden Sie sich mit Ihrem Passwort an.",
+  "That took too long. Try again.": "Das hat zu lange gedauert. Versuchen Sie es noch einmal.",
+  "This passkey's copy of your key couldn't be opened. Sign in with your password.": "Die Kopie Ihres Schlüssels für diesen Passkey ließ sich nicht öffnen. Melden Sie sich mit Ihrem Passwort an.",
+  "Unlock with {name}?": "Mit {name} entsperren?",
+  "Unlock with {name}": "Mit {name} entsperren",
+  "{name} unlocks without the password": "{name} entsperrt ohne Passwort",
+  "Tap to make it a second step only again": "Tippen, damit er wieder nur zweiter Schritt ist",
+  "Sign in and unlock with this passkey alone": "Mit diesem Passkey allein anmelden und entsperren",
+  "Anyone who can use this passkey can open your photos, without your password. If it syncs (a password manager, your Google account), that includes every device of that account. Your password and recovery key keep working.":
+    "Wer diesen Passkey verwenden kann, kann Ihre Fotos öffnen, ohne Ihr Passwort. Wird er synchronisiert (Passwortmanager, Google-Konto), gilt das für jedes Gerät dieses Kontos. Ihr Passwort und Ihr Wiederherstellungsschlüssel funktionieren weiterhin.",
 };

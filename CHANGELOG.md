@@ -7,6 +7,16 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Passkey unlock on the web, Android and the Mac: a passkey can sign in and open the library on its own, without the
+  e-mail, the password or a code, when its password manager or device supports it (the WebAuthn PRF extension; for
+  example Google Password Manager, iCloud Keychain on recent systems, Windows Hello since early 2026). Off until
+  turned on per passkey under Two-step sign-in, after the password; the master key is wrapped with a secret only the
+  passkey can produce, on the device, and the server can't open that copy (docs/CRYPTO.md). Anyone who can use such a
+  passkey can open the photos; with a synced passkey that includes every device of that account, which the apps say
+  where it is turned on. A passkey without the extension stays a second step only. The password and recovery key keep
+  working. The admin overview counts passkeys that unlock. Needs the server of this release.
+
 ## [2.11.1] - 2026-11-21
 
 ### Fixed

@@ -185,7 +185,7 @@ struct UnlockPasskeySheet: View {
       Text("Unlock with \(key.name)").font(Typo.dialog)
       Text("This passkey can then sign you in and unlock your photos on its own, without your password and without a code.")
         .font(Typo.body).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-      Text("Anyone who can use this passkey can open your photos. If it syncs (in a password manager, or your Apple or Google account), that includes every device of that account. Your password and recovery key keep working.")
+      Text("Anyone who can use this passkey can open your photos. If it syncs (in a password manager or your account on other devices), that includes every device of that account. On this Mac the passkey is asked for on your server's own page, so you trust the server with it as you do in the browser. Your password and recovery key keep working; changing your password turns this off.")
         .font(Typo.caption).foregroundStyle(Ink.danger).fixedSize(horizontal: false, vertical: true)
       SecureField("Your password", text: $password).textContentType(.password).onSubmit(go)
       if let error { Note(text: error) }

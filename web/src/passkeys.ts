@@ -183,9 +183,21 @@ export function readHandoff(hash: string): Handoff | null {
     if (h.state !== undefined && !(typeof h.state === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(h.state))) return null;
     // pk: an unlock (passkey unlock): the app's one-time public key, which the passkey's secret is sealed to
     if (h.pk !== undefined && !(h.op === "get" && typeof h.pk === "string" && /^[A-Za-z0-9_-]{43}$/.test(h.pk))) return null;
+    // a sign-in by passkey alone (no passkeys named: any of the person's) only for an app that sent its one-time key: the
+    // answer then signs in and unlocks, and a link made by someone else must not be able to ask for it bare
+    const named = Array.isArray(h.options.allowCredentials) && h.options.allowCredentials.length > 0;
+    if (h.op === "get" && !named && !h.pk) return null;
     return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), ...(h.pk ? { pk: h.pk } : {}) };
   } catch { /* not a hand-off */ }
   return null;
+}
+
+/** Whether the app the hand-off names can be on this device (ua: the browser's user agent): the Mac app's answer goes
+ *  back only from a Mac, the Android app's only from Android. So a link opened on a phone can't send its answer to an
+ *  address no Cipherfilm app there claims (another app could), nor a link on a Mac to the Android app's. */
+export function handoffFits(app: HandoffApp, ua: string): boolean {
+  const android = /Android/.test(ua);
+  return app === "mac" ? !android && /Macintosh|Mac OS X/.test(ua) : android;
 }
 
 /** Where the answer goes back to the app: its own fixed address. With a state (the Android app):

@@ -513,15 +513,21 @@ export async function loginWithPasskey(): Promise<void> {
 export async function letPasskeyUnlock(id: string, password: string): Promise<void> {
   const s = await getSodium();
   const me = state.me;
-  const master = state.masterKey;
-  if (!me || !master) throw new Error(t("Sign in first."));
-  const options = await beginUnlock(id, await passwordProof(password));
-  const { answer, secret } = await passkeyWithSecret(options);
-  if (!secret) throw new Error(noSecret());
+  if (!me || !state.masterKey) throw new Error(t("Sign in first."));
+  // a copy: locking during the passkey prompt zeroes the live key in place, and a copy of zeros must never be stored
+  const master = new Uint8Array(state.masterKey);
   try {
-    const wrapped = wrapForPasskey(s, me.user.email, String(answer.rawId), master, secret);
-    await finishUnlock(id, answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+    const options = await beginUnlock(id, await passwordProof(password));
+    const { answer, secret } = await passkeyWithSecret(options);
+    if (!secret) throw new Error(noSecret());
+    try {
+      if (state.phase !== "unlocked" || state.me?.user.id !== me.user.id || !(await checkKey(me, master))) throw new Error(t("The app locked while the passkey was asked for. Unlock it and try again."));
+      const wrapped = wrapForPasskey(s, me.user.email, String(answer.rawId), master, secret);
+      await finishUnlock(id, answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+    } finally {
+      s.memzero(secret);
+    }
   } finally {
-    s.memzero(secret);
+    s.memzero(master);
   }
 }

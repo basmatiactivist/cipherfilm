@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // unlockable adds the passkey's unlock for a signed-in client: the password, then that passkey's answer.
@@ -195,35 +196,99 @@ func TestPasskeyUnlockGoesWithItsPasskey(t *testing.T) {
 	e.pinClock()
 	admin, ab, k, codes := e.adminWithPasskey()
 	id := passkeyIDs(t, admin)[0]
-	begin := e.unlockable(admin, ab, k, id)
-	if code, _ := admin.do("PUT", "/api/me/passkeys/"+id+"/unlock", map[string]any{"credential": k.get(begin["options"].(map[string]any)), "wrapped_master_prf": wrappedPRF()}, true); code != 200 {
-		t.Fatalf("unlock: %d", code)
+	turnOn := func(c *client, auth any) {
+		t.Helper()
+		begin := e.unlockable(c, map[string]any{"auth": auth}, k, id)
+		if code, _ := c.do("PUT", "/api/me/passkeys/"+id+"/unlock", map[string]any{"credential": k.get(begin["options"].(map[string]any)), "wrapped_master_prf": wrappedPRF()}, true); code != 200 {
+			t.Fatalf("unlock: %d", code)
+		}
 	}
 	count := func() (n int) {
 		e.app.db.QueryRow(`SELECT COUNT(*) FROM passkey_unlock`).Scan(&n)
 		return
 	}
+	turnOn(admin, ab["auth"])
 
-	// a password change keeps it: the master key is the same
+	// a password change takes the unlock away (whoever turned it on may have had the old password); the passkey stays
 	nb := bundle()
 	if code, out := admin.do("POST", "/api/auth/password", map[string]any{"current_auth": ab["auth"], "code": codes[0], "new_auth": nb["auth"], "new_kdf": nb["kdf"], "new_wrapped_master_pw": nb["wrapped_master_pw"]}, true); code != 200 {
 		t.Fatalf("password change: %d %v", code, out)
 	}
-	if count() != 1 {
-		t.Fatal("the password change took the unlock")
+	if count() != 0 || len(passkeyIDs(t, admin)) != 1 {
+		t.Fatal("the password change kept the unlock, or took the passkey")
 	}
-	if r := e.passkeySignIn(e.hostClient(), k); r.code != 200 {
+	if r := e.passkeySignIn(e.hostClient(), k); r.code != 403 || r.body["code"] != "passkey_no_unlock" {
 		t.Fatalf("after the password change: %d %v", r.code, r.body)
 	}
-	// deleting the passkey deletes its wrapped copy
-	if code, out := admin.do("DELETE", "/api/me/passkeys/"+id, map[string]any{"current_auth": nb["auth"], "code": codes[1]}, true); code != 200 {
-		t.Fatalf("delete: %d %v", code, out)
+
+	// so does taking the account back with the recovery key
+	turnOn(admin, nb["auth"])
+	c := e.hostClient()
+	_, out := c.do("POST", "/api/auth/recover/start", map[string]string{"email": "admin@x.org", "recovery_auth": ab["recovery_verifier"].(string)}, false)
+	rb := bundle()
+	fin := map[string]any{"ticket": out["ticket"], "new_auth": rb["auth"], "new_kdf": rb["kdf"], "new_wrapped_master_pw": rb["wrapped_master_pw"],
+		"new_wrapped_master_recovery": rb["wrapped_master_recovery"], "new_recovery_verifier": rb["recovery_verifier"]}
+	if code, out := c.do("POST", "/api/auth/recover/finish", fin, false); code != 200 {
+		t.Fatalf("recover: %d %v", code, out)
 	}
 	if count() != 0 {
+		t.Fatal("the recovery kept the unlock")
+	}
+	if r := e.passkeySignIn(e.hostClient(), k); r.code != 403 || r.body["code"] != "passkey_no_unlock" {
+		t.Fatalf("after the recovery: %d %v", r.code, r.body)
+	}
+}
+
+func TestPasskeyUnlockIsAnnounced(t *testing.T) {
+	e := newEnv(t)
+	e.pinClock()
+	admin, ab, k, _ := e.adminWithPasskey()
+	id := passkeyIDs(t, admin)[0]
+	begin := e.unlockable(admin, ab, k, id)
+	if code, _ := admin.do("PUT", "/api/me/passkeys/"+id+"/unlock", map[string]any{"credential": k.get(begin["options"].(map[string]any)), "wrapped_master_prf": wrappedPRF()}, true); code != 200 {
+		t.Fatalf("unlock: %d", code)
+	}
+	var n int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE kind='passkey_unlock'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("passkey_unlock notices: %d", n)
+	}
+}
+
+func TestPasskeyDeletedTakesItsUnlock(t *testing.T) {
+	e := newEnv(t)
+	e.pinClock()
+	admin, ab, k, codes := e.adminWithPasskey()
+	id := passkeyIDs(t, admin)[0]
+	begin := e.unlockable(admin, ab, k, id)
+	if code, _ := admin.do("PUT", "/api/me/passkeys/"+id+"/unlock", map[string]any{"credential": k.get(begin["options"].(map[string]any)), "wrapped_master_prf": wrappedPRF()}, true); code != 200 {
+		t.Fatalf("unlock: %d", code)
+	}
+	if code, out := admin.do("DELETE", "/api/me/passkeys/"+id, map[string]any{"current_auth": ab["auth"], "code": codes[1]}, true); code != 200 {
+		t.Fatalf("delete: %d %v", code, out)
+	}
+	var n int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM passkey_unlock`).Scan(&n)
+	if n != 0 {
 		t.Fatal("the wrapped copy stayed")
 	}
 	if r := e.passkeySignIn(e.hostClient(), k); r.code != 401 {
 		t.Fatalf("deleted passkey: %d", r.code)
+	}
+}
+
+func TestPasswordlessSignInFreesItselfWhenFull(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	for i := 0; i < unlockPending; i++ {
+		e.app.waLogin.put(randToken(), &waChallenge{expires: clk.at.Add(waTTL)}, clk.at)
+	}
+	if r := e.hostClient().post("/api/auth/passkey/begin", map[string]any{}); r.code != 503 {
+		t.Fatalf("full: %d", r.code)
+	}
+	clk.tick(waTTL + time.Second)
+	if r := e.hostClient().post("/api/auth/passkey/begin", map[string]any{}); r.code != 200 {
+		t.Fatalf("once the open ones expired: %d %v", r.code, r.body)
 	}
 }
 

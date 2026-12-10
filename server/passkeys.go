@@ -318,9 +318,15 @@ func (c *challengeStore) take(key string, now time.Time) *waChallenge {
 	return x
 }
 
-func (c *challengeStore) size() int {
+// live drops expired challenges and returns how many are still open, so a full store frees itself after waTTL.
+func (c *challengeStore) live(now time.Time) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for k, x := range c.m {
+		if now.After(x.expires) {
+			delete(c.m, k)
+		}
+	}
 	return len(c.m)
 }
 

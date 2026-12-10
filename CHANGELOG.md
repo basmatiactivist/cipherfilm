@@ -12,10 +12,14 @@ version into the GitHub release notes, so a release cannot be published without 
   e-mail, the password or a code, when its password manager or device supports it (the WebAuthn PRF extension; for
   example Google Password Manager, iCloud Keychain on recent systems, Windows Hello since early 2026). Off until
   turned on per passkey under Two-step sign-in, after the password; the master key is wrapped with a secret only the
-  passkey can produce, on the device, and the server can't open that copy (docs/CRYPTO.md). Anyone who can use such a
+  passkey can produce, on the device. On the web and the Mac (and Android for a server on a private network) the
+  server's own page asks for that secret, so there the server is trusted as for the web app; with Android's own passkey
+  dialog the server can't open the copy (docs/THREAT_MODEL.md). Anyone who can use such a
   passkey can open the photos; with a synced passkey that includes every device of that account, which the apps say
   where it is turned on. A passkey without the extension stays a second step only. The password and recovery key keep
-  working. The admin overview counts passkeys that unlock. Needs the server of this release.
+  working; changing the password or recovering the account turns every passkey's unlock off, and turning it on is
+  announced on the account's other devices. The admin overview counts passkeys that unlock. Needs the server of this
+  release.
 
 ## [2.11.1] - 2026-11-21
 

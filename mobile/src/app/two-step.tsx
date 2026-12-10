@@ -22,6 +22,7 @@ import { SecondStepFields, stepReady, takeStep, useSecondStep } from "../SecondS
 import { text } from "../tokens";
 import { t, tn } from "../i18n";
 import { NoticeAlertsHint } from "../NoticeAlertsSetting";
+import { away } from "../autolock";
 
 /** totp, passkeys: what the account has (an older server leaves them out: then "enabled" means the app). */
 interface Status { enabled: boolean; recovery_codes_left: number; available: boolean; totp?: boolean; passkeys?: number }
@@ -66,7 +67,7 @@ export default function TwoStep() {
   const showCodes = (c: string[] | null | undefined) => { if (c && c.length) setCodes(c); };
   const confirm = (withPasskey: boolean) => dialog.run(async () => {
     if (ask && typeof ask === "object" && "unlock" in ask) {
-      await letPasskeyUnlock(ask.unlock.id, password);
+      await away(() => letPasskeyUnlock(ask.unlock!.id, password)); // the passkey prompt is no leave that locks
       setAsk(null); setPassword("");
       await load();
       return;
@@ -197,7 +198,7 @@ export default function TwoStep() {
           <Dialog.Title>{title}</Dialog.Title>
           <Dialog.Content>
             {ask === "removeapp" ? <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("A new sign-in then asks for a passkey (or a recovery code).")}</Text> : null}
-            {unlocking ? <Text variant="bodyMedium" style={{ marginBottom: 8, color: th.colors.error }}>{t("Anyone who can use this passkey can open your photos, without your password. If it syncs (a password manager, your Google account), that includes every device of that account. Your password and recovery key keep working.")}</Text> : null}
+            {unlocking ? <Text variant="bodyMedium" style={{ marginBottom: 8, color: th.colors.error }}>{t("Anyone who can use this passkey can open your photos, without your password. If it syncs (a password manager or your phone's account), that includes every device of that account. If your server is only on a private network, the passkey is asked for on its page in the browser, and you trust the server with it as on the web. Your password and recovery key keep working; changing your password turns this off.")}</Text> : null}
             {ask && typeof ask === "object" && "remove" in ask && keys.length === 1 && !totp ? <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("It's your only second step: two-step sign-in turns off.")}</Text> : null}
             {ask === "addkey" ? <Field label={t("Name")} value={name} onChangeText={setName} maxLength={64} /> : null}
             <Field label={t("Password")} value={password} onChangeText={setPassword} password textContentType="password" autoComplete="current-password" autoFocus={ask !== "addkey"}

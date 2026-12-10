@@ -531,7 +531,7 @@ function UnlockPasskey(p: { k: pk.Passkey; onDone: () => void; onCancel: () => v
     return (
       <form onSubmit={(e) => { e.preventDefault(); run(async () => { setOptions(await auth.beginPasskeyUnlock(p.k.id, pw)); setPw(""); }); }}>
         <p>"{p.k.name}" can then sign you in and unlock your photos on its own, without your password and without a code.</p>
-        <p class="warning small">Anyone who can use this passkey can open your photos. If it syncs (in a password manager, or your phone's or computer's account), that includes every device of that account. Your password and recovery key keep working.</p>
+        <p class="warning small">Anyone who can use this passkey can open your photos. If it syncs (in a password manager, or your phone's or computer's account), that includes every device of that account. Your password and recovery key keep working; changing your password turns this off.</p>
         <Field label="Your password" id="pk-unlock-pw" type="password" value={pw} onInput={setPw} autocomplete="current-password" autofocus />
         <ErrorLine text={error} />
         <div class="row">
@@ -1083,7 +1083,7 @@ export function PasskeyHandoff() {
   const [ret, setRet] = useState("");
   const { busy, error, run } = useAction();
   const rp = h ? (h.op === "get" ? h.options.rpId : h.options.rp?.id) : "";
-  if (!h || (rp && rp !== location.hostname)) {
+  if (!h || (rp && rp !== location.hostname) || !pk.handoffFits(h.app, navigator.userAgent)) {
     return <Card title="Passkey"><p>{L.nothing}</p></Card>;
   }
   const where = h.app === "mac" ? L.onMac : L.onPhone;
@@ -1137,7 +1137,7 @@ const PASSKEY_PAGE = {
     goBack: (w: string) => `Go back to the Cipherfilm app ${w} to continue.`, confirmTitle: "Confirm your sign-in", createTitle: "Create a passkey",
     asked: (w: string) => `The Cipherfilm app ${w} asked for this. Continue only if you just started it there.`,
     waiting: "Waiting…", use: "Use your passkey", create: "Create the passkey", cancel: "Cancel",
-    unlocks: "This signs the app in and unlocks your photos there, without your password.",
+    unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
   },
   de: {
     nothing: "Die Cipherfilm-App auf Ihrem Mac oder Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
@@ -1145,7 +1145,7 @@ const PASSKEY_PAGE = {
     goBack: (w: string) => `Gehen Sie zurück zur Cipherfilm-App ${w}, um weiterzumachen.`, confirmTitle: "Anmeldung bestätigen", createTitle: "Passkey erstellen",
     asked: (w: string) => `Die Cipherfilm-App ${w} hat das angefordert. Fahren Sie nur fort, wenn Sie es dort gerade gestartet haben.`,
     waiting: "Warten …", use: "Passkey verwenden", create: "Passkey erstellen", cancel: "Abbrechen",
-    unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort.",
+    unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort. Wenn Sie nicht gerade in der Cipherfilm-App «Passkey verwenden» gewählt oder das Entsperren eingeschaltet haben, brechen Sie ab.",
   },
 };
 const L = (typeof navigator !== "undefined" && /^de\b/i.test(navigator.language ?? "")) ? PASSKEY_PAGE.de : PASSKEY_PAGE.en;

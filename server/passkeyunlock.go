@@ -145,7 +145,7 @@ func (a *App) unlockAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 		return
 	}
 	a.audit(u.Email, "let a passkey unlock the library", u.Email, "")
-	a.factorNotice(u, s, r, noticePasskeyAdded)
+	a.factorNotice(u, s, r, noticePasskeyUnlock)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -199,7 +199,7 @@ func (a *App) unlockLoginBegin(w http.ResponseWriter, r *http.Request) {
 		failNoRP(w)
 		return
 	}
-	if a.waLogin.size() >= unlockPending {
+	if a.waLogin.live(a.now()) >= unlockPending {
 		failBusy(w)
 		return
 	}

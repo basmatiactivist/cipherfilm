@@ -35,6 +35,14 @@ function ownServer(options: J, create: boolean) {
   if (!passkeyFor(options, create, server())) throw new Error(t("This server asked for a passkey of another site. Use a code instead."));
 }
 
+/** Of the server's options for a passkey's answer, only what a sign-in needs: no extensions. The server must never
+ *  choose an extension (it could ask for the PRF secret that opens a passkey's copy of the master key). */
+export function requestOnly(options: J): J {
+  const out: J = {};
+  for (const k of ["challenge", "rpId", "allowCredentials", "userVerification", "timeout"]) if (k in options) out[k] = options[k];
+  return out;
+}
+
 /** Android's Credential Manager, or the browser for a server Android can't vouch for (passkeyHandoff.ts); a server
  *  Android refuses is remembered and tried once more through the browser at once. */
 async function passkey(op: "get" | "create", options: J): Promise<J> {
@@ -44,7 +52,10 @@ async function passkey(op: "get" | "create", options: J): Promise<J> {
     try { return await viaBrowserPasskey(srv, op, options); } catch (e) { throw passkeyError(e); }
   }
   try {
-    return JSON.parse(op === "get" ? await N.passkeyGet(JSON.stringify(options)) : await N.passkeyCreate(JSON.stringify(options))) as J;
+    if (op === "create") return JSON.parse(await N.passkeyCreate(JSON.stringify(options))) as J;
+    const answer = JSON.parse(await N.passkeyGet(JSON.stringify(requestOnly(options)))) as J;
+    answer.clientExtensionResults = {}; // whatever an extension gave stays on this phone
+    return answer;
   } catch (e) {
     if (passkeyTrouble(e) !== "server") throw passkeyError(e);
     rememberBrowser(srv);
@@ -86,7 +97,7 @@ const b64uOf = (s: Awaited<ReturnType<typeof getSodium>>, u: Uint8Array) => s.to
 export async function passkeyWithSecret(options: J): Promise<{ answer: J; secret: Uint8Array | null }> {
   ownServer(options, false);
   const s = await getSodium();
-  const opts: J = { ...options, extensions: { prf: { eval: { first: b64uOf(s, prfSalt(s)) } } } };
+  const opts: J = { ...requestOnly(options), extensions: { prf: { eval: { first: b64uOf(s, prfSalt(s)) } } } };
   const srv = server();
   const viaPage = async (): Promise<{ answer: J; secret: Uint8Array | null }> => {
     const kp = s.crypto_box_keypair();

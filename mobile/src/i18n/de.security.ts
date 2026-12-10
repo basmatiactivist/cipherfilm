@@ -144,6 +144,10 @@ export const deSecurity: Record<string, string> = {
     "Ein Passkey wurde zur Anmeldung in zwei Schritten hinzugefügt: {device}, {time}. Nicht Sie?",
   "A passkey was removed from two-step sign-in on {device}, {time}. Not you?":
     "Ein Passkey wurde aus der Anmeldung in zwei Schritten entfernt: {device}, {time}. Nicht Sie?",
+  "The app locked while the passkey was asked for. Unlock it and try again.":
+    "Die App hat sich gesperrt, während nach dem Passkey gefragt wurde. Entsperren Sie sie und versuchen Sie es noch einmal.",
+  "A passkey was allowed to sign in and unlock your library without the password on {device}, {time}. Not you?":
+    "Ein Passkey darf jetzt ohne Passwort anmelden und die Bibliothek entsperren: {device}, {time}. Nicht Sie?",
   "New recovery codes were made on {device}, {time}; the old ones no longer work. Not you?":
     "Neue Wiederherstellungscodes wurden erstellt: {device}, {time}. Die alten gelten nicht mehr. Nicht Sie?",
   "A new recovery key was made on {device}, {time}; the old one no longer works. Not you? Make a new one in Cipherfilm in the browser.":
@@ -200,6 +204,6 @@ export const deSecurity: Record<string, string> = {
   "{name} unlocks without the password": "{name} entsperrt ohne Passwort",
   "Tap to make it a second step only again": "Tippen, damit er wieder nur zweiter Schritt ist",
   "Sign in and unlock with this passkey alone": "Mit diesem Passkey allein anmelden und entsperren",
-  "Anyone who can use this passkey can open your photos, without your password. If it syncs (a password manager, your Google account), that includes every device of that account. Your password and recovery key keep working.":
-    "Wer diesen Passkey verwenden kann, kann Ihre Fotos öffnen, ohne Ihr Passwort. Wird er synchronisiert (Passwortmanager, Google-Konto), gilt das für jedes Gerät dieses Kontos. Ihr Passwort und Ihr Wiederherstellungsschlüssel funktionieren weiterhin.",
+  "Anyone who can use this passkey can open your photos, without your password. If it syncs (a password manager or your phone's account), that includes every device of that account. If your server is only on a private network, the passkey is asked for on its page in the browser, and you trust the server with it as on the web. Your password and recovery key keep working; changing your password turns this off.":
+    "Wer diesen Passkey verwenden kann, kann Ihre Fotos öffnen, ohne Ihr Passwort. Wird er synchronisiert (Passwortmanager oder das Konto Ihres Handys), gilt das für jedes Gerät dieses Kontos. Ist Ihr Server nur in einem privaten Netz erreichbar, wird der Passkey auf seiner Seite im Browser abgefragt, und Sie vertrauen dem Server damit wie im Web. Ihr Passwort und Ihr Wiederherstellungsschlüssel funktionieren weiterhin; eine Passwortänderung schaltet das aus.",
 };

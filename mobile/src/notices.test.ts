@@ -55,6 +55,16 @@ describe("notices", () => {
     }
   });
 
+  it("words a new sign-in passkey and leads to the list of them", () => {
+    setLang("en");
+    const n: Notice = { id: 1, kind: "passkey_unlock", device: "Firefox on Linux", at: 1_700_000_000 };
+    expect(noticeText(n)).toMatch(/^A passkey that signs in and unlocks your library without the password was added on Firefox on Linux, .+\. Not you\?$/);
+    expect(noticeOpens("passkey_unlock")).toBe("signin-passkeys");
+    setLang("de");
+    expect(noticeText(n)).toMatch(/^Ein Passkey, der ohne Passwort anmeldet und Ihre Mediathek entsperrt, wurde hinzugefügt: Firefox auf Linux, /);
+    setLang("en");
+  });
+
   it("words a new recovery key made on another device, with no button (it is made in the browser)", () => {
     setLang("en");
     const n: Notice = { id: 1, kind: "recovery_key", device: "Firefox on Linux", at: 1_700_000_000 };

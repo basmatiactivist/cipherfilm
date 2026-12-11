@@ -3,6 +3,7 @@ import * as auth from "./auth";
 import { mem } from "./state";
 import { Card, ErrorLine, Field, Submit, VersionLine, useAction } from "./components";
 import { passkeysSupported } from "./passkeys";
+import { Icon } from "./icons";
 
 // The two screens a returning visitor may see first; everything else in screens.tsx loads when it's needed.
 type Nav = (to: string) => void;
@@ -69,7 +70,7 @@ export function Unlock({ onDone, onSignOut }: { onDone: () => void; onSignOut: (
         <ErrorLine text={error} />
         <Submit busy={busy} label="Unlock" busyLabel="Unlocking…" />
       </form>
-      {canKey && <div class="row"><button type="button" class="btn secondary" disabled={busy} onClick={() => run(async () => { const p = ready.current; ready.current = null; await auth.unlockWithPasskey(p ?? undefined); onDone(); })}>Unlock with a passkey</button></div>}
+      {canKey && <div class="row"><button type="button" class="btn secondary" disabled={busy} onClick={() => run(async () => { const p = ready.current; ready.current = null; await auth.unlockWithPasskey(p ?? undefined); onDone(); })}><Icon name="fingerprint" />Unlock with passkey</button></div>}
       <p class="aside"><button class="link" onClick={onSignOut}>Sign out instead</button></p>
     </Card>
   );
@@ -130,16 +131,17 @@ function CodeForm({ step, onDone, onRestart }: { step: auth.CodeStep; onDone: ()
   );
 }
 
-/** Signing in with a passkey alone (docs/CRYPTO.md, passkey unlock): no e-mail, no password. Works only with a passkey
- *  whose unlock was turned on under Two-step sign-in; any other gets a plain answer. */
+/** Signing in with a passkey alone (docs/CRYPTO.md, sign-in passkeys): no e-mail, no password. Works only with a passkey
+ *  added under Sign in with passkey; one of two-step sign-in gets a plain answer. */
 function PasskeySignIn({ busy, run, onDone }: { busy: boolean; run: (f: () => Promise<void>) => void; onDone: () => void }) {
   const ready = useRef<ReturnType<typeof auth.preparePasskeySignIn> | null>(null);
   const prepare = () => { if (!ready.current) { ready.current = auth.preparePasskeySignIn(); ready.current.catch(() => { ready.current = null; }); } };
   useEffect(() => { if (!busy) prepare(); }, [busy]);
   return (
-    <div class="row passkey-signin">
+    <div class="passkey-signin">
+      <p class="or" aria-hidden="true">or</p>
       <button type="button" class="btn secondary" disabled={busy} onClick={() => run(async () => { const p = ready.current; ready.current = null; await auth.loginWithPasskey(p ?? undefined); onDone(); })}>
-        Use a passkey
+        <Icon name="fingerprint" />Sign in with passkey
       </button>
     </div>
   );

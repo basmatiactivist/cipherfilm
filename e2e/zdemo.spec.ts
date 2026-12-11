@@ -22,7 +22,7 @@ async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 }
 
@@ -69,7 +69,7 @@ test.describe.serial("public demo", () => {
       await expect(page.getByText(title, { exact: true })).toHaveCount(0);
     }
     await openMenuItem(page, "Sign out");
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
     await ctx.close();
   });
 });

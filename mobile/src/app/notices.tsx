@@ -58,7 +58,8 @@ function Item({ n, unread }: { n: Notice; unread: boolean }) {
         <Text variant="bodyMedium">{noticeText(n)}</Text>
         <View style={st.row}>
           {open === "devices" ? <Button compact onPress={() => router.push("/devices")}>{t("Review devices")}</Button>
-            : open === "two-step" ? <Button compact onPress={() => router.push("/two-step")}>{t("Two-step sign-in")}</Button> : null}
+            : open === "two-step" ? <Button compact onPress={() => router.push("/two-step")}>{t("Two-step sign-in")}</Button>
+            : open === "signin-passkeys" ? <Button compact onPress={() => router.push("/signin-passkeys")}>{t("Sign in with passkey")}</Button> : null}
           <Button compact onPress={() => dismissNotice(n.id)}>{t("Remove")}</Button>
         </View>
       </View>

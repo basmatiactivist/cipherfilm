@@ -14,7 +14,7 @@ async function signIn(browser: Browser) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(CAROL);
   await page.getByLabel("Password").fill(CAROL_PW);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
   return { ctx, page };
 }

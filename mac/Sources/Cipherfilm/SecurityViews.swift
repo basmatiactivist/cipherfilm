@@ -1,4 +1,5 @@
-// Settings › Security: two-step sign-in (server/twofactor.go) and the account's signed-in devices; and the toolbar's
+// Settings › Security: sign-in passkeys (server/signinpasskeys.go), two-step sign-in (server/twofactor.go) and the
+// account's signed-in devices; and the toolbar's
 // bell with the account's notices (a new sign-in elsewhere, two-step sign-in turned off or changed).
 import AppKit
 import CipherfilmCore
@@ -27,6 +28,8 @@ struct SecuritySettings: View {
       if let me = model.me {
         PaneDivider()
         if !me.isDemo {
+          SigninPasskeysSection()
+          PaneDivider()
           TwoFactorSection()
           PaneDivider()
         }
@@ -65,6 +68,201 @@ struct NoticeNotificationsSection: View {
   DispatchQueue.main.asyncAfter(deadline: .now() + 60) { if pb.changeCount == mine { pb.clearContents() } }
 }
 
+// ---- sign-in passkeys ----
+
+/** Passkeys that sign in and unlock without the password: a list of their own, apart from two-step sign-in's. */
+struct SigninPasskeysSection: View {
+  @Environment(AppModel.self) private var model
+  @State private var list: SigninPasskeys.List?
+  @State private var status: TwoFactor.Status?
+  @State private var twoStepKeys: [Passkeys.Item] = []
+  @State private var error: String?
+  @State private var adding = false
+  @State private var renaming: SigninPasskeys.Item?
+  @State private var removing: SigninPasskeys.Item?
+  @State private var busy = false
+
+  var body: some View {
+    Section_(title: "Sign In with Passkey", subtitle: "A passkey here signs you in and unlocks your photos on its own, without your password and without a code. It is separate from the passkeys of two-step sign-in.") {
+      if let l = list {
+        if !l.passkeys.isEmpty {
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(l.passkeys) { k in
+              HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "touchid").foregroundStyle(Ink.teal).frame(width: 22).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(k.name).font(Typo.label)
+                  Text(Self.detail(k)).font(Typo.caption).foregroundStyle(Ink.muted)
+                }
+                Spacer()
+                Button("Rename…") { renaming = k }.disabled(busy)
+                Button("Remove…") { removing = k }.disabled(busy)
+              }
+              .padding(.vertical, 6)
+              if k.id != l.passkeys.last?.id { Divider() }
+            }
+          }
+        } else {
+          Text("None yet. Your password signs in.").font(Typo.caption).foregroundStyle(.secondary)
+        }
+        if !l.available {
+          Text("Passkeys can't be used with your server's address.").font(Typo.caption).foregroundStyle(.secondary)
+        } else if l.passkeys.count >= l.max {
+          Text("An account can have at most \(l.max) sign-in passkeys.").font(Typo.caption).foregroundStyle(.secondary)
+        } else {
+          Button("Add a Sign-In Passkey…") { adding = true }.disabled(busy || model.phase != .unlocked)
+          if model.phase != .unlocked { NeedsUnlock() }
+        }
+      } else if error == nil {
+        ProgressView().controlSize(.small)
+      }
+      if let error { Text(error).font(Typo.caption).foregroundStyle(Ink.danger) }
+    }
+    .task { await load() }
+    .sheet(isPresented: $adding, onDismiss: { Task { await load() } }) {
+      AddSigninPasskeySheet(on: status?.enabled ?? false, hasApp: status?.hasApp ?? false, hasPasskey: twoStepKeys.contains { $0.here }).environment(model)
+    }
+    .sheet(item: $renaming, onDismiss: { Task { await load() } }) { k in
+      RenameSigninPasskeySheet(key: k).environment(model)
+    }
+    .alert("Remove \(removing?.name ?? "this passkey")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+      Button("Remove", role: .destructive) { if let k = removing { remove(k) } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("It can't sign in any more. Your password manager or device may still keep the passkey itself; you can delete it there.")
+    }
+  }
+
+  static func detail(_ k: SigninPasskeys.Item) -> String {
+    func day(_ t: Int64) -> String { Date(timeIntervalSince1970: TimeInterval(t)).formatted(date: .abbreviated, time: .omitted) }
+    let used = k.last_used_at > k.created_at ? "last used \(day(k.last_used_at))" : "not used yet"
+    return "Added \(day(k.created_at)) · \(used)" + (k.here ? "" : " · \(k.rp_id)")
+  }
+
+  private func remove(_ k: SigninPasskeys.Item) {
+    guard let api = model.api else { return }
+    busy = true; error = nil
+    Task {
+      do { try await SigninPasskeys.remove(api: api, id: k.id) } catch { self.error = say(error) }
+      busy = false
+      await load()
+    }
+  }
+
+  private func load() async {
+    guard let api = model.api else { return }
+    do {
+      list = try await SigninPasskeys.list(api: api)
+      status = try? await TwoFactor.status(api: api)
+      twoStepKeys = (try? await Passkeys.list(api: api)) ?? []
+      error = nil
+    } catch { self.error = say(error) }
+  }
+}
+
+/** Adding a sign-in passkey: what it means, a name, the password and, while two-step sign-in is on, the second step;
+ *  then the browser makes the passkey and asks for it once more for its secret (AppModel.addSigninPasskey). */
+struct AddSigninPasskeySheet: View {
+  let on: Bool
+  let hasApp: Bool
+  let hasPasskey: Bool
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+  @State private var name = "Passkey on this Mac"
+  @State private var password = ""
+  @State private var code = ""
+  @State private var way: CodeStepView.Way = .code
+  @State private var busy = false
+  @State private var error: String?
+
+  private var ready: Bool {
+    !busy && !password.isEmpty && !name.trimmingCharacters(in: .whitespaces).isEmpty && (!on || SecondStepFields.ready(code, way))
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Add a sign-in passkey").font(Typo.dialog)
+      Text("This passkey then signs you in and unlocks your photos on its own, without your password and without a code. Your browser opens on your server's address to make it, and asks for it once more to finish.")
+        .font(Typo.body).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+      Text("Anyone who can use this passkey can open your photos without the password. If it syncs (in a password manager or your account on other devices), that includes every device of that account. On this Mac the passkey is asked for on your server's own page, so you trust the server with it as you do in the browser. Your password and recovery key keep working.")
+        .font(Typo.caption).foregroundStyle(Ink.danger).fixedSize(horizontal: false, vertical: true)
+      VStack(alignment: .leading, spacing: 6) {
+        FieldLabel(text: "Name")
+        TextField("", text: $name).field()
+      }
+      SecureField("Your password", text: $password).textContentType(.password).onSubmit(go)
+      if on { SecondStepFields(code: $code, way: $way, hasApp: hasApp, hasPasskey: hasPasskey, onSubmit: go) }
+      if let error { Note(text: error) }
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.buttonStyle(SecondaryButton()).keyboardShortcut(.cancelAction).disabled(busy)
+        Button(action: go) { BusyLabel(busy, "Continue in the Browser", "Waiting for the browser…") }.buttonStyle(PrimaryButton())
+          .disabled(!ready).keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(24).frame(width: 500)
+    .background(Ink.card)
+    .onAppear { way = SecondStepFields.start(hasApp: hasApp, hasPasskey: hasPasskey) }
+  }
+
+  private func go() {
+    guard let api = model.api, ready else { return }
+    busy = true; error = nil
+    let pw = password, n = name.trimmingCharacters(in: .whitespaces)
+    Task {
+      do {
+        let s2 = try await secondStep(api, on: on, way: way, code: code)
+        try await model.addSigninPasskey(name: n, password: pw, second: s2)
+        password = ""; dismiss()
+      } catch { self.error = say(error); code = "" }
+      busy = false
+    }
+  }
+}
+
+struct RenameSigninPasskeySheet: View {
+  let key: SigninPasskeys.Item
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+  @State private var name = ""
+  @State private var busy = false
+  @State private var error: String?
+
+  private var clean: String { name.trimmingCharacters(in: .whitespaces) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Rename passkey").font(Typo.dialog)
+      VStack(alignment: .leading, spacing: 6) {
+        FieldLabel(text: "Name")
+        TextField("", text: $name).field().onSubmit(go)
+      }
+      if let error { Note(text: error) }
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.buttonStyle(SecondaryButton()).keyboardShortcut(.cancelAction).disabled(busy)
+        Button(action: go) { BusyLabel(busy, "Rename", "Saving…") }.buttonStyle(PrimaryButton())
+          .disabled(busy || clean.isEmpty || clean == key.name).keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(24).frame(width: 400)
+    .background(Ink.card)
+    .onAppear { name = key.name }
+  }
+
+  private func go() {
+    guard let api = model.api, !busy, !clean.isEmpty, clean != key.name else { return }
+    busy = true; error = nil
+    let n = clean
+    Task {
+      do { try await SigninPasskeys.rename(api: api, id: key.id, name: n); dismiss() } catch { self.error = say(error) }
+      busy = false
+    }
+  }
+}
+
+// ---- two-step sign-in, continued ----
+
 struct TwoFactorSection: View {
   @Environment(AppModel.self) private var model
   @State private var status: TwoFactor.Status?
@@ -73,7 +271,6 @@ struct TwoFactorSection: View {
   @State private var setup = false
   @State private var action: ProofSheet.Mode?
   @State private var shownCodes: [String]?
-  @State private var unlockKey: Passkeys.Item?
 
   private var on: Bool { status?.enabled ?? false }
   private var hasApp: Bool { status?.hasApp ?? false }
@@ -103,14 +300,8 @@ struct TwoFactorSection: View {
                   Text(k.name).font(Typo.body)
                   Text(k.last_used_at > 0 ? "Last used \(Date(timeIntervalSince1970: TimeInterval(k.last_used_at)).formatted(date: .abbreviated, time: .omitted))" + (k.here ? "" : " · \(k.rp_id)")
                        : "Not used yet" + (k.here ? "" : " · \(k.rp_id)")).font(Typo.caption).foregroundStyle(Ink.muted)
-                  if k.unlock == true { Text("Signs in and unlocks without your password").font(Typo.caption).foregroundStyle(Ink.muted) }
                 }
                 Spacer()
-                if k.unlock == true {
-                  Button("Stop Unlocking") { stopUnlock(k) }
-                } else if k.here {
-                  Button("Unlock with It…") { unlockKey = k }
-                }
                 Button("Remove…") { action = .removeKey(k) }
               }
             }
@@ -140,22 +331,12 @@ struct TwoFactorSection: View {
     .sheet(item: $action, onDismiss: { Task { await load() } }) { m in
       ProofSheet(mode: m, on: on, hasApp: hasApp, hasPasskey: hereKeys, onlyStep: keys.count == 1 && !hasApp) { codes in shownCodes = codes }.environment(model)
     }
-    .sheet(item: $unlockKey, onDismiss: { Task { await load() } }) { k in
-      UnlockPasskeySheet(key: k).environment(model)
-    }
     .sheet(isPresented: Binding(get: { shownCodes != nil }, set: { if !$0 { shownCodes = nil } })) {
       VStack(alignment: .leading, spacing: 14) {
         RecoveryCodesView(codes: shownCodes ?? [], fresh: true)
         HStack { Spacer(); Button("I Saved Them") { shownCodes = nil }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction) }
       }
       .padding(24).frame(width: 460).background(Ink.card)
-    }
-  }
-
-  private func stopUnlock(_ k: Passkeys.Item) {
-    guard let api = model.api else { return }
-    Task {
-      do { try await Passkeys.removeUnlock(api: api, id: k.id); await load() } catch { self.error = say(error) }
     }
   }
 
@@ -167,46 +348,6 @@ struct TwoFactorSection: View {
       error = nil
     } catch { self.error = say(error) }
     await model.refreshMe()
-  }
-}
-
-/** Letting a passkey sign in and unlock without the password (passkey unlock): what it means, the password, then the
- *  passkey in the browser. A provider without the secret (PRF) leaves it a second step only. */
-struct UnlockPasskeySheet: View {
-  let key: Passkeys.Item
-  @Environment(AppModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
-  @State private var password = ""
-  @State private var busy = false
-  @State private var error: String?
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text("Unlock with \(key.name)").font(Typo.dialog)
-      Text("This passkey can then sign you in and unlock your photos on its own, without your password and without a code.")
-        .font(Typo.body).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-      Text("Anyone who can use this passkey can open your photos. If it syncs (in a password manager or your account on other devices), that includes every device of that account. On this Mac the passkey is asked for on your server's own page, so you trust the server with it as you do in the browser. Your password and recovery key keep working; changing your password turns this off.")
-        .font(Typo.caption).foregroundStyle(Ink.danger).fixedSize(horizontal: false, vertical: true)
-      SecureField("Your password", text: $password).textContentType(.password).onSubmit(go)
-      if let error { Note(text: error) }
-      HStack {
-        Spacer()
-        Button("Cancel") { dismiss() }.buttonStyle(SecondaryButton()).keyboardShortcut(.cancelAction).disabled(busy)
-        Button(action: go) { BusyLabel(busy, "Continue in the Browser", "Waiting for the browser…") }.buttonStyle(PrimaryButton())
-          .disabled(busy || password.isEmpty).keyboardShortcut(.defaultAction)
-      }
-    }
-    .padding(24).frame(width: 480).background(Ink.card)
-  }
-
-  private func go() {
-    guard !password.isEmpty, !busy else { return }
-    busy = true; error = nil
-    let pw = password
-    Task {
-      do { try await model.letPasskeyUnlock(id: key.id, password: pw); password = ""; dismiss() } catch { self.error = say(error) }
-      busy = false
-    }
   }
 }
 

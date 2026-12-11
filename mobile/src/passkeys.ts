@@ -1,5 +1,6 @@
-// Passkeys as the second step of a sign-in (server/passkeys.go), through Android's Credential Manager (Passkeys.kt).
-// Never instead of the password, which derives the keys: only instead of the code from the authenticator app.
+// Passkeys through Android's Credential Manager (Passkeys.kt): as the second step of a sign-in (server/passkeys.go),
+// only instead of the code from the authenticator app; and sign-in passkeys (server/signinpasskeys.go), a list of their
+// own, which sign in and unlock alone with a copy of the master key wrapped under their PRF secret.
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, server } from "./api";
 import { passkeyFor, passkeyTrouble } from "./twoStep";
@@ -9,7 +10,7 @@ import { getSodium } from "@crypto/sodium";
 import { prfSalt } from "@crypto/account";
 
 type J = Record<string, unknown>;
-export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number; unlock?: boolean }
+export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
 /** What a change to two-step sign-in sends: the password proof and the second step, a code or a passkey's answer. */
 export interface Proof { current_auth: string; code?: string; passkey?: J }
 
@@ -64,8 +65,23 @@ async function passkey(op: "get" | "create", options: J): Promise<J> {
 }
 
 export const getPasskey = (options: J): Promise<J> => passkey("get", options);
-/** PRF is asked for when the passkey is made (a security key turns hmac-secret on only then), so it can unlock later. */
+/** PRF is asked for when the passkey is made (a security key turns hmac-secret on only then), so it can unlock later.
+ *  Whatever extensions the server's options name, only that one is asked for. */
 const createPasskey = (options: J): Promise<J> => passkey("create", { ...options, extensions: { prf: {} } });
+
+/** Whether a new passkey's provider says it has the PRF secret (undefined: it doesn't say, as through the browser). */
+export function prfEnabled(answer: J): boolean | undefined {
+  const enabled = ((answer.clientExtensionResults as J | undefined)?.prf as J | undefined)?.enabled;
+  return typeof enabled === "boolean" ? enabled : undefined;
+}
+
+/** Makes a sign-in passkey: its answer without any extension results (they never go to the server), and whether its
+ *  provider says it can give the secret that unlocks. */
+export async function createSigninPasskey(options: J): Promise<{ answer: J; prf: boolean | undefined }> {
+  const answer = await createPasskey(options);
+  const prf = prfEnabled(answer);
+  return { answer: { ...answer, clientExtensionResults: {} }, prf };
+}
 
 export const list = () => api<{ passkeys: Passkey[]; available: boolean }>("GET", "/api/me/passkeys");
 export const remove = (id: string, proof: Proof) => api<{ two_factor: boolean }>("DELETE", `/api/me/passkeys/${encodeURIComponent(id)}`, proof);
@@ -84,9 +100,28 @@ export async function add(proof: Proof, name: string): Promise<string[] | null> 
   return r.recovery_codes ?? null;
 }
 
-// ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §5) ----
+// ---- sign-in passkeys (server/signinpasskeys.go, docs/CRYPTO.md §5) ----
 
-export const noSecret = () => t("This passkey can't unlock your library: the password manager it's in doesn't support it. It still works as the second step of a sign-in.");
+export interface SigninPasskey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+
+/** What to say when a passkey's provider gives no secret for the app's salt (no PRF). */
+export const noSecret = () => t("This passkey can't sign in on its own: the password manager or device it's in can't give it the secret it needs. Use another one, like your phone's or computer's own, or a newer password manager.");
+
+export const signinList = () => api<{ passkeys: SigninPasskey[]; available: boolean; max: number }>("GET", "/api/me/signin-passkeys");
+export const signinRename = (id: string, name: string) => api("PATCH", `/api/me/signin-passkeys/${encodeURIComponent(id)}`, { name });
+export const signinRemove = (id: string) => api("DELETE", `/api/me/signin-passkeys/${encodeURIComponent(id)}`, {});
+/** Step 1: the password and, while two-step sign-in is on, the second step; the options to make the passkey with. */
+export const signinBegin = async (proof: Proof): Promise<J> => (await api<{ options: J }>("POST", "/api/me/signin-passkeys/begin", proof)).options;
+/** Step 2: the new passkey (no extension results); the options of the challenge it answers next, and its id. */
+export const signinCheck = (credential: J, name: string) => api<{ options: J; cred_id: string; salt_v?: number }>("POST", "/api/me/signin-passkeys/check", { credential, name });
+/** Step 3: its answer (no extension results) and the master key wrapped with its secret; only then is it stored. */
+export const signinAdd = (credential: J, wrapped: string) => api<{ passkey: SigninPasskey }>("PUT", "/api/me/signin-passkeys", { credential, wrapped_master_prf: wrapped });
+
+/** Whether two credential ids (base64url, padded or not, or plain base64) are the same. */
+export function sameCredId(a: string, b: string): boolean {
+  const n = (s: string) => s.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return !!a && !!b && n(a) === n(b);
+}
 
 const b64uOf = (s: Awaited<ReturnType<typeof getSodium>>, u: Uint8Array) => s.to_base64(u, s.base64_variants.URLSAFE_NO_PADDING);
 
@@ -133,9 +168,3 @@ export async function passkeyWithSecret(options: J): Promise<{ answer: J; secret
     try { return await viaPage(); } catch (e2) { throw passkeyError(e2); }
   }
 }
-
-export const beginUnlock = async (id: string, currentAuth: string): Promise<J> =>
-  (await api<{ options: J }>("POST", `/api/me/passkeys/${encodeURIComponent(id)}/unlock/begin`, { current_auth: currentAuth })).options;
-export const finishUnlock = (id: string, credential: J, wrapped: string) =>
-  api("PUT", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, { credential, wrapped_master_prf: wrapped });
-export const removeUnlock = (id: string) => api("DELETE", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, {});

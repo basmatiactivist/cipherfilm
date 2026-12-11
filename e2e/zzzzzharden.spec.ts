@@ -16,7 +16,7 @@ async function signIn(page: Page, email = ERIN, pw = ERIN_PW) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(pw);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 }
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
@@ -135,7 +135,7 @@ test.describe.serial("hardening", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Albums" })).toBeFocused();
     await page.getByLabel("New album name").fill("x");
     await page.getByRole("button", { name: "Create album" }).click();
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("Your session has ended")).toBeVisible();
     await ctx.close();
   });

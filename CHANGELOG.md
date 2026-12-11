@@ -7,6 +7,16 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Changed
+- Passkey sign-in is now its own list, apart from two-step sign-in (web, Android, Mac): Account › Sign in with
+  passkey (Mac: Settings › Security). A sign-in passkey signs in and unlocks without the password or a code; it never
+  counts as a second step, and a two-step passkey never signs in alone. Adding one needs the password and, while
+  two-step sign-in is on, a second step too; it is made and then confirmed once more, and stored only when it can
+  unlock. 2.12.0's passkeys with unlock turned on are moved over and keep working (they stay a second step as well).
+  A password change or a recovery keeps the sign-in passkeys. The sign-in button now reads "Sign in with passkey",
+  with a fingerprint. Apps of 2.12.0 are told to update when they try to turn unlock on. Needs the server of this
+  release.
+
 ## [2.12.0] - 2026-12-10
 
 ### Added

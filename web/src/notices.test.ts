@@ -52,6 +52,7 @@ describe("notices", () => {
     expect(noticeAction({ id: 1, kind: "sign_in", device: "", at: 1 })).toEqual({ open: "devices", label: "Review devices" });
     expect(noticeAction({ id: 2, kind: "2fa_reset", device: "", at: 1 })).toEqual({ open: "2fa", label: "Open Account" });
     expect(noticeAction({ id: 3, kind: "password_used", device: "", at: 1 })).toEqual({ open: "password", label: "Change your password" });
+    expect(noticeAction({ id: 4, kind: "passkey_unlock", device: "", at: 1 })).toEqual({ open: "signin", label: "Review sign-in passkeys" });
   });
   it("tells of a new recovery key made on another device", () => {
     const n = { id: 4, kind: "recovery_key" as const, device: "Pixel 8 (Android app)", at: 1_700_000_000 };

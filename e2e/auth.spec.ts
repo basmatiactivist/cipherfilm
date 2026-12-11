@@ -29,7 +29,7 @@ async function signIn(page: Page, email: string, pw: string) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(pw);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 async function newContext(browser: Browser, opts = {}) {
@@ -62,7 +62,7 @@ test.describe.serial("accounts", () => {
     // a fresh visitor now gets the login page, not setup
     const fresh = await newContext(browser);
     await fresh.page.goto("/");
-    await expect(fresh.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(fresh.page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
     await fresh.ctx.close();
 
     await signIn(page, ADMIN, ADMIN_PW);
@@ -107,7 +107,7 @@ test.describe.serial("accounts", () => {
     await signIn(page, BOB, "wrong-password-here");
     await expect(page.getByRole("alert")).toContainText(/wrong e-mail or password/i, { timeout: 30_000 });
     await page.getByLabel("Password").fill(BOB_PW);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 
     // a reload keeps the tab unlocked (web/src/keep.ts); a new tab of the same browser asks for the password
@@ -138,7 +138,7 @@ test.describe.serial("accounts", () => {
     await page.getByRole("button", { name: "Account menu" }).click();
     const started = Date.now();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible({ timeout: 3_000 });
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible({ timeout: 3_000 });
     expect(Date.now() - started).toBeLessThan(3_000);
     expect(await page.evaluate(() => sessionStorage.getItem("cf.mk"))).toBeNull();
     await expect.poll(() => asked).toBe(true);
@@ -167,7 +167,7 @@ test.describe.serial("accounts", () => {
     await expect(b.page.getByText("Password changed.")).toBeVisible({ timeout: 30_000 });
 
     await a.page.reload();
-    await expect(a.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(a.page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
     await a.ctx.close();
     await b.ctx.close();
   });
@@ -199,7 +199,7 @@ test.describe.serial("accounts", () => {
 
     // the other browser learns it at its next request, also after a reload, and keeps nothing to unlock
     await b.page.reload();
-    await expect(b.page.getByRole("heading", { name: "Sign in" })).toBeVisible({ timeout: 30_000 });
+    await expect(b.page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(b.page.getByText(/signed out from another device/)).toBeVisible();
     expect(await b.page.evaluate(() => sessionStorage.getItem("cf.mk"))).toBeNull();
     await a.ctx.close();
@@ -224,11 +224,11 @@ test.describe.serial("accounts", () => {
     const newWords = await saveKey(page);
     expect(newWords).not.toEqual(bobWords);
 
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
     await signIn(page, BOB, BOB_PW2);
     await expect(page.getByRole("alert")).toBeVisible({ timeout: 30_000 }); // old password is dead
     await page.getByLabel("Password").fill(NEW);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
     await ctx.close();
   });
@@ -236,7 +236,7 @@ test.describe.serial("accounts", () => {
   test("phone viewport: no horizontal scroll on sign-in and recovery key", async ({ browser }) => {
     const { ctx, page } = await newContext(browser, { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     expect(await overflow()).toBe(false);
     for (const input of await page.locator("input").all()) {

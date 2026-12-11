@@ -159,7 +159,7 @@ export function Recover({ nav, onKeys }: { nav: Nav; onKeys: (k: auth.PendingKey
   );
 }
 
-/** open: the panel a notice led to ("devices", "2fa", "password" or "recovery"). */
+/** open: the panel a notice led to ("devices", "2fa", "signin", "password" or "recovery"). */
 export function Account({ open }: { open?: string }) {
   const [kit, setKit] = useState<auth.PendingKey | null>(null);
   if (kit) return <RecoveryKey pending={kit} title="Save your new recovery key" replacing onDone={() => setKit(null)} />;
@@ -172,6 +172,7 @@ export function Account({ open }: { open?: string }) {
       {/* the public demo login: one stranger must not lock out the next (the server refuses these anyway) */}
       {!mem.me!.demo && <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />}
       {!mem.me!.demo && <ChangePassword open={open === "password"} />}
+      {!mem.me!.demo && <SigninPasskeysPanel open={open === "signin"} />}
       {!mem.me!.demo && <TwoFactorPanel open={open === "2fa"} />}
       {!mem.me!.demo && <DevicesPanel open={open === "devices"} />}
       <SearchPanel />
@@ -276,7 +277,7 @@ function DeleteAccount() {
 
 /** Two-step sign-in: a code from an authenticator app, or a passkey, at every new sign-in. Unlocking this browser again
  *  doesn't ask. */
-type TfMode = "" | "setup" | "qr" | "off" | "new" | "codes" | "addkey" | "removeapp" | { remove: pk.Passkey } | { rename: pk.Passkey } | { unlock: pk.Passkey };
+type TfMode = "" | "setup" | "qr" | "off" | "new" | "codes" | "addkey" | "removeapp" | { remove: pk.Passkey } | { rename: pk.Passkey };
 
 function TwoFactorPanel({ open }: { open?: boolean }) {
   const [st, setSt] = useState<tf.TwoFactorStatus | null>(null);
@@ -356,12 +357,8 @@ function TwoFactorPanel({ open }: { open?: boolean }) {
                   <div class="devtext">
                     <strong>{k.name}</strong>
                     <p class="small">Added {new Date(k.created_at * 1000).toLocaleDateString()}{k.last_used_at ? `, last used ${new Date(k.last_used_at * 1000).toLocaleDateString()}` : ", not used yet"}{k.here ? "" : ` · for ${k.rp_id}`}</p>
-                    {k.unlock && <p class="small">Signs in and unlocks your library without your password.</p>}
                   </div>
                   <div class="row">
-                    {k.unlock
-                      ? <button class="btn secondary" disabled={busy} onClick={() => run(async () => { await pk.removeUnlock(k.id); done(); })}>Stop unlocking</button>
-                      : canPasskey && k.here && <button class="btn secondary" onClick={() => setMode({ unlock: k })}>Unlock with it…</button>}
                     <button class="btn secondary" onClick={() => setMode({ rename: k })}>Rename</button>
                     <button class="btn secondary warn" onClick={() => setMode({ remove: k })}>Remove…</button>
                   </div>
@@ -410,7 +407,6 @@ function TwoFactorPanel({ open }: { open?: boolean }) {
         keys.length === 1 && !totp ? `Removing "${mode.remove.name}", your only second step, turns two-step sign-in off.` : `Remove "${mode.remove.name}"? It can't be used to sign in any more.`,
         "Remove", async (p) => { await pk.remove(mode.remove.id, p); done(); }, true)}
       {typeof mode === "object" && "rename" in mode && <RenamePasskey key={mode.rename.id} k={mode.rename} onDone={done} onCancel={reset} />}
-      {typeof mode === "object" && "unlock" in mode && <UnlockPasskey key={mode.unlock.id} k={mode.unlock} onDone={done} onCancel={reset} />}
       {mode === "" && error && <ErrorLine text={error} />}
     </Acc>
   );
@@ -521,47 +517,130 @@ function AddPasskey(p: { second: boolean; passkey: boolean; onDone: (codes: stri
   );
 }
 
-/** Letting a passkey sign in and unlock without the password: what that means, the password, then the passkey (on a tap,
- *  so the browser's dialog may open). A provider without the secret (PRF) leaves it a second step only. */
-function UnlockPasskey(p: { k: pk.Passkey; onDone: () => void; onCancel: () => void }) {
-  const [pw, setPw] = useState("");
+/** Sign in with passkey: passkeys that sign in and unlock without the password or a code, apart from the passkeys of
+ *  two-step sign-in (server/signinpasskeys.go). Each keeps a copy of the master key that only it can open (PRF). */
+type SpMode = "" | "add" | { remove: pk.SigninPasskey } | { rename: pk.SigninPasskey };
+
+function SigninPasskeysPanel({ open }: { open?: boolean }) {
+  const [keys, setKeys] = useState<pk.SigninPasskey[]>([]);
+  const [available, setAvailable] = useState(true);
+  const [mode, setMode] = useState<SpMode>("");
+  const [stay, setStay] = useState(false);
+  useEffect(() => { if (mode) setStay(true); }, [mode]);
+  const { busy, error, setError, run } = useAction();
+  const load = () => pk.signinList().then((l) => { setKeys(l.passkeys); setAvailable(l.available); }, () => setKeys([]));
+  useEffect(() => { load(); }, []);
+  const reset = () => { setMode(""); setError(""); };
+  const done = () => { reset(); load(); };
+  const canPasskey = pk.passkeysSupported();
+  if (!available) return null;
+  const n = keys.length;
+  return (
+    <Acc icon="fingerprint" title="Sign in with passkey" sub={n ? `${n} passkey${n === 1 ? "" : "s"}: no password needed` : "Off"} open={open || stay || mode !== "" || undefined}>
+      {mode === "" && (
+        <>
+          <p>Sign in and unlock your photos with a passkey alone: no password, no code. The passkey lives in your password manager, your phone or computer, or on a security key, and it is confirmed with your fingerprint, face or device PIN.</p>
+          <p class="hint small">These passkeys are separate from the ones of two-step sign-in. Your password and recovery key keep working.</p>
+          {n > 0 && (
+            <ul class="devices passkeys">
+              {keys.map((k) => (
+                <li key={k.id}>
+                  <div class="devtext">
+                    <strong>{k.name}</strong>
+                    <p class="small">Added {new Date(k.created_at * 1000).toLocaleDateString()}{k.last_used_at > k.created_at ? `, last used ${new Date(k.last_used_at * 1000).toLocaleDateString()}` : ""}{k.here ? "" : ` · for ${k.rp_id}`}</p>
+                  </div>
+                  <div class="row">
+                    <button class="btn secondary" onClick={() => setMode({ rename: k })}>Rename</button>
+                    <button class="btn secondary warn" onClick={() => setMode({ remove: k })}>Remove…</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {canPasskey ? <button class="btn secondary" onClick={() => setMode("add")}><Icon name="fingerprint" />Add a sign-in passkey…</button>
+            : <p class="small">This browser can't use passkeys here{location.protocol === "https:" ? "" : " (it needs the https address)"}.</p>}
+          <ErrorLine text={error} />
+        </>
+      )}
+      {mode === "add" && <AddSigninPasskey onDone={done} onCancel={reset} />}
+      {typeof mode === "object" && "rename" in mode && <RenamePasskey key={mode.rename.id} k={mode.rename} save={pk.signinRename} onDone={done} onCancel={reset} />}
+      {typeof mode === "object" && "remove" in mode && (
+        <>
+          <p>Remove "{mode.remove.name}"? It can't sign you in any more. Your password manager may keep the passkey itself: you can delete it there.</p>
+          <ErrorLine text={error} />
+          <div class="row">
+            <button class="btn danger" disabled={busy} onClick={() => { const k = mode.remove; run(async () => { await pk.signinRemove(k.id); done(); }); }}>{busy ? <><Loader />Removing…</> : "Remove"}</button>
+            <button class="btn secondary" onClick={reset}>Cancel</button>
+          </div>
+        </>
+      )}
+    </Acc>
+  );
+}
+
+/** Adding one: what it means, a name, the password (and the second step while two-step sign-in is on: such a passkey
+ *  skips it), then the passkey is made and, on a second tap, confirmed with the secret that unlocks. */
+function AddSigninPasskey(p: { onDone: () => void; onCancel: () => void }) {
+  const [name, setName] = useState(pk.suggestName(navigator.userAgent));
   const [options, setOptions] = useState<Record<string, unknown> | null>(null);
+  const [made, setMade] = useState<{ options: Record<string, unknown>; credId: string } | null>(null);
+  const [first, setFirst] = useState("");
   const { busy, error, run } = useAction();
-  if (!options) {
+  const on = !!mem.me?.two_factor;
+  const [twoStepKeys, setTwoStepKeys] = useState(false);
+  useEffect(() => { if (on && pk.passkeysSupported()) pk.list().then((l) => setTwoStepKeys(l.passkeys.some((k) => k.here)), () => {}); }, []);
+  const make = async (o: Record<string, unknown>) => {
+    try {
+      setMade(await auth.makeSigninPasskey(o, name));
+      setFirst("");
+    } catch (e) {
+      setFirst(e instanceof Error ? e.message : String(e));
+      setOptions(o);
+    }
+  };
+  if (made) {
     return (
-      <form onSubmit={(e) => { e.preventDefault(); run(async () => { setOptions(await auth.beginPasskeyUnlock(p.k.id, pw)); setPw(""); }); }}>
-        <p>"{p.k.name}" can then sign you in and unlock your photos on its own, without your password and without a code.</p>
-        <p class="warning small">Anyone who can use this passkey can open your photos. If it syncs (in a password manager, or your phone's or computer's account), that includes every device of that account. Your password and recovery key keep working; changing your password turns this off.</p>
-        <Field label="Your password" id="pk-unlock-pw" type="password" value={pw} onInput={setPw} autocomplete="current-password" autofocus />
+      <>
+        <p>One more step: confirm with the new passkey, so it can unlock your photos.</p>
         <ErrorLine text={error} />
         <div class="row">
-          <Submit busy={busy} label="Continue" busyLabel="Checking…" />
+          <button class="btn" disabled={busy} onClick={() => run(async () => {
+            // a challenge is answered once: a failed try starts again from the password
+            try { await auth.finishSigninPasskey(made); } catch (e) { setMade(null); setOptions(null); throw e; }
+            p.onDone();
+          })}>{busy ? <><Loader />Waiting…</> : <><Icon name="fingerprint" />Confirm with the passkey</>}</button>
           <button type="button" class="btn secondary" onClick={p.onCancel}>Cancel</button>
         </div>
-      </form>
+      </>
+    );
+  }
+  if (options) {
+    // the browser's dialog right on this tap: some browsers allow it only then
+    return (
+      <>
+        <p>The passkey wasn't created yet. Try again: your browser or password manager creates it.</p>
+        <ErrorLine text={error || first} />
+        <div class="row">
+          <button class="btn" disabled={busy} onClick={() => run(async () => { await make(options); })}>{busy ? "Waiting…" : "Create the passkey"}</button>
+          <button class="btn secondary" onClick={p.onCancel}>Cancel</button>
+        </div>
+      </>
     );
   }
   return (
     <>
-      <p>Confirm with "{p.k.name}". Your browser or password manager will ask for it.</p>
-      <ErrorLine text={error} />
-      <div class="row">
-        <button class="btn" disabled={busy} onClick={() => run(async () => {
-          // a challenge is answered once: a failed try starts again from the password
-          try { await auth.finishPasskeyUnlock(p.k.id, options); } catch (e) { setOptions(null); throw e; }
-          p.onDone();
-        })}>{busy ? "Waiting…" : "Use the passkey"}</button>
-        <button type="button" class="btn secondary" onClick={p.onCancel}>Cancel</button>
-      </div>
+      <p class="warning small">Anyone who can use this passkey can open your photos, without your password. If it syncs (in a password manager, or your phone's or computer's account), that includes every device of that account.</p>
+      <Field label="Name" id="sp-name" value={name} onInput={setName} hint="To tell your passkeys apart, like the password manager or key it's in." />
+      <ProofForm intro="" submit="Continue" second={on} passkey={on && twoStepKeys} onSubmit={async (pr) => make(await pk.signinBegin(pr))} onCancel={p.onCancel} />
     </>
   );
 }
 
-function RenamePasskey(p: { k: pk.Passkey; onDone: () => void; onCancel: () => void }) {
+function RenamePasskey(p: { k: { id: string; name: string }; onDone: () => void; onCancel: () => void; save?: (id: string, name: string) => Promise<unknown> }) {
   const [name, setName] = useState(p.k.name);
   const { busy, error, run } = useAction();
   return (
-    <form onSubmit={(e) => { e.preventDefault(); run(async () => { await pk.rename(p.k.id, name); p.onDone(); }); }}>
+    <form onSubmit={(e) => { e.preventDefault(); run(async () => { await (p.save ?? pk.rename)(p.k.id, name); p.onDone(); }); }}>
       <Field label="Name" id="pk-rename" value={name} onInput={setName} autofocus />
       <ErrorLine text={error} />
       <div class="row">
@@ -959,7 +1038,7 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
               <span class="avatar" aria-hidden="true">{u.email.slice(0, 1).toUpperCase()}</span>
               <div class="pmain">
                 <strong class="email">{u.email}</strong>
-                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span><span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">passkey unlock</span>}<span class="small">{ago(u.last_login_at)}</span></span>
+                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span><span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">sign-in passkey</span>}<span class="small">{ago(u.last_login_at)}</span></span>
                 <Storage u={u} onSaved={changed} />
               </div>
               <div class="pactions">

@@ -23,7 +23,7 @@ async function signIn(page: Page, email: string, password: string) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 }
 const nav = (page: Page, name: string) => page.locator("nav.side").getByRole("button", { name, exact: true }).click();

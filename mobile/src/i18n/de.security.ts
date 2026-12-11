@@ -146,8 +146,8 @@ export const deSecurity: Record<string, string> = {
     "Ein Passkey wurde aus der Anmeldung in zwei Schritten entfernt: {device}, {time}. Nicht Sie?",
   "The app locked while the passkey was asked for. Unlock it and try again.":
     "Die App hat sich gesperrt, während nach dem Passkey gefragt wurde. Entsperren Sie sie und versuchen Sie es noch einmal.",
-  "A passkey was allowed to sign in and unlock your library without the password on {device}, {time}. Not you?":
-    "Ein Passkey darf jetzt ohne Passwort anmelden und die Bibliothek entsperren: {device}, {time}. Nicht Sie?",
+  "A passkey that signs in and unlocks your library without the password was added on {device}, {time}. Not you?":
+    "Ein Passkey, der ohne Passwort anmeldet und Ihre Mediathek entsperrt, wurde hinzugefügt: {device}, {time}. Nicht Sie?",
   "New recovery codes were made on {device}, {time}; the old ones no longer work. Not you?":
     "Neue Wiederherstellungscodes wurden erstellt: {device}, {time}. Die alten gelten nicht mehr. Nicht Sie?",
   "A new recovery key was made on {device}, {time}; the old one no longer works. Not you? Make a new one in Cipherfilm in the browser.":
@@ -191,19 +191,36 @@ export const deSecurity: Record<string, string> = {
   "New recovery key made": "Neuer Wiederherstellungsschlüssel erstellt",
   "New sign-in to Cipherfilm": "Neue Anmeldung bei Cipherfilm",
   "Security notice from Cipherfilm": "Sicherheitshinweis von Cipherfilm",
-  // passkey unlock (session.ts loginWithPasskey, app/two-step.tsx)
-  "This passkey can't unlock your library: the password manager it's in doesn't support it. It still works as the second step of a sign-in.":
-    "Dieser Passkey kann Ihre Mediathek nicht entsperren: Der Passwortmanager, in dem er liegt, unterstützt das nicht. Als zweiter Schritt einer Anmeldung funktioniert er weiterhin.",
-  "This passkey only confirms a sign-in with your password. Sign in with your password, or let the passkey unlock under Account, Two-step sign-in.":
-    "Dieser Passkey bestätigt nur eine Anmeldung mit Ihrem Passwort. Melden Sie sich mit Ihrem Passwort an, oder lassen Sie den Passkey unter Konto › Anmeldung in zwei Schritten entsperren.",
+  // sign-in passkeys (session.ts loginWithPasskey and addSigninPasskey, app/signin-passkeys.tsx, app/signin.tsx)
   "That passkey wasn't accepted. Try again, or sign in with your password.": "Dieser Passkey wurde nicht akzeptiert. Versuchen Sie es noch einmal, oder melden Sie sich mit Ihrem Passwort an.",
   "That took too long. Try again.": "Das hat zu lange gedauert. Versuchen Sie es noch einmal.",
   "This passkey's copy of your key couldn't be opened. Sign in with your password.": "Die Kopie Ihres Schlüssels für diesen Passkey ließ sich nicht öffnen. Melden Sie sich mit Ihrem Passwort an.",
-  "Unlock with {name}?": "Mit {name} entsperren?",
-  "Unlock with {name}": "Mit {name} entsperren",
-  "{name} unlocks without the password": "{name} entsperrt ohne Passwort",
-  "Tap to make it a second step only again": "Tippen, damit er wieder nur zweiter Schritt ist",
-  "Sign in and unlock with this passkey alone": "Mit diesem Passkey allein anmelden und entsperren",
-  "Anyone who can use this passkey can open your photos, without your password. If it syncs (a password manager or your phone's account), that includes every device of that account. If your server is only on a private network, the passkey is asked for on its page in the browser, and you trust the server with it as on the web. Your password and recovery key keep working; changing your password turns this off.":
-    "Wer diesen Passkey verwenden kann, kann Ihre Fotos öffnen, ohne Ihr Passwort. Wird er synchronisiert (Passwortmanager oder das Konto Ihres Handys), gilt das für jedes Gerät dieses Kontos. Ist Ihr Server nur in einem privaten Netz erreichbar, wird der Passkey auf seiner Seite im Browser abgefragt, und Sie vertrauen dem Server damit wie im Web. Ihr Passwort und Ihr Wiederherstellungsschlüssel funktionieren weiterhin; eine Passwortänderung schaltet das aus.",
+  "or": "oder",
+  "Sign in with passkey": "Mit Passkey anmelden",
+  "Unlock with passkey": "Mit Passkey entsperren",
+  "Sign in and unlock without your password": "Ohne Passwort anmelden und entsperren",
+  "Sign-in passkey added": "Anmelde-Passkey hinzugefügt",
+  "This passkey is for two-step sign-in only. Sign in with your password, or add a passkey under Account, Sign in with passkey.":
+    "Dieser Passkey ist nur für die Anmeldung in zwei Schritten. Melden Sie sich mit Ihrem Passwort an, oder fügen Sie unter Konto › Mit Passkey anmelden einen Passkey hinzu.",
+  "This passkey couldn't be added. Try again, or use another one.": "Dieser Passkey konnte nicht hinzugefügt werden. Versuchen Sie es noch einmal, oder verwenden Sie einen anderen.",
+  "This passkey can't sign in on its own: the password manager or device it's in can't give it the secret it needs. Use another one, like your phone's or computer's own, or a newer password manager.":
+    "Dieser Passkey kann nicht allein anmelden: Der Passwortmanager oder das Gerät, in dem er liegt, kann ihm das nötige Geheimnis nicht geben. Verwenden Sie einen anderen, etwa den Ihres Handys oder Computers, oder einen neueren Passwortmanager.",
+  "Your password manager may have saved the passkey anyway: you can delete it there.": "Ihr Passwortmanager hat den Passkey vielleicht trotzdem gespeichert: Dort können Sie ihn löschen.",
+  "Use the passkey you just made.": "Verwenden Sie den Passkey, den Sie gerade erstellt haben.",
+  "Add a passkey that signs in": "Passkey zum Anmelden hinzufügen",
+  "Rename passkey": "Passkey umbenennen",
+  "A passkey here signs in and unlocks your library on its own, without your password. It's separate from two-step sign-in, whose passkeys only confirm a sign-in with your password.":
+    "Ein Passkey hier meldet Sie an und entsperrt Ihre Mediathek allein, ohne Ihr Passwort. Er ist getrennt von der Anmeldung in zwei Schritten, deren Passkeys nur eine Anmeldung mit Ihrem Passwort bestätigen.",
+  "No passkeys yet.": "Noch keine Passkeys.",
+  "Added {date}": "Hinzugefügt am {date}",
+  "This server can't add passkeys.": "Dieser Server kann keine Passkeys hinzufügen.",
+  "That's the most passkeys an account can have. Remove one to add another.": "Mehr Passkeys kann ein Konto nicht haben. Entfernen Sie einen, um einen anderen hinzuzufügen.",
+  "From this phone, your password manager or a security key": "Von diesem Handy, Ihrem Passwortmanager oder einem Sicherheitsschlüssel",
+  "Your phone asks for the passkey twice: once to make it, once more for the key that opens your library. Your password keeps working.":
+    "Ihr Handy fragt zweimal nach dem Passkey: einmal, um ihn zu erstellen, und noch einmal für den Schlüssel, der Ihre Mediathek öffnet. Ihr Passwort funktioniert weiterhin.",
+  "Anyone who can use this passkey can open your photos, without your password. If it syncs (in a password manager, or your phone's or computer's account), that includes every device of that account.":
+    "Wer diesen Passkey verwenden kann, kann Ihre Fotos öffnen, ohne Ihr Passwort. Wird er synchronisiert (in einem Passwortmanager oder im Konto Ihres Handys oder Computers), gilt das für jedes Gerät dieses Kontos.",
+  "It no longer signs in to Cipherfilm. Your password manager may keep the passkey itself: you can delete it there.":
+    "Er meldet Sie dann nicht mehr bei Cipherfilm an. Ihr Passwortmanager behält den Passkey vielleicht trotzdem: Dort können Sie ihn löschen.",
+  "Confirm with a passkey": "Mit Passkey bestätigen",
 };

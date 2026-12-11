@@ -47,7 +47,7 @@ async function passwordStep(page: Page, email: string, password: string) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 const library = (page: Page) => expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 
@@ -115,10 +115,10 @@ test.describe.serial("two-step sign-in", () => {
     // nothing of the library before the code
     await expect(first.page.getByRole("button", { name: "Timeline" })).toHaveCount(0);
     await code.fill("000000");
-    await first.page.getByRole("button", { name: "Sign in" }).click();
+    await first.page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(first.page.getByRole("alert")).toContainText("code isn't right");
     await code.fill(await freshCode(secret));
-    await first.page.getByRole("button", { name: "Sign in" }).click();
+    await first.page.getByRole("button", { name: "Sign in", exact: true }).click();
     await library(first.page);
 
     // a second browser signs in with a recovery code
@@ -126,7 +126,7 @@ test.describe.serial("two-step sign-in", () => {
     await passwordStep(second.page, GRACE, GRACE_PW);
     await second.page.getByRole("button", { name: "Use a recovery code" }).click();
     await second.page.getByLabel("Recovery code").fill(codes[0].toUpperCase());
-    await second.page.getByRole("button", { name: "Sign in" }).click();
+    await second.page.getByRole("button", { name: "Sign in", exact: true }).click();
     await library(second.page);
 
     // the first browser counts the new sign-in on the bell; its list leads to the device list
@@ -154,7 +154,7 @@ test.describe.serial("two-step sign-in", () => {
     await passwordStep(third.page, GRACE, GRACE_PW);
     await third.page.getByRole("button", { name: "Use a recovery code" }).click();
     await third.page.getByLabel("Recovery code").fill(codes[0]);
-    await third.page.getByRole("button", { name: "Sign in" }).click();
+    await third.page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(third.page.getByRole("alert")).toContainText("code isn't right");
     await third.page.getByRole("button", { name: "Start over" }).click();
     await expect(third.page.getByLabel("E-mail")).toBeVisible();

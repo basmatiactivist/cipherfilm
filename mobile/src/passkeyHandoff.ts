@@ -74,7 +74,7 @@ export async function newState(): Promise<string> {
 export function handoffUrl(server: string, op: "get" | "create", options: J, state: string, pk?: string): string {
   const base = server.replace(/\/+$/, "");
   if (!/^https:\/\//i.test(base)) throw new Error(t("Passkeys need the server's https address. Use a code instead."));
-  // pk: an unlock (passkey unlock): the one-time public key the page seals the passkey's secret to
+  // pk: an unlock (a sign-in passkey): the one-time public key the page seals the passkey's secret to
   return `${base}/passkey#${b64u(JSON.stringify({ op, options, app: appName(), state, ...(pk ? { pk } : {}) }))}`;
 }
 

@@ -31,7 +31,7 @@ async function signIn(page: Page, email: string, pw: string) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(pw);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 }
 
@@ -138,7 +138,7 @@ test.describe.serial("video", () => {
     await expect.poll(async () => (await state(page)).ready, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
     await page.keyboard.press("Escape");
     await openMenuItem(page, "Sign out");
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
     const status = await page.evaluate(async (i) => (await fetch(`/sw/stream/${i}`, { headers: { Range: "bytes=0-9" } })).status, id);
     expect(status).toBe(404);
     await ctx.close();

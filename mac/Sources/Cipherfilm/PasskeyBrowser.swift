@@ -33,7 +33,7 @@ final class PasskeyBrowser: NSObject, ASWebAuthenticationPresentationContextProv
     return try Passkeys.answer(from: back, server: server, op: op, options: options)
   }
 
-  /** A passkey's answer and its secret for the PRF salt (passkey unlock). The page seals the secret to a key pair made
+  /** A passkey's answer and its secret for the PRF salt (sign-in passkeys). The page seals the secret to a key pair made
    *  for this one request, so the cipherfilm-mac:// address carries it only sealed; nil when the provider has none.
    *  The caller zeroes the secret. */
   func unlock(server: URL, options: Data) async throws -> (answer: Data, secret: Data?) {

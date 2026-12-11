@@ -1,4 +1,4 @@
-// Passkey unlock (docs/CRYPTO.md §1, §5): the Mac opens the copy the web client made (tools/decrypt/testdata/prf.json,
+// Sign-in passkeys (docs/CRYPTO.md §1, §5): the Mac opens the copy the web client made (tools/decrypt/testdata/prf.json,
 // written by web/src/crypto/prf.test.ts), and the /passkey page's sealed secret comes off the answer it carries.
 import Foundation
 import Testing

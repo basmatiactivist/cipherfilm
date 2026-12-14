@@ -114,6 +114,21 @@ test.describe.serial("sign-in passkeys", () => {
     await expect(page.getByText(JUDY).first()).toBeVisible();
   });
 
+  test("locked, the passkey unlocks again", async () => {
+    const { page } = judy;
+    await openMenuItem(page, "Lock");
+    await expect(page.getByRole("heading", { name: "Unlock your library" })).toBeVisible();
+    const button = page.getByRole("button", { name: "Unlock with passkey" });
+    await expect(button).toBeVisible({ timeout: 30_000 });
+    await shot(page, "unlock");
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, "unlock-mobile");
+    if (size) await page.setViewportSize(size);
+    await button.click();
+    await library(page);
+  });
+
   test("a passkey without the PRF extension can't be added nor sign in", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     const auth = await authenticator(ctx, page, false);

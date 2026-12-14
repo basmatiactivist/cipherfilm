@@ -70,7 +70,12 @@ export function Unlock({ onDone, onSignOut }: { onDone: () => void; onSignOut: (
         <ErrorLine text={error} />
         <Submit busy={busy} label="Unlock" busyLabel="Unlocking…" />
       </form>
-      {canKey && <div class="row"><button type="button" class="btn secondary" disabled={busy} onClick={() => run(async () => { const p = ready.current; ready.current = null; await auth.unlockWithPasskey(p ?? undefined); onDone(); })}><Icon name="fingerprint" />Unlock with passkey</button></div>}
+      {canKey && (
+        <div class="passkey-signin">
+          <p class="or" aria-hidden="true">or</p>
+          <button type="button" class="btn secondary" disabled={busy} onClick={() => run(async () => { const p = ready.current; ready.current = null; await auth.unlockWithPasskey(p ?? undefined); onDone(); })}><Icon name="fingerprint" />Unlock with passkey</button>
+        </div>
+      )}
       <p class="aside"><button class="link" onClick={onSignOut}>Sign out instead</button></p>
     </Card>
   );

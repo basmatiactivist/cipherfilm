@@ -319,14 +319,31 @@ func carryAccounts(tx *sql.Tx) error {
 				return err
 			}
 		}
-		// and which of them unlock (deleted above with their passkeys), from a replaced database that had them
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='passkey_unlock'`).Scan(&tables); err != nil {
-			return err
-		}
-		if tables == 1 {
-			if _, err := tx.Exec(`INSERT INTO main.passkey_unlock(passkey_id,user_id,salt_v,wrapped,created_at)
-				SELECT passkey_id,user_id,salt_v,wrapped,created_at FROM prev.passkey_unlock
-				WHERE passkey_id IN (SELECT id FROM main.passkeys) AND passkey_id NOT IN (SELECT passkey_id FROM main.passkey_unlock)`); err != nil {
+	}
+	// sign-in passkeys, likewise: from a replaced database that had them, or 2.12.0's unlocks of a replaced database
+	// from then (as migrateSigninPasskeys moves them)
+	var signin, unlocks int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='signin_passkeys'`).Scan(&signin); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('passkey_unlock','passkeys')`).Scan(&unlocks); err != nil {
+		return err
+	}
+	from := ""
+	switch {
+	case signin == 1:
+		from = `SELECT id,user_id,cred_id,rp_id,cred,name,salt_v,wrapped,created_at,last_used_at FROM prev.signin_passkeys`
+	case unlocks == 2:
+		from = `SELECT p.id,p.user_id,p.cred_id,p.rp_id,p.cred,p.name,k.salt_v,k.wrapped,k.created_at,p.last_used_at
+			FROM prev.passkey_unlock k JOIN prev.passkeys p ON p.id=k.passkey_id AND p.user_id=k.user_id`
+	}
+	if from != "" {
+		for _, q := range []string{
+			`DELETE FROM main.signin_passkeys WHERE user_id IN (SELECT id FROM prev.users)`,
+			`INSERT OR IGNORE INTO main.signin_passkeys(id,user_id,cred_id,rp_id,cred,name,salt_v,wrapped,created_at,last_used_at)
+				SELECT * FROM (` + from + `) WHERE user_id IN (SELECT id FROM main.users)`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
 				return err
 			}
 		}

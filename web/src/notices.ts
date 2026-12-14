@@ -39,7 +39,7 @@ export function noticeText(n: Notice): string {
     case "totp_removed": return `The authenticator app was removed from two-step sign-in ${on}. Not you?`;
     case "passkey_added": return `A passkey was added to two-step sign-in ${on}. Not you?`;
     case "passkey_removed": return `A passkey was removed from two-step sign-in ${on}. Not you?`;
-    case "passkey_unlock": return `A passkey was allowed to sign in and unlock your library without the password ${on}. Not you?`;
+    case "passkey_unlock": return `A passkey that signs in and unlocks your library without the password was added ${on}. Not you?`;
     case "recovery_codes": return `New recovery codes were made ${on}; the old ones no longer work. Not you?`;
     case "2fa_off": return `Two-step sign-in was turned off ${on}. Not you?`;
     case "recovery_key": return `A new recovery key was made ${on}; the old one no longer works. Not you?`;
@@ -50,11 +50,12 @@ export function noticeText(n: Notice): string {
 }
 
 /** Where the notice's link goes: the part of Account it opens, and what it says. */
-export function noticeAction(n: Notice): { open: "devices" | "2fa" | "password" | "recovery"; label: string } {
+export function noticeAction(n: Notice): { open: "devices" | "2fa" | "signin" | "password" | "recovery"; label: string } {
   if (n.kind === "sign_in") return { open: "devices", label: "Review devices" };
   if (n.kind === "password_used") return { open: "password", label: "Change your password" };
   if (n.kind === "2fa_reset") return { open: "2fa", label: "Open Account" };
   if (n.kind === "recovery_key") return { open: "recovery", label: "Open recovery key" };
+  if (n.kind === "passkey_unlock") return { open: "signin", label: "Review sign-in passkeys" };
   return { open: "2fa", label: "Review two-step sign-in" };
 }
 

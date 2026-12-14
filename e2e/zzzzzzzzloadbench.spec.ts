@@ -22,7 +22,7 @@ test("load benchmark: first thumbnails and lightbox paging", async ({ browser })
   const page = await ctx.newPage();
   await page.goto("/");
   const setup = page.getByRole("heading", { name: "Set up Cipherfilm" });
-  await expect(setup.or(page.getByRole("button", { name: "Sign in" }))).toBeVisible({ timeout: 30_000 });
+  await expect(setup.or(page.getByRole("button", { name: "Sign in", exact: true }))).toBeVisible({ timeout: 30_000 });
   if (await setup.isVisible()) {
     await page.getByLabel("Setup token").fill(TOKEN);
     await page.getByLabel("E-mail").fill("admin@example.org");
@@ -34,7 +34,7 @@ test("load benchmark: first thumbnails and lightbox paging", async ({ browser })
   } else {
     await page.getByLabel("E-mail").fill("admin@example.org");
     await page.getByLabel("Password").fill(pw("admin"));
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
   }
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 60_000 });
   const count = async () => ((await (await page.request.get("/api/items")).json()).items as unknown[]).length;

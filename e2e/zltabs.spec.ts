@@ -15,7 +15,7 @@ async function openLibrary(page: Page) {
   if (await page.getByLabel("E-mail").isVisible()) {
     await page.getByLabel("E-mail").fill(LIV);
     await page.getByLabel("Password").fill(LIV_PW);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
   } else if (await unlock.isVisible()) {
     await page.getByLabel("Password").fill(LIV_PW);
     await unlock.click();

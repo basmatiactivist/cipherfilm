@@ -84,6 +84,7 @@ struct SignInView: View {
   @State private var password = ""
   @State private var error: String?
   @State private var busy = false
+  @State private var passkeyBusy = false
 
   var body: some View {
     if model.codeStep != nil {
@@ -105,12 +106,20 @@ struct SignInView: View {
         SecureField("", text: $password).field().textContentType(.password).onSubmit(go)
       }
       if let error { Note(text: error) }
-      Button(action: go) { BusyLabel(busy, "Sign in", "Signing in…").frame(maxWidth: .infinity) }
+      Button(action: go) { BusyLabel(busy && !passkeyBusy, "Sign in", "Signing in…").frame(maxWidth: .infinity) }
         .buttonStyle(PrimaryButton()).disabled(busy || email.isEmpty || password.isEmpty)
         .keyboardShortcut(.defaultAction)
-      // a passkey whose unlock is on signs in and unlocks alone (passkey unlock), in the browser
-      Button(action: usePasskey) { BusyLabel(false, "Use a Passkey", "").frame(maxWidth: .infinity) }
-        .buttonStyle(SecondaryButton()).disabled(busy)
+      OrDivider()
+      // a sign-in passkey signs in and unlocks alone, in the browser: no e-mail, no password
+      Button(action: usePasskey) {
+        HStack(spacing: 8) {
+          if passkeyBusy { Loader() } else { Image(systemName: "touchid").imageScale(.large).accessibilityHidden(true) }
+          Text(passkeyBusy ? "Waiting for the browser…" : "Sign In with Passkey")
+        }
+        .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(SecondaryButton()).disabled(busy)
+      .help("Your browser opens on your server's address and asks for your passkey.")
       Button("Use another server") { model.forgetServer() }.buttonStyle(TextLink()).font(Typo.caption)
     }
   }
@@ -124,11 +133,24 @@ struct SignInView: View {
   }
 
   private func usePasskey() {
-    busy = true; error = nil
+    busy = true; passkeyBusy = true; error = nil
     Task {
       do { try await model.signInWithPasskey() } catch { self.error = error.localizedDescription }
-      busy = false
+      busy = false; passkeyBusy = false
     }
+  }
+}
+
+/** A quiet "or" between two ways to do the same thing. */
+struct OrDivider: View {
+  var body: some View {
+    HStack(spacing: 10) {
+      Rectangle().fill(Ink.rule).frame(height: 1)
+      Text("or").font(Typo.caption).foregroundStyle(Ink.faint)
+      Rectangle().fill(Ink.rule).frame(height: 1)
+    }
+    .padding(.vertical, 2)
+    .accessibilityHidden(true)
   }
 }
 

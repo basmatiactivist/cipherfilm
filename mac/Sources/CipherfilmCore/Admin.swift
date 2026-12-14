@@ -18,7 +18,7 @@ public enum Admin {
     public let item_count: Int
     public let nsfw: Bool
     public let two_factor: Bool?
-    /** how many of the account's passkeys unlock without the password (passkey unlock; older servers leave it out) */
+    /** how many sign-in passkeys the account has (they sign in and unlock without the password; older servers leave it out) */
     public let passkey_unlock: Int?
 
     public var isAdmin: Bool { role == "admin" }
@@ -198,7 +198,7 @@ public enum Admin {
   }
 
   public static func badges(_ u: User) -> [String] {
-    [u.role, u.isActive ? "" : u.status, u.nsfw ? "explicit search" : "", u.two_factor == true ? "two-step sign-in" : "", (u.passkey_unlock ?? 0) > 0 ? "passkey unlock" : ""].filter { !$0.isEmpty }
+    [u.role, u.isActive ? "" : u.status, u.nsfw ? "explicit search" : "", u.two_factor == true ? "two-step sign-in" : "", (u.passkey_unlock ?? 0) > 0 ? "sign-in passkey" : ""].filter { !$0.isEmpty }
   }
 
   public static func uptime(_ s: Int64) -> String {

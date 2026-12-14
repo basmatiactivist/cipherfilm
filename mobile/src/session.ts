@@ -9,7 +9,7 @@ import type { KdfParams } from "@crypto/kdf";
 import { api, ApiError, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { t } from "./i18n";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
-import { beginUnlock, finishUnlock, getPasskey, noSecret, passkeyWithSecret } from "./passkeys";
+import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredId, signinAdd, signinBegin, signinCheck, type Proof } from "./passkeys";
 import { httpsMap } from "@places/mapHosts";
 
 export interface Me {
@@ -468,19 +468,20 @@ export async function deleteAccount(password: string, second?: () => Promise<Ste
 /** Shown wherever a demo login looks at its photos, so nobody takes it for their own library. */
 export const demoNote = () => t("Public demo · read-only · resets every hour");
 
-// ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §5) ----
+// ---- sign-in passkeys (server/signinpasskeys.go, docs/CRYPTO.md §5) ----
 
 type PasskeyCopy = { wrapped_master_prf: string; cred_id: string; prf_salt_v?: number };
 
 function passkeyProblem(e: unknown): Error {
   const code = e instanceof ApiError ? (e.body as { code?: string } | null)?.code : undefined;
-  if (code === "passkey_no_unlock") return new Error(t("This passkey only confirms a sign-in with your password. Sign in with your password, or let the passkey unlock under Account, Two-step sign-in."));
+  if (code === "passkey_no_unlock") return new Error(t("This passkey is for two-step sign-in only. Sign in with your password, or add a passkey under Account, Sign in with passkey."));
+  if (code === "passkey_refused") return new Error(t("This passkey couldn't be added. Try again, or use another one."));
   if (code === "wrong_passkey") return new Error(t("That passkey wasn't accepted. Try again, or sign in with your password."));
   if (code === "passkey_expired") return new Error(t("That took too long. Try again."));
   return e instanceof Error ? e : new Error(String(e));
 }
 
-/** Signs in and unlocks with a passkey alone: no e-mail, no password (a passkey whose unlock was turned on). */
+/** Signs in and unlocks with a passkey alone: no e-mail, no password (one of the account's sign-in passkeys). */
 export async function loginWithPasskey(): Promise<void> {
   const s = await getSodium();
   setServer(state.server);
@@ -508,22 +509,31 @@ export async function loginWithPasskey(): Promise<void> {
   }
 }
 
-/** Lets one of the account's passkeys sign in and unlock: the password, then that passkey on this phone; the master
- *  key is wrapped here with the passkey's secret and only that copy goes to the server. */
-export async function letPasskeyUnlock(id: string, password: string): Promise<void> {
+/** Added, but no secret came: the passkey may still be in the password manager, where it can be deleted. */
+const madeNoSecret = () => noSecret() + " " + t("Your password manager may have saved the passkey anyway: you can delete it there.");
+
+/** Adds a sign-in passkey: the password (and while two-step sign-in is on, a second step) in `proof`; the passkey is
+ *  made on this phone, then answers with the secret for this app's own PRF salt; the master key is wrapped here with
+ *  that secret, bound to the e-mail and the passkey's id, and only that copy goes to the server, which stores the
+ *  passkey only now. Call it inside away(): the passkey prompts are no leave that locks. */
+export async function addSigninPasskey(proof: Proof, name: string): Promise<void> {
   const s = await getSodium();
   const me = state.me;
   if (!me || !state.masterKey) throw new Error(t("Sign in first."));
   // a copy: locking during the passkey prompt zeroes the live key in place, and a copy of zeros must never be stored
   const master = new Uint8Array(state.masterKey);
   try {
-    const options = await beginUnlock(id, await passwordProof(password));
-    const { answer, secret } = await passkeyWithSecret(options);
-    if (!secret) throw new Error(noSecret());
+    const options = await signinBegin(proof);
+    const made = await createSigninPasskey(options);
+    if (made.prf === false) throw new Error(madeNoSecret());
+    const { options: check, cred_id: credId } = await signinCheck(made.answer, name).catch((e) => { throw passkeyProblem(e); });
+    const { answer, secret } = await passkeyWithSecret(check);
+    if (!secret) throw new Error(madeNoSecret());
     try {
+      if (typeof credId !== "string" || !sameCredId(String(answer.rawId ?? ""), credId)) throw new Error(t("Use the passkey you just made."));
       if (state.phase !== "unlocked" || state.me?.user.id !== me.user.id || !(await checkKey(me, master))) throw new Error(t("The app locked while the passkey was asked for. Unlock it and try again."));
-      const wrapped = wrapForPasskey(s, me.user.email, String(answer.rawId), master, secret);
-      await finishUnlock(id, answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+      const wrapped = wrapForPasskey(s, me.user.email, credId, master, secret);
+      await signinAdd(answer, wrapped).catch((e) => { throw passkeyProblem(e); });
     } finally {
       s.memzero(secret);
     }

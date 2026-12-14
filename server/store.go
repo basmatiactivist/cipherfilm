@@ -140,16 +140,22 @@ CREATE TABLE IF NOT EXISTS passkeys (
   last_used_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id, rp_id);
--- passkeys that can sign in and unlock without the password (passkeyunlock.go): the master key wrapped under a key
--- from the passkey's PRF output (docs/CRYPTO.md), which only the client can open; it goes with its passkey
-CREATE TABLE IF NOT EXISTS passkey_unlock (
-  passkey_id TEXT PRIMARY KEY REFERENCES passkeys(id) ON DELETE CASCADE,
+-- passkeys that sign in and unlock without the password (signinpasskeys.go), apart from those of two-step sign-in:
+-- as passkeys above, plus the master key wrapped under a key from the passkey's PRF output (docs/CRYPTO.md), which
+-- only the client can open
+CREATE TABLE IF NOT EXISTS signin_passkeys (
+  id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cred_id TEXT NOT NULL UNIQUE,
+  rp_id TEXT NOT NULL,
+  cred TEXT NOT NULL,
+  name TEXT NOT NULL,
   salt_v INTEGER NOT NULL,
   wrapped TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS passkey_unlock_user ON passkey_unlock(user_id);
+CREATE INDEX IF NOT EXISTS signin_passkeys_user ON signin_passkeys(user_id, rp_id);
 -- what the person's devices show once (notices.go): a new sign-in, two-step sign-in turned off by an admin, a password
 -- step without a right code; kind is checked in notices.go (a CHECK here would need a table rebuild for every new one)
 CREATE TABLE IF NOT EXISTS notices (
@@ -349,6 +355,9 @@ func migrate(db *sql.DB) error {
 	if err := migrateNotices(db); err != nil {
 		return err
 	}
+	if err := migrateSigninPasskeys(db); err != nil {
+		return err
+	}
 	// item_index.model: one entry per item and model family, so entries of two models didn't overwrite each other
 	// (before 1.9.0 an item had one entry; those keep the family ''). Now only LAION's are written (index.go).
 	icols, err := tableCols(db, "item_index")
@@ -384,6 +393,32 @@ func migrate(db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+// migrateSigninPasskeys moves 2.12.0's unlocks (a second-step passkey that could also sign in and unlock alone, in
+// passkey_unlock) to the sign-in passkeys: the same credential and copy, so they keep working; the passkey stays a
+// second step as well. Once the old table is gone it does nothing.
+func migrateSigninPasskeys(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='passkey_unlock'`).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`INSERT OR IGNORE INTO signin_passkeys(id,user_id,cred_id,rp_id,cred,name,salt_v,wrapped,created_at,last_used_at)
+			SELECT p.id,p.user_id,p.cred_id,p.rp_id,p.cred,p.name,k.salt_v,k.wrapped,k.created_at,p.last_used_at
+			FROM passkey_unlock k JOIN passkeys p ON p.id=k.passkey_id AND p.user_id=k.user_id`,
+		`DROP TABLE passkey_unlock`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // migrateNotices rebuilds the notices table of 2.5.0's development versions without the CHECK on kind, so a new kind

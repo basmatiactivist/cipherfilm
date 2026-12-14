@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Keyboard } from "react-native";
+import { Keyboard, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { Button, Portal, Text } from "react-native-paper";
 import { Column, Field, type FieldHandle, Lead, Problem, Screen, Title, useAppTheme, Dialog } from "../ui";
@@ -26,6 +26,7 @@ export default function SignIn() {
   const [how, setHow] = useState<"passkey" | "code" | "recovery">("code");
   const recovery = how === "recovery";
   const canPasskey = passkeysSupported();
+  const [byPasskey, setByPasskey] = useState(false); // the busy mark goes on the button that was tapped
   // leaving the screen mid-way: the key derived from the password goes
   const stepRef = useRef<CodeStep | null>(null);
   stepRef.current = step;
@@ -102,11 +103,21 @@ export default function SignIn() {
         <Field label={t("E-mail")} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" textContentType="emailAddress" autoComplete="email" returnKeyType="next"
           onSubmitEditing={() => passwordField.current?.focus()} submitBehavior="submit" />
         <Field inputRef={passwordField} label={t("Password")} value={password} onChangeText={setPassword} password textContentType="password" autoComplete="current-password" returnKeyType="go" onSubmitEditing={go}
-          hint={busy ? t("Unlocking…") : undefined} />
-        <Button mode="contained" onPress={go} icon={busy ? busyIcon : undefined} disabled={busy || !email || !password} contentStyle={{ height: 48 }}>{t("Sign in")}</Button>
+          hint={busy && !byPasskey ? t("Unlocking…") : undefined} />
+        <Button mode="contained" onPress={go} icon={busy && !byPasskey ? busyIcon : undefined} disabled={busy || !email || !password} contentStyle={{ height: 48 }}>{t("Sign in")}</Button>
         {canPasskey ? (
-          // a passkey whose unlock is on signs in and unlocks alone (docs/CRYPTO.md, passkey unlock)
-          <Button mode="outlined" onPress={() => run(async () => { Keyboard.dismiss(); await loginWithPasskey(); await signedIn(); })} disabled={busy} style={{ marginTop: 8 }}>{t("Use a passkey")}</Button>
+          // a sign-in passkey signs in and unlocks alone (docs/CRYPTO.md §5, Account › Sign in with passkey)
+          <>
+            <View style={st.or} accessible={false} importantForAccessibility="no-hide-descendants">
+              <View style={[st.line, { backgroundColor: th.colors.outlineVariant }]} />
+              <Text variant="labelMedium" style={{ color: th.colors.onSurfaceVariant, marginHorizontal: 12 }}>{t("or")}</Text>
+              <View style={[st.line, { backgroundColor: th.colors.outlineVariant }]} />
+            </View>
+            <Button mode="outlined" icon={busy && byPasskey ? busyIcon : "fingerprint"} contentStyle={{ height: 48 }} disabled={busy}
+              onPress={() => { setByPasskey(true); run(async () => { Keyboard.dismiss(); try { await loginWithPasskey(); } finally { setByPasskey(false); } await signedIn(); }); }}>
+              {t("Sign in with passkey")}
+            </Button>
+          </>
         ) : null}
         <Button mode="text" onPress={() => router.push("/server")} style={{ marginTop: 8 }}>{t("Use a different address")}</Button>
         <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 24 }}>
@@ -128,3 +139,8 @@ export default function SignIn() {
     </Screen>
   );
 }
+
+const st = StyleSheet.create({
+  or: { flexDirection: "row", alignItems: "center", marginTop: 20, marginBottom: 12 },
+  line: { flex: 1, height: StyleSheet.hairlineWidth },
+});

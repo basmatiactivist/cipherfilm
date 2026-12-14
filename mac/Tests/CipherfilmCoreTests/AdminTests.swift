@@ -92,6 +92,8 @@ import Testing
     #expect(Admin.lastSeen(1_700_000_000 - 5 * 86400, now: now) == "active 5 days ago")
     #expect(Admin.badges(try user(role: "admin", status: "disabled", nsfw: true, twoFactor: true)) == ["admin", "disabled", "explicit search", "two-step sign-in"])
     #expect(Admin.badges(try user()) == ["user"])
+    let withPasskey = try JSONDecoder().decode(Admin.User.self, from: Data(#"{"id":"u","email":"b@x.org","role":"user","status":"active","created_at":1,"last_login_at":0,"quota_bytes":1,"used_bytes":0,"item_count":0,"nsfw":false,"passkey_unlock":2}"#.utf8))
+    #expect(Admin.badges(withPasskey) == ["user", "sign-in passkey"])
     #expect(Admin.uptime(7200) == "2 hours")
     #expect(Admin.uptime(3600) == "1 hour")
     #expect(Admin.uptime(86400) == "1 day")

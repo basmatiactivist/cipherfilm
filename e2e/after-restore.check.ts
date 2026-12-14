@@ -6,7 +6,7 @@ test("a restored account still signs in and can read its encrypted library", asy
   await page.goto("/");
   await page.getByLabel("E-mail").fill("frank@example.org");
   await page.getByLabel("Password").fill(pw("frank"));
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("button.tile")).toHaveCount(1, { timeout: 30_000 });
   await expect(page.locator("button.tile img")).toBeVisible({ timeout: 15_000 }); // thumbnail decrypts with the restored keys

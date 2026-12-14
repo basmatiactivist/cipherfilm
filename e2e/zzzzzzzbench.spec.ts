@@ -21,7 +21,7 @@ test("upload benchmark: 40 small photos and one large file", async ({ browser })
   await page.goto("/");
   await page.getByLabel("E-mail").fill("admin@example.org");
   await page.getByLabel("Password").fill(pw("admin"));
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1500);
   const count = async () => ((await (await page.request.get("/api/items")).json()).items as unknown[]).length; // the grid only keeps visible rows in the DOM

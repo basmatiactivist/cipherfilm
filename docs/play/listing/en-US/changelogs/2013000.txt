@@ -1,0 +1,2 @@
+Sign in with passkey now has its own place: Account › Sign in with passkey. These passkeys sign you in and open your photos without the password, and are kept apart from the passkeys of two-step sign-in. Passkeys you turned on for unlocking in 2.12 are moved there and keep working.
+Needs the Cipherfilm server 2.13: https://cipherfilm.app

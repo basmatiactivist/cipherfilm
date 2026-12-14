@@ -5,7 +5,7 @@ import { api } from "./api";
 
 type J = Record<string, any>;
 
-export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number; unlock?: boolean }
+export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
 
 const fromB64u = (s: string): Uint8Array<ArrayBuffer> => {
   const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
@@ -99,10 +99,15 @@ export async function getPasskeyWithSecret(options: J, salt: Uint8Array): Promis
 }
 
 /** What to say when a passkey's provider gave no secret for the salt (no PRF). */
-export const NO_SECRET = "This passkey can't unlock your library: the password manager or device it's in doesn't support it. It still works as the second step of a sign-in.";
+export const NO_SECRET = "This passkey can't sign in on its own: the password manager or device it's in can't give it the secret it needs. Use another one, like your phone's or computer's own, or a newer password manager.";
 
 /** Asks the browser to make a passkey for the server's creation options. */
 export async function createPasskey(options: J): Promise<J> {
+  return (await createPasskeyPRF(options)).answer;
+}
+
+/** The same, and whether the provider says the passkey has the PRF secret (undefined: it doesn't say). */
+export async function createPasskeyPRF(options: J): Promise<{ answer: J; prf: boolean | undefined }> {
   let c: Credential | null;
   try {
     c = await navigator.credentials.create({ publicKey: creationOptions(options) });
@@ -110,7 +115,9 @@ export async function createPasskey(options: J): Promise<J> {
     throw passkeyFailure(e);
   }
   if (!c) throw new Error("No passkey was made.");
-  return credentialJSON(c as PublicKeyCredential);
+  const pc = c as PublicKeyCredential;
+  const enabled = (pc.getClientExtensionResults() as J).prf?.enabled;
+  return { answer: credentialJSON(pc), prf: typeof enabled === "boolean" ? enabled : undefined };
 }
 
 // ---- the account's passkeys ----
@@ -207,13 +214,17 @@ export function handoffReturn(answer: J | null, error = "", app: HandoffApp = "m
   return RETURN[app] + (state ? `s=${state}&` + (answer ? `a=${body}` : body) : body);
 }
 
-// ---- unlocking with a passkey (server/passkeyunlock.go) ----
+// ---- sign-in passkeys (server/signinpasskeys.go): apart from those of two-step sign-in ----
 
-/** Starts letting one passkey unlock the library: checks the password; the options for that passkey's answer. */
-export const beginUnlock = async (id: string, currentAuth: string): Promise<J> =>
-  (await api<{ options: J }>("POST", `/api/me/passkeys/${encodeURIComponent(id)}/unlock/begin`, { current_auth: currentAuth })).options;
+export interface SigninPasskey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
 
-export const finishUnlock = (id: string, credential: J, wrapped: string) =>
-  api("PUT", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, { credential, wrapped_master_prf: wrapped });
+export const signinList = () => api<{ passkeys: SigninPasskey[]; available: boolean; max: number }>("GET", "/api/me/signin-passkeys");
+export const signinRename = (id: string, name: string) => api("PATCH", `/api/me/signin-passkeys/${encodeURIComponent(id)}`, { name });
+export const signinRemove = (id: string) => api("DELETE", `/api/me/signin-passkeys/${encodeURIComponent(id)}`, {});
 
-export const removeUnlock = (id: string) => api("DELETE", `/api/me/passkeys/${encodeURIComponent(id)}/unlock`, {});
+/** Step 1: the password and, while two-step sign-in is on, the second step; the options to make the passkey with. */
+export const signinBegin = async (proof: Proof): Promise<J> => (await api<{ options: J }>("POST", "/api/me/signin-passkeys/begin", proof)).options;
+/** Step 2: the new passkey; the options of the challenge it then answers with the PRF salt. */
+export const signinCheck = (credential: J, name: string) => api<{ options: J; cred_id: string }>("POST", "/api/me/signin-passkeys/check", { credential, name });
+/** Step 3: its answer and the master key wrapped with its secret; only then is it stored. */
+export const signinAdd = (credential: J, wrapped: string) => api<{ passkey: SigninPasskey }>("PUT", "/api/me/signin-passkeys", { credential, wrapped_master_prf: wrapped });

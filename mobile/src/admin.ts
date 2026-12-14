@@ -115,7 +115,7 @@ export function badges(u: AdminUser, explicitShown: boolean): string[] {
     u.status === "active" ? "" : t("disabled"),
     explicitShown && u.nsfw ? t("explicit search") : "",
     u.two_factor ? t("two-step sign-in") : "",
-    u.passkey_unlock ? t("passkey unlock") : "",
+    u.passkey_unlock ? t("sign-in passkey") : "", // (the field keeps its 2.12.0 name: sign-in passkeys)
   ].filter(Boolean);
 }
 

@@ -15,7 +15,7 @@ import { forgetKeptForGood, keepKey, keptKey } from "./keep";
 import { open, LABEL } from "./crypto/wrap";
 import { announce, sameSession } from "./tabs";
 import { forgetBrowserAlerts } from "./noticeAlerts";
-import { beginUnlock, finishUnlock, getPasskey, getPasskeyWithSecret, NO_SECRET } from "./passkeys";
+import { createPasskeyPRF, getPasskey, getPasskeyWithSecret, NO_SECRET, signinAdd, signinCheck } from "./passkeys";
 import { httpsMap } from "./places/mapHosts";
 import { type SecondStep, stepFields } from "./twofactor";
 
@@ -463,7 +463,7 @@ export async function rotateRecoveryKey(currentPassword: string): Promise<Pendin
 
 export const loadUsage = () => api<{ used_bytes: number; quota_bytes: number; unlimited: boolean }>("GET", "/api/me/usage");
 
-// ---- passkey unlock (server/passkeyunlock.go, docs/CRYPTO.md §5) ----
+// ---- sign-in passkeys (server/signinpasskeys.go, docs/CRYPTO.md §5) ----
 
 type PasskeyCopy = { wrapped_master_prf: string; cred_id: string; prf_salt_v?: number };
 type Options = Record<string, unknown>;
@@ -475,14 +475,14 @@ async function openCopy(me: Me, copy: PasskeyCopy, secret: Uint8Array): Promise<
   try {
     key = openWithPasskey(s, me.user.email, copy.cred_id, secret, copy.wrapped_master_prf);
   } catch {
-    throw new Error("This passkey's copy of your key couldn't be opened. Sign in with your password, then turn the passkey's unlock off and on again.");
+    throw new Error("This passkey's copy of your key couldn't be opened. Sign in with your password, then remove this passkey under Account, Sign in with passkey, and add it again.");
   }
   if (!(await opensAccount(me, key))) { s.memzero(key); throw new Error("This passkey's copy of your key doesn't fit your account. Sign in with your password."); }
   return key;
 }
 
 const passkeyProblem = (e: unknown): Error => {
-  if (e instanceof ApiError && e.code === "passkey_no_unlock") return new Error("This passkey only confirms a sign-in with your password. Sign in with your password, or turn on its unlock under Account, Two-step sign-in.");
+  if (e instanceof ApiError && e.code === "passkey_no_unlock") return new Error("This passkey is for two-step sign-in only. Sign in with your password, or add a passkey under Account, Sign in with passkey.");
   if (e instanceof ApiError && e.code === "wrong_passkey") return new Error("That passkey wasn't accepted. Try again, or sign in with your password.");
   if (e instanceof ApiError && e.code === "passkey_expired") return new Error("That took too long. Try again.");
   return e instanceof Error ? e : new Error(String(e));
@@ -541,21 +541,27 @@ export async function unlockWithPasskey(prepared?: Promise<{ options: Options }>
   await kept(me.user.id, mem.masterKey);
 }
 
-/** Step 1 of letting a passkey unlock: checks the password; the options for that passkey's answer. */
-export async function beginPasskeyUnlock(id: string, password: string): Promise<Options> {
-  return beginUnlock(id, await passwordProof(password));
+/** Adding a sign-in passkey, after the password (signinBegin): the browser makes the passkey, the server checks it and
+ *  gives the challenge it answers next. That answer (finishSigninPasskey) gets a tap of its own: some browsers open a
+ *  passkey dialog only right after one. */
+export async function makeSigninPasskey(options: Options, name: string): Promise<{ options: Options; credId: string }> {
+  const { answer, prf } = await createPasskeyPRF(options);
+  if (prf === false) throw new Error(NO_SECRET + " Your password manager may have saved the passkey anyway: you can delete it there.");
+  const r = await signinCheck(answer, name).catch((e) => { throw passkeyProblem(e); });
+  return { options: r.options, credId: r.cred_id };
 }
 
-/** Step 2 (on a tap): the passkey answers, the master key is wrapped with its secret here and the copy is stored. */
-export async function finishPasskeyUnlock(id: string, options: Options): Promise<void> {
+/** The new passkey answers with its secret; the master key is wrapped with it here, and only that copy is sent. */
+export async function finishSigninPasskey(made: { options: Options; credId: string }): Promise<void> {
   const s = await getSodium();
   const me = mem.me!;
   if (!mem.masterKey) throw new Error("Unlock your library first.");
-  const { answer, secret } = await getPasskeyWithSecret(options, prfSalt(s));
-  if (!secret) throw new Error(NO_SECRET);
+  const { answer, secret } = await getPasskeyWithSecret(made.options, prfSalt(s));
+  if (!secret) throw new Error(NO_SECRET + " Your password manager may have saved the passkey anyway: you can delete it there.");
   try {
-    const wrapped = wrapForPasskey(s, me.user.email, String(answer.rawId), mem.masterKey, secret);
-    await finishUnlock(id, answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+    if (String(answer.rawId) !== made.credId) throw new Error("Use the passkey you just made.");
+    const wrapped = wrapForPasskey(s, me.user.email, made.credId, mem.masterKey, secret);
+    await signinAdd(answer, wrapped).catch((e) => { throw passkeyProblem(e); });
   } finally {
     s.memzero(secret);
   }

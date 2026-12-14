@@ -47,7 +47,7 @@ async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(CAROL);
   await page.getByLabel("Password").fill(CAROL_PW);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
 }
 
@@ -137,7 +137,7 @@ test.describe.serial("search by what is in a photo", () => {
     await admin.goto("/");
     await admin.getByLabel("E-mail").fill(ADMIN);
     await admin.getByLabel("Password").fill(ADMIN_PW);
-    await admin.getByRole("button", { name: "Sign in" }).click();
+    await admin.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(admin.getByRole("button", { name: "Account menu" })).toBeVisible({ timeout: 30_000 });
     const am = await (await admin.request.get("/api/me")).json();
     const carolId = (await (await admin.request.get("/api/admin/users")).json()).users.find((u: { email: string }) => u.email === CAROL).id;

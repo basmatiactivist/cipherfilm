@@ -16,7 +16,7 @@ async function signIn(page: Page, email: string, pw: string) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
   await page.getByLabel("Password").fill(pw);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 }
 /** WCAG contrast ratio of an element's text against its own background, from computed styles. */
@@ -94,7 +94,7 @@ test.describe.serial("design fixes", () => {
     await page.goto("/");
     await page.getByLabel("E-mail").fill(FRANK);
     await page.getByLabel("Password").fill("whatever-password");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("alert")).toContainText("Check what you entered", { timeout: 30_000 });
     await expect(page.getByRole("alert")).not.toContainText("Invalid request");
     await ctx.close();

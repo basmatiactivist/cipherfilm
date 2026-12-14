@@ -853,7 +853,6 @@ func (a *App) turnOff(ctx context.Context, userID, secret string) bool {
 	a.pending.dropUser(userID, a.now())
 	a.waProof.dropUser(userID)
 	a.waReg.dropUser(userID)
-	a.waUnlock.dropUser(userID)
 	return true
 }
 

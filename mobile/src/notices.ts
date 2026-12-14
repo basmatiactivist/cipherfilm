@@ -52,7 +52,8 @@ export function noticeText(n: Notice): string {
     case "totp_removed": return t("The authenticator app was removed from two-step sign-in on {device}, {time}. Not you?", { device, time });
     case "passkey_added": return t("A passkey was added to two-step sign-in on {device}, {time}. Not you?", { device, time });
     case "passkey_removed": return t("A passkey was removed from two-step sign-in on {device}, {time}. Not you?", { device, time });
-    case "passkey_unlock": return t("A passkey was allowed to sign in and unlock your library without the password on {device}, {time}. Not you?", { device, time });
+    // the kind's name stays from 2.12.0: it now means a sign-in passkey was added
+    case "passkey_unlock": return t("A passkey that signs in and unlocks your library without the password was added on {device}, {time}. Not you?", { device, time });
     case "recovery_codes": return t("New recovery codes were made on {device}, {time}; the old ones no longer work. Not you?", { device, time });
     case "2fa_off": return t("Two-step sign-in was turned off on {device}, {time}. Not you?", { device, time });
   }
@@ -74,9 +75,9 @@ export function lastActive(sec: number, now = Date.now() / 1000): string {
 }
 
 /** Where a notice's button leads in the notifications list (app/notices.tsx); null: no button (the password and the
- *  recovery key are changed in the browser). */
-export const noticeOpens = (k: NoticeKind): "devices" | "two-step" | null =>
-  (k === "sign_in" ? "devices" : k === "2fa_reset" || isTwoStepChange(k) ? "two-step" : null);
+ *  recovery key are changed in the browser). A new sign-in passkey leads to the list of them. */
+export const noticeOpens = (k: NoticeKind): "devices" | "two-step" | "signin-passkeys" | null =>
+  (k === "sign_in" ? "devices" : k === "passkey_unlock" ? "signin-passkeys" : k === "2fa_reset" || isTwoStepChange(k) ? "two-step" : null);
 
 /** How many of the notices are newer than the last one the person saw in the list (the bell's badge). */
 export const unreadCount = (list: readonly Notice[], lastRead: number): number => list.filter((n) => n.id > lastRead).length;

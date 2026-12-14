@@ -13,7 +13,7 @@ async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("E-mail").fill(CAROL);
   await page.getByLabel("Password").fill(CAROL_PW);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
 }
 

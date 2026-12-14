@@ -189,7 +189,7 @@ final class AppModel {
     }
   }
 
-  /** Signs in and unlocks with a passkey alone (passkey unlock), in the browser: no e-mail, no password. */
+  /** Signs in and unlocks with a sign-in passkey, in the browser: no e-mail, no password. */
   func signInWithPasskey() async throws {
     guard let api else { return }
     codeStep?.abandon(); codeStep = nil
@@ -202,14 +202,19 @@ final class AppModel {
     adopt(me, master: master)
   }
 
-  /** Lets one passkey sign in and unlock: the password, then that passkey in the browser; the copy is made here. */
-  func letPasskeyUnlock(id: String, password: String) async throws {
+  /** Adds a sign-in passkey: the password (and the second step while two-step sign-in is on), then in the browser the
+   *  passkey is made, and asked for once more with this app's PRF salt; the copy of the master key is made here from its
+   *  secret, bound to the e-mail and the credential id the server returned. The secret never goes to the server. */
+  func addSigninPasskey(name: String, password: String, second: TwoFactor.Second) async throws {
     guard let api, let me, let master = try? vault?.masterKey() else { throw APIError(status: -1, message: "Unlock your library first.") }
-    let options = try await Passkeys.beginUnlock(api: api, me: me, password: password, id: id)
-    let (answer, secret) = try await PasskeyBrowser.shared.unlock(server: api.base, options: options)
+    let create = try await SigninPasskeys.begin(api: api, me: me, password: password, second: second)
+    let made = try await PasskeyBrowser.shared.run(server: api.base, op: "create", options: create)
+    let check = try await SigninPasskeys.check(api: api, name: name, credential: made)
+    var (answer, secret) = try await PasskeyBrowser.shared.unlock(server: api.base, options: check.options)
     guard var s = secret else { throw APIError(status: -1, message: Passkeys.noSecret) }
-    defer { Sodium.memzero(&s) }
-    try await Passkeys.finishUnlock(api: api, me: me, id: id, master: master, answer: answer, secret: s)
+    defer { Sodium.memzero(&s); secret = nil }
+    _ = try await SigninPasskeys.finish(api: api, me: me, check: check, master: master, answer: answer, secret: s)
+    answer = Data()
   }
 
   /** Back to the password: the key the password made is forgotten. */

@@ -344,17 +344,6 @@ func TestSinceLeavesNothingOfADeletedAccount(t *testing.T) {
 	}
 }
 
-func TestSinceForTheDemoOnlyReads(t *testing.T) {
-	_, _, demo, _, item := demoEnv(t)
-	cur := demo.cursorOf("/api/items")
-	if r := demo.since("/api/items", cur); r.reset || len(r.items) != 0 {
-		t.Fatalf("demo: %+v", r)
-	}
-	if code, _ := demo.do("POST", "/api/items/favorite", map[string]any{"item_ids": []string{item}, "favorite": true}, true); code == 200 {
-		t.Fatal("the demo changed something")
-	}
-}
-
 // TestSinceCostsLittle measures, for the report in CHANGELOG.md, what one live update costs a device with a 3,000-item
 // library: the whole list (what the apps fetched before) against ?since after one change and after a 200-photo
 // backup. Run with -v to see the numbers.

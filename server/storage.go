@@ -65,25 +65,19 @@ type accountStorage struct {
 	ItemCount  int64           `json:"item_count"`
 	Split      storageSplit    `json:"split"`
 	Devices    []storageDevice `json:"devices"`
-	// a public demo account is shared by strangers: their devices are not listed (to an admin, or to each other)
-	DevicesHidden bool `json:"devices_hidden,omitempty"`
 }
 
-// storageOf builds one account's overview. onlyDevice, when not "", limits the device list to that session (a demo
-// account looking at itself); hideDevices leaves it empty.
-func (a *App) storageOf(u *user, current, onlyDevice string, hideDevices bool) accountStorage {
-	out := accountStorage{ID: u.ID, Email: u.Email, Role: u.Role, Status: u.Status, Devices: []storageDevice{}, DevicesHidden: hideDevices}
+// storageOf builds one account's overview; current is the session asking, marked in the device list.
+func (a *App) storageOf(u *user, current string) accountStorage {
+	out := accountStorage{ID: u.ID, Email: u.Email, Role: u.Role, Status: u.Status, Devices: []storageDevice{}}
 	// all counters kept up to date by triggers (usage.go): one row, whatever the size of the library
 	a.db.QueryRow(`SELECT quota_bytes, used_bytes, split_photos, split_videos, split_other, split_aux, ready_items FROM users WHERE id=?`, u.ID).
 		Scan(&out.QuotaBytes, &out.UsedBytes, &out.Split.Photos, &out.Split.Videos, &out.Split.Other, &out.Split.Thumbs, &out.ItemCount)
 	out.Unlimited = out.QuotaBytes == 0
 	out.Split.Index = max(0, out.UsedBytes-out.Split.Photos-out.Split.Videos-out.Split.Other-out.Split.Thumbs)
-	if hideDevices {
-		return out
-	}
 	now := a.now().Unix()
-	rows, err := a.db.Query(`SELECT pub,device,last_seen,last_upload_at FROM sessions WHERE user_id=? AND expires_at>=? AND (?='' OR pub=?) ORDER BY last_seen DESC`,
-		u.ID, now, onlyDevice, onlyDevice)
+	rows, err := a.db.Query(`SELECT pub,device,last_seen,last_upload_at FROM sessions WHERE user_id=? AND expires_at>=? ORDER BY last_seen DESC`,
+		u.ID, now)
 	if err != nil {
 		return out
 	}
@@ -108,11 +102,7 @@ func backupStale(d storageDevice, now int64) bool {
 }
 
 func (a *App) myStorage(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	only := ""
-	if a.isDemo(u) {
-		only = s.Pub // as in the device list: strangers on the demo login see only their own device
-	}
-	writeJSON(w, 200, a.storageOf(u, s.Pub, only, false))
+	writeJSON(w, 200, a.storageOf(u, s.Pub))
 }
 
 func diskSpace(dir string) (free, total uint64) {
@@ -146,7 +136,7 @@ func (a *App) adminStorage(w http.ResponseWriter, r *http.Request, u *user, s *s
 		if err != nil {
 			continue
 		}
-		acc := a.storageOf(x, s.Pub, "", a.isDemo(x))
+		acc := a.storageOf(x, s.Pub)
 		if x.ID != u.ID {
 			// of another person's devices an admin learns on which day each was last used, not when: enough to see
 			// one that is no longer used. backup_stale is already worked out from the exact time.

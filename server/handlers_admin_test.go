@@ -220,18 +220,17 @@ func TestExplicitQuotaSurvivesARoleChangeInTheSameRequest(t *testing.T) {
 }
 
 // The Android and Mac apps show Administration only to admins, but that is a hint: every admin request the apps make
-// is refused by the server for a regular user and for the public demo login, even one listed as an admin by mistake,
-// and refused requests change nothing.
+// is refused by the server for a regular user, and refused requests change nothing.
 func TestEveryAdminRouteTheAppsUseRefusesNonAdmins(t *testing.T) {
-	e, admin, demo, bob, _ := demoEnv(t)
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
 	ids := map[string]string{}
 	_, out := admin.do("GET", "/api/admin/users", nil, false)
 	for _, u := range out["users"].([]any) {
 		m := u.(map[string]any)
 		ids[m["email"].(string)] = m["id"].(string)
 	}
-	// the demo login made an admin: still never administers
-	e.app.db.Exec(`UPDATE users SET role='admin' WHERE id=?`, ids["demo@x.org"])
 	admin.do("POST", "/api/admin/invites", map[string]any{"email": "open@x.org"}, true)
 	_, out = admin.do("GET", "/api/admin/users", nil, false)
 	inv := out["invites"].([]any)[0].(map[string]any)["id"].(string)
@@ -248,15 +247,10 @@ func TestEveryAdminRouteTheAppsUseRefusesNonAdmins(t *testing.T) {
 		{"DELETE", "/api/admin/users/" + ids["admin@x.org"] + "/2fa", nil},
 		{"DELETE", "/api/admin/users/" + ids["admin@x.org"], nil},
 	}
-	for _, c := range []struct {
-		name string
-		cl   *client
-	}{{"regular user", bob}, {"demo listed as admin", demo}} {
-		for _, r := range routes {
-			code, _ := c.cl.do(r[0].(string), r[1].(string), r[2], true)
-			if code != 404 && code != 403 {
-				t.Errorf("%s: %s %s answered %d", c.name, r[0], r[1], code)
-			}
+	for _, r := range routes {
+		code, _ := bob.do(r[0].(string), r[1].(string), r[2], true)
+		if code != 404 && code != 403 {
+			t.Errorf("regular user: %s %s answered %d", r[0], r[1], code)
 		}
 	}
 	// nothing changed: the admin is still an active admin, bob's limit and the invite are as they were

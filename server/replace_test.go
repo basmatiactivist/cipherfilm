@@ -100,15 +100,6 @@ func TestReplacePreviewRespectsTheQuota(t *testing.T) {
 	}
 }
 
-func TestDemoCannotReplacePictures(t *testing.T) {
-	_, _, demo, _, item := demoEnv(t)
-	for _, p := range []string{"/replace/thumb", "/replace/preview"} {
-		if code, _ := demo.put("/api/items/"+item+p, randBytes(500)); code != 403 {
-			t.Fatalf("demo %s: %d", p, code)
-		}
-	}
-}
-
 // Replacing a thumbnail and preview that were already there (has_thumb and has_preview stay 1), even with one of the
 // same size, must still reach the other devices: the item comes back in the change list, or they keep the old pictures.
 func TestReplacingExistingPicturesShowsInTheChangeList(t *testing.T) {

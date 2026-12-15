@@ -391,9 +391,7 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 		name = n
 	}
 	url, ok := modelURLs[name]
-	// never to a public demo login: its password is published, and each request makes this server fetch and send up
-	// to 352 MB
-	if !ok || a.isDemo(u) {
+	if !ok {
 		fail(w, 404, "not found")
 		return
 	}

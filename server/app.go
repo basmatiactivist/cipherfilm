@@ -42,13 +42,11 @@ type App struct {
 	dataDir    string
 	secret     []byte // HMAC key for fake KDF params; persisted in data dir
 	trustProxy bool
-	tsHeaders  bool              // TRUST_TAILSCALE_HEADERS: key per-source limits by Tailscale Serve's user header
-	proxies    []netip.Prefix    // TRUSTED_PROXIES: the peers whose X-Forwarded-For counts; empty: loopback and private
-	hosts      map[string]bool   // PUBLIC_HOSTS; empty: any
-	ports      hostPorts         // ports other than 443 PUBLIC_HOSTS publishes its names on (name:port)
-	mapConf    *mapConfig        // MAP_STYLE; nil: no map (mapconf.go)
-	demo       map[string]bool   // DEMO_ACCOUNTS: read-only public logins (demo.go)
-	demoLogin  map[string]string // DEMO_LOGIN: the one the sign-in page offers (email, password), or nil
+	tsHeaders  bool            // TRUST_TAILSCALE_HEADERS: key per-source limits by Tailscale Serve's user header
+	proxies    []netip.Prefix  // TRUSTED_PROXIES: the peers whose X-Forwarded-For counts; empty: loopback and private
+	hosts      map[string]bool // PUBLIC_HOSTS; empty: any
+	ports      hostPorts       // ports other than 443 PUBLIC_HOSTS publishes its names on (name:port)
+	mapConf    *mapConfig      // MAP_STYLE; nil: no map (mapconf.go)
 	dummyHash  string
 	loginIP    *limiter
 	loginAcct  *limiter         // per (account, source)
@@ -57,8 +55,6 @@ type App struct {
 	sourceBusy inFlight         // credential checks of unknown browsers per source (device.go)
 	proofBusy  inFlight         // password proofs of signed-in sessions per session (proofOK)
 	proofs     *limiter         // password proofs of signed-in sessions per session, right or wrong (proofOK)
-	demoReqs   *demoBuckets     // requests of demo accounts, per source (demo.go)
-	demoSignIn *limiter         // sign-ins to demo accounts, per source (demo.go)
 	tickets    sync.Map         // recovery tickets: token hash -> ticket
 	pending    *pendingStore    // sign-ins waiting for their second step (twofactor.go)
 	totpAcct   *limiter         // second-step codes per account, short window (twofactor.go)
@@ -128,15 +124,7 @@ func newApp(dataDir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	demo, err := demoAccounts(os.Getenv("DEMO_ACCOUNTS"))
-	if err != nil {
-		return nil, err
-	}
 	mapConf, err := mapSetting(os.Getenv("MAP_STYLE"))
-	if err != nil {
-		return nil, err
-	}
-	demoLogin, err := demoLoginSetting(os.Getenv("DEMO_LOGIN"), demo)
 	if err != nil {
 		return nil, err
 	}
@@ -152,15 +140,11 @@ func newApp(dataDir string) (*App, error) {
 		proxies:    proxies,
 		hosts:      publicHosts(os.Getenv("PUBLIC_HOSTS")),
 		ports:      publicPorts(os.Getenv("PUBLIC_HOSTS")),
-		demo:       demo,
-		demoLogin:  demoLogin,
 		mapConf:    mapConf,
 		loginIP:    newLimiter(15*time.Minute, 30),
 		loginAcct:  newLimiter(15*time.Minute, 10),
 		loginDev:   newLimiter(15*time.Minute, 20),
 		proofs:     newLimiter(proofWindow, proofsPerSession),
-		demoReqs:   newDemoBuckets(),
-		demoSignIn: newLimiter(demoSignInWin, demoSignIns),
 		pending:    newPendingStore(),
 		totpAcct:   newLimiter(totpAcctWin, totpAcctMax),
 		totpDay:    newLimiter(24*time.Hour, totpDayMax),
@@ -371,22 +355,7 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 		if s.renewed {
 			setSessionCookie(w, c.Value, s.Created+int64(sessionAbs.Seconds())-a.now().Unix())
 		}
-		if a.isDemo(u) && !a.demoReqs.take(limiterIP(a.clientIP(r))) {
-			w.Header().Set("Retry-After", "10")
-			fail(w, http.StatusTooManyRequests, "too many requests, try again in a few seconds")
-			return
-		}
-		if a.isDemo(u) && !demoAllows(r) {
-			if demoIndexWrite[r.Pattern] {
-				// as when another device indexes: every app version then only reads the index built beforehand
-				writeJSON(w, 409, map[string]string{"error": "another device indexes your photos", "code": "not_indexer"})
-				return
-			}
-			fail(w, http.StatusForbidden, demoRefused)
-			return
-		}
-		// a published login never administers the server, even if it is listed by mistake
-		if admin && (u.Role != "admin" || a.isDemo(u)) {
+		if admin && u.Role != "admin" {
 			fail(w, http.StatusNotFound, "not found")
 			return
 		}

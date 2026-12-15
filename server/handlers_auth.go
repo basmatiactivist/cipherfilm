@@ -78,10 +78,6 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 	if a.mapConf != nil {
 		b["map"] = a.mapConf // the base map's styles; absent when the operator turned the map off
 	}
-	if a.isDemo(u) {
-		b["indexer"] = demoIndexer
-		b["demo"] = true // the apps show a notice and hide what would be refused
-	}
 	return b
 }
 
@@ -92,9 +88,6 @@ func (a *App) setupStatus(w http.ResponseWriter, r *http.Request) {
 	a.db.QueryRow(`SELECT COUNT(*) FROM setup_state`).Scan(&n)
 	// the version is public anyway (the sign-in screen shows it), so it is no secret worth a login
 	out := map[string]any{"needs_setup": n > 0, "server_version": version}
-	if a.demoLogin != nil {
-		out["demo_login"] = a.demoLogin // published on purpose: a public, read-only demo account
-	}
 	writeJSON(w, 200, out)
 }
 
@@ -197,12 +190,6 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	// bucket is keyed by (account, source): failures from one source never lock the real user out from another.
 	ip := limiterIP(a.clientIP(r))
 	u, err := a.userByEmail(email)
-	// the demo's published password signs in for everyone, so a success clears no counter there: each source gets a
-	// number of demo sign-ins per hour, counted before the Argon2 check (demo.go)
-	if err == nil && a.isDemo(u) && !a.demoSignIn.take("demo|"+ip) {
-		fail(w, 429, "too many sign-ins to the demo from here, try later")
-		return
-	}
 	slots := []slot{{a.loginIP, "login|" + ip, false}, {a.loginAcct, "login|" + email + "|" + ip, true}}
 	known := err == nil && a.knownDevice(r, u)
 	if known {
@@ -537,11 +524,6 @@ func (a *App) recoverStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid request")
 		return
 	}
-	// a new password for the published login would lock everyone else out
-	if a.demo[email] {
-		fail(w, 403, demoRefused)
-		return
-	}
 	ip := limiterIP(a.clientIP(r))
 	u, err := a.userByEmail(email)
 	slots := []slot{{a.loginIP, "recover|" + ip, false}, {a.loginAcct, "recover|" + email + "|" + ip, true}}
@@ -617,7 +599,7 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "recovery session expired, start again")
 		return
 	}
-	if u, err := a.userByID(t.userID); err != nil || u.Status != "active" || a.isDemo(u) {
+	if u, err := a.userByID(t.userID); err != nil || u.Status != "active" {
 		fail(w, 403, "recovery session expired, start again")
 		return
 	}

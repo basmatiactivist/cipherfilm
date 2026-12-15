@@ -474,10 +474,6 @@ func (a *App) loginPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 // proofPasskeyBegin gives a signed-in session a challenge, to answer with a passkey instead of a code where a change
 // to two-step sign-in asks for one (proofReq.Passkey).
 func (a *App) proofPasskeyBegin(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	opts, ch, err := a.beginAssertion(r, u)
 	if errors.Is(err, errNoRelyingParty) {
 		failNoRP(w)
@@ -515,16 +511,12 @@ func (a *App) passkeyList(w http.ResponseWriter, r *http.Request, u *user, s *se
 	for _, p := range l {
 		out = append(out, passkeyView{p.ID, p.Name, p.RPID, p.RPID == name, p.Created, p.LastUsed})
 	}
-	writeJSON(w, 200, map[string]any{"passkeys": out, "available": rpErr == nil && !a.isDemo(u), "max": passkeyMax})
+	writeJSON(w, 200, map[string]any{"passkeys": out, "available": rpErr == nil, "max": passkeyMax})
 }
 
 // passkeyRegisterBegin starts adding a passkey: it needs the password and, while two-step sign-in is on, a code or
 // another passkey too, so a session alone, or one with the password, can't add a second step of its own.
 func (a *App) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req proofReq
 	if !readJSON(w, r, &req) || !a.checkPassword(w, r, u, s, "passkey-add", req.CurrentAuth) {
 		return
@@ -580,10 +572,6 @@ func passkeyName(s string) (string, bool) {
 // passkeyRegisterFinish stores the new passkey. If it is the account's first second step, two-step sign-in is on from
 // now on and the recovery codes are made and shown, once, as when an authenticator app is set up.
 func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req registerReq
 	if !readJSON(w, r, &req) {
 		return
@@ -701,10 +689,6 @@ type renameReq struct {
 }
 
 func (a *App) passkeyRename(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req renameReq
 	if !readJSON(w, r, &req) {
 		return
@@ -726,10 +710,6 @@ func (a *App) passkeyRename(w http.ResponseWriter, r *http.Request, u *user, s *
 // this one too). Without the last passkey and without an authenticator app, two-step sign-in is off and the recovery
 // codes go.
 func (a *App) passkeyDelete(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req proofReq
 	if !readJSON(w, r, &req) || !a.checkPassword(w, r, u, s, "passkey-remove", req.CurrentAuth) {
 		return

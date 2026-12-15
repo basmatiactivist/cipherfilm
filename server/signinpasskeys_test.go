@@ -395,16 +395,6 @@ func TestOldUnlockRoutesSayUpdate(t *testing.T) {
 	}
 }
 
-func TestDemoCannotAddSigninPasskeys(t *testing.T) {
-	_, _, demo, _, _ := demoEnv(t)
-	if code, out := demo.do("POST", "/api/me/signin-passkeys/begin", map[string]any{"current_auth": rb(32)}, true); code != 403 || out["error"] != demoRefused {
-		t.Fatalf("demo: %d %v", code, out)
-	}
-	if code, out := demo.do("GET", "/api/me/signin-passkeys", nil, false); code != 200 || out["available"] != false {
-		t.Fatalf("demo list: %d %v", code, out)
-	}
-}
-
 func TestPasswordlessSignInFreesItselfWhenFull(t *testing.T) {
 	e := newEnv(t)
 	clk := e.pinClock()

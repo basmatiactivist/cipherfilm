@@ -3,4 +3,4 @@
 • "Search your photos?" is asked only once.
 • Fixed "Cannot read property … of null" messages.
 • Shorter, clearer texts.
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

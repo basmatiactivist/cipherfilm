@@ -2,4 +2,4 @@
 • Search by place: "zurich", "japan".
 • A photo's details show the place's name and a small map.
 • More protection when the app locks or signs out.
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

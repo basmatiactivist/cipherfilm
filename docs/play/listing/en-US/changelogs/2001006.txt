@@ -1,3 +1,2 @@
-• The demo server's sign-in page shows the public demo login.
 • Small fixes.
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

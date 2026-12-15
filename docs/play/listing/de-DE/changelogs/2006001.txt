@@ -3,4 +3,4 @@
 • Auch Videos erscheinen auf der Karte.
 • Über „Hochladen“ gewählte Fotos behalten ihren echten Dateinamen.
 • Einzelne Fotos auf der Karte zeigen ihr Bild.
-Benötigt Ihren eigenen Cipherfilm-Server: https://cipherfilm.app/de
+Benötigt Ihren eigenen Cipherfilm-Server: https://github.com/basmatiactivist/cipherfilm

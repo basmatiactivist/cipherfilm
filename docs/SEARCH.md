@@ -408,7 +408,7 @@ already decrypted; nothing new is stored or sent, apart from the usual trash req
   compared. With search off or only part indexed it says "No exact copies found", never "No duplicates found".
 - **Which to keep:** the highest resolution, then the largest file, then one with a location, then the earliest
   upload. All others in a group are chosen for the trash; the person can change that. Items that couldn't be verified
-  and the trash are never included. The public demo shows the groups but can't move anything.
+  and the trash are never included.
 
 The grouping is one module shared by both apps (`web/src/cleanup/duplicates.ts`, `@cleanup` on Android). The web app
 scores the pairs in its search worker; on Android the native index scores them (`indexScores`), so the vectors never

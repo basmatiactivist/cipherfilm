@@ -3,4 +3,4 @@
 • Videos show on the map too.
 • Photos picked with the Upload button keep their real file name.
 • Single photos on the map show their picture.
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

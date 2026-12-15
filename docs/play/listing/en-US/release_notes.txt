@@ -3,4 +3,4 @@ First release on Google Play.
 • Uploads show one notification that updates with their progress.
 • Search works right after you unlock the app.
 • The app version is shown under Account › About.
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

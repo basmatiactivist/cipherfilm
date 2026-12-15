@@ -4,4 +4,4 @@
 • Saving a video says it went to Movies › Cipherfilm.
 • Report a problem opens in your browser.
 • Security updates to built-in libraries.
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

@@ -22,19 +22,13 @@ export function Login({ nav, onDone, notice }: { nav: Nav; onDone: () => void; n
   if (step) {
     return <CodeForm step={step} onDone={onDone} onRestart={(why) => { step.cancel(); setStep(null); setError(why); }} />;
   }
-  // the demo login comes with the server's status, which a sign-in screen reached by signing out hasn't asked for
+  // the server's version comes with its status, which a sign-in screen reached by signing out hasn't asked for
   const [, shown] = useState(false);
-  useEffect(() => { if (!auth.demoLogin) auth.needsSetup().then(() => shown(true), () => {}); }, []);
+  useEffect(() => { if (!auth.serverVersion) auth.needsSetup().then(() => shown(true), () => {}); }, []);
   return (
     <Card title="Sign in" sealed>
       {notice && <p class="note" role="status">{notice}</p>}
       <p class="privacy lead">Your photos are encrypted in your browser. Only you can open them.</p>
-      {auth.demoLogin && (
-        <div class="demologin" role="note">
-          <p><strong>Public demo.</strong> Sign in with <code>{auth.demoLogin.email}</code> and <code>{auth.demoLogin.password}</code>. Read-only, sample photos.</p>
-          <button type="button" class="btn" disabled={busy} onClick={() => { const d = auth.demoLogin!; setEmail(d.email); setPw(d.password); run(() => signIn(d.email, d.password)); }}>Open the demo</button>
-        </div>
-      )}
       <form onSubmit={(e) => { e.preventDefault(); run(() => signIn(email, pw)); }}>
         <Field label="E-mail" id="email" type="email" value={email} onInput={setEmail} autocomplete="username" autofocus />
         <Field label="Password" id="password" type="password" value={pw} onInput={setPw} autocomplete="current-password" />

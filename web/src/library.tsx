@@ -87,7 +87,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const view = page as View;
   const [jobs, setJobs] = useState<Job[]>([]);
   const [error, setError] = useState("");
-  const demo = !!mem.me?.demo; // the public demo login: no uploads (state.ts)
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [picker, setPicker] = useState(false);
@@ -132,7 +131,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [notices, setNotices] = useState<Notice[]>([]);
   const dismissed = useRef(new Set<number>());
   // and, while this tab is hidden, as the browser's notifications if turned on (noticeAlerts.ts)
-  const refreshNotices = () => (demo ? Promise.resolve() : loadNotices(dismissed.current).then((l) => {
+  const refreshNotices = () => (loadNotices(dismissed.current).then((l) => {
     setNotices(l);
     alertNotices(l, (n) => go({ n: "account", open: noticeAction(n).open }));
   }, () => {}));
@@ -245,7 +244,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     setJobs((js) => js.filter((j) => !drop.has(j.key)));
   };
   const add = (files: FileList | File[]) => {
-    if (demo) return setError("This is the public demo: changes are turned off."); // a drop: the server would refuse each file
     const fresh: Job[] = Array.from(files).map((file) => ({ key: nextKey.current++, owner: mem.me!.user.id, name: file.name, file, done: 0, total: file.size || 1, state: "queued", stop: { cancelled: false } }));
     setJobs((js) => [...js, ...fresh]);
     pump(fresh);
@@ -652,11 +650,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     if (view.n === "locked") {
       return [...open, select,
         { label: many ? `Download as ZIP (${ids.length})` : "Download original", icon: "download", run: () => (many ? zip(list.filter((i) => ids.includes(i.id)), "Cipherfilm") : guard(async () => { if (it) await downloadOriginal(it); })) },
-        ...(demo ? [] : [{ label: lbl("Move out of locked folder"), icon: "lock", run: () => move(ids, "library") } as MenuItem,
-          { label: lbl("Delete forever…"), icon: "trash", danger: true, run: () => { setSelectMode(true); setSelected(new Set(ids)); setConfirmPurge("selected"); } } as MenuItem])];
+        { label: lbl("Move out of locked folder"), icon: "lock", run: () => move(ids, "library") } as MenuItem,
+        { label: lbl("Delete forever…"), icon: "trash", danger: true, run: () => { setSelectMode(true); setSelected(new Set(ids)); setConfirmPurge("selected"); } } as MenuItem];
     }
     const albumSub: MenuItem[] = albums.map((a) => ({ label: a.name, icon: "albums", run: () => addIdsToAlbum(a, ids) }));
-    const folderItems: MenuItem[] = demo ? [] : [
+    const folderItems: MenuItem[] = [
       view.n === "archive" ? { label: lbl("Unarchive"), icon: "archive", run: () => move(ids, "library") } : { label: lbl("Archive"), icon: "archive", run: () => move(ids, "archive") },
       { label: lbl("Move to locked folder"), icon: "lock", run: () => move(ids, "locked") },
     ];
@@ -730,10 +728,10 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             onInput={(e) => { setQuery((e.target as HTMLInputElement).value); if (!libraryView || page.n === "locked") go({ n: "timeline" }); }} />
         </div>}
         <div class="topactions">
-          {!adminPage && !demo && <button class="btn" aria-label="Upload photos and videos" onClick={() => input.current?.click()}><Icon name="upload" /><span class="lbl">Upload</span></button>}
+          {!adminPage && <button class="btn" aria-label="Upload photos and videos" onClick={() => input.current?.click()}><Icon name="upload" /><span class="lbl">Upload</span></button>}
           <input ref={input} class="sr" type="file" multiple accept="image/*,video/*,.heic,.heif" tabIndex={-1} aria-label="Choose photos and videos"
             onChange={(e) => { const t = e.target as HTMLInputElement; if (t.files?.length) add(t.files); t.value = ""; }} />
-          {!demo && <NoticesButton account={mem.me!.user.id} notices={notices} onAct={(n) => go({ n: "account", open: noticeAction(n).open })} onRemove={dismiss} onRemoveAll={dismissAll} />}
+          <NoticesButton account={mem.me!.user.id} notices={notices} onAct={(n) => go({ n: "account", open: noticeAction(n).open })} onRemove={dismiss} onRemoveAll={dismissAll} />
           <div class="menuwrap">
             <button class="avatarbtn" ref={avatarBtn} aria-label="Account menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
               <span class="avatar" aria-hidden="true">{props.email.slice(0, 1).toUpperCase()}</span>
@@ -790,7 +788,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
         </nav>
 
         <main id="main" tabIndex={-1} class="content">
-          {demo && <p class="demonote" role="note">Public demo · read-only · resets every hour</p>}
           {q && libraryView && view.n !== "map" && parsed.chips.length > 0 && (
             <ul class="searchchips" aria-label="Search filters">
               {parsed.chips.map((c, k) => (
@@ -839,7 +836,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
           {page.n === "account" && <Account open={page.open} />}
           {page.n === "admin" && <Admin section={adminSection} />}
-          {page.n === "duplicates" && <Duplicates items={items} demo={demo} retention={retention} onTrash={moveToTrash} />}
+          {page.n === "duplicates" && <Duplicates items={items} retention={retention} onTrash={moveToTrash} />}
 
           {view.n === "timeline" && (
             <>
@@ -849,7 +846,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
                   <span class="emptyicon"><Icon name="photos" size={32} /></span>
                   <h2>Your library is empty</h2>
                   <p>Drag photos and videos here, or use the button. Photos are encrypted in this browser before upload. The server only stores encrypted data.</p>
-                  {!demo && <button class="btn" onClick={() => input.current?.click()}><Icon name="upload" />Add photos and videos</button>}
+                  <button class="btn" onClick={() => input.current?.click()}><Icon name="upload" />Add photos and videos</button>
                 </section>
               )}
               <ModelProgress showReady={!!q} />
@@ -891,9 +888,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
               {trashSplit && trashSplit.locked.length > 0 && (
                 <p class="warning small" role="status">
                   {trashSplit.locked.length === 1 ? "1 item of this folder is" : `${trashSplit.locked.length} items of this folder are`} in the trash (moved there by another app).{" "}
-                  {!demo && (confirmLockedPurge ? (
+                  {confirmLockedPurge ? (
                     <span class="moremenu"><span class="small">Delete {trashSplit.locked.length} forever?</span><button class="btn danger small" onClick={() => { setConfirmLockedPurge(false); purge(trashSplit.locked.map((i) => i.id)); }}>Delete forever</button><KeepButton label="Keep" onClick={() => setConfirmLockedPurge(false)} /></span>
-                  ) : <><button class="link" onClick={() => restore(trashSplit.locked.map((i) => i.id))}>Restore</button>{" · "}<button class="link" onClick={() => setConfirmLockedPurge(true)}>Delete forever…</button></>)}
+                  ) : <><button class="link" onClick={() => restore(trashSplit.locked.map((i) => i.id))}>Restore</button>{" · "}<button class="link" onClick={() => setConfirmLockedPurge(true)}>Delete forever…</button></>}
                 </p>
               )}
               {shown.length === 0 ? (
@@ -934,7 +931,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {view.n === "trip" && !trip && (trips === null || !items ? <Loading label="Opening the trip…" /> : <p>This trip is no longer in your library. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>)}
           {view.n === "trip" && trip && (
             <>
-              <TripHeader trip={trip} albums={albums} demo={demo} onSave={saveTrip} onOpenAlbum={(id) => go({ n: "album", id })} />
+              <TripHeader trip={trip} albums={albums} onSave={saveTrip} onOpenAlbum={(id) => go({ n: "album", id })} />
               {results(shownItems)}
             </>
           )}
@@ -1002,12 +999,12 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           })()}
           {view.n !== "trash" && view.n !== "locked" && <button class="btn small" aria-label="Add to album" disabled={selected.size === 0} onClick={() => setPicker((v) => !v)} aria-expanded={picker}><Icon name="folderPlus" size={18} /><span class="lbl">Add to album</span><span class="lbls">Album</span></button>}
           {view.n === "album" && <button class="btn secondary small" aria-label="Remove from album" disabled={selected.size === 0} onClick={removeSelected}><Icon name="x" size={18} /><span class="lbl">Remove from album</span><span class="lbls">Remove</span></button>}
-          {view.n !== "trash" && view.n !== "locked" && !(narrow && !demo) && <button class="btn secondary small" aria-label="Download as ZIP" disabled={selected.size === 0} onClick={() => zip(pickedItems(), "Cipherfilm")}><Icon name="download" size={18} /><span class="lbl">Download</span><span class="lbls">ZIP</span></button>}
-          {!demo && view.n !== "trash" && view.n !== "locked" && <button class="btn secondary small" aria-label="More" aria-haspopup="menu" disabled={selected.size === 0 || !!moving}
+          {view.n !== "trash" && view.n !== "locked" && !narrow && <button class="btn secondary small" aria-label="Download as ZIP" disabled={selected.size === 0} onClick={() => zip(pickedItems(), "Cipherfilm")}><Icon name="download" size={18} /><span class="lbl">Download</span><span class="lbls">ZIP</span></button>}
+          {view.n !== "trash" && view.n !== "locked" && <button class="btn secondary small" aria-label="More" aria-haspopup="menu" disabled={selected.size === 0 || !!moving}
             onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setSelMore({ x: r.left, y: r.top - 8 }); }}><Icon name="more" size={18} /><span class="lbl">More</span><span class="lbls">More</span></button>}
-          {!demo && view.n === "locked" && <button class="btn small" aria-label="Move out of locked folder" disabled={selected.size === 0 || !!moving} onClick={() => move([...selected], "library")}><Icon name="lock" size={18} /><span class="lbl">Move out of locked folder</span><span class="lbls">Move out</span></button>}
+          {view.n === "locked" && <button class="btn small" aria-label="Move out of locked folder" disabled={selected.size === 0 || !!moving} onClick={() => move([...selected], "library")}><Icon name="lock" size={18} /><span class="lbl">Move out of locked folder</span><span class="lbls">Move out</span></button>}
           {view.n === "locked" && <button class="btn secondary small" aria-label="Download as ZIP" disabled={selected.size === 0} onClick={() => zip(pickedItems(), "Cipherfilm")}><Icon name="download" size={18} /><span class="lbl">Download</span><span class="lbls">ZIP</span></button>}
-          {!demo && view.n === "locked" && (confirmPurge === "selected" && selected.size > 0 ? (
+          {view.n === "locked" && (confirmPurge === "selected" && selected.size > 0 ? (
             <span class="moremenu"><span class="small">Delete {selected.size} forever?</span><button class="btn danger small" onClick={() => deleteLocked([...selected])}>Delete forever</button><KeepButton label="Keep" onClick={() => setConfirmPurge(null)} /></span>
           ) : (
             <button class="btn secondary small warn" aria-label="Delete forever…" disabled={selected.size === 0} onClick={() => setConfirmPurge("selected")}><Icon name="trash" size={18} /><span class="lbl">Delete forever…</span><span class="lbls">Delete</span></button>
@@ -1056,7 +1053,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onMap={view.n === "locked" ? undefined : () => { closeLb(); go({ n: "map" }); }}
           people={view.n === "locked" ? undefined : people}
           action={view.n === "locked"
-            ? (demo ? undefined : { label: "Move out of locked folder", icon: "lock", run: async (it) => { await move([it.id], "library"); closeLb(); } })
+            ? { label: "Move out of locked folder", icon: "lock", run: async (it) => { await move([it.id], "library"); closeLb(); } }
             : view.n === "trash"
             ? { label: "Restore", run: async (it) => { await restore([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }
             : { label: "Move to trash", run: async (it) => { await moveToTrash([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }} />

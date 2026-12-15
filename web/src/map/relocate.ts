@@ -65,7 +65,7 @@ export function relocateVideos(items: Item[]): Promise<number> {
 }
 
 async function run(items: Item[]): Promise<number> {
-  if (!mem.me || mem.me.demo || !mem.masterKey) return 0;
+  if (!mem.me || !mem.masterKey) return 0;
   const owner = mem.me.user.id;
   const done = loadDone();
   const todo = lackingVideos(items, done).slice(0, PER_RUN);

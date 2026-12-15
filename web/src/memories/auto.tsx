@@ -85,7 +85,7 @@ export function TripCards(p: { trips: Trip<Item>[] | null; albums: Album[]; onOp
 }
 
 /** Above a trip's photos: its days, and saving it as an album (or opening the album it was saved as). */
-export function TripHeader(p: { trip: Trip<Item>; albums: Album[]; demo: boolean; onSave: () => Promise<void>; onOpenAlbum: (id: string) => void }) {
+export function TripHeader(p: { trip: Trip<Item>; albums: Album[]; onSave: () => Promise<void>; onOpenAlbum: (id: string) => void }) {
   const [busy, setBusy] = useState(false);
   const saved = savedAs(p.trip, p.albums);
   const days = `${dayFmt.format(p.trip.start)} – ${dayFmt.format(p.trip.end)}`;
@@ -95,7 +95,7 @@ export function TripHeader(p: { trip: Trip<Item>; albums: Album[]; demo: boolean
       <div class="row">
         {saved ? (
           <button class="btn secondary small" onClick={() => p.onOpenAlbum(saved.id)}><Icon name="albums" size={18} />Open the album</button>
-        ) : !p.demo && (
+        ) : (
           <button class="btn small" disabled={busy} onClick={async () => { setBusy(true); try { await p.onSave(); } finally { setBusy(false); } }}>
             <Icon name="folderPlus" size={18} />{busy ? "Saving…" : "Save as album"}
           </button>

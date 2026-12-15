@@ -89,7 +89,7 @@ struct Viewer: View {
           // the locked folder: share and save (Outbox's rules), move it out, or delete it for good
           LightboxButton(icon: "square.and.arrow.up", help: "Share (⇧⌘S)") { Outbox.share([item], model) }
           LightboxButton(icon: "arrow.down.to.line", help: "Save Original (⇧⌘E)") { Saver.save([item], model) }
-          if model.canMove { LightboxButton(icon: "lock.open", help: "Move Out of Locked Folder") { model.move([item.id], to: .library); dropFromViewer(item) } }
+          LightboxButton(icon: "lock.open", help: "Move Out of Locked Folder") { model.move([item.id], to: .library); dropFromViewer(item) }
           LightboxButton(icon: "trash", help: "Delete Forever (⌘⌫)") { model.confirmLockedDelete = [item.id] }
         } else if item.trashedAt == nil {
           LightboxButton(icon: item.favorite ? "heart.fill" : "heart", help: item.favorite ? "Remove from Favorites (F, ⇧⌘F)" : "Add to Favorites (F, ⇧⌘F)") { model.setFavorite([item.id], !item.favorite) }

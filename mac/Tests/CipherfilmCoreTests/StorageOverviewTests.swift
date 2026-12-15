@@ -21,12 +21,11 @@ import Testing
     #expect(a.email == "a@x.org" && a.quota_bytes == 10_000_000_000 && !a.unlimited && a.item_count == 12)
     #expect(a.split.thumbs == 90_000_000 && a.split.index == 10_000_000)
     #expect(a.devices.count == 2 && a.devices[0].backup_stale && !a.devices[0].current && a.devices[1].current)
-    #expect(!a.devices_hidden)
   }
 
   @Test func missingFieldsAreEmpty() throws {
-    let a = try account(#"{"id":"u1","email":"d@x.org","devices_hidden":true,"devices":[{"id":"d","device":"x"}]}"#)
-    #expect(a.unlimited && a.used_bytes == 0 && a.split == S.Split() && a.devices_hidden)
+    let a = try account(#"{"id":"u1","email":"d@x.org","devices":[{"id":"d","device":"x"}]}"#)
+    #expect(a.unlimited && a.used_bytes == 0 && a.split == S.Split())
     #expect(a.devices[0].last_upload_at == 0 && !a.devices[0].backup_stale && !a.devices[0].current)
     let s = try JSONDecoder().decode(S.Server.self, from: Data(#"{"accounts":[{"id":"u","used_bytes":5,"item_count":2}]}"#.utf8))
     #expect(s.used_bytes == 5 && s.item_count == 2 && s.stale_devices == 0 && s.disk_total_bytes == 0)

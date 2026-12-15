@@ -83,7 +83,7 @@ export function relocate(opts?: { force?: boolean }): Promise<number> {
 
 async function run(): Promise<number> {
   const me = session().me;
-  if (!me || me.demo || !session().masterKey) return 0;
+  if (!me || !session().masterKey) return 0;
   // without the permission Android hands out copies without the location: nothing to learn, and nothing marked done
   const access = N.backupState().media;
   if (!N.mediaLocationAllowed() || access === "none") return 0;

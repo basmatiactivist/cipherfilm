@@ -24,7 +24,6 @@ export function newestOwnUpload(items: { id: string; created_at: number }[], own
 
 export interface LastUploadDeps {
   sessionId?: string;
-  demo?: boolean;
   /** the session this phone already sent its last upload for, if any */
   sentFor: () => Promise<string | undefined>;
   markSent: (sessionId: string) => Promise<void>;
@@ -33,11 +32,11 @@ export interface LastUploadDeps {
   post: (at: number) => Promise<unknown>;
 }
 
-/** Sends the newest upload time once per session: not for the demo, not again for a session already done, nothing when
+/** Sends the newest upload time once per session: not again for a session already done, nothing when
  *  this phone knows of no upload. The server keeps it only if it has none for the session, so a lost answer is
  *  harmless to send again. */
 export async function sendLastUpload(d: LastUploadDeps): Promise<"sent" | "done" | "none"> {
-  if (d.demo || !d.sessionId) return "done";
+  if (!d.sessionId) return "done";
   if ((await d.sentFor()) === d.sessionId) return "done";
   const at = Math.floor(await d.newest());
   if (!(at > 0)) return "none";

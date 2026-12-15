@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Appbar, Button, Divider, List, ProgressBar, RadioButton, Switch, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N, { type BackupState } from "../../modules/cf-native/src/CfNativeModule";
-import { DEMO_BACKUP, backupProgress, blocker, chooseFolders, disableBackup, enableBackup, loadConfig, loadStatus, notBackedUp, onBackupChange, onBackupProgress, rememberLibrary, runBackup, saveConfig, startAfter, waitingCount, type Config, type Status } from "../backup";
+import { backupProgress, blocker, chooseFolders, disableBackup, enableBackup, loadConfig, loadStatus, notBackedUp, onBackupChange, onBackupProgress, rememberLibrary, runBackup, saveConfig, startAfter, waitingCount, type Config, type Status } from "../backup";
 import { existingChoice, folderLine, headline, lastLine, liveLine, tooLarge } from "../backupText";
 import { coalesce } from "../coalesce";
 import { server } from "../api";
@@ -112,7 +112,6 @@ export default function Backup() {
     setError(undefined); setBusy(true);
     try {
       if (on) { await disableBackup(); return; }
-      if (session().me?.demo) throw new Error(DEMO_BACKUP()); // before Android asks for the photos
       if (device.media === "none") { await askMedia(); if (N.backupState().media === "none") throw new Error(t("Allow access to photos and videos first.")); }
       const { me, masterKey } = session();
       if (!me || !masterKey) throw new Error(t("Unlock your library first."));

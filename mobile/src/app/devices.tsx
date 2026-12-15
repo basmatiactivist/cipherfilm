@@ -15,7 +15,6 @@ import { deviceLabel, lastActive } from "../notices";
 import { NoticeAlertsHint } from "../NoticeAlertsSetting";
 import { text } from "../tokens";
 import { locale, t, tn } from "../i18n";
-import { useSession } from "../session";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, unusedDevices } from "../deviceIdle";
 
 interface Device { id: string; device: string; created_at: number; last_seen: number; current: boolean; indexer: boolean }
@@ -25,7 +24,6 @@ const day = (sec: number) => new Date(sec * 1000).toLocaleDateString(locale(), {
 export default function Devices() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
-  const { me } = useSession();
   const [list, setList] = useState<Device[] | null>(null);
   const [idle, setIdle] = useState(IDLE_DEFAULT);
   const [ask, setAsk] = useState<Device | "others" | "unused" | null>(null);
@@ -77,7 +75,7 @@ export default function Devices() {
             <Button mode="outlined" textColor={th.colors.error} onPress={() => setAsk("others")}>{t("Sign out all other devices")}</Button>
           </View>
         ) : null}
-        {me?.demo || !list ? null : (
+        {!list ? null : (
           <>
             <Divider />
             <View style={st.block}>

@@ -11,7 +11,7 @@ import Svg, { Path, Rect } from "react-native-svg";
 import { encodeQR, qrPath } from "@crypto/qr";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api } from "../api";
-import { passwordProof, refreshMe, useSession } from "../session";
+import { passwordProof, refreshMe } from "../session";
 import * as pk from "../passkeys";
 import { Field, Problem, useAppTheme, Dialog } from "../ui";
 import { Icon } from "../icons";
@@ -32,7 +32,6 @@ type Ask = "setup" | "codes" | "off" | "addkey" | "removeapp" | { remove: pk.Pas
 export default function TwoStep() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
-  const { me } = useSession();
   const [status, setStatus] = useState<Status | null>(null);
   const [keys, setKeys] = useState<pk.Passkey[]>([]);
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -51,7 +50,6 @@ export default function TwoStep() {
   // (inside another page.run, fetchStatus itself: a nested run is skipped while the page is busy)
   const load = () => page.run(fetchStatus);
   useEffect(() => { load(); }, []);
-  const demo = !!me?.demo || status?.available === false;
   const on = !!status?.enabled;
   const totp = status?.totp ?? on;
   const canPasskey = pk.passkeysSupported();
@@ -116,8 +114,6 @@ export default function TwoStep() {
           {codes ? <Codes codes={codes} onDone={() => setCodes(null)} />
             : setup ? (
               <SetupView setup={setup} code={code} setCode={setCode} busy={page.busy} onEnable={enable} />
-            ) : demo ? (
-              <Text variant="bodyMedium">{t("Not available in the public demo.")}</Text>
             ) : !status ? null : on ? (
               <>
                 <Text variant="bodyMedium">{t("On. A new sign-in asks for {methods} after the password. Unlocking this phone doesn't.", { methods })}</Text>
@@ -131,7 +127,7 @@ export default function TwoStep() {
               <Text variant="bodyMedium">{t("Off. Turn it on, and a new sign-in also needs a code from an authenticator app or a passkey, so a stolen password alone isn't enough. Your password still unlocks your photos.")}</Text>
             )}
         </View>
-        {!codes && !setup && !demo && status ? (
+        {!codes && !setup && status ? (
           <>
             <Divider />
             {on ? (

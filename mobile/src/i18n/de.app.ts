@@ -211,7 +211,6 @@ export const deApp: Record<string, string> = {
   "Your session ended. Sign in again.": "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
   "This phone was signed out from another device. Its copy of your library was deleted.": "Dieses Handy wurde von einem anderen Gerät aus abgemeldet. Seine Kopie Ihrer Bibliothek wurde gelöscht.",
   "Your account and everything in it were deleted from the server.": "Ihr Konto und alles darin wurden vom Server gelöscht.",
-  "Public demo · read-only · resets every hour": "Öffentliche Demo · nur lesen · wird stündlich zurückgesetzt",
   "Unreadable album": "Unlesbares Album",
   "The server's list doesn't end.": "Die Liste des Servers endet nicht.",
   "Couldn't load your photos.": "Ihre Fotos konnten nicht geladen werden.",
@@ -224,7 +223,6 @@ export const deApp: Record<string, string> = {
   "Couldn't load these items.": "Diese Elemente konnten nicht geladen werden.",
   "action|Trash": "Löschen",
   // the server's messages (server/*.go), shown through serverSays() in api.ts
-  "This is the public demo: changes are turned off.": "Dies ist die öffentliche Demo: Änderungen sind ausgeschaltet.",
   "Saved to Movies › Cipherfilm.": "Unter Filme › Cipherfilm gespeichert.",
   "Saved {n} video to Movies › Cipherfilm.": "{n} Video unter Filme › Cipherfilm gespeichert.",
   "Saved {n} videos to Movies › Cipherfilm.": "{n} Videos unter Filme › Cipherfilm gespeichert.",

@@ -426,7 +426,6 @@ export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!
  * writing on top of an older copy would undo a change on every device. The caller reloads the library afterwards.
  */
 export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
-  if (session().me?.demo) throw new Error(t("This is the public demo: changes are turned off."));
   const me = session().me;
   if (!session().masterKey || !me) throw new Error(t("Unlock your library first."));
   if (!writable(it)) throw new Error(t("This item's newest details aren't known on this phone. Reload the library and try again."));

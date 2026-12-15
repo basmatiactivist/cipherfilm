@@ -38,7 +38,7 @@ describe("last upload of this phone", () => {
     const posted: number[] = [];
     const marked: string[] = [];
     const d: LastUploadDeps = {
-      sessionId: "s1", demo: false,
+      sessionId: "s1",
       sentFor: async () => undefined,
       markSent: async (s) => { marked.push(s); },
       newest: async () => 1234.7,
@@ -63,8 +63,8 @@ describe("last upload of this phone", () => {
     expect(await sendLastUpload(next.d)).toBe("sent");
   });
 
-  it("sends nothing without an upload, for the demo, or without a session id", async () => {
-    for (const x of [{ newest: async () => 0 }, { demo: true }, { sessionId: undefined }] as Partial<LastUploadDeps>[]) {
+  it("sends nothing without an upload or without a session id", async () => {
+    for (const x of [{ newest: async () => 0 }, { sessionId: undefined }] as Partial<LastUploadDeps>[]) {
       const { d, posted, marked } = deps(x);
       await sendLastUpload(d);
       expect(posted).toEqual([]);

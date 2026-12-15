@@ -20,9 +20,9 @@ export interface ServerStatus extends BackupReport {
 export interface Accounts { users: AdminUser[]; invites: AdminInvite[]; default_quota_bytes: number }
 
 /** Whether to offer Administration at all. Only a hint for the screen: the server checks every request itself, and
- *  never lets the public demo login administer, even if it is listed as an admin by mistake. */
-export const isAdmin = (me: { user: { role: string }; demo?: boolean } | null | undefined): boolean =>
-  !!me && me.user.role === "admin" && !me.demo;
+ *  checks every request itself. */
+export const isAdmin = (me: { user: { role: string } } | null | undefined): boolean =>
+  !!me && me.user.role === "admin";
 
 /** A refused /api/admin/ request: the account is no admin (any more). The server answers "not found" for that. */
 export const noAccess = (e: unknown): boolean => {

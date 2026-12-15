@@ -24,8 +24,6 @@ export interface Me {
   indexer?: string;
   /** the server's version (older servers don't send it) */
   server_version?: string;
-  /** the server's public demo login (DEMO_ACCOUNTS): it reads and searches, every change is refused */
-  demo?: boolean;
   /** the map tab's base map styles (light, dark: tried in order); absent when the server turned the map off */
   map?: { light: string[]; dark: string[] };
   /** two-step sign-in is on: a new sign-in asks for a code after the password (older servers don't send it) */
@@ -464,9 +462,6 @@ export async function deleteAccount(password: string, second?: () => Promise<Ste
   setCsrf("");
   set({ phase: "signedOut", me: null, masterKey: null, biometric: false, notice: t("Your account and everything in it were deleted from the server.") });
 }
-
-/** Shown wherever a demo login looks at its photos, so nobody takes it for their own library. */
-export const demoNote = () => t("Public demo · read-only · resets every hour");
 
 // ---- sign-in passkeys (server/signinpasskeys.go, docs/CRYPTO.md §5) ----
 

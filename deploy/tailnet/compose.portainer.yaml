@@ -12,7 +12,7 @@ services:
     environment:
       TS_SERVE_CONFIG: /config/serve-domain-portainer.json   # serve-domain.json plus :9443 for Portainer
   portainer:
-    image: portainer/portainer-ce:2.45.4@sha256:18616fff2998f8ca0e8ebe7f028658ae1682859cf43f212f81a849c1093ad639   # LTS line; for the Business Edition use portainer/portainer-ee in an override
+    image: portainer/portainer-ce:2.45.5@sha256:5511b5ce4f5d40edc4cacb639e1e901cb13483caebbe921fd8b2818bfe556d6a   # LTS line; for the Business Edition use portainer/portainer-ee in an override
     restart: unless-stopped
     network_mode: service:tailscale        # inside the tailnet node only, like Kopia's UI
     depends_on:

@@ -563,7 +563,7 @@ func (a *App) recoveryCodesLeft(userID string) int {
 }
 
 func (a *App) twoFactorStatus(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	out := map[string]any{"enabled": u.twoFactor(), "recovery_codes_left": 0, "available": !a.isDemo(u),
+	out := map[string]any{"enabled": u.twoFactor(), "recovery_codes_left": 0, "available": true,
 		"totp": u.TOTPSecret != "", "passkeys": u.Passkeys}
 	if u.twoFactor() {
 		out["recovery_codes_left"] = a.recoveryCodesLeft(u.ID)
@@ -678,10 +678,6 @@ func (a *App) proofOK(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 
 // twoFactorSetup makes a new authenticator secret and shows it once; it is on only after a code from it was confirmed.
 func (a *App) twoFactorSetup(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req proofReq
 	if !readJSON(w, r, &req) || !a.checkPassword(w, r, u, s, "2fa-setup", req.CurrentAuth) {
 		return
@@ -718,10 +714,6 @@ type codeReq struct {
 // finished once a passkey turned it on (that would add a second step without one), and adding a passkey or changing
 // the password drops it anyway.
 func (a *App) twoFactorEnable(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req codeReq
 	if !readJSON(w, r, &req) {
 		return

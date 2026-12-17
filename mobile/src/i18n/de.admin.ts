@@ -162,7 +162,6 @@ export const deAdmin: Record<string, string> = {
   "{n} phones seem to have stopped backing up.": "{n} Handys sichern anscheinend nicht mehr.",
   "Disk free: {free} of {total}": "Freier Speicherplatz: {free} von {total}",
   "Sizes, item counts and when each device last uploaded. Nobody's photos or names.": "Größen, Anzahl der Elemente und wann jedes Gerät zuletzt hochgeladen hat. Keine Fotos oder Namen.",
-  "The devices of a shared demo account aren't listed.": "Die Geräte eines gemeinsam genutzten Demokontos werden nicht aufgeführt.",
   // the server's answers to admin requests (api.ts translates them by their English sentence)
   "At least one active administrator must remain.": "Mindestens ein aktiver Administrator muss bleiben.",
   "An account with this e-mail already exists.": "Ein Konto mit dieser E-Mail-Adresse gibt es schon.",

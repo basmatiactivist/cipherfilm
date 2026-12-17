@@ -215,7 +215,7 @@ struct TripView: View {
           PageTitle(title: Trips.title(trip), subtitle: days)
           if let saved {
             Button("Open the Album") { nav.go(.album(saved.id)) }.buttonStyle(SecondaryButton()).padding(.trailing, 28)
-          } else if model.me?.isDemo != true {
+          } else {
             Button("Save as Album") {
               let ids = trip.items.map(\.id), name = Trips.title(trip)
               model.perform { v in let a = try await v.createAlbum(name); try await v.addToAlbum(a.id, ids) }

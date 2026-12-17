@@ -6,7 +6,6 @@ import { getSodium } from "../crypto/sodium";
 import { encryptPreview, encryptThumb } from "../crypto/item";
 import { fetchOriginal, writable, writeMeta, type Item } from "../items";
 import { decodeImage, PREVIEW_PX, THUMB_PX, type Decoded, type ItemMeta } from "../media";
-import { mem } from "../state";
 import { drawPlan, normEdit, sameEdit, versionName, withPicture, type Edit } from "./edit";
 import { retagJpeg, withExif } from "./exif";
 
@@ -16,9 +15,9 @@ export const EDIT_LIMIT = 200 * 1024 * 1024;
 /** Can this item's picture be turned and cropped here? Videos only get a new date or place. */
 export const canEditPicture = (it: Item) => it.kind === "image" && !it.broken && !!it.itemKey && it.size <= EDIT_LIMIT;
 
-/** Can anything be changed at all: not in the demo, not in the trash, readable, and its newest metadata known here
+/** Can anything be changed at all: not in the trash, readable, and its newest metadata known here
  *  (not stale: a change made from an older copy would undo a change on every device). */
-export const canEdit = (it: Item) => !mem.me?.demo && !it.trashed_at && writable(it) && (it.kind === "image" || it.kind === "video");
+export const canEdit = (it: Item) => !it.trashed_at && writable(it) && (it.kind === "image" || it.kind === "video");
 
 /** The original, decrypted and decoded (EXIF orientation applied, HEIC through its decoder). */
 export async function decodeOriginal(it: Item, onProgress?: (done: number, total: number) => void): Promise<Decoded> {

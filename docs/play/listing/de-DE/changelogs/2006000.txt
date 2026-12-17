@@ -2,4 +2,4 @@
 • Suche nach Orten: „zürich“, „japan“.
 • In den Details eines Fotos: der Ortsname und eine kleine Karte.
 • Mehr Schutz beim Sperren und Abmelden.
-Benötigt Ihren eigenen Cipherfilm-Server: https://cipherfilm.app/de
+Benötigt Ihren eigenen Cipherfilm-Server: https://github.com/basmatiactivist/cipherfilm

@@ -62,9 +62,6 @@ public struct Me: Codable, Sendable {
   public let pubkey: String
   /** shown in Settings; missing from servers before it was added */
   public let server_version: String?
-  /** the server's public demo login (DEMO_ACCOUNTS): it reads and searches, every change is refused */
-  public let demo: Bool?
-  public var isDemo: Bool { demo == true }
   /** two-step sign-in is on for the account (missing from servers before it) */
   public let two_factor: Bool?
   /** The map tab's base map (docs/MAP.md, server/mapconf.go): MapLibre style URLs, tried in order. Missing when the
@@ -102,8 +99,6 @@ public struct Me: Codable, Sendable {
 
   /** Whether the map tab is shown: the server sends a light and a dark style. */
   public var hasMap: Bool { !(map?.light.isEmpty ?? true) && !(map?.dark.isEmpty ?? true) }
-  /** Shown wherever a demo login looks at its photos, so nobody takes it for their own library. */
-  public static let demoNote = "Public demo · read-only · resets every hour"
 
   /** Whether this device may compute index entries: it is the indexer, or there is none yet (the first that writes
    *  one becomes it). */

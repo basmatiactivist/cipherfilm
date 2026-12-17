@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Removed
+- The public demo and the read-only demo accounts (`DEMO_ACCOUNTS`, `DEMO_LOGIN`) are gone: the server, the web,
+  Android and Mac apps, `deploy/demo` and the docs no longer carry them. A server that still sets these variables
+  ignores them. Android's Share Cipherfilm (GitHub build) now shares the GitHub page.
+
 ## [2.13.0] - 2026-12-14
 
 ### Changed

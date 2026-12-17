@@ -5,4 +5,4 @@
 • Bearbeiten: drehen, zuschneiden, Datum und Ort korrigieren
 • Verwaltung in der App; die Karte öffnet sich in der Region Ihrer Fotos
 • Viele Korrekturen
-Benötigt Ihren eigenen Cipherfilm-Server: https://cipherfilm.app/de
+Benötigt Ihren eigenen Cipherfilm-Server: https://github.com/basmatiactivist/cipherfilm

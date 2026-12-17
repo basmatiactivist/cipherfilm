@@ -126,12 +126,8 @@ func (a *App) dropPasswordUsed(id int64) {
 	a.db.Exec(`DELETE FROM notices WHERE id=? AND kind=? AND at>?`, id, noticePasswordUsed, a.now().Add(-pendingTTL).Unix())
 }
 
-// noticeSignIn tells the account's other devices about a new sign-in. A public demo login is shared by strangers:
-// none there.
+// noticeSignIn tells the account's other devices about a new sign-in.
 func (a *App) noticeSignIn(u *user, s *session, r *http.Request) {
-	if a.isDemo(u) {
-		return
-	}
 	a.notify(u.ID, noticeSignIn, deviceName(r), s.Pub)
 }
 
@@ -140,9 +136,6 @@ func (a *App) noticeSignIn(u *user, s *session, r *http.Request) {
 // Two-step sign-in back on (an authenticator app or a passkey added) also takes down an administrator's reset notice:
 // what it asked for is done.
 func (a *App) factorNotice(u *user, s *session, r *http.Request, kind string) {
-	if a.isDemo(u) {
-		return
-	}
 	if kind == noticeTOTPAdded || kind == noticePasskeyAdded {
 		a.db.Exec(`UPDATE notices SET dismissed=1 WHERE user_id=? AND kind=? AND dismissed=0`, u.ID, noticeTwoFactorReset)
 	}
@@ -162,10 +155,6 @@ func (a *App) shownTo(u *user, s *session) (string, []any) {
 
 func (a *App) listNotices(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	out := []map[string]any{}
-	if a.isDemo(u) {
-		writeJSON(w, 200, map[string]any{"notices": out})
-		return
-	}
 	// a sign-in is news only to devices that were signed in before it; an admin's reset to every device
 	cond, args := a.shownTo(u, s)
 	rows, err := a.db.Query(`SELECT id,kind,device,at FROM notices WHERE user_id=? AND `+cond+` ORDER BY id DESC LIMIT 20`,

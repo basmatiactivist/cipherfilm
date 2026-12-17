@@ -46,5 +46,5 @@ Betreibt jemand schon einen für Familie oder Freunde: um eine Einladung bitten.
 • Die App gibt es auf Deutsch und Englisch.
 • Außerdem gibt es eine Web-App, die mit dem Server kommt, und eine Mac-App. Admins verwalten Einladungen, Speichergrenzen und Konten direkt in der App.
 
-Wie die Verschlüsselung funktioniert und was der Server sieht: https://cipherfilm.app/de
+Wie die Verschlüsselung funktioniert und was der Server sieht: https://github.com/basmatiactivist/cipherfilm
 Fragen: contact@cipherfilm.app

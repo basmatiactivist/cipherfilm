@@ -5,7 +5,7 @@ import { Appbar, Button, Divider, List, Portal, ProgressBar, RadioButton, Text }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api } from "../api";
-import { demoNote, biometricPossible, deleteAccount, disableBiometric, enableBiometric, forgetServer, lock, signOut, useSession } from "../session";
+import { biometricPossible, deleteAccount, disableBiometric, enableBiometric, forgetServer, lock, signOut, useSession } from "../session";
 import { forgetLibrary } from "../libraryStore";
 import { clearImages } from "../library";
 import { Icon } from "../icons";
@@ -120,7 +120,6 @@ export default function Account() {
         <View style={st.block}>
           <Text variant="titleMedium" numberOfLines={1}>{me?.user.email}</Text>
           <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }} numberOfLines={1}>{server.replace(/^https:\/\//, "")}</Text>
-          {me?.demo ? <Text variant="labelLarge" style={{ color: th.colors.primary, marginTop: 4 }}>{demoNote()}</Text> : null}
         </View>
         {storage ? (
           <View style={st.block}>
@@ -143,11 +142,11 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="search" color={th.colors.primary} /></View>} onPress={() => router.push("/search-settings")} style={st.item} />
         <List.Item title={t("Devices")} description={t("Where you're signed in")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/devices")} style={st.item} />
-        {me?.demo ? null : <List.Item title={t("Sign in with passkey")} description={t("Sign in and unlock without your password")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />}
-        {me?.demo ? null : <List.Item title={t("Two-step sign-in")} description={me?.two_factor ? t("On: a new sign-in also needs a code") : t("Off: ask for a code from an authenticator app too")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />}
-        {me?.demo ? null : <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />}
+        <List.Item title={t("Sign in with passkey")} description={t("Sign in and unlock without your password")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
+        <List.Item title={t("Two-step sign-in")} description={me?.two_factor ? t("On: a new sign-in also needs a code") : t("Off: ask for a code from an authenticator app too")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />
+        <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />
         {isAdmin(me) ? <List.Item title={t("Administration")} description={t("People, invites, storage limits and the server")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="users" color={th.colors.primary} /></View>} onPress={() => router.push("/admin")} style={st.item} /> : null}
         <List.Item title={t("Free up space")} description={t("Remove photos from this phone that are already in Cipherfilm")}
@@ -187,8 +186,8 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => leave("lock")} style={st.item} />
         <List.Item title={t("Sign out")} description={t("Removes your account from this phone")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="logout" color={th.colors.primary} /></View>} onPress={() => setConfirmOut(true)} style={st.item} />
-        {me?.demo ? null : <List.Item title={t("Delete account")} titleStyle={{ color: th.colors.error }} description={t("Deletes your account and all your photos")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="trash" color={th.colors.error} /></View>} onPress={() => setDel("warn")} style={st.item} />}
+        <List.Item title={t("Delete account")} titleStyle={{ color: th.colors.error }} description={t("Deletes your account and all your photos")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="trash" color={th.colors.error} /></View>} onPress={() => setDel("warn")} style={st.item} />
         <Divider />
         <Text variant="bodySmall" style={[st.block, { color: th.colors.onSurfaceVariant }]}>
           {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. Change your password and make a new recovery key in Cipherfilm in the browser.")}

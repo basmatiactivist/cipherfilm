@@ -70,10 +70,10 @@ struct Commands: SwiftUI.Commands {
       Divider()
       // the archive and the locked folder (CipherfilmCore/Folders.swift)
       Button(archived ? "Unarchive" : "Archive") { model.move(ids, to: archived ? .library : .archive); model.selection?.clear() }
-        .disabled(ids.isEmpty || locked || !model.canMove)
+        .disabled(ids.isEmpty || locked)
       Button(locked ? "Move Out of Locked Folder" : "Move to Locked Folder") {
         model.move(ids, to: locked ? .library : .locked); model.selection?.clear(); model.nav?.viewer = nil
-      }.disabled(ids.isEmpty || !model.canMove)
+      }.disabled(ids.isEmpty)
       Divider()
       Button("Go to Date…") { model.nav?.jumpPicker = true }
         .keyboardShortcut("j", modifiers: .command)

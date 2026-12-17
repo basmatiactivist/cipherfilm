@@ -6,10 +6,10 @@ import Testing
 @Suite struct AdminTests {
   let id = "0123456789abcdef0123456789abcdef"
 
-  func me(role: String, demo: Bool = false) throws -> Me {
+  func me(role: String) throws -> Me {
     let json = """
     {"user":{"id":"\(id)","email":"a@x.org","role":"\(role)"},"csrf":"c","kdf":{"alg":"argon2id13","v":1,"ops":3,"mem":67108864,"salt":"AAAAAAAAAAAAAAAAAAAAAA"},
-     "wrapped_master_pw":"x","wrapped_privkey":"x","pubkey":"x"\(demo ? ",\"demo\":true" : "")}
+     "wrapped_master_pw":"x","wrapped_privkey":"x","pubkey":"x"}
     """
     return try JSONDecoder().decode(Me.self, from: Data(json.utf8))
   }
@@ -22,10 +22,9 @@ import Testing
     return try JSONDecoder().decode(Admin.User.self, from: Data(json.utf8))
   }
 
-  @Test func offeredToAdminsOnlyNeverTheDemo() throws {
+  @Test func offeredToAdminsOnly() throws {
     #expect(Admin.offered(try me(role: "admin")))
     #expect(!Admin.offered(try me(role: "user")))
-    #expect(!Admin.offered(try me(role: "admin", demo: true)))
     #expect(!Admin.offered(nil))
   }
 

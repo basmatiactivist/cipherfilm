@@ -20,10 +20,9 @@ const user = (o: Partial<import("./admin").AdminUser> = {}): import("./admin").A
 describe("administration", () => {
   beforeEach(() => { st.calls = []; st.reply = () => ({ ok: true }); setLang("en"); });
 
-  it("is offered to admins only, never to the demo login", () => {
+  it("is offered to admins only", () => {
     expect(a.isAdmin({ user: { role: "admin" } })).toBe(true);
     expect(a.isAdmin({ user: { role: "user" } })).toBe(false);
-    expect(a.isAdmin({ user: { role: "admin" }, demo: true })).toBe(false);
     expect(a.isAdmin(null)).toBe(false);
     expect(a.isAdmin(undefined)).toBe(false);
   });

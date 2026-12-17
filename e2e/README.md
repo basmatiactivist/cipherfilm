@@ -25,6 +25,5 @@ repository is a usable credential.
 | `judy@example.org` | A sign-in passkey that signs in and unlocks without the password (PRF, Chromium's virtual authenticator), added and removed again (`zzzzzzzzzzsigninpasskey.spec.ts`) |
 | `ivy@example.org` | Twelve photos with dates and places, six days at home and three in Rome; the suggested trip saved as an album, and the 2024 recap (`zgtrips.spec.ts`) |
 | `liv@example.org` | Photos uploaded, trashed and restored on one of two signed-in sessions, for live updates (`zlive.spec.ts`, `zltabs.spec.ts`) |
-| `demo@example.org` | The read-only public demo login (`DEMO_ACCOUNTS` in `compose.e2e.yaml`); an empty library |
 
 Every `make e2e` run resets its stack. Never point the suite at an instance that holds real data.

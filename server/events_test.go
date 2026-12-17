@@ -377,13 +377,3 @@ func TestEventsAreLimitedAndLeaveNothingBehind(t *testing.T) {
 		t.Fatalf("after one closed: %d", code)
 	}
 }
-
-func TestEventsForTheDemoOnlyRead(t *testing.T) {
-	fastEvents(t)
-	_, _, demo, _, _ := demoEnv(t)
-	s, code := demo.events()
-	if code != 200 {
-		t.Fatalf("demo: %d", code)
-	}
-	s.ready(t)
-}

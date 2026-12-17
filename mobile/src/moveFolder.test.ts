@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // nothing but the sealed metadata, which (decrypted here with the real crypto) says `locked: true`, has its version
 // raised and keeps every other field. Server and session are stand-ins.
 const puts = vi.hoisted(() => [] as { path: string; body: Record<string, unknown> }[]);
-const who = vi.hoisted(() => ({ demo: false, fail: "", master: new Uint8Array(32) }));
+const who = vi.hoisted(() => ({ fail: "", master: new Uint8Array(32) }));
 const forgot = vi.hoisted(() => [] as string[]);
 vi.mock("./api", () => ({
   api: async (method: string, path: string, body: Record<string, unknown>) => {
@@ -13,7 +13,7 @@ vi.mock("./api", () => ({
     return {};
   },
 }));
-vi.mock("./session", () => ({ session: () => ({ me: { user: { id: "u1" }, demo: who.demo }, masterKey: who.master }), onOwnSignOut: () => {}, onWipe: () => {} }));
+vi.mock("./session", () => ({ session: () => ({ me: { user: { id: "u1" } }, masterKey: who.master }), onOwnSignOut: () => {}, onWipe: () => {} }));
 // library.ts writeMeta as it seals and sends (its own tests: library.test.ts), with a server that may refuse once
 const fresh = vi.hoisted(() => ({ items: [] as any[], refuse: new Set<string>() }));
 vi.mock("./library", async () => {
@@ -42,7 +42,7 @@ const { folderOf } = await import("@edit/folders");
 const id = (n: number) => n.toString(16).padStart(32, "0");
 
 describe("moving items between folders", () => {
-  beforeEach(() => { puts.length = 0; forgot.length = 0; who.demo = false; who.fail = "never"; fresh.items = []; fresh.refuse.clear(); });
+  beforeEach(() => { puts.length = 0; forgot.length = 0; who.fail = "never"; fresh.items = []; fresh.refuse.clear(); });
 
   it("writes `locked: true` only inside the encrypted metadata, version raised, every other field kept", async () => {
     const s = await getSodium();
@@ -107,12 +107,6 @@ describe("moving items between folders", () => {
     fresh.items = [{ ...mk({}), stale: true }];
     fresh.refuse.add(id(5)); puts.length = 0;
     expect(await moveTo([mk({})], "archive")).toEqual({ moved: [], failed: 1 });
-    expect(puts).toEqual([]);
-  });
-
-  it("is refused in the public demo, like editing", async () => {
-    who.demo = true;
-    await expect(moveTo([], "archive")).rejects.toThrow(/demo/);
     expect(puts).toEqual([]);
   });
 });

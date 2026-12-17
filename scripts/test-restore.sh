@@ -1,8 +1,8 @@
 #!/bin/sh
-# Offline checks of scripts/restore.sh, deploy/demo/reset.sh and deploy/mac-local/fotocrypt.sh's restore (make restore-test): no Docker, no network. A stand-in
+# Offline checks of scripts/restore.sh and deploy/mac-local/fotocrypt.sh's restore (make restore-test): no Docker, no network. A stand-in
 # `docker` on PATH runs the scripts' container steps on a local folder as the data volume, and plays the app's
 # after-restore step (FAKE_AFTER_RESTORE=fail makes it fail). Checks that a failed after-restore leaves the restore
-# marked as pending, and that neither a second restore nor the demo reset then drops .previous/ (the live data).
+# marked as pending, and that a second restore then doesn't drop .previous/ (the live data).
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cf-restore-test.XXXXXX")"
@@ -75,19 +75,7 @@ grep -q "not finished" "$WORK/out" || { cat "$WORK/out"; fail "no reason given";
 [ "$(cat "$WORK/vol/.previous/app.db")" = live-2 ] || fail "second restore dropped the live data"
 echo "ok   rerun refuses"
 
-# 4. the demo reset stops too, and keeps .previous
-if deploy/demo/reset.sh "$WORK/seed.tar" > "$WORK/out" 2>&1; then fail "demo reset ran over a pending restore"; fi
-[ "$(cat "$WORK/vol/.previous/app.db")" = live-2 ] || fail "demo reset dropped the live data"
-echo "ok   demo reset stops"
-
-# 5. once after-restore succeeded, the demo reset works again and clears .previous
-rm "$WORK/vol/.restore-pending"
-deploy/demo/reset.sh "$WORK/seed.tar" > "$WORK/out" 2>&1 || { cat "$WORK/out"; fail "demo reset"; }
-[ ! -e "$WORK/vol/.previous" ] || fail "demo reset kept .previous"
-[ "$(cat "$WORK/vol/app.db")" = backup-db ] || fail "demo reset did not restore"
-echo "ok   demo reset"
-
-# 6.-8. the Mac-local restore (deploy/mac-local/fotocrypt.sh) marks the restore as pending the same way; it works on
+# 4.-6. the Mac-local restore (deploy/mac-local/fotocrypt.sh) marks the restore as pending the same way; it works on
 # ./data next to the script, so a copy of it runs in a folder of its own here
 mkdir -p "$WORK/mac"
 cp deploy/mac-local/fotocrypt.sh "$WORK/mac/"

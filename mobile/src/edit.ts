@@ -23,9 +23,9 @@ export const EDIT_LIMIT = 200 * 1024 * 1024;
 export const SOURCE_MAX = 8192;
 
 export const canEditPicture = (it: Item) => it.kind === "image" && !it.broken && !!it.itemKey && it.size <= EDIT_LIMIT;
-/** Not in the demo, not in the trash, readable; videos get only a new date or place. */
+/** Not in the trash, readable; videos get only a new date or place. */
 /** Not stale either: a change made from an older copy than seen before would undo a change on every device. */
-export const canEdit = (it: Item) => !session().me?.demo && !it.trashed_at && writable(it) && (it.kind === "image" || it.kind === "video");
+export const canEdit = (it: Item) => !it.trashed_at && writable(it) && (it.kind === "image" || it.kind === "video");
 
 /**
  * What expo-image-manipulator does to an upright picture of w × h pixels for the edit, in its order: turn clockwise,
@@ -150,7 +150,6 @@ async function storePictures(it: Item, src: Upright, e: Edit | undefined): Promi
  * happens (for the progress).
  */
 export async function saveEdit(it: Item, next: ItemMeta, onStep?: (label: string, progress: number) => void, opened?: Opened | null): Promise<void> {
-  if (session().me?.demo) throw new Error(t("This is the public demo: changes are turned off."));
   if (!session().masterKey || !it.itemKey) throw new Error(t("Unlock your library first."));
   if (!writable(it)) throw new Error(t("This item's newest details aren't known on this phone. Reload the library and try again."));
   let meta = next;

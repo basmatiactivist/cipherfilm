@@ -55,7 +55,6 @@ export default function SigninPasskeys() {
   const load = () => page.run(fetchAll);
   useEffect(() => { load(); }, []);
 
-  const demo = !!me?.demo;
   const adding = ask === "add";
   const second = adding && !!two?.on;
   const ways: Ways = { totp: !!two?.totp, passkey: !!two?.passkeyHere };
@@ -102,13 +101,9 @@ export default function SigninPasskeys() {
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 24 }} keyboardShouldPersistTaps="handled">
         <View style={st.block}>
           <Problem>{page.error}</Problem>
-          {demo ? (
-            <Text variant="bodyMedium">{t("Not available in the public demo.")}</Text>
-          ) : (
-            <Text variant="bodyMedium">{t("A passkey here signs in and unlocks your library on its own, without your password. It's separate from two-step sign-in, whose passkeys only confirm a sign-in with your password.")}</Text>
-          )}
+          <Text variant="bodyMedium">{t("A passkey here signs in and unlocks your library on its own, without your password. It's separate from two-step sign-in, whose passkeys only confirm a sign-in with your password.")}</Text>
         </View>
-        {!demo && keys ? (
+        {keys ? (
           <>
             <Divider />
             <List.Subheader>{t("Passkeys")}</List.Subheader>

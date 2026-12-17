@@ -128,9 +128,9 @@ Sources: [Add preview assets](https://support.google.com/googleplay/android-deve
 | Full description | ≤ 4000 chars | Must say early and plainly: **requires your own Cipherfilm server** (link to the install guide), what's encrypted, auto-backup, on-device search, faces, biometric lock, free up space. **Don't mention** the explicit-content search model (§4.8). No real name. |
 | App icon | 512×512, 32-bit PNG with alpha, ≤ 1024 KB, no badges or ranking text | export from `mobile/assets/icon.png` source |
 | Feature graphic | 1024×500, JPEG or 24-bit PNG (**no alpha**); keep key elements out of the edges | required |
-| Phone screenshots | 2–8 per device type; JPEG or 24-bit PNG (no alpha); each side 320–3840 px; long side ≤ 2× short side. **For recommendation eligibility: ≥ 4 screenshots at ≥ 1080 px (portrait ≥ 1080×1920)** | 4–8 portrait shots at 1080×1920 or 1080×2340 (≤ 2:1). Use demo data, no real faces of private people, nothing suggestive. |
+| Phone screenshots | 2–8 per device type; JPEG or 24-bit PNG (no alpha); each side 320–3840 px; long side ≤ 2× short side. **For recommendation eligibility: ≥ 4 screenshots at ≥ 1080 px (portrait ≥ 1080×1920)** | 4–8 portrait shots at 1080×1920 or 1080×2340 (≤ 2:1). Use neutral sample photos, no real faces of private people, nothing suggestive. |
 | 7"/10" tablet screenshots | Optional. Large-screen screenshots: ≥ 4, 1080–7680 px, 16:9 or 9:16 | Skip at first. Add them only after the tablet layout is tested (§1.6). Without them the listing ranks lower on tablets but isn't rejected. |
-| Video | Optional YouTube URL; public or unlisted, embeddable, ads off, not age-restricted | optional (you can reuse the FGS demo video, §4.3) |
+| Video | Optional YouTube URL; public or unlisted, embeddable, ads off, not age-restricted | optional (you can reuse the FGS video, §4.3) |
 | Category | App category | **Photography** (Immich and Ente use Photography; Tools also works) |
 | Tags | up to 5, chosen from Google's list | e.g. Photo backup, Photo gallery, Cloud storage, Privacy |
 | Contact email | required, **public** | e.g. `support@<project domain>`, a role address with no personal name |
@@ -187,7 +187,7 @@ Findings in the code:
 - [x] **Search indexing in a dataSync FGS is a mismatch** (fixed in 2.1.0: the service carries transfers only, model download included; indexing runs in plain WorkManager runs or while the app is open). It's local ML processing, not a data transfer. Either run indexing only while the app is visible or in a plain (non-foreground) WorkManager job, or declare the use case *Local processing: other* and show in the video that the user starts indexing ("Turn on search"). Otherwise reviewers may reject the FGS declaration.
 - [ ] Automatic background backup started without a user action is exactly what Google's backup use case excludes. Mitigation, the same pattern as Immich (WorkManager `SystemForegroundService` with `dataSync`): pick **"Network transfer: upload or download"**. Describe it as uploading photos *the user chose to back up*. Have the video show the user turning on backup for a folder, tapping "Back up now" and sharing a photo to Cipherfilm, with the notification and progress continuing after leaving the app. Consider using expedited WorkManager work (`setForeground` inside the worker) or user-initiated data transfer jobs ([UIDT](https://developer.android.com/develop/background-work/background-tasks/uidt), API 34+, `RUN_USER_INITIATED_JOBS`) for manual "Back up now" runs. UIDT is Google's recommended API for user-requested long transfers.
 - [ ] Draft declaration text: *"Cipherfilm uploads the user's photos and videos, end-to-end encrypted, to the user's own server when the user backs up or shares items to the app. Uploads of large videos take minutes to hours and must not be interrupted when the user leaves the app. If deferred, the backup stays incomplete and the user's new photos are not protected; partially uploaded files must restart."*
-- [ ] Record the video (unlisted YouTube or Drive link, 30–90 s): open the app → sign in to the demo server → turn on backup → tap Back up now → go to the home screen → show the "Backing up" notification with progress → completion. Add a second segment: share a photo from the Gallery to Cipherfilm.
+- [ ] Record the video (unlisted YouTube or Drive link, 30–90 s): open the app → sign in to a test server → turn on backup → tap Back up now → go to the home screen → show the "Backing up" notification with progress → completion. Add a second segment: share a photo from the Gallery to Cipherfilm.
 
 ### 4.4 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`: high rejection risk
 Source: [Doze exemptions / Play policy note](https://developer.android.com/training/monitoring-device-state/doze-standby#exemption-cases)
@@ -234,7 +234,7 @@ Sources: [Account deletion requirements](https://support.google.com/googleplay/a
 ### 4.8 Sensitive content: optional explicit-content search model
 Source: [Sexual content and profanity policy](https://support.google.com/googleplay/android-developer/answer/9878810)
 - The policy bans apps that *contain or promote* sexual content, and "undress / see-through" apps. A classifier that lets a user find their *own* photos isn't content, and the help page doesn't address it. The risk is a reviewer seeing an "explicit" toggle or label and judging it as promoting sexual content.
-- [ ] It's already off unless an admin allows it (`me.user.nsfw`), and the demo server must **not** allow it. Reviewers then never see it.
+- [ ] It's already off unless an admin allows it (`me.user.nsfw`), and a server used for store material must **not** allow it.
 - [ ] Neutral wording in the app: "Sensitive content detection: find or hide photos that may contain nudity" rather than "explicit search". No sample imagery, nothing in screenshots, listing or description.
 - [x] Safest: a Play build flag that removes the explicit choice entirely (the GitHub build keeps it). Done: the Play build has no explicit search and always filters explicit photos and words out of search (`mobile/src/store.ts`, docs/SEARCH.md "Explicit content"); its admin area (2.7) doesn't show the "Allow explicit search" switch or an explicit badge either (`explicitSearchOffered()`). Since one model serves every build, the Play build downloads the same LAION ViT-B/32 files (under the neutral names `clip-b32-*`, no "nsfw" in any name); MobileCLIP S2 is gone from every build (its license is research-only, docs/MODELS.md).
 - [ ] Don't market it. If asked, the answer is: "on-device classifier over the user's own private library; no content is provided by the app."
@@ -263,28 +263,13 @@ notifications (Account › Devices, Two-step sign-in: `mobile/src/NoticeAlertsSe
 
 ---
 
-## 5. Reviewer access: needs a public demo server
+## 5. Reviewer access: no sign-in details
 
 Sources: [App access](https://support.google.com/googleplay/android-developer/answer/9859455), [Requirements for sign-in credentials](https://support.google.com/googleplay/android-developer/answer/15748846)
 
-- Credentials *"must be accessible at all times, reusable, and valid regardless of user location"*, in English, with no 2FA or OTP, plus *"clear instructions"* for special login fields. If a password expires, the app *"may be rejected"*.
+- Play Console › App access says that no sign-in details are needed (set to "No" on 2026-12-11). Reviewers no longer
+  sign in, so there is no public server and no reviewer account to keep running.
 - The production instance is **tailnet-only**, so reviewers can't reach it. Never give it to Google.
-- [ ] Run a **dedicated demo instance** on a public HTTPS domain (e.g. `demo.<project-domain>`, behind an HTTPS proxy with Let's Encrypt). A separate small VPS or a separate compose project with its own volume works, sharing nothing with production. Configuration:
-  - two reviewer accounts with strong static passwords and no recovery dependency: `reviewer@<domain>`, an ordinary
-    user, and `reviewer2@<domain>`, an administrator, so a reviewer can see the admin area (Account › Administration).
-    The public read-only login `demo@<domain>` (`DEMO_ACCOUNTS`) stays as it is: the server refuses every admin change
-    to a `DEMO_ACCOUNTS` account (delete, disable, promote, storage limit, two-step reset; `server/handlers_admin.go`
-    `adminGuard`), so the administrator reviewer can't touch it (deploy/demo/README.md). `reviewer2@` is a full
-    administrator: keep no account of your own on the demo (run it with the server commands), give its password only
-    where an administrator is really needed, and let the daily reset put both reviewer accounts' roles back
-    (`DEMO_ADMINS`, `DEMO_USERS`; deploy/demo/README.md, "Reviewer accounts");
-  - about 30 pre-loaded neutral demo photos and videos (own or CC0, no identifiable private people), plus one album;
-  - **explicit search not allowed** for the reviewer accounts (the Play build doesn't offer it anyway, and its admin
-    area hides the "Allow explicit search" switch; the models come from Hugging Face, not the server), small quota (e.g. 2 GB);
-  - a nightly reset job (restore a snapshot) so reviewer uploads don't pile up, with monitoring and an uptime alert.
-- [ ] App access instructions (≤ 500 chars each field):
-  > Cipherfilm is a client for a self-hosted server. On the sign-in screen enter Server: `https://demo.<domain>` · Email: `reviewer@<domain>` · Password: `<…>`. No 2FA. After sign-in, grant photo access and tap "Back up" to see encrypted backup; the demo library already contains sample photos. Biometric unlock is optional (Account → Unlock with fingerprint or face).
-- [ ] Add the same values to the pre-launch report credentials if the sign-in fields have stable resource IDs.
 - [ ] The listing and description must make the server requirement obvious, with a link to `docs/INSTALL.md` on the website, to avoid a "minimum functionality / app doesn't work" rejection.
 
 ---
@@ -293,7 +278,7 @@ Sources: [App access](https://support.google.com/googleplay/android-developer/an
 
 - **Permissions without a matching core feature:** remove `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (§4.4). Keep `USE_FINGERPRINT` (harmless, comes from the library).
 - **Declarations that don't match the code:** the FGS declaration must cover every `startForeground` path (backup, share-upload, search indexing). The Data safety answers must match the actual traffic.
-- **Broken reviewer access:** demo server down, expired password, or tailnet-only URL (§5).
+- **Sign-in details that don't match App access:** the console must keep saying that none are needed (§5).
 - **Missing prominent disclosure** for background media access (§4.5).
 - **Account deletion URL** missing or not mentioning the app name (§4.7).
 - **Privacy policy** missing from inside the app, a PDF, or not naming the listing entity (§4.1).
@@ -324,12 +309,12 @@ Sources: [App access](https://support.google.com/googleplay/android-developer/an
 12. Test the tablet/landscape layout (Android 16 ignores portrait lock on large screens), or add the temporary opt-out property.
 
 **Store assets and forms**
-13. Icon 512×512 PNG, feature graphic 1024×500 (no alpha), 4–8 phone screenshots at 1080×1920 or larger from the demo library, title, short and full description stating "requires your own server".
-14. FGS demo video (backup plus share-to-upload), unlisted on YouTube.
+13. Icon 512×512 PNG, feature graphic 1024×500 (no alpha), 4–8 phone screenshots at 1080×1920 or larger from a neutral sample library, title, short and full description stating "requires your own server".
+14. FGS video (backup plus share-to-upload), unlisted on YouTube.
 15. Fill in App content: privacy policy, app access, ads (no), content rating (IARC as in §4.9), target audience 18+, news/government/financial/health (none), advertising ID (no), Data safety (§4.6), photo/video declaration (§4.2), FGS declaration (§4.3).
 
 **Infrastructure**
-16. Public **demo server** with a reviewer account, demo library, explicit search not allowed, nightly reset, uptime alert (§5). Keep it separate from the tailnet-only production VPS.
+16. None: reviewers need no sign-in (§5).
 
 **Rollout**
 17. Internal test → closed test (personal account: ≥ 12 testers, 14 continuous days, then the production-access application) → production with managed publishing. Allow 1–3 weeks for the first review cycle.

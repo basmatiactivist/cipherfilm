@@ -36,7 +36,6 @@ export function StorageBreakdown({ acc }: { acc: AccountStorage }) {
 export function BackupDevices({ acc, mine }: { acc: AccountStorage; mine?: boolean }) {
   // every browser that ever signed in can make a long list: folded to this one and what needs a look first
   const [open, setOpen] = useState(false);
-  if (acc.devices_hidden) return <p class="hint small">A shared demo login: the devices of the people trying it are not listed.</p>;
   if (acc.devices.length === 0) return <p class="hint small">Not signed in on any device.</p>;
   const fold = foldDevices(acc.devices, open);
   return (

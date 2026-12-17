@@ -22,7 +22,7 @@ export const candidateOf = (it: Item): Candidate | null =>
 const SHOWN = 40; // groups at first; more on request
 const fmtSize = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
-export function Duplicates(p: { items: Item[] | null; demo: boolean; retention: number; onTrash: (ids: string[]) => Promise<void> }) {
+export function Duplicates(p: { items: Item[] | null; retention: number; onTrash: (ids: string[]) => Promise<void> }) {
   const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState("");
   // what the person changed, kept when the groups are found again (the library changed meanwhile)
@@ -77,7 +77,7 @@ export function Duplicates(p: { items: Item[] | null; demo: boolean; retention: 
             <li>{found.images === 1 ? "Checked 1 photo for similar ones." : `Checked all ${found.images} photos for similar ones.`}</li>
           ) : null}
         </ul>
-        {groups.length > 0 && !p.demo && (
+        {groups.length > 0 && (
           <div class="row">
             <button class="btn danger" disabled={!live.length || busy} onClick={move}>
               <Icon name="trash" />{live.length ? `Move ${live.length} to trash` : "Nothing chosen"}

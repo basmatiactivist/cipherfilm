@@ -3,4 +3,4 @@
 • Backup: live upload speed, a steady progress count, clearer setup and faster on real phones.
 • Search starts indexing right after the download, and its settings open instantly.
 • Loading badge fixes (albums, small in the viewer).
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

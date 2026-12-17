@@ -1,8 +1,8 @@
 // Administration (Settings › Administration, admins only): the same requests and capabilities as the web app's Admin
 // area (web/src/screens.tsx) and Android's (mobile/src/admin.ts). The server decides who may do what
-// (server/handlers_admin.go, admin_ext.go): every /api/admin/ request from a non-admin, and from the public demo login,
-// is answered "not found", whatever this app shows. Invites need no crypto here: the invited person makes their keys
-// when they open the link in the browser.
+// (server/handlers_admin.go, admin_ext.go): every /api/admin/ request from a non-admin is answered "not found", whatever
+// this app shows. Invites need no crypto here: the invited person makes their keys when they open the link in the
+// browser.
 import Foundation
 
 public enum Admin {
@@ -70,7 +70,7 @@ public enum Admin {
   }
 
   /** Whether to offer Administration. Only a hint for the window: the server checks every request itself. */
-  public static func offered(_ me: Me?) -> Bool { me.map { $0.user.role == "admin" && !$0.isDemo } ?? false }
+  public static func offered(_ me: Me?) -> Bool { me?.user.role == "admin" }
 
   /** A refused request: this account is no admin (any more). The server says "not found" for that. */
   public static func noAccess(_ e: Error) -> Bool {
@@ -373,8 +373,6 @@ public enum StorageOverview {
     public let item_count: Int64
     public let split: Split
     public let devices: [Device]
-    /** a public demo account: the strangers sharing it are not listed */
-    public let devices_hidden: Bool
 
     public init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -388,10 +386,9 @@ public enum StorageOverview {
       item_count = (try? c.decodeIfPresent(Int64.self, forKey: .item_count)) ?? 0
       split = (try? c.decodeIfPresent(Split.self, forKey: .split)) ?? Split()
       devices = (try? c.decodeIfPresent([Device].self, forKey: .devices)) ?? []
-      devices_hidden = (try? c.decodeIfPresent(Bool.self, forKey: .devices_hidden)) ?? false
     }
 
-    enum CodingKeys: String, CodingKey { case id, email, role, status, quota_bytes, unlimited, used_bytes, item_count, split, devices, devices_hidden }
+    enum CodingKeys: String, CodingKey { case id, email, role, status, quota_bytes, unlimited, used_bytes, item_count, split, devices }
   }
 
   public struct Server: Decodable, Sendable, Equatable {
@@ -494,8 +491,6 @@ public enum StorageOverview {
   }
 
   public static func staleCount(_ accounts: [Account]) -> Int { accounts.reduce(0) { $0 + $1.devices.filter(\.backup_stale).count } }
-
-  public static let hiddenDevices = "This is a shared demo account: the devices of the people using it are not listed."
 
   /** "4 people · 12.3 GB stored · 812 items". */
   public static func summary(_ s: Server) -> String {

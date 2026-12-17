@@ -169,17 +169,16 @@ export function Account({ open }: { open?: string }) {
         <span class="avatar" aria-hidden="true">{mem.me!.user.email.slice(0, 1).toUpperCase()}</span>
         <div><strong class="email">{mem.me!.user.email}</strong><p class="small">{mem.me!.user.role === "admin" ? "Administrator" : "Member"}. Only you can see your photos.</p></div>
       </section>
-      {/* the public demo login: one stranger must not lock out the next (the server refuses these anyway) */}
-      {!mem.me!.demo && <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />}
-      {!mem.me!.demo && <ChangePassword open={open === "password"} />}
-      {!mem.me!.demo && <SigninPasskeysPanel open={open === "signin"} />}
-      {!mem.me!.demo && <TwoFactorPanel open={open === "2fa"} />}
-      {!mem.me!.demo && <DevicesPanel open={open === "devices"} />}
+      <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />
+      <ChangePassword open={open === "password"} />
+      <SigninPasskeysPanel open={open === "signin"} />
+      <TwoFactorPanel open={open === "2fa"} />
+      <DevicesPanel open={open === "devices"} />
       <SearchPanel />
       {mem.me!.map && <MapPanel />}
       <MemoriesPanel />
       <StoragePanel />
-      {!mem.me!.demo && <DeleteAccount />}
+      <DeleteAccount />
       <VersionLine server={mem.me!.server_version} />
       {/* the sources ask to be named: GeoNames (CC BY 4.0) for the place names, always used; OpenStreetMap (ODbL) for the map */}
       <p class="hint small">

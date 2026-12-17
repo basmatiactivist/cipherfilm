@@ -74,7 +74,7 @@ public enum TwoFactor {
   public struct Status: Decodable, Sendable, Equatable {
     public let enabled: Bool
     public let recovery_codes_left: Int
-    /** false for the public demo login */
+    /** whether the server offers two-step sign-in to this account */
     public let available: Bool
     /** what the account has (an older server leaves them out: then "enabled" means the app) */
     public let totp: Bool?
@@ -356,7 +356,7 @@ public enum SigninPasskeys {
 
   public struct List: Decodable, Sendable, Equatable {
     public let passkeys: [Item]
-    /** false for the public demo login, or a server reached by an address passkeys can't use */
+    /** false for a server reached by an address passkeys can't use */
     public let available: Bool
     public let max: Int
   }
@@ -519,9 +519,9 @@ public enum LastUpload {
     return Int64(min(t, now.timeIntervalSince1970))
   }
 
-  /** Whether to send for this session: not for the demo, not twice for the same session, not without a time. */
+  /** Whether to send for this session: not twice for the same session, not without a time. */
   public static func due(me: Me, sentFor: String?, at: Int64) -> Bool {
-    guard !me.isDemo, let s = me.session_id, !s.isEmpty, s != sentFor else { return false }
+    guard let s = me.session_id, !s.isEmpty, s != sentFor else { return false }
     return at > 0
   }
 

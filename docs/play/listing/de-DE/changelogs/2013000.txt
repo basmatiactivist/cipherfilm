@@ -1,2 +1,2 @@
 Mit Passkey anmelden hat jetzt einen eigenen Platz: Konto › Mit Passkey anmelden. Diese Passkeys melden Sie ohne Passwort an und öffnen Ihre Fotos; sie sind getrennt von den Passkeys der Anmeldung in zwei Schritten. Passkeys, die Sie in 2.12 zum Entsperren eingeschaltet haben, werden dorthin übernommen und funktionieren weiter.
-Benötigt den Cipherfilm-Server 2.13: https://cipherfilm.app/de
+Benötigt den Cipherfilm-Server 2.13: https://github.com/basmatiactivist/cipherfilm

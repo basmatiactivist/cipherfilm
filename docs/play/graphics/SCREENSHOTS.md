@@ -1,8 +1,8 @@
 # Play screenshots: what to capture and how to frame it
 
-Capture on the emulator (or a phone) signed in to the **demo server** (`https://demo.cipherfilm.app`), never the
-production instance. Use only the neutral demo library: no real faces of private people, nothing suggestive, no
-file names or e-mail addresses other than `reviewer@cipherfilm.app`. The explicit-content search is not in the
+Capture on the emulator (or a phone) signed in to a **test server** of your own, never the production instance. Use
+only a neutral sample library (own or CC0 photos): no real faces of private people, nothing suggestive, no file names
+or e-mail addresses of real people. The explicit-content search is not in the
 Play build and must not appear anywhere.
 
 ## Play rules (phone)
@@ -35,13 +35,13 @@ Play build and must not appear anywhere.
 
 ## Shots, in upload order
 
-Captured 2026-11-21 with 2.11.1 on the demo server (`reviewer@`). The raw captures are in `screenshots/raw/`; the
+Captured 2026-11-21 with 2.11.1 on a test server with a sample library. The raw captures are in `screenshots/raw/`; the
 framed ones are the store's, in `listing/<locale>/images/phoneScreenshots/`.
 
 | # | File | Screen and state | Caption EN (sub) | Caption DE (sub) |
 |---|---|---|---|---|
-| 1 | `01-timeline` | **Photos**: "Your years" and a day of demo photos | Your photos, encrypted on your phone (Backed up to your own server) | Ihre Fotos, auf dem Handy verschlüsselt (Gesichert auf Ihrem eigenen Server) |
-| 2 | `02-search` | **Search** `harbour`: only demo photos in the results (other words also find the test images in the reviewer library) | Find photos by what is in them (Search runs on the phone) | Fotos nach Inhalt finden (Die Suche läuft auf dem Handy) |
+| 1 | `01-timeline` | **Photos**: "Your years" and a day of sample photos | Your photos, encrypted on your phone (Backed up to your own server) | Ihre Fotos, auf dem Handy verschlüsselt (Gesichert auf Ihrem eigenen Server) |
+| 2 | `02-search` | **Search** `harbour`: only sample photos in the results | Find photos by what is in them (Search runs on the phone) | Fotos nach Inhalt finden (Die Suche läuft auf dem Handy) |
 | 3 | `03-year-in-review` | A year in review playing as a story, its cover | Your year in review, as a story | Ihr Jahr im Rückblick, als Story |
 | 4 | `04-custom-reviews` | **Photos** with "Your reviews" (a weekly review "bridges") above "Your years" | Your own reviews, daily to monthly (Different photos each time) | Eigene Rückblicke, täglich bis monatlich (Jedes Mal andere Fotos) |
 | 5 | `05-albums` | **Albums**: Favorites, Archive, Locked folder, albums | Albums, archive and a locked folder | Alben, Archiv und gesperrter Ordner |
@@ -74,6 +74,6 @@ Delete the scratch output in `/tmp/cf-shots` afterwards.
 ## Checklist before upload
 
 - [ ] 1080 px wide, ≤ 2:1, no alpha (`frame.mjs` prints `channels=3, alpha=false`).
-- [ ] Demo data only; no real names, e-mails or private faces; no explicit-content UI.
+- [ ] Sample photos only; no real names, e-mails or private faces; no explicit-content UI.
 - [ ] Same raw shots for EN and DE, captions swapped.
 - [ ] Captions fit on at most two lines (keep them ≤ ~40 characters).

@@ -630,9 +630,6 @@ final class AppModel {
 
   // ---- the archive and the locked folder (CipherfilmCore/Folders.swift) ----
 
-  /** Whether this account may move items between folders (the public demo can't change anything). */
-  var canMove: Bool { me?.isDemo != true }
-
   /** The locked folder's check passed (LockedGate): its items are taken from the library as last loaded. visit: the
    *  visit the check was started in (lockedVisit then); a check that finishes after the folder was left opens nothing,
    *  so the next visit asks again. */
@@ -656,7 +653,6 @@ final class AppModel {
   /** Archive, Unarchive, Move to / out of the locked folder: the item's encrypted metadata is written again
    *  (Vault.move); the screens change at once and the server's list follows. */
   func move(_ ids: [String], to folder: Folder) {
-    guard canMove else { return }
     let all = ids.compactMap { anyItem($0) }.filter { !$0.broken && $0.folder != folder }
     guard !all.isEmpty else { return }
     let moved = Set(all.map(\.id))

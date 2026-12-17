@@ -33,7 +33,7 @@ e2e-down:  ## remove the e2e stack and its data
 	$(E2E) --profile test down -v --remove-orphans
 
 MIGRATED = docker compose -p cipherfilm-migrated -f compose.e2e.yaml
-restore-test: ## offline checks of scripts/restore.sh and deploy/demo/reset.sh (no Docker): a failed after-restore keeps .previous/
+restore-test: ## offline checks of scripts/restore.sh and the Mac-local restore (no Docker): a failed after-restore keeps .previous/
 	scripts/test-restore.sh
 
 migration-test: ## move the e2e stack to a second, empty stack with scripts/backup.sh + scripts/restore.sh, sign in there and decrypt offline (run make e2e first)

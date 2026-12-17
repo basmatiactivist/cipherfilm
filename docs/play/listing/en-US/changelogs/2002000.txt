@@ -2,4 +2,4 @@
 • Faster automatic backup of many photos: three at a time.
 • Search keeps working on this phone when another device has turned on explicit search.
 • A new loading badge wherever something loads.
-Needs your own Cipherfilm server: https://cipherfilm.app
+Needs your own Cipherfilm server: https://github.com/basmatiactivist/cipherfilm

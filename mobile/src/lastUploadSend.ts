@@ -20,7 +20,6 @@ export async function backfillLastUpload(userId: string, items: { id: string; cr
   try {
     await sendLastUpload({
       sessionId: me.session_id,
-      demo: me.demo,
       sentFor: async () => {
         try { const f = MARK(); return f.exists ? (JSON.parse(await f.text()) as { session?: string }).session : undefined; } catch { return undefined; }
       },

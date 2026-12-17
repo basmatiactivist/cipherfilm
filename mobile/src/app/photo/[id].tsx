@@ -9,7 +9,7 @@ import { libraryItems, refreshLibrary, setFavorite, useLibrary } from "../../lib
 import { canEdit } from "../../edit";
 import { normEdit, pictureKey } from "@edit/edit";
 import { asLocked, folderOf, mainGrid, type Folder } from "@edit/folders";
-import { canMove, movable, moveTo } from "../../moveFolder";
+import { movable, moveTo } from "../../moveFolder";
 import { deleteForever, lockedFolderItems, lockedThumbUri, mustLeaveFolder, useLockedFolder } from "../../lockedFolder";
 import { viewerList } from "../../viewerList";
 import { faceUri, facesIn, nameFace, type FaceInPhoto } from "../../search/people";
@@ -256,7 +256,7 @@ export default function Viewer() {
         <Text variant="titleSmall" numberOfLines={1} style={st.name}>{current?.meta?.name}</Text>
         <Text variant="labelMedium" style={st.count}>{t("{n} of {total}", { n: (Math.min(index, list.length - 1) + 1).toLocaleString(locale()), total: list.length.toLocaleString(locale()) })}</Text>
         <IconButton icon="info" iconColor={stage.onStage} size={24} accessibilityLabel={t("Details")} onPress={() => setInfo(true)} />
-        {current && canMove() && movable(current) && !inLocked ? (
+        {current && movable(current) && !inLocked ? (
           <Menu visible={menu} onDismiss={() => setMenu(false)}
             anchor={<IconButton icon="more" iconColor={stage.onStage} size={24} accessibilityLabel={t("More")} onPress={() => setMenu(true)} />}>
             {folderOf(current.meta) === "archive"
@@ -274,8 +274,8 @@ export default function Viewer() {
           {inLocked ? (
             <>
               <Action icon="download" label={t("Save")} onPress={() => save()} />
-              {canMove() && movable(current) ? <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} /> : null}
-              {canMove() ? <Action icon="trash" label={t("Delete forever")} onPress={() => setAskDelete(true)} /> : null}
+              {movable(current) ? <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} /> : null}
+              <Action icon="trash" label={t("Delete forever")} onPress={() => setAskDelete(true)} />
             </>
           ) : <>
           <Action icon={isFav ? "heartOn" : "heart"} label={t("Favorite")} onPress={toggleFav} on={isFav} />

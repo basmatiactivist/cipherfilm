@@ -14,7 +14,6 @@ server/static/*
 # private notes with test sign-ins, never committed
 TEST-LOGIN*
 data/
-deploy/demo/seed.tar
 .DS_Store
 e2e/node_modules/
 e2e/test-results/

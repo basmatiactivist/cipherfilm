@@ -477,7 +477,6 @@ public final class Vault: @unchecked Sendable {
    *  the copy it was made from; one another device changed meanwhile is loaded again and moved from its current
    *  metadata. */
   public func move(_ items: [Item], to folder: Folder) async throws {
-    if me.isDemo { throw APIError(status: -1, message: "This is the public demo: changes are turned off.") }
     for it in items {
       do {
         try await moveOne(it, to: folder)

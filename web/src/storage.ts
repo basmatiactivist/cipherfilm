@@ -12,8 +12,6 @@ export interface AccountStorage {
   id: string; email: string; role: string; status: string;
   quota_bytes: number; unlimited: boolean; used_bytes: number; item_count: number;
   split: StorageSplit; devices: StorageDevice[];
-  /** a public demo account: the strangers sharing it are not listed */
-  devices_hidden?: boolean;
 }
 export interface ServerStorage {
   accounts: AccountStorage[]; used_bytes: number; item_count: number; stale_devices: number;

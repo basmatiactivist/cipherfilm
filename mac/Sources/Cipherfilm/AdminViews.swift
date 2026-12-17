@@ -427,9 +427,7 @@ struct AccountStorageView: View {
           }
         }
       }
-      if a.devices_hidden {
-        Text(StorageOverview.hiddenDevices).font(Typo.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      } else if !a.devices.isEmpty {
+      if !a.devices.isEmpty {
         if !compact { Text("Devices").font(Typo.label).padding(.top, 4) }
         let fold = StorageOverview.fold(a.devices, open: showAll)
         VStack(alignment: .leading, spacing: 0) {

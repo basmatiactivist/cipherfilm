@@ -107,6 +107,13 @@ the hardware-key provider of AuthenticationServices was not used for the same re
 the default browser: the app opens the server's `/passkey` page in a sign-in window (`ASWebAuthenticationSession`) and
 takes the answer back. That works with iCloud Keychain, password managers and security keys alike.
 
+Settings › Security also has **Sign In with Passkey**, a list apart from two-step sign-in's passkeys: "Add a sign-in
+passkey" (password, and a second step while two-step sign-in is on) makes a passkey that later signs in and unlocks
+the library without the password, from "Sign In with Passkey" on the sign-in screen. It runs in the same browser window
+and needs a passkey provider with PRF support; the browser asks twice when adding one (create, then confirm). Removing
+one needs no proof. How the copy of the key is kept: docs/CRYPTO.md; what it means for whoever can use the passkey:
+docs/THREAT_MODEL.md, "Sign-in passkeys".
+
 ## Working with the window closed
 
 After the first unlock the app asks whether to stay in the menu bar and open at login (macOS's own login items,

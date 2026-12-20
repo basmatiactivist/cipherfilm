@@ -82,6 +82,10 @@ too.
   your device, and move the extras to the trash (web and Android).
 - **Locks itself.** Fingerprint unlock, automatic lock after a time you choose or when the screen turns off, and
   shake to lock and close. On Android, screenshots and the recent-apps preview are blocked unless you allow them.
+- **Sign in with passkey.** Optional: a passkey you add under Account (Mac: Settings › Security) signs you in and
+  unlocks your photos without the password, on the web, Android and the Mac. Whoever can use the passkey can open
+  the library, so a synced passkey is as safe as the account it syncs with
+  ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
 - **Two-step sign-in and your devices.** Optional codes from an authenticator app (added in one tap) or a passkey at
   every new sign-in, with one-time recovery codes; the password is still needed and still unlocks the photos; a list of
   signed-in devices to sign out one or all others, and devices not used for 7, 14 or 30 days (your choice) signed out
@@ -161,9 +165,11 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   ([SECURITY.md](SECURITY.md)), but there has been **no independent human security review**.
 - No sharing between people. Two-step sign-in uses authenticator-app codes (TOTP), which the server must be able to
   check: whoever runs the server could make codes (it could also serve altered web code, see the threat model).
-  Passkeys are only a second step: they can't replace the password, which derives the keys. On Android they need
-  Android 14; for a server Google can't reach on the internet (it checks the server's assetlinks.json), such as one
-  only in a tailnet or a home network, the app uses the server's passkey page in the browser, as the Mac always does.
+  Passkeys of two-step sign-in are only a second step after the password. A sign-in passkey can replace the
+  password because it keeps its own copy of the key, opened by the passkey (PRF), so it needs a passkey provider that
+  supports PRF. On Android passkeys need Android 14; for a server Google can't reach on the internet (it checks the
+  server's assetlinks.json), such as one only in a tailnet or a home network, the app uses the server's passkey page
+  in the browser, as the Mac always does.
 - No server-side thumbnails or transcoding (the server can't see the content). iPhone HEVC videos don't play in every
   browser.
 - Not tested at large scale (tens of thousands of photos).

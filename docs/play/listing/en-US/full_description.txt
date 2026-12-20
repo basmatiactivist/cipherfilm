@@ -46,5 +46,5 @@ If someone already runs a Cipherfilm server for your family or friends, ask them
 • The app is in English and German.
 • Also available: a web app that comes with the server, and a Mac app. Server admins manage invites, storage limits and accounts right in the app.
 
-How the encryption works and what the server can still see: https://cipherfilm.app
+How the encryption works and what the server can still see: https://github.com/basmatiactivist/cipherfilm
 Questions: contact@cipherfilm.app

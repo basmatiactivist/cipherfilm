@@ -16,8 +16,6 @@
 </p>
 
 <p align="center">
-  <a href="https://cipherfilm.app">Website</a> ·
-  <a href="#try-the-demo"><b>Try the demo</b></a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/SELF-HOSTING.md">Self-hosting</a> ·
   <a href="docs/CRYPTO.md">How the encryption works</a> ·
@@ -48,19 +46,6 @@ too.
 
 > **Know this first:** if someone loses *both* their password and their recovery key, their photos are lost.
 > Nobody can reset it, not even the admin.
-
-## Try the demo
-
-Open **[demo.cipherfilm.app](https://demo.cipherfilm.app)**, or connect the Android or Mac app to that address, and sign
-in with:
-
-| E-mail | Password |
-|---|---|
-| `demo@cipherfilm.app` | `cipherfilm-demo` |
-
-A shared, read-only account with photos of well-known places in Europe (CC0): browse, open the map, search by place
-("paris", "italy") and see how it feels. Uploads and changes are turned off, because everyone uses the same login,
-and visitors are signed out every hour. To keep your own photos, [run your own server](#run-your-own-server).
 
 ## Features
 
@@ -224,7 +209,7 @@ make prod-config # validate the production compose files
 
 `server/` Go and SQLite (no CGO) · `web/` Preact, TypeScript, libsodium · `mobile/` Android (Expo, Kotlin) ·
 `mac/` SwiftUI ([mac/README.md](mac/README.md)) · `tools/` upload and decrypt tools · `e2e/` Playwright ·
-`deploy/` demo, tailnet and local setups · `docs/` everything else. The original design is in [PLAN.md](PLAN.md).
+`deploy/` tailnet and local setups · `docs/` everything else. The original design is in [PLAN.md](PLAN.md).
 
 Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately, as described
 in [SECURITY.md](SECURITY.md).

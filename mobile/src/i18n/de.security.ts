@@ -19,7 +19,6 @@ export const deSecurity: Record<string, string> = {
   "Your account uses two-step sign-in: confirm with a second step too.": "Ihr Konto nutzt die Anmeldung in zwei Schritten: Bestätigen Sie auch mit dem zweiten Schritt.",
   "Delete with a passkey": "Mit Passkey löschen",
   // Account › Two-step sign-in
-  "Not available in the public demo.": "In der öffentlichen Demo nicht verfügbar.",
   "On. A new sign-in asks for a code from your authenticator app after the password. Unlocking this phone doesn't.":
     "Ein. Bei einer neuen Anmeldung fragt Cipherfilm nach dem Passwort zusätzlich nach einem Code aus Ihrer Authenticator-App. Zum Entsperren dieses Handys braucht es das nicht.",
   "{n} recovery code left": "{n} Wiederherstellungscode übrig",

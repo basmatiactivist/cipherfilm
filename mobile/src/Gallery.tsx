@@ -15,7 +15,7 @@ import { addToAlbum, createAlbum, loadAlbums, type Album } from "./albums";
 import { refreshAlbums } from "./albumsStore";
 import { prepareShare, saveItems } from "./outbox";
 import { setViewerList } from "./viewerList";
-import { canMove, moveTo, type Folder } from "./moveFolder";
+import { moveTo, type Folder } from "./moveFolder";
 import { deleteForever, lockedThumbUri } from "./lockedFolder";
 import { radius, text } from "./tokens";
 import { Loading } from "./Loader";
@@ -320,19 +320,17 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
               <>
                 <Action icon="share" label={t("Share")} onPress={share} />
                 <Action icon="download" label={t("Save to phone")} onPress={save} />
-                {canMove() ? <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} /> : null}
-                {canMove() ? <Action icon="trash" label={t("Delete forever")} onPress={() => setAsking(forever)} /> : null}
+                <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} />
+                <Action icon="trash" label={t("Delete forever")} onPress={() => setAsking(forever)} />
               </>
             ) : (
               <>
                 <Action icon="share" label={t("Share")} onPress={share} />
                 <Action icon={allFav ? "heartOn" : "heart"} label={allFav ? t("Unfavorite") : t("Favorite")} onPress={favorite} />
-                {/* with More (below), the extra one goes there: seven buttons don't fit a phone's width */}
-                {extraAction && extra && !canMove() ? <Action icon={extraAction.icon} label={extraAction.label} onPress={extra} /> : null}
                 <Action icon="folderPlus" label={t("Add to album")} onPress={() => setAlbumPicker(true)} />
                 <Action icon="download" label={t("Save to phone")} onPress={save} />
                 <Action icon="trash" label={t("action|Trash")} onPress={trash} />
-                {canMove() ? <Action icon="more" label={t("More")} onPress={() => setMore(true)} /> : null}
+                <Action icon="more" label={t("More")} onPress={() => setMore(true)} />
               </>
             )}
           </View>

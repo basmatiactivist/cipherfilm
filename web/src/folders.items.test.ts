@@ -115,13 +115,4 @@ describe("moving to a folder", () => {
     expect(locked.map((i) => i.id)).toEqual([ids[0]]);
     expect(open.map((i) => i.id)).toEqual([ids[1]]);
   });
-
-  it("is refused for the public demo", async () => {
-    const items = await import("./items");
-    const { mem } = await import("./state");
-    server.list = [record(0, base)];
-    const list = (await items.loadItems()).items;
-    (mem.me as any).demo = true;
-    await expect(items.moveToFolder(list, "archive")).rejects.toThrow(/demo/);
-  });
 });

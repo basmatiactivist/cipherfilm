@@ -11,10 +11,9 @@ Values used everywhere:
 | App name / developer name on Play | Cipherfilm |
 | Package | `app.cipherfilm` |
 | Contact e-mail (public) | contact@cipherfilm.app |
-| Website | https://cipherfilm.app |
+| Website | https://github.com/basmatiactivist/cipherfilm |
 | Privacy policy | https://cipherfilm.app/privacy (German: https://cipherfilm.app/de/datenschutz; Play takes one URL, use the English one) |
 | Account deletion | https://cipherfilm.app/delete-account (page text: `delete-account-page.md`) |
-| Demo server for review | https://demo.cipherfilm.app, `reviewer@cipherfilm.app` / `<set by owner>` |
 
 No personal name goes into any field. The legal name shown by Play depends on the account type (REQUIREMENTS §0).
 
@@ -65,7 +64,7 @@ each upload (`mobile/scripts/play-notes.sh`, docs/RELEASING.md "Google Play from
 | Tags (up to 5) | Pick from Google's list, closest to: *Photo & video backup*, *Photo gallery*, *Cloud storage*, *Privacy* / *Security*, *Video* | The tag list changes; choose the nearest existing ones. Don't pick tags for features the app lacks (filters, social; editing is only turning, cropping, date and place). |
 | Contact e-mail | contact@cipherfilm.app | Role address, no personal name. |
 | Phone | leave empty | Optional. (An organization account has a phone in its *account* profile, which Play may show anyway; REQUIREMENTS §0.) |
-| Website | https://cipherfilm.app | |
+| Website | https://github.com/basmatiactivist/cipherfilm | |
 | External marketing | Off (opt out) | No ads anywhere. Optional; on is harmless. |
 
 ---
@@ -80,30 +79,8 @@ each upload (`mobile/scripts/play-notes.sh`, docs/RELEASING.md "Google Play from
 
 ### 4.2 App access
 
-- Choose: **All or some functionality in my app is restricted.**
-- Add instructions → one entry:
-
-| Field | Value |
-|---|---|
-| Name | Demo server sign-in |
-| Username | `reviewer@cipherfilm.app` |
-| Password | `<set by owner>` |
-| Any other information required to access your app | see below (≤ 500 characters, this text is 495; entered 2026-11-20) |
-
-```text
-Cipherfilm is the app for a self-hosted server, so it first asks for a server address.
-1. Address: demo.cipherfilm.app, tap Connect.
-2. E-mail and password above, tap Sign in. No 2FA, no code.
-3. Fingerprint unlock is offered: tap Not now.
-4. An introduction follows: tap Skip.
-5. The library has sample photos. Search tab: try "beach". Account (person icon) > Backup: choose folders, Back up now.
-The account is reset every night. Photos are encrypted on the device; the server cannot see them.
-```
-
-- Tick "Allow Android to use the credentials you provide for performance and app compatibility testing" (only if
-  the pre-launch robot can get past the address screen; otherwise leave it and ignore the sign-in-only crawl).
-- Owner to do before submitting: create the account on the demo server with a static strong password that never
-  expires, fill it in here, and check the steps above on a clean install.
+- Sign-in details for reviewers: **No** (set 2026-12-11). Reviewers don't sign in, so there is no review server or
+  reviewer account. The connect screen (server address) is what they see without a server of their own.
 
 ### 4.3 Ads
 
@@ -284,10 +261,10 @@ If the upload is deferred, the user's new photos and videos are not backed up an
 > share-to-upload it carries only the download of the search model (from Hugging Face), which is a download
 > and fits the same use case.
 
-#### Demo video script (30–60 s, portrait screen recording, no audio needed)
+#### Video script (30–60 s, portrait screen recording, no audio needed)
 
 Record on a phone or emulator with `adb shell screenrecord --size 1080x1920 /sdcard/fgs.mp4` (3 min max), signed in
-to the demo server, with demo photos in the phone's gallery. Upload to YouTube as **Unlisted**, embedding allowed,
+to a test server, with sample photos in the phone's gallery. Upload to YouTube as **Unlisted**, embedding allowed,
 not age-restricted, no ads. Add on-screen text (or the YouTube description) for each step.
 
 | Time | What the screen shows | On-screen caption |
@@ -300,7 +277,7 @@ not age-restricted, no ads. Add on-screen text (or the YouTube description) for 
 | 38–55 s | Open the Gallery (or Files) app, select a photo or video, tap **Share → Cipherfilm**, confirm the upload. Press Home and show the "Uploading" notification with progress, then "Upload done". | "User shares a video to Cipherfilm: same upload service" |
 
 Do not show automatic backup starting by itself in the background: the chosen use case requires the user to start
-the transfer. Use the demo account only.
+the transfer. Use a test account only.
 
 ### 4.15 Other declarations
 
@@ -325,6 +302,4 @@ distribution is a concern.)
 
 ## 6. Pre-launch report (Testing → Pre-launch report → Settings)
 
-- Credentials: only if the address, e-mail and password fields have stable resource IDs. Address field:
-  `demo.cipherfilm.app`; e-mail `reviewer@cipherfilm.app`; password `<set by owner>`.
-- Otherwise leave it off; the robot will only see the address screen, which is expected for a client app.
+- Credentials: none. The robot only sees the address screen, which is expected for a client app.

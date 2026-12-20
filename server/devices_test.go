@@ -178,22 +178,6 @@ func TestUnusedIndexerGivesWay(t *testing.T) {
 	}
 }
 
-func TestDemoCannotChangeDeviceIdle(t *testing.T) {
-	_, _, demo, _, _ := demoEnv(t)
-	for _, c := range []struct {
-		method, path string
-		body         any
-	}{
-		{"PUT", "/api/me/device-idle", map[string]any{"days": 7}},
-		{"POST", "/api/me/sessions/end-unused", nil},
-		{"POST", "/api/me/sessions/current/last-upload", map[string]any{"at": time.Now().Unix()}},
-	} {
-		if code, out := demo.do(c.method, c.path, c.body, true); code != 403 || out["error"] != demoRefused {
-			t.Fatalf("%s %s: %d %v", c.method, c.path, code, out)
-		}
-	}
-}
-
 func lastUploadOf(e *env, pub any) int64 {
 	var v int64
 	e.app.db.QueryRow(`SELECT last_upload_at FROM sessions WHERE pub=?`, pub).Scan(&v)

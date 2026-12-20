@@ -592,16 +592,6 @@ func TestTurningOffRemovesPasskeys(t *testing.T) {
 	}
 }
 
-func TestDemoCannotAddPasskeys(t *testing.T) {
-	_, _, demo, _, _ := demoEnv(t)
-	if code, out := demo.do("POST", "/api/me/passkeys/register/begin", map[string]any{"current_auth": rb(32)}, true); code != 403 || out["error"] != demoRefused {
-		t.Fatalf("demo: %d %v", code, out)
-	}
-	if code, out := demo.do("GET", "/api/me/passkeys", nil, false); code != 200 || out["available"] != false {
-		t.Fatalf("demo list: %d %v", code, out)
-	}
-}
-
 func TestPasskeySignInIsRateLimited(t *testing.T) {
 	e := newEnv(t)
 	e.pinClock()

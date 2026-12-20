@@ -39,10 +39,10 @@ import Testing
     #expect(LastUpload.time(Date(timeIntervalSince1970: 1_900_000_000), now: now) == 1_800_000_000) // never in the future
   }
 
-  private func me(session: String?, demo: Bool = false) throws -> Me {
+  private func me(session: String?) throws -> Me {
     var j: [String: Any] = ["user": ["id": "0123456789abcdef0123456789abcdef", "email": "a@x.org", "role": "user"], "csrf": "c",
                             "kdf": ["alg": "argon2id13", "v": 1, "ops": 3, "mem": 67108864, "salt": "AAAAAAAAAAAAAAAAAAAAAA"],
-                            "wrapped_master_pw": "x", "wrapped_privkey": "x", "pubkey": "x", "demo": demo]
+                            "wrapped_master_pw": "x", "wrapped_privkey": "x", "pubkey": "x"]
     if let session { j["session_id"] = session }
     return try JSONDecoder().decode(Me.self, from: JSONSerialization.data(withJSONObject: j))
   }
@@ -53,6 +53,5 @@ import Testing
     #expect(!LastUpload.due(me: try me(session: "s1"), sentFor: "s1", at: 100))
     #expect(!LastUpload.due(me: try me(session: "s1"), sentFor: nil, at: 0))
     #expect(!LastUpload.due(me: try me(session: nil), sentFor: nil, at: 100))
-    #expect(!LastUpload.due(me: try me(session: "s1", demo: true), sentFor: nil, at: 100))
   }
 }

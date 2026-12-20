@@ -172,7 +172,6 @@ export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!
  * writing on top of an older copy would undo a change on every device.
  */
 export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
-  if (mem.me?.demo) throw new Error("This is the public demo: changes are turned off.");
   if (!writable(it)) throw new Error("This item's newest details aren't known on this device. Reload the page and try again.");
   const s = await getSodium();
   const hw = highWater();
@@ -197,7 +196,6 @@ export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
  * again and moved from its current metadata. Resolves with the ids that moved.
  */
 export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<{ moved: string[]; failed: number }> {
-  if (mem.me?.demo) throw new Error("This is the public demo: changes are turned off.");
   const todo = items.filter(writable);
   const moved: string[] = [], changed: Item[] = [];
   let failed = items.length - todo.length, done = 0, next = 0, last: unknown;

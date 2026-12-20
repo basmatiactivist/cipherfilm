@@ -37,9 +37,7 @@ export function StorageView({ a, compact = false }: { a: AccountStorage; compact
             </View>
           ))}
         </View>) : null}
-      {a.devices_hidden ? (
-        <Text variant="bodySmall" style={[muted, { marginTop: 8 }]}>{t("The devices of a shared demo account aren't listed.")}</Text>
-      ) : fold.shown.map((d) => {
+      {fold.shown.map((d) => {
         const stale = staleText(d);
         return (
           <View key={d.id} style={st.device}>
@@ -52,7 +50,7 @@ export function StorageView({ a, compact = false }: { a: AccountStorage; compact
           </View>
         );
       })}
-      {!a.devices_hidden && (fold.hidden > 0 || open) && a.devices.length > 3 ? (
+      {(fold.hidden > 0 || open) && a.devices.length > 3 ? (
         <Button compact mode="text" onPress={() => setOpen(!open)} style={{ alignSelf: "flex-start", marginTop: 6, marginLeft: 20 }}>
           {open ? t("Show fewer devices") : tn(fold.hidden, "Show {n} more device", "Show {n} more devices")}
         </Button>

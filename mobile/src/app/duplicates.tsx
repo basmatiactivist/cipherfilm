@@ -9,7 +9,6 @@ import { refreshAlbums } from "../albumsStore";
 import { api } from "../api";
 import { findDuplicates } from "../duplicates";
 import { indexedAmong, pairScores, searchReady, useSearchProgress } from "../search/engine";
-import { demoNote, useSession } from "../session";
 import type { Item } from "../library";
 import { Tile } from "../Tile";
 import { Icon } from "../icons";
@@ -27,7 +26,6 @@ const mb = (n: number) => (n >= 1e6 ? `${(n / 1e6).toLocaleString(locale(), { ma
 export default function Duplicates() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
-  const demo = !!useSession().me?.demo;
   const { items, error: libraryError, loadedAt } = useLibrary();
   const phase = useSearchProgress().phase;
   // decided on the server's list as it is now, never a cached or older one (trashed elsewhere meanwhile)
@@ -116,7 +114,7 @@ export default function Duplicates() {
             {phase === "off" ? t("Turn on search") : t("Search and people")}
           </Button>
         ) : null}
-        {demo ? <Text variant="labelLarge" style={{ color: th.colors.primary, marginTop: 8 }}>{demoNote()}</Text> : groups.length ? (
+        {groups.length ? (
           <Button mode="contained" icon={busy ? busyIcon : "trash"} disabled={!live.length || busy} onPress={() => setAsking(true)} style={st.button}>
             {t("Move {n} to trash", { n: live.length.toLocaleString(locale()) })}
           </Button>

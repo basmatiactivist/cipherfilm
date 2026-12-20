@@ -2,8 +2,7 @@
 
 Simple, non-destructive editing: turn a photo by quarter turns, crop it (free or in a common shape), and change when and
 where a photo or video was taken. Available in the web app (lightbox › Edit, key `E`) and the Android app (viewer ›
-Edit). The Mac app shows edits made elsewhere; it doesn't edit. The public demo hides editing (and the server refuses
-it).
+Edit). The Mac app shows edits made elsewhere; it doesn't edit.
 
 ## The original is never changed
 
@@ -128,8 +127,7 @@ in the right-click menu; the Mac in the context and Photo menus.
 
 **Older apps.** App versions from before the folders ignore the field and show archived and locked items in the
 library as usual. Update every app before relying on the locked folder. `tools/decrypt` doesn't know the folders
-either and exports archived and locked items like any other. The public demo can't move items (the server refuses
-metadata changes there).
+either and exports archived and locked items like any other.
 
 ## Limits
 

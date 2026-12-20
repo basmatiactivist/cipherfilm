@@ -4,4 +4,4 @@
 • Beim Speichern eines Videos steht richtig: Filme › Cipherfilm.
 • Problem melden öffnet sich im Browser.
 • Sicherheitsupdates für eingebaute Bibliotheken.
-Benötigt Ihren eigenen Cipherfilm-Server: https://cipherfilm.app/de
+Benötigt Ihren eigenen Cipherfilm-Server: https://github.com/basmatiactivist/cipherfilm

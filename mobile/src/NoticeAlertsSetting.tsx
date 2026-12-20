@@ -10,7 +10,6 @@ import { requestNotifications } from "./mediaAccess";
 import { useOnReturn } from "./deviceState";
 import { SwitchItem, useAppTheme } from "./ui";
 import { Icon } from "./icons";
-import { useSession } from "./session";
 import { t } from "./i18n";
 
 const allowedNow = () => { try { return N.noticesAllowed(); } catch { return false; } };
@@ -48,8 +47,7 @@ export function NoticeAlertsHint() {
   const th = useAppTheme();
   const on = useNoticeAlerts();
   const [allowed, ask] = useAllowed();
-  const demo = !!useSession().me?.demo; // a public demo login gets no notices
-  if (!on || allowed || demo) return null;
+  if (!on || allowed) return null;
   return (
     <View style={st.box}>
       <Text variant="bodyMedium" style={{ color: th.colors.onSurfaceVariant }}>

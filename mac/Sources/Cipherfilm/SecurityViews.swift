@@ -25,14 +25,12 @@ struct SecuritySettings: View {
         else if model.phase != .unlocked && !model.touchID { NeedsUnlock() }
         if let touchError { Text(touchError).font(Typo.caption).foregroundStyle(Ink.danger) }
       }
-      if let me = model.me {
+      if model.me != nil {
         PaneDivider()
-        if !me.isDemo {
-          SigninPasskeysSection()
-          PaneDivider()
-          TwoFactorSection()
-          PaneDivider()
-        }
+        SigninPasskeysSection()
+        PaneDivider()
+        TwoFactorSection()
+        PaneDivider()
         DevicesSection()
       }
     }
@@ -702,24 +700,22 @@ struct DevicesSection: View {
         if list.contains(where: { !$0.current }) {
           Button("Sign Out All Other Devices…") { askOthers = true }.disabled(busy)
         }
-        if model.me?.isDemo != true {
-          VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-              Text("Sign out devices not used for").font(Typo.label)
-              Picker("Sign out devices not used for", selection: Binding(get: { idle }, set: { choose($0) })) {
-                ForEach(DeviceIdle.choices, id: \.self) { Text("\($0) days").tag($0) }
-              }
-              .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(busy)
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(spacing: 10) {
+            Text("Sign out devices not used for").font(Typo.label)
+            Picker("Sign out devices not used for", selection: Binding(get: { idle }, set: { choose($0) })) {
+              ForEach(DeviceIdle.choices, id: \.self) { Text("\($0) days").tag($0) }
             }
-            Text("Such a device must sign in again, and deletes what it keeps of your library the next time it reaches the server.")
-              .font(Typo.caption).foregroundStyle(.secondary)
-            let unused = DeviceIdle.unused(list, days: idle).count
-            if unused > 0 {
-              Button(unused == 1 ? "Sign Out 1 Unused Device Now…" : "Sign Out \(unused) Unused Devices Now…") { askUnused = true }.disabled(busy)
-            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(busy)
           }
-          .padding(.top, 8)
+          Text("Such a device must sign in again, and deletes what it keeps of your library the next time it reaches the server.")
+            .font(Typo.caption).foregroundStyle(.secondary)
+          let unused = DeviceIdle.unused(list, days: idle).count
+          if unused > 0 {
+            Button(unused == 1 ? "Sign Out 1 Unused Device Now…" : "Sign Out \(unused) Unused Devices Now…") { askUnused = true }.disabled(busy)
+          }
         }
+        .padding(.top, 8)
       } else if error == nil {
         ProgressView().controlSize(.small)
       }

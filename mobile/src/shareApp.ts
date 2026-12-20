@@ -1,13 +1,13 @@
 // "Share Cipherfilm": a link to the app for someone else, handed to Android's share sheet (which also has "Copy").
-// The Play build shares its store listing, the GitHub build the website (where both ways to install are). Nothing
+// The Play build shares its store listing, the GitHub build the project's GitHub page (with its releases). Nothing
 // about the person, the server or the library goes into it.
 import { isPlayBuild } from "./store";
 import { t } from "./i18n";
 
 export const PLAY_LISTING = "https://play.google.com/store/apps/details?id=app.cipherfilm";
-export const WEBSITE = "https://cipherfilm.app";
+export const GITHUB_REPO = "https://github.com/basmatiactivist/cipherfilm";
 
-export const appLink = (play: boolean = isPlayBuild()) => (play ? PLAY_LISTING : WEBSITE);
+export const appLink = (play: boolean = isPlayBuild()) => (play ? PLAY_LISTING : GITHUB_REPO);
 
 // "Rate Cipherfilm": only in the Play build (the GitHub build has no store page to rate on). It opens the listing in
 // the Play Store app, or in the browser if there is no Play Store; no review library, no prompt, nothing is sent.

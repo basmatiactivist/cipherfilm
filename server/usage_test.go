@@ -292,8 +292,8 @@ func TestLargeLibraryDoesNotSlowOtherAccounts(t *testing.T) {
 	}
 	// the storage overview reads counters too (it took about 160 ms when it summed the rows)
 	bigUser, _ := e.app.userByID(bigID)
-	soloOverview := timeIt(50, func() { e.app.storageOf(bigUser, "", "", false) })
-	if got := e.app.storageOf(bigUser, "", "", false); got.ItemCount != rows || got.Split.Photos+got.Split.Thumbs != rows*8300 {
+	soloOverview := timeIt(50, func() { e.app.storageOf(bigUser, "") })
+	if got := e.app.storageOf(bigUser, ""); got.ItemCount != rows || got.Split.Photos+got.Split.Thumbs != rows*8300 {
 		t.Fatalf("overview of the large account: %d items, %+v", got.ItemCount, got.Split)
 	}
 	t.Logf("solo: storage overview of the %d-row account %v", rows, soloOverview)

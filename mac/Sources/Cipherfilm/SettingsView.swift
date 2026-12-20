@@ -17,7 +17,7 @@ struct SettingsView: View {
       ImportPane().tabItem { Label("Import", systemImage: "tray.and.arrow.down") }.tag("import")
       ExportSettings().tabItem { Label("Export", systemImage: "tray.and.arrow.up") }.tag("export")
       NotificationsPane().tabItem { Label("Notifications", systemImage: "bell.badge") }.tag("notifications")
-      // only for an administrator, never the public demo login; the server checks every request itself
+      // only for an administrator; the server checks every request itself
       if Admin.offered(model.me) {
         AdminSettings().tabItem { Label("Administration", systemImage: "person.2.badge.gearshape") }.tag("admin")
       }
@@ -169,7 +169,6 @@ struct AccountPane: View {
       if let me = model.me {
         Section_(title: "Signed in as") {
           Text(me.user.email).textSelection(.enabled)
-          if me.isDemo { Text(Me.demoNote).font(Typo.caption.weight(.semibold)).foregroundStyle(Ink.teal) }
         }
         if model.server != nil { Section_(title: "Server") { Text(model.serverName).textSelection(.enabled) } }
         Section_(title: "This Mac", subtitle: "Signing out deletes this account's data from this Mac. Locking only forgets the keys; watched folders keep uploading.") {
@@ -178,10 +177,8 @@ struct AccountPane: View {
             Button("Sign Out…") { signOut = true }
           }
         }
-        if !me.isDemo {
-          Section_(title: "Delete", subtitle: "Deletes the account and everything in it from the server.") {
-            Button("Delete Account…", role: .destructive) { deleteAccount = true }
-          }
+        Section_(title: "Delete", subtitle: "Deletes the account and everything in it from the server.") {
+          Button("Delete Account…", role: .destructive) { deleteAccount = true }
         }
         PaneDivider()
         MyStorageSection()
@@ -203,7 +200,7 @@ struct NotificationsPane: View {
       Section_(title: "Background work", subtitle: "Uploads, watched folders, WebDAV imports, the first export and the first full index.") {
         Toggle("Notify when uploads, exports and indexing finish", isOn: Binding(get: { Notifier.enabled }, set: { Notifier.enabled = $0 }))
       }
-      if model.me?.isDemo != true { NoticeNotificationsSection() }
+      NoticeNotificationsSection()
     }
   }
 }
@@ -244,7 +241,7 @@ struct AboutPane: View {
 }
 
 /** Settings › Security, below Devices: the account's own storage and its devices' last uploads (GET /api/me/storage),
- *  compact. On the public demo login the server lists only this device. */
+ *  compact. */
 struct MyStorageSection: View {
   @Environment(AppModel.self) private var model
   @State private var storage: StorageOverview.Account?

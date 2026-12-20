@@ -152,7 +152,7 @@ func (a *App) signinList(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	for _, k := range l {
 		out = append(out, signinView{k.ID, k.Name, k.RPID, k.RPID == name, k.Created, k.LastUsed})
 	}
-	writeJSON(w, 200, map[string]any{"passkeys": out, "available": rpErr == nil && !a.isDemo(u), "max": passkeyMax})
+	writeJSON(w, 200, map[string]any{"passkeys": out, "available": rpErr == nil, "max": passkeyMax})
 }
 
 // ---- adding one (signed in) ----
@@ -160,10 +160,6 @@ func (a *App) signinList(w http.ResponseWriter, r *http.Request, u *user, s *ses
 // signinAddBegin starts adding a sign-in passkey: the password and, while two-step sign-in is on, a second step, as
 // such a passkey skips both at sign-in. The options ask for a discoverable passkey with user verification and PRF.
 func (a *App) signinAddBegin(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req proofReq
 	if !readJSON(w, r, &req) || !a.checkPassword(w, r, u, s, "signin-passkey", req.CurrentAuth) {
 		return
@@ -214,10 +210,6 @@ type signinCheckReq struct {
 // signinAddCheck checks the new passkey (made with user verification) and gives a challenge only it can answer, with
 // the PRF salt. Nothing is stored yet: the passkey waits with the challenge for its copy of the master key.
 func (a *App) signinAddCheck(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req signinCheckReq
 	if !readJSON(w, r, &req) {
 		return
@@ -282,10 +274,6 @@ type signinAddReq struct {
 // signinAdd stores the new passkey with its wrapped copy of the master key, made by the client from the PRF output of
 // this same answer. The server can't check what is inside; the client opens it again before sending it.
 func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req signinAddReq
 	if !readJSON(w, r, &req) {
 		return
@@ -372,10 +360,6 @@ func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 }
 
 func (a *App) signinRename(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	var req renameReq
 	if !readJSON(w, r, &req) {
 		return
@@ -395,10 +379,6 @@ func (a *App) signinRename(w http.ResponseWriter, r *http.Request, u *user, s *s
 
 // signinDelete removes a sign-in passkey. Taking access away needs no proof.
 func (a *App) signinDelete(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	if a.isDemo(u) {
-		fail(w, 403, demoRefused)
-		return
-	}
 	res, err := a.db.Exec(`DELETE FROM signin_passkeys WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -484,7 +464,7 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 	var keys []signinKey
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
 		x, err := a.userByID(string(userHandle))
-		if err != nil || x.Status != "active" || a.isDemo(x) {
+		if err != nil || x.Status != "active" {
 			return nil, errors.New("no such account")
 		}
 		l, err := a.signinKeysOf(x.ID, ch.rpID)
@@ -537,7 +517,7 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 func (a *App) secondStepOnly(rp *webauthn.WebAuthn, ch *waChallenge, parsed *protocol.ParsedCredentialAssertionData) bool {
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
 		x, err := a.userByID(string(userHandle))
-		if err != nil || x.Status != "active" || a.isDemo(x) {
+		if err != nil || x.Status != "active" {
 			return nil, errors.New("no such account")
 		}
 		l, err := a.passkeysOf(x.ID, ch.rpID)

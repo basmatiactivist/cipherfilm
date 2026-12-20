@@ -27,7 +27,7 @@ struct WebDAVSettings: View {
           WebDAVSourceRow(source: s, status: model.webdav.status[s.id] ?? .init(), remove: { removing = s })
           Divider()
         }
-        Button("Add WebDAV Folder…") { adding = true }.disabled(model.phase != .unlocked || model.me?.isDemo == true)
+        Button("Add WebDAV Folder…") { adding = true }.disabled(model.phase != .unlocked)
         if model.phase != .unlocked { NeedsUnlock() }
       }
       Section_(title: "At the same time") {

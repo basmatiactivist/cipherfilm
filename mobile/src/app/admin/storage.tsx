@@ -1,6 +1,6 @@
 // Administration › Storage and backup: what the server stores in all (and its disk), and per account how much it takes
 // of what kind and when each of its devices last uploaded (server/storage.go). Sizes, counts, device labels and times
-// only: an administrator still sees nobody's photos or names. The public demo account's devices are never listed.
+// only: an administrator still sees nobody's photos or names.
 import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { router } from "expo-router";

@@ -20,7 +20,6 @@ import { NAV_HEIGHT, NavBar } from "../NavBar";
 import { Icon } from "../icons";
 import { refreshLibrary, useLibrary } from "../libraryStore";
 import { setPicked } from "../pending";
-import { demoNote, useSession } from "../session";
 import { useAppTheme } from "../ui";
 import { NoticesButton } from "../NoticesButton";
 import { text } from "../tokens";
@@ -40,7 +39,6 @@ export default function Library() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
   const { items, error, loading } = useLibrary();
-  const demo = !!useSession().me?.demo;
   const memories = useMemories(items);
   const years = useRecapYears(items);
   const reviews = useReviewCards(items);
@@ -91,12 +89,11 @@ export default function Library() {
               <NoticesButton />
               <Appbar.Action icon="user" accessibilityLabel={t("Account")} onPress={() => router.push("/account")} />
             </Appbar.Header>
-            {demo ? <Text variant="labelLarge" style={[st.demo, { backgroundColor: th.colors.primaryContainer, color: th.colors.onPrimaryContainer }]}>{demoNote()}</Text> : null}
           </View>
         }
         top={memories.length || reviews.length || years.length ? <>{memories.length ? <MemoriesRow memories={memories} /> : null}<ReviewsRow cards={reviews} /><RecapRow years={years} items={items ?? []} /></> : undefined}
         empty={<Empty />}
-        fab={demo ? undefined : <FAB icon="upload" label={t("Upload")} onPress={pick} accessibilityLabel={t("Upload photos and videos from this phone")}
+        fab={<FAB icon="upload" label={t("Upload")} onPress={pick} accessibilityLabel={t("Upload photos and videos from this phone")}
           style={[st.fab, { right: 16 + inset.right, bottom: 16 + inset.bottom + NAV_HEIGHT, backgroundColor: th.colors.primary }]} color={th.colors.onPrimary} />}
         nav={<NavBar current="library" />}
       />
@@ -120,7 +117,6 @@ function Empty() {
 
 const st = StyleSheet.create({
   fab: { position: "absolute" },
-  demo: { marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   disc: { width: 64, height: 64, borderRadius: 32, alignItems: "center", justifyContent: "center", marginBottom: 16 },
 });

@@ -543,16 +543,6 @@ func TestServerConsoleTurnsTwoFactorOff(t *testing.T) {
 	}
 }
 
-func TestDemoCannotTurnOnTwoFactor(t *testing.T) {
-	_, _, demo, _, _ := demoEnv(t)
-	if code, out := demo.do("POST", "/api/me/2fa/setup", map[string]any{"current_auth": rb(32)}, true); code != 403 || out["error"] != demoRefused {
-		t.Fatalf("demo setup: %d %v", code, out)
-	}
-	if code, out := demo.do("GET", "/api/me/2fa", nil, false); code != 200 || out["available"] != false {
-		t.Fatalf("demo status: %d %v", code, out)
-	}
-}
-
 func TestNewSignInNoticeReachesTheOtherDevices(t *testing.T) {
 	e := newEnv(t)
 	clk := e.pinClock()

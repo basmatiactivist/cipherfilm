@@ -3,4 +3,4 @@ Erste Version auf Google Play.
 • Uploads zeigen eine einzige Benachrichtigung, die ihren Fortschritt aktualisiert.
 • Die Suche funktioniert gleich nach dem Entsperren.
 • Die App-Version steht unter Account › About.
-Benötigt Ihren eigenen Cipherfilm-Server: https://cipherfilm.app/de
+Benötigt Ihren eigenen Cipherfilm-Server: https://github.com/basmatiactivist/cipherfilm

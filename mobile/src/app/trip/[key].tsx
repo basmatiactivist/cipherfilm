@@ -12,7 +12,6 @@ import { tripTitle, useTrips } from "../../trips";
 import { Problem, useAppTheme } from "../../ui";
 import { space, text } from "../../tokens";
 import { busyIcon } from "../../Loader";
-import { demoNote, useSession } from "../../session";
 import { locale, t, tn } from "../../i18n";
 
 /** A suggested trip: its photos, and saving it as an ordinary encrypted album (or opening the album it was saved as). */
@@ -21,7 +20,6 @@ export default function TripScreen() {
   const { key } = useLocalSearchParams<{ key: string }>();
   const { items, error, loading } = useLibrary();
   const { albums } = useAlbums();
-  const demo = !!useSession().me?.demo;
   const trips = useTrips(items);
   const trip = trips?.find((x) => x.key === key);
   const [busy, setBusy] = useState(false);
@@ -59,8 +57,6 @@ export default function TripScreen() {
           <Problem>{problem}</Problem>
           {saved ? (
             <Button mode="outlined" icon="albums" onPress={() => router.push({ pathname: "/album/[id]", params: { id: saved.id } })} style={st.button}>{t("Open the album")}</Button>
-          ) : demo ? (
-            <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{demoNote()}</Text>
           ) : (
             <>
               <Button mode="contained" icon={busy ? busyIcon : "folderPlus"} onPress={save} disabled={busy || !albums} style={st.button}>{t("Save as album")}</Button>

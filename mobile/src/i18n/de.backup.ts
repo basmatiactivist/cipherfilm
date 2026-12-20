@@ -83,7 +83,6 @@ export const deBackup: Record<string, string> = {
   "{n} photos and videos backed up from this phone": "{n} Fotos und Videos von diesem Handy gesichert",
 
   // the backup run (backup.ts)
-  "This is the public demo: it can't store photos, so backup stays off.": "Dies ist die öffentliche Demo: Sie kann keine Fotos speichern, daher bleibt das Backup aus.",
   "Your account's keys don't match. Backup was not turned on.": "Die Schlüssel Ihres Kontos passen nicht zusammen. Das Backup wurde nicht eingeschaltet.",
   "Signed in with another account. Backup continues when this account signs in again.": "Mit einem anderen Konto angemeldet. Das Backup geht weiter, wenn dieses Konto wieder angemeldet ist.",
   "The file is empty (0 bytes).": "Die Datei ist leer (0 Byte).",

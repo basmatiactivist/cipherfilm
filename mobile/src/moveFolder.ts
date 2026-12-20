@@ -9,9 +9,6 @@ import { t } from "./i18n";
 
 export type { Folder };
 
-/** Whether the person may move items here (the public demo refuses changes, like editing). */
-export const canMove = () => !session().me?.demo;
-
 /** Whether this item can be moved at all: decrypted, with its key, not stale (its metadata is older than one seen
  *  before: writing it would bring back what changed since), not in the trash. */
 export const movable = (it: Item) => writable(it) && !it.trashed_at;
@@ -26,7 +23,6 @@ export interface Moved { moved: string[]; failed: number }
  * The caller reloads the library afterwards.
  */
 export async function moveTo(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<Moved> {
-  if (!canMove()) throw new Error(t("This is the public demo: changes are turned off."));
   const master = session().masterKey;
   if (!master) throw new Error(t("Unlock your library first."));
   const moved: string[] = [], changed: Item[] = [];

@@ -160,35 +160,6 @@ func TestBackupStaleOnlyForAPhoneStillInUse(t *testing.T) {
 	}
 }
 
-func TestStorageOverviewKeepsTheDemoAccountsDevicesPrivate(t *testing.T) {
-	t.Setenv("DEMO_ACCOUNTS", "demo@x.org")
-	e := newEnv(t)
-	admin, _ := e.setupAdmin("admin@x.org")
-	_, db := e.acceptInvite(e.invite(admin, "demo@x.org"))
-	one := e.login("demo@x.org", db)
-	two := e.login("demo@x.org", db)
-	// two strangers on the shared demo login each see only their own device
-	for _, c := range []*client{one, two} {
-		code, out := c.do("GET", "/api/me/storage", nil, false)
-		if code != 200 {
-			t.Fatalf("demo me/storage: %d", code)
-		}
-		if d := out["devices"].([]any); len(d) != 1 || d[0].(map[string]any)["current"] != true {
-			t.Fatalf("demo sees other devices: %v", d)
-		}
-		// and never anyone else's account
-		if code, _ := c.do("GET", "/api/admin/storage", nil, false); code != 404 {
-			t.Fatalf("demo got the admin overview: %d", code)
-		}
-	}
-	// the admin sees the demo account's storage, not the strangers' devices
-	_, all := admin.do("GET", "/api/admin/storage", nil, false)
-	d := storageAccount(t, all, "demo@x.org")
-	if d["devices_hidden"] != true || len(d["devices"].([]any)) != 0 {
-		t.Fatalf("demo devices shown to the admin: %v", d)
-	}
-}
-
 // Of another person's devices an admin sees on which day each was last used, not the time; the person's own overview,
 // and the admin's own row, keep the exact time. The stale-backup hint still comes from the exact time.
 func TestAdminSeesOnlyTheDayOtherDevicesWereUsed(t *testing.T) {

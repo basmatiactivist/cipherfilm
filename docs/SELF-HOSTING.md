@@ -184,8 +184,12 @@ Built-in limits: 20 GB per invited user (changeable; thumbnails and previews cou
 
 ## Passkeys
 
-Two-step sign-in can use passkeys instead of the authenticator app's code (the password stays needed). They are made
-for the name the server is reached by, so:
+Passkeys come in two separate lists. Two-step sign-in can use passkeys instead of the authenticator app's code (the
+password stays needed). Sign-in passkeys (Account › Sign in with passkey; Mac: Settings › Security) sign in and
+unlock without the password: each keeps its own copy of the master key, opened by the passkey's PRF secret, so they
+need a passkey provider with PRF support (docs/CRYPTO.md, docs/THREAT_MODEL.md). An administrator's or the console's
+`reset-2fa` removes the two-step passkeys but leaves sign-in passkeys alone. Both kinds are made for the name the
+server is reached by, so:
 
 - Reach the server by its https name, the one in `PUBLIC_HOSTS`, never by an IP address; a passkey made under one name
   doesn't work under another. On a port other than 443, list the name with its port (`photos.example.com:8443`);

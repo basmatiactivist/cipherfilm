@@ -93,7 +93,7 @@ describe("the hand-off page and links made by someone else", () => {
     } }))!;
     expect(h.options).toEqual({ challenge: "c", rp: { id: "photos.example.org", name: "Cipherfilm" }, user: { id: "u", name: "a@b", displayName: "A" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }], attestation: "none" });
-    const g = readHandoff(frag({ op: "get", options: { challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }], extensions: { appid: "https://evil" }, mediation: "silent" } }))!;
+    const g = readHandoff(frag({ op: "get", app: "android", options: { challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }], extensions: { appid: "https://evil" }, mediation: "silent" } }))!;
     expect(g.options).toEqual({ challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }] });
   });
   it("gives the Android app's state back with the answer, and takes only a plain state", () => {

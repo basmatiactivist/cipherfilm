@@ -91,6 +91,7 @@ const (
 type user struct {
 	ID, Email, Role, Status                string
 	KDF, AuthHash, Pubkey                  string
+	KEMPubkey                              string // X-Wing public key (sealed blobs version 3), '' until a client set it
 	WrappedMasterPW, WrappedMasterRecovery string
 	WrappedPrivkey, RecoveryHash           string
 	CreatedAt                              int64
@@ -414,9 +415,9 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 
 func (a *App) userBy(where string, arg any) (*user, error) {
 	var u user
-	err := a.db.QueryRow(`SELECT id,email,role,status,kdf,auth_hash,pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,created_at,nsfw,indexer,totp_secret,totp_pending,totp_last,
+	err := a.db.QueryRow(`SELECT id,email,role,status,kdf,auth_hash,pubkey,kem_pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,created_at,nsfw,indexer,totp_secret,totp_pending,totp_last,
 		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days,device_epoch FROM users WHERE `+where, arg).
-		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch)
+		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.KEMPubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch)
 	if err != nil {
 		return nil, err
 	}

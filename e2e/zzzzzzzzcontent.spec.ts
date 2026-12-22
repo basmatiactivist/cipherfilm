@@ -240,3 +240,107 @@ test.describe.serial("search by what is in a photo", () => {
     await ctx.close();
   });
 });
+
+// Post-quantum sealed keys (docs/CRYPTO.md section 3, version 3): the phone's background backup seals new item keys to
+// the account's X-Wing key, which the browser sets on the server after unlocking (kem_pubkey). An item sealed that way
+// shows like any other; one sealed the old way (version 2, X25519 only) is wrapped again under the master key
+// (version 1) by the browser once it has opened it, and the server keeps that one from then on.
+test.describe.serial("item keys sealed to the account", () => {
+  const b64 = (u: Uint8Array) => sodium.to_base64(u, sodium.base64_variants.URLSAFE_NO_PADDING);
+  const unb64 = (t: string) => sodium.from_base64(t, sodium.base64_variants.URLSAFE_NO_PADDING);
+  const kdf = (key: Uint8Array, ctx: string, id: number) => sodium.crypto_kdf_derive_from_key(32, id, ctx, key);
+
+  /** version(1) || nonce || AEAD(plaintext, ad = label \0 owner): crypto/wrap.ts seal */
+  function wrap(pt: Uint8Array, key: Uint8Array, label: string, owner: string) {
+    const nonce = sodium.randombytes_buf(24);
+    const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(pt, sodium.from_string(label + "\0" + owner), null, nonce, key);
+    return new Uint8Array([1, ...nonce, ...ct]);
+  }
+
+  /** One 4 MiB-or-less segment (crypto/file.ts encryptSegment), small enough for a single chunk. */
+  function segment(itemKey: Uint8Array, id: string, plain: Uint8Array) {
+    const { state, header } = sodium.crypto_secretstream_xchacha20poly1305_init_push(kdf(itemKey, "ITEMSEGM", 0));
+    const prefix = sodium.from_string("seg\0" + id);
+    const ad = new Uint8Array(prefix.length + 16);
+    ad.set(prefix);
+    const dv = new DataView(ad.buffer, prefix.length);
+    dv.setUint32(0, 0); dv.setUint32(4, 1); dv.setBigUint64(8, BigInt(plain.length));
+    const ct = sodium.crypto_secretstream_xchacha20poly1305_push(state, plain, ad, sodium.crypto_secretstream_xchacha20poly1305_TAG_FINAL);
+    return new Uint8Array([...header, ...ct]);
+  }
+
+  /** The item key as the background backup seals it: version 2 to the X25519 key, version 3 to the X-Wing key. */
+  function sealKey(version: 2 | 3, itemKey: Uint8Array, id: string, me: { pubkey: string; kem_pubkey: string }) {
+    const pt = new Uint8Array([...itemKey, ...sodium.from_hex(id)]);
+    if (version === 2) return new Uint8Array([2, ...sodium.crypto_box_seal(pt, unb64(me.pubkey))]);
+    const { ciphertext, sharedSecret } = sodium.crypto_kem_xwing_enc(unb64(me.kem_pubkey));
+    const nonce = sodium.randombytes_buf(24);
+    const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(pt, sodium.from_string("sealed/item"), null, nonce, kdf(sharedSecret, "SEALEDV3", 1));
+    return new Uint8Array([3, ...ciphertext, ...nonce, ...ct]);
+  }
+
+  async function upload(page: Page, me: { csrf: string; pubkey: string; kem_pubkey: string }, version: 2 | 3, name: string): Promise<string> {
+    const H = { "X-CSRF-Token": me.csrf };
+    const plain = sodium.randombytes_buf(200);
+    const c = await page.request.post("/api/items", { headers: H, data: { kind: "image", size: plain.length, segment_count: 1 } });
+    expect(c.ok()).toBeTruthy();
+    const id: string = (await c.json()).id;
+    const itemKey = sodium.randombytes_buf(32);
+    expect((await page.request.put(`/api/items/${id}/segments/0`, { headers: { ...H, "Content-Type": "application/octet-stream" }, data: Buffer.from(segment(itemKey, id, plain)) })).ok()).toBeTruthy();
+    const now = Date.now();
+    const meta = sodium.pad(sodium.from_string(JSON.stringify({ name, mime: "image/png", size: plain.length, lastModified: now, capture_ts: now })), 256);
+    const f = await page.request.post(`/api/items/${id}/finalize`, { headers: H, data: { wrapped_item_key: b64(sealKey(version, itemKey, id, me)), meta_enc: b64(wrap(meta, kdf(itemKey, "ITEMMETA", 0), "meta", id)) } });
+    expect(f.ok()).toBeTruthy();
+    return id;
+  }
+
+  /** The item key as the server keeps it now. */
+  async function storedKey(page: Page, id: string): Promise<Uint8Array> {
+    for (let after = ""; ;) {
+      const r = await (await page.request.get(after ? `/api/items?after=${encodeURIComponent(after)}` : "/api/items")).json();
+      const it = r.items.find((x: { id: string }) => x.id === id);
+      if (it) return unb64(it.wrapped_item_key);
+      if (!r.next) throw new Error(`item ${id} not listed`);
+      after = r.next;
+    }
+  }
+
+  test("a version 3 key shows; a version 2 key is wrapped again as version 1 by the browser", async ({ browser }) => {
+    test.setTimeout(120_000);
+    await sodium.ready;
+    const ctx = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    await signIn(page);
+    // the browser sets the account's X-Wing public key after unlocking: 1216 bytes
+    await expect.poll(async () => ((await (await page.request.get("/api/me")).json()).kem_pubkey ?? "").length, { timeout: 15_000 }).toBeGreaterThan(0);
+    const me = await (await page.request.get("/api/me")).json();
+    expect(unb64(me.kem_pubkey).length).toBe(1216);
+    // the server takes only a key of the right size
+    expect((await page.request.put("/api/me/kem-pubkey", { headers: { "X-CSRF-Token": me.csrf }, data: { kem_pubkey: b64(new Uint8Array(32)) } })).status()).toBe(400);
+
+    const v3 = await upload(page, me, 3, "sealed-v3.png");
+    const v2 = await upload(page, me, 2, "sealed-v2.png");
+    expect((await storedKey(page, v3)).length).toBe(1209);
+    expect((await storedKey(page, v2))[0]).toBe(2);
+
+    await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
+    await expect(page.getByRole("button", { name: "Open sealed-v3.png, no preview" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Open sealed-v2.png, no preview" })).toBeVisible();
+    await expect(page.locator(`button.tile[data-id="${v3}"]`)).toHaveCount(1);
+    await expect(page.locator(`button.tile[data-id="${v2}"]`)).toHaveCount(1);
+
+    // the version 2 key is now version 1, under the master key; the version 3 one stays as it is
+    await expect.poll(async () => Array.from((await storedKey(page, v2)).subarray(0, 1)), { timeout: 15_000 }).toEqual([1]);
+    expect((await storedKey(page, v2)).length).toBe(73);
+    expect((await storedKey(page, v3))[0]).toBe(3);
+    // and still opens: a fresh load of the library shows it
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Open sealed-v2.png, no preview" })).toBeVisible({ timeout: 30_000 });
+
+    // leave carol's library as it was
+    const H = { "X-CSRF-Token": me.csrf };
+    expect((await page.request.post("/api/items/trash", { headers: H, data: { item_ids: [v2, v3] } })).ok()).toBeTruthy();
+    expect((await page.request.post("/api/trash/purge", { headers: H, data: { item_ids: [v2, v3] } })).ok()).toBeTruthy();
+    await ctx.close();
+  });
+});

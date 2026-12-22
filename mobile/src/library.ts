@@ -7,7 +7,9 @@
 // memory only, so a cached copy reveals no more than the server's copy does. Sign-out removes it.
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
-import { accountKeyPair, decryptMeta, decryptPreview, decryptThumb, encryptMeta, unwrapAnyItemKey, type KeyPair } from "@crypto/item";
+import { accountKeyPair, decryptMeta, decryptPreview, decryptThumb, encryptMeta, kemKeyPair, unwrapAnyItemKey, type KemPair, type KeyPair } from "@crypto/item";
+import { SEALED_V2 } from "./crypto/sealed3";
+import { kickRewrap, noteSealedV2 } from "./rewrap";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, csrfToken, getBytes, postForBytes, server } from "./api";
@@ -116,7 +118,7 @@ function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): 
   return hw;
 }
 
-function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, x: any, hw?: HighWater): Item {
+function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => KemPair, x: any, hw?: HighWater): Item {
   const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
   const k = known.get(x.id);
   if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && k.meta.size === x.size) {
@@ -125,7 +127,10 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, x: any, hw?
   }
   try {
     it.base = metaDigest(x.meta_enc);
-    it.itemKey = unwrapAnyItemKey(s, unb64(s, x.wrapped_item_key), master, pair, x.id);
+    const wrapped = unb64(s, x.wrapped_item_key);
+    it.itemKey = unwrapAnyItemKey(s, wrapped, master, pair, x.id, kem);
+    // sealed to X25519 alone: moved under the master key (rewrap.ts), if this phone uploaded it
+    if (wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey);
     it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id));
     if (it.meta.size !== it.size) throw new Error("size mismatch");
     it.kind = kindOf(it.meta);
@@ -176,10 +181,15 @@ function decryptSome(raw: any[]): Item[] {
   // photos from the background backup carry keys sealed to the account's key pair; it is opened only if needed
   let kp: KeyPair | undefined;
   const pair = () => (kp ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email)));
+  // and those of the version 3 kind to the X-Wing pair, computed from the master key, also only if needed
+  let xw: KemPair | undefined;
+  const kem = () => (xw ??= kemKeyPair(s, master));
   const hw = highWater(s, master, me, pair);
-  const out = raw.map((x) => decrypt(s, master, pair, x, hw)).sort(newest);
+  const out = raw.map((x) => decrypt(s, master, pair, kem, x, hw)).sort(newest);
   hw.flush();
   if (kp) s.memzero(kp.sk);
+  if (xw) s.memzero(xw.sk);
+  kickRewrap(rewrapped);
   giveThumbKeys(out);
   return out;
 }
@@ -476,6 +486,20 @@ export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
   }
   hw.wrote(it.id, next.mv!, metaDigest(enc));
   hw.flush();
+}
+
+/** An item key moved from version 2 to version 1 (rewrap.ts): the records kept here (list.json) and the item in
+ *  memory carry the new wrapped key, so it isn't moved again at the next start, and it counts at once as made by the
+ *  owner's devices (ownUploads.ts matchable), as it did as this phone's own upload. */
+export function rewrapped(id: string, wrapped: string) {
+  const r = records.get(id);
+  if (r) { records.set(id, { ...r, wrapped_item_key: wrapped }); dirty = true; saveList(false); }
+  const k = known.get(id);
+  if (k) k.w = wrapped;
+  for (const list of [library.current, trash.current]) {
+    const it = list?.find((i) => i.id === id);
+    if (it) it.wrapped = wrapped;
+  }
 }
 
 onWipe(() => { known = new Map(); forgetLists(); });

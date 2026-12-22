@@ -10,7 +10,8 @@ import { Directory, File, Paths } from "expo-file-system";
 import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
-import { accountKeyPair, sealItemKey } from "@crypto/item";
+import { accountKeyPair } from "@crypto/item";
+import { kemToPin, pinnedKem, sealItemKeyTo, serverHasKem, type SealTo } from "./crypto/sealed3";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, ApiError, remote, type Remote } from "./api";
@@ -35,6 +36,11 @@ export interface Config {
   server: string; userId: string; email: string;
   /** the account's public key, checked against its private key when backup was turned on */
   pubkey: string;
+  /** the account's X-Wing public key, computed from the master key (never taken from the server), pinned only where
+   *  this server knows version 3 (its bundle has kem_pubkey): set, new item keys are sealed with version 3
+   *  (docs/CRYPTO.md section 3); absent (an older server, or backup turned on by an older version and not unlocked
+   *  since), version 2 as before */
+  kemPubkey?: string;
   wifiOnly: boolean; chargingOnly: boolean;
   /** when a folder is added: also its photos already on the phone, or only new ones */
   includeExisting: boolean;
@@ -104,12 +110,15 @@ const setLive = (p: LiveProgress | null) => { live = p; progressSubs.forEach((f)
 // ---- turning it on and off (only while the library is unlocked) ----
 
 /** Checks the account's public key against its private key and pins it, then schedules the background task. */
-export async function enableBackup(me: { user: { id: string; email: string }; pubkey: string; wrapped_privkey: string }, server: string, master: Uint8Array, choice: Omit<Config, "enabled" | "server" | "userId" | "email" | "pubkey">) {
+export async function enableBackup(me: { user: { id: string; email: string }; pubkey: string; wrapped_privkey: string; kem_pubkey?: string }, server: string, master: Uint8Array, choice: Omit<Config, "enabled" | "server" | "userId" | "email" | "pubkey" | "kemPubkey">) {
   const s = await getSodium();
   const pair = accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
   s.memzero(pair.sk);
   if (!s.memcmp(pair.pk, unb64(s, me.pubkey))) throw new Error(t("Your account's keys don't match. Backup was not turned on."));
-  await saveConfig({ ...choice, enabled: true, server, userId: me.user.id, email: me.user.email, pubkey: b64(s, pair.pk) });
+  // the X-Wing key as computed here, only for a server that knows version 3; the server's copy is only compared
+  // (postQuantum.ts sets it again if it differs)
+  const kemPubkey = kemToPin(s, master, me);
+  await saveConfig({ ...choice, enabled: true, server, userId: me.user.id, email: me.user.email, pubkey: b64(s, pair.pk), kemPubkey });
   await scheduleBackground();
   changed();
 }
@@ -248,7 +257,7 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     if (c.server !== (await savedServer())) { status.problem = t("Cipherfilm now uses another server. Turn backup on again."); await disableBackup(); return; }
     // the run's own server and token: the app's are left alone
     const to = remote(c.server);
-    let me: { user: { id: string }; csrf: string };
+    let me: { user: { id: string }; csrf: string; kem_pubkey?: string };
     try {
       me = await reach(to);
     } catch (e) {
@@ -268,6 +277,8 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
 
     const s = await getSodium();
     const pk = unb64(s, c.pubkey);
+    // version 3 once the X-Wing key is pinned, and only while the server still knows it (its /api/me has kem_pubkey)
+    const sealTo: SealTo = { pk, kemPk: serverHasKem(me) ? pinnedKem(s, c.kemPubkey) : null };
     const kept = await readJson<{ userId?: string; prints?: string[] }>(KNOWN(), {});
     const known = new Set(kept.userId === c.userId && Array.isArray(kept.prints) ? kept.prints : []);
     // uploaded by a run that died before its account check: confirmed now (this session still belongs to c.userId,
@@ -413,7 +424,7 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
           try {
             if (attempt) await stillMine(); // after each wait
             let wrapped = "";
-            id = await uploadFile(file, s, (itemKey, id) => { const w = sealItemKey(s, itemKey, pk, id); wrapped = b64(s, w); return w; }, () => {
+            id = await uploadFile(file, s, (itemKey, id) => { const w = sealItemKeyTo(s, itemKey, sealTo, id); wrapped = b64(s, w); return w; }, () => {
               if (abandon) throw new Error(OTHER_ACCOUNT);
               if (Date.now() > deadline + 90_000 || (held && N.keepRunningLost()) || !current()) throw new Error("out of time"); // finish next time
             }, (d, all) => { progress.sent(key, all ? d / all : 0, d - sent); sent = d; show(); }, to);
@@ -537,7 +548,7 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     const sameAccount = toIndex.length && !abandon && (Date.now() - checkedAt < CHECK_EVERY || await stillMine().then(() => true, () => false));
     for (const u of toIndex) {
       if (!current() || abandon) break;
-      if (sameAccount && Date.now() < deadline) await indexUploaded(s, u.id, u.uri, u.video, pk, to);
+      if (sameAccount && Date.now() < deadline) await indexUploaded(s, u.id, u.uri, u.video, sealTo, to);
       else await rememberUploaded(c.userId, u.print, u.id);
     }
   } catch (e) {

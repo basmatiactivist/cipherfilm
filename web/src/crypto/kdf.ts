@@ -15,6 +15,8 @@ export const CTX = {
   people: "PEOPLEST",
   reviews: "REVIEWST",
   prfWrap: "PRFWRAP1",
+  kemSeed: "KEMSEED1",
+  sealedV3: "SEALEDV3",
 } as const;
 
 export interface KdfParams {

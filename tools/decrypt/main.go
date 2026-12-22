@@ -440,7 +440,7 @@ func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[st
 		base = "Trash"
 	}
 	name := safeName(m.Name, it.ID)
-	if wrapped[0] == 2 { // sealed to the public key: possibly not made by the person's own devices
+	if isSealed(wrapped) { // sealed to a public key: possibly not made by the person's own devices
 		name = sealedName(name)
 	}
 	rel := filepath.Join(base, when.Format("2006"), when.Format("2006-01"), name)

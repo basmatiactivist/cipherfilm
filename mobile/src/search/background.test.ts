@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Background indexing sends to the server its settings were made for, never moves the app's own server or token,
 // and does nothing for a server the app no longer uses. The server and native modules are stand-ins.
-const st = vi.hoisted(() => ({ settings: {} as Record<string, unknown>, local: {} as unknown, saved: "", sent: [] as string[], models: [] as string[][] }));
+const st = vi.hoisted(() => ({ settings: {} as Record<string, unknown>, local: {} as unknown, saved: "", sent: [] as string[], models: [] as string[][], bodies: [] as string[], kem: true }));
 vi.mock("react-native", () => ({ Platform: { constants: { Model: "Test" } }, AppState: { currentState: "active" } }));
 vi.mock("../session", () => ({ savedServer: async () => st.saved }));
 vi.mock("./settings", () => ({ loadSettings: async () => st.settings, saveSettings: async () => st.settings }));
@@ -12,7 +12,8 @@ vi.mock("./engine", () => ({
   localFile: () => ({ exists: true, text: async () => JSON.stringify(st.local), write: async (v: string) => { st.local = JSON.parse(v); } }),
   analyzeBytes: async (_b: Uint8Array, _f: boolean, models: string[]) => { st.models.push(models); return models.map((m) => ({ m })); },
 }));
-vi.mock("@crypto/search", () => ({ sealIndexEntry: () => new Uint8Array(8) }));
+// version 2 entries are a stand-in (first byte 2); version 3 ones are sealed for real (crypto/sealed3.ts)
+vi.mock("@crypto/search", async (orig) => ({ ...(await orig<typeof import("@crypto/search")>()), sealIndexEntry: () => new Uint8Array([2, 0, 0, 0, 0, 0, 0, 0]) }));
 vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
   default: {
     backupState: () => ({ media: "all", online: true, charging: true }),
@@ -23,10 +24,11 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
   },
 }));
 vi.mock("expo/fetch", () => ({
-  fetch: async (url: string, init: { method?: string; headers?: Record<string, string> } = {}) => {
+  fetch: async (url: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
     const u = new URL(url);
+    if (init.body) st.bodies.push(init.body);
     st.sent.push(`${init.method ?? "GET"} ${u.origin}${u.pathname.replace(/[0-9a-f]{32}/, ":id")} ${init.headers?.["X-CSRF-Token"] ?? ""}`.trim());
-    if (u.pathname === "/api/me") return new Response(JSON.stringify({ user: { id: "alice" }, csrf: "csrf-bg" }), { status: 200 });
+    if (u.pathname === "/api/me") return new Response(JSON.stringify({ user: { id: "alice" }, csrf: "csrf-bg", ...(st.kem ? { kem_pubkey: "" } : {}) }), { status: 200 });
     return new Response("{}", { status: 200 });
   },
 }));
@@ -110,5 +112,36 @@ describe("background indexing after one model", () => {
     expect(await runBackgroundIndex()).toBe(1);
     expect(st.models).toEqual([["clip-b32"]]);
     expect(st.sent.filter((r) => r.startsWith("PUT"))).toHaveLength(1);
+  });
+});
+
+describe("background indexing and version 3", () => {
+  it("seals entries with version 3 only once the X-Wing key is pinned and while the server knows it", async () => {
+    const sealedWith = async (kemPubkey?: string) => {
+      vi.resetModules();
+      const { getSodium, b64, unb64 } = await import("@crypto/sodium");
+      const { fingerprint } = await import("../prints");
+      const s = await getSodium();
+      st.settings = { enabled: true, background: true, chargingOnly: false, faces: false, server: "https://a.test", userId: "alice", pubkey: b64(s, s.crypto_box_keypair().publicKey), ...(kemPubkey ? { kemPubkey } : {}) };
+      st.local = { v: 2, userId: "alice", prints: { [await fingerprint("IMG_1.jpg", 10)]: ID }, done: [] };
+      st.sent = []; st.models = []; st.bodies = []; st.saved = "https://a.test";
+      const { runBackgroundIndex } = await import("./background");
+      expect(await runBackgroundIndex()).toBe(1);
+      expect(st.bodies).toHaveLength(1);
+      return unb64(s, JSON.parse(st.bodies[0]).data_enc);
+    };
+    expect((await sealedWith())[0]).toBe(2);
+    const { getSodium, b64 } = await import("@crypto/sodium");
+    const s = await getSodium();
+    const { kemKeyPair } = await import("@crypto/sealed");
+    const kem = kemKeyPair(s, new Uint8Array(32).fill(4));
+    const v3 = await sealedWith(b64(s, kem.pk));
+    expect(v3[0]).toBe(3);
+    expect(v3.length).toBe(1 + 1120 + 24 + 16 + 512 + 16);
+    // a pinned key of the wrong length is not used: version 2 as before
+    expect((await sealedWith("AAAA"))[0]).toBe(2);
+    // a server from before version 3 (no kem_pubkey in /api/me): version 2 although a key is pinned
+    st.kem = false;
+    try { expect((await sealedWith(b64(s, kem.pk)))[0]).toBe(2); } finally { st.kem = true; }
   });
 });

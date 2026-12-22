@@ -1,7 +1,8 @@
 import { api, getBytes, putBytes } from "./api";
 import { getSodium, b64, unb64, Sodium } from "./crypto/sodium";
 import { cipherLen, decryptSegment, encryptSegment, segmentCount, segmentPlainLen, SEG_PLAIN } from "./crypto/file";
-import { accountKeyPair, decryptMeta, encryptMeta, encryptPreview, encryptThumb, newItemKey, unwrapAnyItemKey, unwrapItemKey, wrapItemKey, type KeyPair } from "./crypto/item";
+import { accountKeyPair, decryptMeta, encryptMeta, encryptPreview, encryptThumb, kemKeyPair, newItemKey, unwrapAnyItemKey, unwrapItemKey, wrapItemKey, type KemPair, type KeyPair } from "./crypto/item";
+import { forgetRewrap, isSealedV2, queueRewrap } from "./rewrap";
 import { normEmail } from "./crypto/account";
 import { decodeImage, decodeVideoFrame, ItemMeta, kindOf, kindOfMeta, PREVIEW_PX, readMeta, THUMB_PX, thumbsInWorker, toJpeg } from "./media";
 import { mem } from "./state";
@@ -74,6 +75,7 @@ function highWater(s: Sodium, master: Uint8Array): HighWater {
 export function forgetDecrypted() {
   for (const k of known.values()) k.item.itemKey?.fill(0);
   known = new Map();
+  forgetRewrap();
   // the lists hold the same items (and keys): the next load is a whole one
   library.forget(); trash.forget();
 }
@@ -99,9 +101,12 @@ function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
 
 function decryptRecords(s: Sodium, raw: any[]): Item[] {
   const master = need();
-  // items from the phone's background backup carry keys sealed to the account key pair, opened only if there are any
+  // items from the phone's background backup carry keys sealed to an account key pair (X25519 for version 2, X-Wing
+  // for version 3), each opened only if there are any
   let pair: KeyPair | undefined;
+  let kem: KemPair | undefined;
   const keyPair = () => (pair ??= accountKeyPair(s, unb64(s, mem.me!.wrapped_privkey), master, normEmail(mem.me!.user.email)));
+  const kemPair = () => (kem ??= kemKeyPair(s, master));
   const hw = highWater(s, master);
   const items = raw.map((x): Item => {
     const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite };
@@ -114,10 +119,13 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
       known.set(x.id, { ...k, item: next });
       return next;
     }
+    let v2 = false;
     try {
       if (!isItemId(x.id)) throw new Error("bad item id");
       it.base = metaDigest(x.meta_enc);
-      it.itemKey = unwrapAnyItemKey(s, unb64(s, x.wrapped_item_key), master, keyPair, x.id);
+      const wrapped = unb64(s, x.wrapped_item_key);
+      v2 = isSealedV2(wrapped);
+      it.itemKey = unwrapAnyItemKey(s, wrapped, master, keyPair, x.id, kemPair);
       it.meta = wellFormed(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id), x.created_at);
       // the size and the number of segments are the server's plain record: both must match what the metadata says
       if (it.meta.size !== it.size || it.segment_count !== segmentCount(it.meta.size)) throw new Error("size mismatch");
@@ -135,12 +143,24 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
       it.stale = true;
       return it;
     }
-    if (!it.broken) known.set(x.id, { wrapped: x.wrapped_item_key, meta: x.meta_enc, master, item: it });
+    if (!it.broken) {
+      known.set(x.id, { wrapped: x.wrapped_item_key, meta: x.meta_enc, master, item: it });
+      // a key sealed to X25519 alone: wrapped again under the master key, in the background (rewrap.ts)
+      if (v2) queueRewrap(s, x.id, it.itemKey!, master, (w) => rewrapped(x.id, x.wrapped_item_key, w));
+    }
     return it;
   });
   hw.flush();
   if (pair) s.memzero(pair.sk);
+  if (kem) s.memzero(kem.sk);
   return items.sort(byCapture);
+}
+
+/** The server took the item's key wrapped again (rewrap.ts): the record kept here says so, so the next list that
+ *  carries the new key keeps what was decrypted and nothing asks for it again. */
+function rewrapped(id: string, was: string, now: string) {
+  const k = known.get(id);
+  if (k && k.wrapped === was) known.set(id, { ...k, wrapped: now });
 }
 
 const byCapture = (a: Item, b: Item) => (b.meta?.capture_ts ?? b.created_at * 1000) - (a.meta?.capture_ts ?? a.created_at * 1000);

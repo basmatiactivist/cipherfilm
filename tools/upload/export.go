@@ -251,7 +251,7 @@ func openRecord(keys *keyRing, it remoteItem, trashed bool) (*exportItem, error)
 	if s, ok := m.Size.(float64); !ok || s != float64(it.Size) {
 		return nil, errors.New("the size in its metadata does not match the server's")
 	}
-	e := &exportItem{remoteItem: it, trashed: trashed, key: ik, sealed: wk[0] == 2}
+	e := &exportItem{remoteItem: it, trashed: trashed, key: ik, sealed: isSealed(wk)}
 	e.name, _ = m.Name.(string)
 	// as cipherfilm-decrypt: the capture date, else (none, or not after 1970) the upload date
 	var ok bool

@@ -278,6 +278,16 @@ func carryAccounts(tx *sql.Tx) error {
 			return err
 		}
 	}
+	// the X-Wing public key a client set since (sealed blobs version 3): the same master key derives the same one, so a
+	// key set later is kept rather than going back to none (the snapshot itself carries the column like any other)
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name='kem_pubkey'`).Scan(&cols); err != nil {
+		return err
+	}
+	if cols == 1 {
+		if _, err := tx.Exec(`UPDATE main.users SET kem_pubkey=p.kem_pubkey FROM prev.users p WHERE p.id=users.id AND p.kem_pubkey<>''`); err != nil {
+			return err
+		}
+	}
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='settings'`).Scan(&tables); err != nil {
 		return err
 	}

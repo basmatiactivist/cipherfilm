@@ -30,6 +30,11 @@ interface Sodium : Library {
   fun crypto_box_seal(c: ByteArray, m: ByteArray, mlen: Long, pk: ByteArray): Int
   fun crypto_box_seal_open(m: ByteArray, c: ByteArray, clen: Long, pk: ByteArray, sk: ByteArray): Int
   fun crypto_scalarmult_base(q: ByteArray, n: ByteArray): Int
+  // X-Wing (X25519 + ML-KEM-768): version 3 sealed blobs (docs/CRYPTO.md section 3)
+  fun crypto_kem_xwing_seed_keypair(pk: ByteArray, sk: ByteArray, seed: ByteArray): Int
+  fun crypto_kem_xwing_enc(ct: ByteArray, ss: ByteArray, pk: ByteArray): Int
+  fun crypto_kem_xwing_enc_deterministic(ct: ByteArray, ss: ByteArray, pk: ByteArray, seed: ByteArray): Int
+  fun crypto_kem_xwing_dec(ss: ByteArray, ct: ByteArray, sk: ByteArray): Int
   fun crypto_aead_xchacha20poly1305_ietf_encrypt(c: ByteArray, clen_p: LongArray?, m: ByteArray, mlen: Long, ad: ByteArray?, adlen: Long, nsec: ByteArray?, npub: ByteArray, k: ByteArray): Int
   fun crypto_aead_xchacha20poly1305_ietf_decrypt(m: ByteArray, mlen_p: LongArray?, nsec: ByteArray?, c: ByteArray, clen: Long, ad: ByteArray?, adlen: Long, npub: ByteArray, k: ByteArray): Int
   fun crypto_secretstream_xchacha20poly1305_init_push(state: ByteArray, header: ByteArray, k: ByteArray): Int
@@ -39,6 +44,13 @@ interface Sodium : Library {
 
   companion object {
     const val STATE_BYTES = 52
+    // crypto_kem_xwing_*BYTES (libsodium 1.0.22)
+    const val XWING_PK = 1216
+    const val XWING_SK = 32
+    const val XWING_CT = 1120
+    const val XWING_SS = 32
+    const val XWING_SEED = 32
+    const val XWING_ENC_SEED = 64
     val lib: Sodium by lazy {
       Native.load("sodium", Sodium::class.java).also { check(it.sodium_init() >= 0) { "sodium_init failed" } }
     }

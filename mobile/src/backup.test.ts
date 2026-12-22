@@ -73,6 +73,8 @@ const srv = vi.hoisted(() => ({
   log: [] as string[],
   hook: (_method: string, _path: string, _who: string): Response | void | Promise<Response | void> => {},
   items: 0,
+  wraps: [] as string[], // the wrapped item keys sent with finalize
+  kem: false, // the server knows version 3: its bundle has kem_pubkey
 }));
 vi.mock("expo/fetch", () => ({
   fetch: async (url: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
@@ -95,11 +97,11 @@ vi.mock("expo/fetch", () => ({
     if (path === "/api/me") return json(200, me(who));
     if (method === "POST" && path === "/api/items") { srv.items++; const id = srv.items.toString(16).padStart(32, "0"); srv.log.push(`create ${id.slice(-2)} as ${who}`); return json(200, { id }); }
     const fin = path.match(/^\/api\/items\/0*([0-9a-f]+)\/finalize$/);
-    if (fin) { srv.log.push(`finalize ${fin[1].padStart(2, "0")} as ${who}`); return json(200, {}); }
+    if (fin) { srv.log.push(`finalize ${fin[1].padStart(2, "0")} as ${who}`); srv.wraps.push(JSON.parse(init.body!).wrapped_item_key); return json(200, {}); }
     return json(200, {});
   },
 }));
-const me = (user: string) => ({ user: { id: user, email: `${user}@x.test`, role: "user" }, csrf: `csrf-${user}`, kdf: KDF, wrapped_master_pw: "", wrapped_privkey: "", pubkey: "" });
+const me = (user: string) => ({ user: { id: user, email: `${user}@x.test`, role: "user" }, csrf: `csrf-${user}`, kdf: KDF, wrapped_master_pw: "", wrapped_privkey: "", pubkey: "", ...(srv.kem ? { kem_pubkey: "" } : {}) });
 
 async function load() {
   vi.resetModules();
@@ -121,7 +123,7 @@ describe("automatic backup", () => {
     vi.useFakeTimers();
     store.clear(); files.clear();
     store.set("cf.server", SERVER);
-    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0 });
+    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], kem: false });
     notes.length = 0;
     media.splice(0, media.length, ...photos(3));
   });
@@ -181,6 +183,43 @@ describe("automatic backup", () => {
     await run;
     expect(asked).toBe(0);
     expect((await backup.loadStatus()).problem).toBeUndefined();
+  });
+
+  it("seals new item keys with version 3 once the X-Wing key is pinned and while the server knows it, with version 2 else", async () => {
+    const { session, backup } = await load();
+    const { getSodium, b64, unb64 } = await import("@crypto/sodium");
+    const { kemKeyPair } = await import("@crypto/sealed");
+    const s = await getSodium();
+    const x = s.crypto_box_keypair();
+    const kem = kemKeyPair(s, new Uint8Array(32).fill(5));
+    srv.kem = true;
+    await session.start();
+    // turned on by a version before version 3: X25519 only
+    await backup.saveConfig(config(b64(s, x.publicKey)));
+    media.splice(0, media.length, ...photos(1));
+    let run = backup.runBackup("app");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await run;
+    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97]]);
+    // the next unlock pinned the X-Wing key (postQuantum.ts): from now on version 3, which the X-Wing pair opens
+    await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: b64(s, kem.pk), folders: { cam: { name: "Camera", after: 0 } } });
+    media.splice(0, media.length, ...photos(2).slice(1));
+    run = backup.runBackup("app");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await run;
+    expect(srv.wraps).toHaveLength(2);
+    const w = unb64(s, srv.wraps[1]);
+    expect([w[0], w.length]).toEqual([3, 1209]);
+    const { openSealedItemKeyV3 } = await import("@crypto/item");
+    expect(openSealedItemKeyV3(s, w, kem, "2".padStart(32, "0")).length).toBe(32);
+    // a server from before version 3 (no kem_pubkey in /api/me, it would refuse 1209 bytes): version 2, pin or not
+    srv.kem = false;
+    await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: b64(s, kem.pk), folders: { cam: { name: "Camera", after: 0 } } });
+    media.splice(0, media.length, ...photos(3).slice(2));
+    run = backup.runBackup("app");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await run;
+    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97], [3, 1209], [2, 97]]);
   });
 
   it("an empty file (0 bytes) is skipped at once and named, and the files after it are backed up", async () => {

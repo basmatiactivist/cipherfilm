@@ -5,6 +5,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { accountKeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
+import { kemToPin } from "../crypto/sealed3";
 import { t } from "../i18n";
 
 export interface SearchSettings {
@@ -23,6 +24,10 @@ export interface SearchSettings {
   /** the question after unlocking was answered */
   asked: boolean;
   server?: string; userId?: string; pubkey?: string;
+  /** the account's X-Wing public key as computed from the master key, pinned only where this server knows version 3:
+   *  set, the background seals entries with version 3 (docs/CRYPTO.md section 3); absent (an older server, or pinned
+   *  by an older version and not unlocked since), version 2 */
+  kemPubkey?: string;
   /** false: another device computes the index, this phone only searches (the background then does nothing) */
   indexes?: boolean;
 }
@@ -94,12 +99,14 @@ export async function answerOffer() {
 }
 
 /** Pins the account's public key for the background indexer after checking it against the private key. */
-export async function pinAccount(me: { user: { id: string; email: string }; pubkey: string; wrapped_privkey: string }, server: string, master: Uint8Array) {
+export async function pinAccount(me: { user: { id: string; email: string }; pubkey: string; wrapped_privkey: string; kem_pubkey?: string }, server: string, master: Uint8Array) {
   const s = await getSodium();
   const pair = accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
   s.memzero(pair.sk);
   if (!s.memcmp(pair.pk, unb64(s, me.pubkey))) throw new Error(t("Your account's keys don't match. Search was not turned on."));
-  return { server, userId: me.user.id, pubkey: b64(s, pair.pk) };
+  // the X-Wing key as computed here, never the server's copy (postQuantum.ts sets that again when it differs); none
+  // for a server that doesn't know version 3
+  return { server, userId: me.user.id, pubkey: b64(s, pair.pk), kemPubkey: kemToPin(s, master, me) };
 }
 
 export const settingsDir = DIR;

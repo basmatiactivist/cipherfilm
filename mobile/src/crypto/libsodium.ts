@@ -100,6 +100,16 @@ const sodium = {
   },
   crypto_scalarmult_base: (n: Bytes): Bytes => N.crypto_scalarmult_base(n),
   crypto_box_keypair: () => ({ ...N.crypto_box_keypair(), keyType: "x25519" as const }),
+  crypto_kem_xwing_seed_keypair: (seed: Bytes) => ({ ...N.crypto_kem_xwing_seed_keypair(seed), keyType: "xwing" as const }),
+  crypto_kem_xwing_enc: (pk: Bytes): { ciphertext: Bytes; sharedSecret: Bytes } => N.crypto_kem_xwing_enc(pk),
+  crypto_kem_xwing_enc_deterministic: (pk: Bytes, seed: Bytes): { ciphertext: Bytes; sharedSecret: Bytes } => N.crypto_kem_xwing_enc_deterministic(pk, seed),
+  crypto_kem_xwing_dec: (ct: Bytes, sk: Bytes): Bytes => {
+    try {
+      return N.crypto_kem_xwing_dec(ct, sk);
+    } catch {
+      throw new Error("invalid ciphertext"); // a wrong-sized ciphertext or key; libsodium's X-Wing never fails otherwise
+    }
+  },
 
   crypto_aead_xchacha20poly1305_ietf_encrypt: (m: Input, ad: Input | null, _nsec: null, nonce: Bytes, key: Bytes): Bytes =>
     N.aead_encrypt(bytes(m), ad == null ? null : bytes(ad), nonce, key),

@@ -48,6 +48,11 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   crypto_box_seal_open(c: Bytes, pk: Bytes, sk: Bytes): Bytes;
   crypto_scalarmult_base(n: Bytes): Bytes;
   crypto_box_keypair(): { publicKey: Bytes; privateKey: Bytes };
+  // X-Wing (version 3 sealed blobs, docs/CRYPTO.md section 3): pk 1216, sk 32, ct 1120, shared secret 32, seed 32
+  crypto_kem_xwing_seed_keypair(seed: Bytes): { publicKey: Bytes; privateKey: Bytes };
+  crypto_kem_xwing_enc(pk: Bytes): { ciphertext: Bytes; sharedSecret: Bytes };
+  crypto_kem_xwing_enc_deterministic(pk: Bytes, seed: Bytes): { ciphertext: Bytes; sharedSecret: Bytes };
+  crypto_kem_xwing_dec(ct: Bytes, sk: Bytes): Bytes;
   aead_encrypt(m: Bytes, ad: Bytes | null, nonce: Bytes, key: Bytes): Bytes;
   aead_decrypt(c: Bytes, ad: Bytes | null, nonce: Bytes, key: Bytes): Bytes;
   ss_init_push(key: Bytes): { state: Bytes; header: Bytes };

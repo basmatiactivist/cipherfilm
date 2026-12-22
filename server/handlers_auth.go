@@ -26,6 +26,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/me", a.auth(false, a.deleteMe))
 	m.HandleFunc("POST /api/auth/recovery-key", a.auth(false, a.newRecoveryKey))
 	m.HandleFunc("GET /api/me/usage", a.auth(false, a.usage))
+	m.HandleFunc("PUT /api/me/kem-pubkey", a.auth(false, a.putKEMPubkey))
 	m.HandleFunc("POST /api/auth/recover/start", a.recoverStart)
 	m.HandleFunc("POST /api/auth/recover/passkey", a.recoverPasskeyBegin)
 	m.HandleFunc("POST /api/auth/recover/finish", a.recoverFinish)
@@ -72,7 +73,8 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 		"wrapped_master_pw": u.WrappedMasterPW,
 		"wrapped_privkey":   u.WrappedPrivkey,
 		"pubkey":            u.Pubkey,
-		"server_version":    version, // shown in the apps' settings
+		"kem_pubkey":        u.KEMPubkey, // X-Wing public key for sealed blobs version 3, "" until a client set it
+		"server_version":    version,     // shown in the apps' settings
 		"two_factor":        u.twoFactor(),
 		"idle_days":         idleDays(u.IdleDays), // devices unused this many days are signed out
 	}
@@ -265,6 +267,27 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request, u *user, s *session
 
 func (a *App) me(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	writeJSON(w, 200, a.sessionBundle(u, s))
+}
+
+// putKEMPubkey stores the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3). The clients derive the
+// key pair from the master key and set the public key when it is missing or differs from the one they compute, so a
+// stored one may be overwritten; the server cannot check it against the master key it never sees.
+func (a *App) putKEMPubkey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	var req struct {
+		KEMPubkey string `json:"kem_pubkey"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if checkLen(req.KEMPubkey, kemPubkeyLen) != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	if _, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=?`, req.KEMPubkey, u.ID); err != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	noContent(w)
 }
 
 // ---- password change ----

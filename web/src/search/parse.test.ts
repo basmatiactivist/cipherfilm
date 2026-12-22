@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import CASES from "./parse-cases.json";
 import { fold, inWhen, parse, removeChip, textMatch, type ParseContext, type When } from "./parse";
 
-// The same cases run on the Mac (QueryParserTests.swift), so all apps read a query alike.
 const places = CASES.context.places as Record<string, string>;
 const ctx: ParseContext = { people: CASES.context.people, today: CASES.context.today, place: (f) => (Object.hasOwn(places, f) ? places[f] : undefined) };
 

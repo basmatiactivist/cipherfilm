@@ -10,7 +10,7 @@ const review = (o: Partial<Review> = {}): Review => ({ id: "r1", name: "Dogs", q
 const item = (id: string, y: number, m: number, d = 15, o: Partial<ReviewItem> = {}): ReviewItem =>
   ({ id, kind: "image", created_at: 0, meta: { capture_ts: at(y, m, d).getTime() }, ...o });
 
-describe("the shared fixture (the Mac checks the same file)", () => {
+describe("the shared fixture", () => {
   test("periods", () => {
     for (const c of fixture.periods) expect(periodOf(c.every as Review["every"], at(c.y, c.m, c.d, c.h)), JSON.stringify(c)).toBe(c.period);
   });

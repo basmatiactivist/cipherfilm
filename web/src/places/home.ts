@@ -1,7 +1,7 @@
 // Where the map opens: the area holding the most photos, at region level. The photos are put into cells of 2° by 2°;
 // the fullest cell and its eight neighbours (about 6° across) are what the map shows first, never closer than
 // HOME_MAX_ZOOM, so the tile server sees a region (like "Switzerland"), not a street (docs/MAP.md).
-// The Mac app's map (mac/Sources/Cipherfilm/Resources/map/map.js) has the same function; the Android app uses this one.
+// The Android app uses this one too.
 export const HOME_MAX_ZOOM = 8;
 const CELL = 2;
 

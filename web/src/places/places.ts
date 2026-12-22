@@ -1,6 +1,6 @@
 // Place names on the device (docs/MAP.md): the file scripts/places.mjs builds from GeoNames (CC BY 4.0) holds every
 // place with at least 1,000 people. A photo's coordinates are looked up here, never sent anywhere. Shared by the web
-// app and the Android app (mobile/ imports it); the Mac reads the same file (Places.swift).
+// app and the Android app (mobile/ imports it).
 
 export interface Place {
   name: string;

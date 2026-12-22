@@ -1,8 +1,7 @@
 // Trips: photos taken far from home on consecutive days, offered as suggested albums. Worked out on the device from
 // the decrypted capture dates and coordinates; nothing about it goes to the server unless the person saves a trip as
 // an album (then it is an ordinary encrypted album). Shared by the web app and the Android app (mobile: the @memories
-// alias); the Mac app has the same rules in Trips.swift. Both are checked against the same fixture
-// (testdata/trips.json), so a change here needs the same change there.
+// alias), checked against a fixture (testdata/trips.json).
 //
 // Days are the capture time's local calendar day, the same day the timeline puts a photo under.
 
@@ -30,7 +29,7 @@ export interface TripItem {
   meta?: { capture_ts?: number; gps?: { lat: number; lon: number }; locked?: unknown };
 }
 
-/** A place lookup's answer (places.ts nearest(), Places.swift on the Mac). */
+/** A place lookup's answer (places.ts nearest()). */
 export interface PlaceHit { place?: { name: string; region: string }; country?: string; countryCode?: string }
 export type Lookup = (lat: number, lon: number) => PlaceHit | null | undefined;
 

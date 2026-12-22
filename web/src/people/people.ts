@@ -1,5 +1,5 @@
-// People on the web: the faces the Android and Mac apps found (the search index, docs/SEARCH.md), grouped here the
-// same way they group them (faces.ts, in a worker), and what the person decided about them (names, "this is also
+// People on the web: the faces the Android app found (the search index, docs/SEARCH.md), grouped here the
+// same way it groups them (faces.ts, in a worker), and what the person decided about them (names, "this is also
 // Anna", "not Anna") in one document encrypted with the master key, shared by all their devices. The web never looks
 // at a photo to find faces; without index entries there are no people here.
 import { useEffect, useState } from "preact/hooks";
@@ -93,9 +93,9 @@ async function fetchIndex(): Promise<void> {
           let clip: Uint8Array | undefined;
           try { clip = entry.clip ? unb64(s, entry.clip) : undefined; } catch { /* unreadable vector: not searchable */ }
           vecs.push({ item: e.item_id, m: entry.m, clip, text: entry.o ? entryText(entry) : undefined });
-          // like the Mac: a face whose vector can't be read is left out before the faces are numbered
+          // like Android: a face whose vector can't be read is left out before the faces are numbered
           faces = (entry.faces ?? []).flatMap((f) => { try { return [{ box: f.box, score: f.score, emb: unb64(s, f.emb) }]; } catch { return []; } });
-        } catch { vecs.push({ item: e.item_id }); /* damaged or not for this item: the phone or Mac makes it again */ }
+        } catch { vecs.push({ item: e.item_id }); /* damaged or not for this item: the phone makes it again */ }
         if (!facesByItem.has(e.item_id)) entries++;
         const keys: { key: string; box: number[] }[] = [];
         faces.forEach((f, k) => { if (f.emb.length >= 256 && Array.isArray(f.box) && f.box.length === 4 && f.box.every(Number.isFinite)) keys.push({ key: `${e.item_id}:${k}`, box: f.box }); });

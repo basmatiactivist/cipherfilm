@@ -1,7 +1,7 @@
 // "Report a problem": a link to the GitHub issue form (.github/ISSUE_TEMPLATE/bug_report.yml), prefilled with this
 // browser's details only when the person agrees to it in the dialog. The app sends nothing itself: the person's browser
-// opens the link, and they see and can change every field on github.com before posting. Android and the Mac build the
-// same link (mobile/src/report.ts, mac/Sources/CipherfilmCore/Report.swift); the field ids are the form's.
+// opens the link, and they see and can change every field on github.com before posting. Android builds the
+// same link (mobile/src/report.ts); the field ids are the form's.
 
 export const ISSUE_FORM = "https://github.com/basmatiactivist/cipherfilm/issues/new?template=bug_report.yml";
 

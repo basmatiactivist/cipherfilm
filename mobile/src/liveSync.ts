@@ -14,7 +14,7 @@ const trashViews = new Set<() => void>();
 /** The trash screen, while it is open: called when the trash changed on another device. */
 export const onTrashChanged = (f: () => void) => { trashViews.add(f); return () => { trashViews.delete(f); }; };
 
-// the search index: entries another device made, at most every 30 s (an indexing Mac writes one per photo)
+// the search index: entries another device made, at most every 30 s (an indexing phone writes one per photo)
 const INDEX_EVERY = 30_000;
 let indexAt = 0;
 let missed = false; // a ping for the library while uploads ran

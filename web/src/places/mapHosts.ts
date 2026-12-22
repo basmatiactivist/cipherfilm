@@ -14,7 +14,7 @@ export const DEFAULT_MAP = {
 export const httpsStyle = (u: unknown): u is string =>
   typeof u === "string" && /^https:\/\/[a-z0-9.-]+(:\d{1,5})?(\/[^\s"'<>\\]*)?$/i.test(u);
 
-/** The map setting from /api/me with only such styles (as the Mac app decodes it); none left on a side: no map. */
+/** The map setting from /api/me with only such styles; none left on a side: no map. */
 export function httpsMap(conf: unknown): { light: string[]; dark: string[] } | undefined {
   const c = conf as { light?: unknown; dark?: unknown } | null | undefined;
   const keep = (l: unknown) => (Array.isArray(l) ? l.filter(httpsStyle) : []);

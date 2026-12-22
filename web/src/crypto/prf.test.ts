@@ -1,6 +1,6 @@
 // @ts-nocheck (uses Node APIs; only ever runs under vitest, never in the browser build)
 // Passkey unlock (docs/CRYPTO.md §1, §5): the master key wrapped under KDF(prf, "PRFWRAP1", 1), bound to the e-mail and
-// the passkey's credential id. tools/decrypt/testdata/prf.json is shared with the Mac app's tests (and the Android app,
+// the passkey's credential id. tools/decrypt/testdata/prf.json is shared with the Go tools' tests (and the Android app,
 // which runs this code); it is written once by this file with WRITE_PRF_VECTORS=/path/prf.json.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";

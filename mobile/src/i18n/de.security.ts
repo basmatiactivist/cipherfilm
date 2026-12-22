@@ -166,7 +166,6 @@ export const deSecurity: Record<string, string> = {
   "The passkey didn't work. Try again, or use a code instead.": "Der Passkey hat nicht funktioniert. Versuchen Sie es noch einmal oder verwenden Sie einen Code.",
   "{browser} on {os}": "{browser} auf {os}",
   "Android app": "Android-App",
-  "Mac app": "Mac-App",
   "Upload tool": "Upload-Programm",
   "Dismiss": "Ausblenden",
   // several notices in one banner (notices.ts noticeSummary)

@@ -66,7 +66,7 @@ describe("free up space", () => {
       id: id(n), kind: "image", size, segment_count: 1, created_at: 1, has_thumb: true, has_preview: true, wrapped, itemKey: new Uint8Array(32),
       meta: { name, mime: "image/jpeg", size, lastModified: 1, capture_ts: 1 }, ...extra,
     });
-    const old = item(11, "IMG_11.jpg", 110, b64(s, wrapItemKey(s, newItemKey(s), master, id(11)))); // backed up before 2.7.0, or from the Mac
+    const old = item(11, "IMG_11.jpg", 110, b64(s, wrapItemKey(s, newItemKey(s), master, id(11)))); // backed up before 2.7.0
     const forged = item(12, "IMG_12.jpg", 120, b64(s, sealItemKey(s, newItemKey(s), pk, id(12)))); // sealed only, not recorded here
     const unopened = item(13, "IMG_13.jpg", 130, b64(s, wrapItemKey(s, newItemKey(s), master, id(13))), { itemKey: undefined }); // not opened
     const failed = item(14, "IMG_14.jpg", 140, b64(s, wrapItemKey(s, newItemKey(s), master, id(14))), { broken: true });

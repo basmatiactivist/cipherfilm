@@ -1,5 +1,5 @@
 // Copying a secret (the recovery key, recovery codes, the setup key, an invite link): it is taken off the clipboard
-// again after a minute, as the Android and Mac apps do. A page can do that only while it has the focus, so if the
+// again after a minute, as the Android app does. A page can do that only while it has the focus, so if the
 // person is elsewhere at that moment, it happens when they come back to the tab. It is left alone when something else
 // was copied since: on this page that is seen directly, elsewhere only where the browser already lets this page read
 // the clipboard. Copies a clipboard history or sync already took are out of reach.

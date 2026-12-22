@@ -1,8 +1,8 @@
 // "Report a problem": a link to the GitHub issue form (.github/ISSUE_TEMPLATE/bug_report.yml), prefilled with this
 // phone's details only when the person agrees to it in the dialog. The app sends nothing itself: the browser opens the
 // link, and the person sees and can change every field on github.com before posting (so Google Play's Data safety
-// form is unaffected: no data leaves through the app). The web app and the Mac build the same link (web/src/report.ts,
-// mac/Sources/CipherfilmCore/Report.swift); the field ids are the form's.
+// form is unaffected: no data leaves through the app). The web app builds the same link (web/src/report.ts); the
+// field ids are the form's.
 
 export const ISSUE_FORM = "https://github.com/basmatiactivist/cipherfilm/issues/new?template=bug_report.yml";
 /** "Suggest an idea": the feature request form (.github/ISSUE_TEMPLATE/feature_request.yml) with "Which app?" set to

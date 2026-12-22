@@ -1,7 +1,6 @@
 // @ts-nocheck (uses Node APIs; only ever runs under vitest, never in the browser build)
 // The web client's crypto (also the Android app's, mobile/ imports it) must still read the committed vectors
-// (tools/decrypt/testdata/vectors.json, written once by vectors.gen.test.ts and decrypted by the independent Go tool
-// and the Mac app's tests): a change that breaks the format is caught here, not in someone's restore.
+// (tools/decrypt/testdata/vectors.json, written once by vectors.gen.test.ts and decrypted by the independent Go tool): a change that breaks the format is caught here, not in someone's restore.
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, test } from "vitest";
 import { unb64, Sodium } from "./sodium";

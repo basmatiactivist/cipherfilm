@@ -148,7 +148,7 @@ describe("search after unlocking", () => {
     const enc = (s: string) => `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA${s}`;
     st.copy = JSON.stringify({ v: 1, items: { a: ["laionb32/1", enc("aaaaaaaaaaaaaaaaaaaaaaaa").slice(-24)] } }); // an older app's
     st.entries = [{ item_id: "a", data_enc: enc("aaaaaaaaaaaaaaaaaaaaaaaa"), updated_at: 1 }];
-    st.entry = { v: 1, m: "laionb32/1", clip: "AAAA", o: "ppocr3det+ppocr5latin/1", t: "BAKERY OPEN Zürich".padEnd(1022, " ") }; // read on the Mac
+    st.entry = { v: 1, m: "laionb32/1", clip: "AAAA", o: "ppocr3det+ppocr5latin/1", t: "BAKERY OPEN Zürich".padEnd(1022, " ") }; // read on another device
     await engine.warmSearch();
     expect(engine.searchReady()).toBe(true); // search works from the old copy meanwhile
     await engine.startSearch(lib(["a"]));

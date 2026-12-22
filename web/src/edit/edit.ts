@@ -9,8 +9,8 @@
 //   capture_ts, gps                                        changed in place, so every app (old ones too) sorts and
 //                                                           maps the photo by the new values
 //
-// Pure functions only, shared by the web app and the Android app (mobile/ imports it as @edit/edit); the Mac has the
-// same rules in PictureEdit.swift. The metadata comes from whichever device wrote it: everything read is checked.
+// Pure functions only, shared by the web app and the Android app (mobile/ imports it as @edit/edit). The
+// metadata comes from whichever device wrote it: everything read is checked.
 
 export type Turn = 0 | 90 | 180 | 270;
 /** A fraction of the picture: 0..1 on both axes, from the top left. */

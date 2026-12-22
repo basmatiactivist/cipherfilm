@@ -180,7 +180,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const closeLb = () => { if (history.state?.cfLb) history.back(); else setLb(null); };
 
   const album = view.n === "album" ? albums.find((a) => a.id === view.id) : undefined;
-  // the people the Android and Mac apps found in the library (not the trash): grouped in a worker, kept current
+  // the people the Android app found in the library (not the trash): grouped in a worker, kept current
   const live = useMemo(() => new Set((items ?? []).filter((i) => !i.broken).map((i) => i.id)), [items]);
   const byId = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
   const people = usePeople(live);
@@ -457,7 +457,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const hay = useMemo(() => buildHay([...(items ?? []), ...(trash ?? [])], albums, named, placeWords), [items, trash, albums, named, placeWords]);
 
   // what is in the photos: the words that aren't a date, a kind or a name go to the text model (search/content.ts),
-  // over the image vectors the Android and Mac apps stored; asked a moment after typing stops
+  // over the image vectors the Android app stored; asked a moment after typing stops
   // the query taken apart (search/parse.ts): people, dates, places, favorites, videos, screenshots narrow; the words
   // left are looked for in names and albums, in the text read in the photos, and by the image model (in English)
   const day0 = localDay(Date.now());
@@ -854,7 +854,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
               {q && content.need && content.q === split.content && !askedLater(content.need) && (
                 <ModelConsent family={content.need} onYes={() => agreeModels(content.need!)} onLater={() => askLater(content.need!)} />
               )}
-              {q && items && items.length > 0 && timelineItems.length === 0 && !content.status && <p class="small">Nothing matches “{searched.trim()}”. Search covers file names, dates (2023, March, 2019–2021), places, cameras, albums, people and text in photos{searchable ? ", and what's in them" : ""}.{!searchable && " To search by what's in photos (dog, beach), turn on search in the Android or Mac app."}</p>}
+              {q && items && items.length > 0 && timelineItems.length === 0 && !content.status && <p class="small">Nothing matches “{searched.trim()}”. Search covers file names, dates (2023, March, 2019–2021), places, cameras, albums, people and text in photos{searchable ? ", and what's in them" : ""}.{!searchable && " To search by what's in photos (dog, beach), turn on search in the Android app."}</p>}
               {!q && <MemoriesRow memories={memories} onOpen={openMemory} />}
               {!q && memOn && items && reviews.doc && <ReviewsRow doc={reviews.doc} byId={byId} onOpen={playReview} onManage={() => setReviewMenu("list")} />}
               {!q && memOn && items && <RecapRow items={items} onOpen={setStory} />}
@@ -864,7 +864,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           )}
 
           {view.n === "favorites" && (!items ? <Loading label="Opening your library…" /> : shown.length === 0 ? (
-            <section class="panel empty"><span class="emptyicon"><Icon name="heart" size={32} /></span><h2>No favorites yet</h2><p>Open a photo and press the heart (or F). Favorites from your phone or Mac show up here too.</p></section>
+            <section class="panel empty"><span class="emptyicon"><Icon name="heart" size={32} /></span><h2>No favorites yet</h2><p>Open a photo and press the heart (or F). Favorites from your phone show up here too.</p></section>
           ) : (
             <>
               {q && shownItems.length === 0 && <p class="small">No favorite matches “{searched.trim()}”.</p>}

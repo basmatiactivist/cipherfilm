@@ -1,4 +1,4 @@
-// Search by what is in a photo, as on Android and Mac (docs/SEARCH.md): the apps stored an image vector per photo in
+// Search by what is in a photo, as on Android (docs/SEARCH.md): the app stored an image vector per photo in
 // the encrypted index; the browser turns the words into a vector with the matching text model and ranks by cosine.
 // Pure functions here (models, ranking); the model itself runs in content.worker.ts.
 import LIST from "../../../server/models.json";

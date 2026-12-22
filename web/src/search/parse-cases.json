@@ -1,5 +1,5 @@
 {
-  "about": "Query parser cases (docs/SEARCH.md \"Combined search\"), run by web/src/search/parse.test.ts and the Mac's QueryParserTests.swift. Places: folded phrase -> name, as if the library had photos there.",
+  "about": "Query parser cases (docs/SEARCH.md \"Combined search\"), run by web/src/search/parse.test.ts. Places: folded phrase -> name, as if the library had photos there.",
   "context": {
     "people": [
       "Anna Müller",

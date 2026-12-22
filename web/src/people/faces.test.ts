@@ -20,7 +20,7 @@ describe("float16", () => {
   });
 });
 
-describe("cluster: the same groups as SearchTests.indexAndClusters (Mac) and SearchIndex.kt", () => {
+describe("cluster: the same groups as SearchIndex.kt", () => {
   const idx = new FaceIndex();
   for (let i = 0; i < 4; i++) idx.put(`p${i}`, [face(3)]);
 

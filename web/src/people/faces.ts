@@ -1,6 +1,6 @@
 // The faces of the search index, in memory only, and how they are grouped into people: a port of SearchIndex.cluster
-// (mac/Sources/CipherfilmCore/SearchIndex.swift, SearchIndex.kt on Android), so every device shows the same groups.
-// The web never computes vectors itself; it reads what the Android and Mac apps stored (docs/SEARCH.md).
+// (SearchIndex.kt on Android), so every device shows the same groups.
+// The web never computes vectors itself; it reads what the Android app stored (docs/SEARCH.md).
 
 export const FACE_DIM = 128;
 

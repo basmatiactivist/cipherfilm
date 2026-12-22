@@ -5,7 +5,7 @@
 //   curl -O https://download.geonames.org/export/dump/{cities1000.zip,admin1CodesASCII.txt,countryInfo.txt}
 //   unzip cities1000.zip && node scripts/places.mjs <that folder> web/src/places/places-v1.bin
 //
-// Format, little endian (web/src/places/places.ts reads it, and the Mac's Places.swift):
+// Format, little endian (web/src/places/places.ts reads it):
 //   "CFPL" u8 version=1, 3 bytes 0
 //   u32 n, u32 jsonLen
 //   i32 lat[n], i32 lon[n]     (degrees x 100000)

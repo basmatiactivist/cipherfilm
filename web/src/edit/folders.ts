@@ -4,8 +4,7 @@
 // that an item's metadata changed, and which thumbnails, previews and originals a device fetches. From those requests
 // (opening the locked folder or an item in it, scrolling, what is fetched again after a reload or restart, a trash
 // followed at once by a purge) it can infer much of which items are locked, never what they show (docs/THREAT_MODEL.md,
-// Archive and locked folder). Shared by the web app and the Android app (@edit/folders); the Mac mirrors it in
-// mac/Sources/CipherfilmCore/Folders.swift, with tests on the same cases.
+// Archive and locked folder). Shared by the web app and the Android app (@edit/folders).
 //
 //   library  the main grid, On this day, search, albums, people, map, duplicates, free up space
 //   archive  out of the main grid and On this day; still in search, albums, people, the map and favorites

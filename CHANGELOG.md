@@ -25,6 +25,14 @@ version into the GitHub release notes, so a release cannot be published without 
 - Docs: README and docs/SELF-HOSTING.md describe sign-in passkeys (2.13.0) next to the passkeys of
   two-step sign-in.
 
+### Security
+- The server tells its version only to signed-in devices: the setup status no longer names it, and the sign-in
+  screen no longer shows it (Account still does).
+- Server image built with Go 1.27.5 (fixes in net/http and mime: CVE-2026-97044, -97047, -97048, -97049, -97050,
+  -97053) and BusyBox 1.37.0-r35 (CVE-2026-38753, -38754, -38755, -124747).
+- Updated: golang.org/x/crypto 0.61.0 and modernc.org/sqlite 1.64.0 (server and tools), Expo 58.1.3 patch releases
+  on Android.
+
 ## [2.13.0] - 2026-12-14
 
 ### Changed

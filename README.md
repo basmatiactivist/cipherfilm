@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/basmatiactivist/cipherfilm/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/basmatiactivist/cipherfilm?label=release&color=1f6f6b"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-1f6f6b"></a>
-  <img alt="Android, Mac and web" src="https://img.shields.io/badge/apps-Android%20%C2%B7%20Mac%20%C2%B7%20web-1f6f6b">
+  <img alt="Android and web" src="https://img.shields.io/badge/apps-Android%20%C2%B7%20web-1f6f6b">
   <a href="https://github.com/basmatiactivist/cipherfilm/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/basmatiactivist/cipherfilm/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
@@ -35,7 +35,7 @@
 
 ## What it is
 
-Cipherfilm is a self-hosted photo and video library for a family and a few friends. Your phone, your Mac and your
+Cipherfilm is a self-hosted photo and video library for a family and a few friends. Your phone and your
 browser encrypt every photo **before** it is uploaded. The server you run stores only ciphertext: it can't see your
 pictures, file names, dates, places or album names, and neither can its administrator.
 
@@ -77,29 +77,27 @@ too.
   fingerprint or password each time it opens. Which folder a photo is in is encrypted with its other details, so the
   server isn't told; it can guess some of it from which photos a device fetches ([docs/EDITING.md](docs/EDITING.md)).
 - **Free up space.** Remove photos from the phone once they are in Cipherfilm (ones this phone backed up, or added with
-  the Upload button, the web or the Mac).
+  the Upload button or the web).
 - **Duplicates and similar photos.** Find photos uploaded twice and bursts of nearly the same shot, worked out on
   your device, and move the extras to the trash (web and Android).
 - **Locks itself.** Fingerprint unlock, automatic lock after a time you choose or when the screen turns off, and
   shake to lock and close. On Android, screenshots and the recent-apps preview are blocked unless you allow them.
-- **Sign in with passkey.** Optional: a passkey you add under Account (Mac: Settings › Security) signs you in and
-  unlocks your photos without the password, on the web, Android and the Mac. Whoever can use the passkey can open
+- **Sign in with passkey.** Optional: a passkey you add under Account signs you in and
+  unlocks your photos without the password, on the web and Android. Whoever can use the passkey can open
   the library, so a synced passkey is as safe as the account it syncs with
   ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
 - **Two-step sign-in and your devices.** Optional codes from an authenticator app (added in one tap) or a passkey at
   every new sign-in, with one-time recovery codes; the password is still needed and still unlocks the photos; a list of
   signed-in devices to sign out one or all others, and devices not used for 7, 14 or 30 days (your choice) signed out
   so that they delete what they keep; a notice on your other devices when a new one signs in or two-step
-  sign-in changes, collected under a bell with a count of unread ones, also as a notification on Android and the Mac
+  sign-in changes, collected under a bell with a count of unread ones, also as a notification on Android
   while the app is closed (no push service).
-- **Mac app.** Keeps an export folder up to date, uploads watched folders, imports WebDAV folders (streamed, without a
-  local copy) and indexes for search in the background ([docs/MAC.md](docs/MAC.md)).
 - **Storage and backup overview.** How much your library takes on the server, split into photos, videos, other files,
   thumbnails and search data, and when each of your devices last uploaded, with a warning when a phone in use seems to
   have stopped backing up. Administrators see it for every account, with the server's free disk space (when another
   account's device was last used only to the day).
 - **Made for a small group.** Invite-only, a private library per person, storage limits, an admin area that never
-  shows anyone's photos, on the web and in the Android and Mac apps. Its activity log shows administrators account
+  shows anyone's photos, on the web and in the Android app. Its activity log shows administrators account
   changes, including people's own device sign-outs and two-step sign-in, passkey and recovery-code changes.
 - **Light to run.** One Docker container with SQLite; about 35 MB of RAM when idle, fine on a 1–2 vCPU / 2 GB server.
 - **Your data stays yours.** Plain backups with one script, and a standalone tool that decrypts everything from the
@@ -112,8 +110,10 @@ too.
 | **Android** | [Google Play](https://play.google.com/store/apps/details?id=app.cipherfilm), updates through Play with every release | |
 | | [Obtainium](https://obtainium.imranr.dev/), installs and updates from the GitHub releases: add `https://github.com/basmatiactivist/cipherfilm` | recommended without Google |
 | | APK from the [latest release](https://github.com/basmatiactivist/cipherfilm/releases/latest) | 64-bit ARM phones |
-| **Mac** | from the [latest release](https://github.com/basmatiactivist/cipherfilm/releases/latest) | Apple silicon, macOS 15 or newer |
-| **Web** | comes with your server, in any current browser | also iPhone and iPad |
+| **Web** | comes with your server, in any current browser | also Mac, iPhone and iPad |
+
+There is no Mac app any more: on a Mac, use the web app, and the command-line tools for big imports and exports
+([docs/TOOLS.md](docs/TOOLS.md)).
 
 The Play build differs in three ways Google Play requires (search always leaves explicit photos out, automatic backup in shorter background
 runs, battery settings opened instead of asked). **For automatic backup the APK is the better choice:** it keeps
@@ -169,7 +169,7 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   password because it keeps its own copy of the key, opened by the passkey (PRF), so it needs a passkey provider that
   supports PRF. On Android passkeys need Android 14; for a server Google can't reach on the internet (it checks the
   server's assetlinks.json), such as one only in a tailnet or a home network, the app uses the server's passkey page
-  in the browser, as the Mac always does.
+  in the browser.
 - No server-side thumbnails or transcoding (the server can't see the content). iPhone HEVC videos don't play in every
   browser.
 - Not tested at large scale (tens of thousands of photos).
@@ -192,14 +192,12 @@ Don't rely on it where losing or leaking the data would be catastrophic, and kee
 | [MAP.md](docs/MAP.md) | the map, place names, and using your own map server |
 | [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, the archive and the locked folder |
 | [MEMORIES.md](docs/MEMORIES.md) | On this day, trips and year recaps |
-| [MAC.md](docs/MAC.md) | the Mac app |
 | [RELEASING.md](docs/RELEASING.md) | how releases are built and signed |
 
 ## Reporting problems
 
-Every app has a "Report a problem" entry: Account on Android (under About), the account menu on the web, the Help menu
-and Settings on the Mac. It opens the [issue form](https://github.com/basmatiactivist/cipherfilm/issues/new/choose)
-on GitHub in your browser. Before that it shows the details it would fill in (app version, system and model, the
+Every app has a "Report a problem" entry: Account on Android (under About) and the account menu on the web. It opens
+the [issue form](https://github.com/basmatiactivist/cipherfilm/issues/new/choose) on GitHub in your browser. Before that it shows the details it would fill in (app version, system and model, the
 server's version) and lets you continue without them. The app sends nothing itself; you see every field on GitHub
 before posting. Issues are public, so leave out your server address, e-mails and names. Security problems go
 [privately](https://github.com/basmatiactivist/cipherfilm/security/advisories/new) instead (see [SECURITY.md](SECURITY.md)).
@@ -214,7 +212,7 @@ make prod-config # validate the production compose files
 ```
 
 `server/` Go and SQLite (no CGO) · `web/` Preact, TypeScript, libsodium · `mobile/` Android (Expo, Kotlin) ·
-`mac/` SwiftUI ([mac/README.md](mac/README.md)) · `tools/` upload and decrypt tools · `e2e/` Playwright ·
+`tools/` upload and decrypt tools · `e2e/` Playwright ·
 `deploy/` tailnet and local setups · `docs/` everything else. The original design is in [PLAN.md](PLAN.md).
 
 Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately, as described

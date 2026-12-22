@@ -1,5 +1,5 @@
 {
-  "note": "Which photos a search by content really finds (docs/SEARCH.md 'Close matches'): the ranked cosines of LAION's ViT-B/32, best first. A photo matches when its score is at least max(min, best - gap); when none does but the best is at least floor, the best few (at most few, within gap of the best) do. The rest are 'More similar photos'. Read by web/src/search/matches.ts (web and Android), the Mac's port (CipherfilmCore/Matches.swift, tested equal) and scripts/content-cut.py. cases: scores best first, and how many of them match.",
+  "note": "Which photos a search by content really finds (docs/SEARCH.md 'Close matches'): the ranked cosines of LAION's ViT-B/32, best first. A photo matches when its score is at least max(min, best - gap); when none does but the best is at least floor, the best few (at most few, within gap of the best) do. The rest are 'More similar photos'. Read by web/src/search/matches.ts (web and Android) and scripts/content-cut.py. cases: scores best first, and how many of them match.",
   "min": 0.21,
   "gap": 0.05,
   "floor": 0.2,

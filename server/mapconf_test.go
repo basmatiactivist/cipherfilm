@@ -57,10 +57,10 @@ func TestMapInTheSessionAndTheCSP(t *testing.T) {
 	}
 }
 
-// The apps call only this exact setting "OpenFreeMap" (web/src/places/mapHosts.ts, mac Me.MapStyles.provider): their
+// The apps call only this exact setting "OpenFreeMap" (web/src/places/mapHosts.ts, which the Android app shares): their
 // copy of the default must stay the same as the server's.
 func TestDefaultMapMatchesClients(t *testing.T) {
-	for _, f := range []string{"../web/src/places/mapHosts.ts", "../mac/Sources/CipherfilmCore/MapHosts.swift"} {
+	for _, f := range []string{"../web/src/places/mapHosts.ts"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

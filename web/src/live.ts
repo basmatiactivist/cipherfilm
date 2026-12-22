@@ -1,5 +1,5 @@
 // Live updates: the server tells this tab (GET /api/events, Server-Sent Events) when something in the account changed
-// on another device, a photo uploaded on the phone, an album renamed on the Mac, and the library loads again what
+// on another device, a photo uploaded on the phone, an album renamed on another computer, and the library loads again what
 // changed. A ping says only which lists changed (never what is in them); the lists come through the usual API.
 
 export type Topic = "items" | "trash" | "albums" | "people" | "index" | "notices" | "reviews";

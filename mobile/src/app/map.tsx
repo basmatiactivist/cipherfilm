@@ -1,7 +1,7 @@
 // The map tab (docs/MAP.md): photos as clustered thumbnails on a base map. Coordinates are decrypted on the phone and
 // thumbnails come from the native pipeline (ThumbView, by item id); the base map's server (OpenFreeMap by default, the
 // server's MAP_STYLE) only sees which map tiles are loaded. The map opens at region level on the area with the most
-// photos (web/src/places/home.ts, as on the web and the Mac), closer only where the person zooms in.
+// photos (web/src/places/home.ts, as on the web), closer only where the person zooms in.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NoticesButton } from "../NoticesButton";
 import { homeBox } from "@places/home";
@@ -62,7 +62,7 @@ export default function MapScreen() {
   const located = useMemo(() => (items ?? []).flatMap((it) => { const c = coords(it); return c ? [{ it, ...c }] : []; }), [items]);
   const byId = useMemo(() => new Map(located.map((l) => [l.it.id, l.it])), [located]);
   // where the map opens: the region with the most photos (web/src/places/home.ts), the whole world without any;
-  // the same as the web and the Mac. The map's server sees that region, as the consent says
+  // the same as the web. The map's server sees that region, as the consent says
   const home = useMemo(() => homeBox(located), [located.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const data = useMemo(() => ({
     type: "FeatureCollection" as const,

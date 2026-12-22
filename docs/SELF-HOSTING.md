@@ -185,7 +185,7 @@ Built-in limits: 20 GB per invited user (changeable; thumbnails and previews cou
 ## Passkeys
 
 Passkeys come in two separate lists. Two-step sign-in can use passkeys instead of the authenticator app's code (the
-password stays needed). Sign-in passkeys (Account › Sign in with passkey; Mac: Settings › Security) sign in and
+password stays needed). Sign-in passkeys (Account › Sign in with passkey) sign in and
 unlock without the password: each keeps its own copy of the master key, opened by the passkey's PRF secret, so they
 need a passkey provider with PRF support (docs/CRYPTO.md, docs/THREAT_MODEL.md). An administrator's or the console's
 `reset-2fa` removes the two-step passkeys but leaves sign-in passkeys alone. Both kinds are made for the name the
@@ -198,9 +198,8 @@ server is reached by, so:
   through Google: the server serves it by itself, but for this the name and that file must be reachable from the
   internet. For a server Google can't reach (a tailnet `*.ts.net` name with Serve and no Funnel, a private or LAN
   address, `.local`/`.lan`/`.internal`, or one Android refused before on that phone) the app opens the server's
-  `/passkey` page in the browser instead, as the Mac app does, and takes the answer back; nothing to set up on the
-  server. A self-built app needs its signing key in `ANDROID_APP_CERTS` for the direct way.
-- The Mac app opens the server's `/passkey` page in the default browser for each passkey step.
+  `/passkey` page in the browser instead and takes the answer back; nothing to set up on the server. A self-built
+  app needs its signing key in `ANDROID_APP_CERTS` for the direct way.
 
 ## Troubleshooting
 
@@ -215,8 +214,8 @@ server is reached by, so:
 
 ## Deleting your account
 
-Everyone can delete their own account: **Account › Delete account** in the web app, the Android app and the Mac app
-(Settings › Account). It asks for the password, then deletes the account with all its photos, videos, albums, people
+Everyone can delete their own account: **Account › Delete account** in the web app and the Android app.
+It asks for the password, then deletes the account with all its photos, videos, albums, people
 and search data from the server at once (`DELETE /api/me` with the current sign-in proof, as for a password change),
 signs out every device, and each device deletes what it keeps. The only active administrator has to make someone
 else an administrator first. Copies of the whole server an administrator made (`scripts/backup.sh`, their own backup tool) follow
@@ -235,10 +234,9 @@ small copies as the original), the number of items and, per signed-in device, it
 it last finished an upload. A phone app that is still in use but hasn't uploaded for 7 days is flagged: its automatic
 backup may be off or stuck (or there was simply nothing new). Only the newest upload time per device is kept, not which
 items a device uploaded. The server records upload times from 2.8.0 on; for a device signed in before that, the
-Android and Mac apps report the newest upload they know once per session, which the server keeps only while it has
+Android app reports the newest upload they know once per session, which the server keeps only while it has
 none for that session and only within the last year. A long device list shows this device, stuck backups and the
-most recent uploaders; the rest are behind "Show N more devices". Each person sees the same overview for their own account under **Account** (web, Android and the
-Mac's Settings › Account).
+most recent uploaders; the rest are behind "Show N more devices". Each person sees the same overview for their own account under **Account** (web and Android).
 
 Devices nobody uses are signed out: after 30 days without a request by default, or 7 or 14 days if the person chooses
 that under Devices ("Sign out devices not used for"). Such a device is signed out as if from another device, so it
@@ -246,6 +244,6 @@ deletes what it keeps of the library when it comes back. "Sign out unused device
 device it is chosen on.
 
 The same is in the apps for administrators: on Android under **Account › Administration** (an invite link goes out
-through the share sheet), on the Mac under **Settings › Administration**. They use the same API; the server checks
+through the share sheet). It uses the same API; the server checks
 every request, so a regular account gets "not found" whatever an app shows. The Google Play
-build leaves out the explicit-search permission (manage it on the web or the Mac).
+build leaves out the explicit-search permission (manage it on the web).

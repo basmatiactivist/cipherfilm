@@ -44,7 +44,7 @@ If someone already runs a Cipherfilm server for your family or friends, ask them
 • If you lose both your password and your recovery key, your photos are lost. Nobody can reset that, not even the server's admin.
 • Cipherfilm is young software and hasn't had an independent security review yet. Keep your own backups.
 • The app is in English and German.
-• Also available: a web app that comes with the server, and a Mac app. Server admins manage invites, storage limits and accounts right in the app.
+• Also available: a web app that comes with the server. Server admins manage invites, storage limits and accounts right in the app.
 
 How the encryption works and what the server can still see: https://github.com/basmatiactivist/cipherfilm
 Questions: contact@cipherfilm.app

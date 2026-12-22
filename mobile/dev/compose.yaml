@@ -1,4 +1,4 @@
-# A throwaway Cipherfilm for testing the Android app in the emulator and the Mac app (https://localhost:8443), never the real one. The emulator reaches the
+# A throwaway Cipherfilm for testing the Android app in the emulator, never the real one. The emulator reaches the
 # Mac as 10.0.2.2; Caddy serves https://10.0.2.2:8443 with its own local certificate authority, which only test
 # builds of the app trust (plugins/withTestCA.js). Start, get a test account and the CA:
 #   docker compose -f mobile/dev/compose.yaml up -d --build --wait

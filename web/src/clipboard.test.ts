@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// A copied secret leaves the clipboard after a minute, as on Android and the Mac; something copied since stays.
+// A copied secret leaves the clipboard after a minute, as on Android; something copied since stays.
 let board: string;
 let focused: boolean;
 let readable: boolean;

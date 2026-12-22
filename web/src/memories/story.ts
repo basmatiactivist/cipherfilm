@@ -1,6 +1,6 @@
 // The year in review as a story: the recap (recap.ts) as a list of full-screen slides, played one after the other.
-// Pure, so the order is tested (story.test.ts); the player is memories/storyplayer.tsx. The Android and Mac apps
-// build the same list.
+// Pure, so the order is tested (story.test.ts); the player is memories/storyplayer.tsx. The Android app
+// builds the same list.
 import type { Recap, RecapItem } from "./recap";
 
 /** How long a slide shows, and each photo of a month with several. */

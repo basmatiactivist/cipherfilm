@@ -1,5 +1,5 @@
 // The year in review as a story (app/recap/story/[year].tsx): the recap's parts as slides, one after the other.
-// The same order as the web and Mac apps: the cover, each month (a trip right after the month it starts in), the
+// The same order as the web app: the cover, each month (a trip right after the month it starts in), the
 // places, the people, the end.
 import type { Recap, RecapItem } from "@memories/recap";
 
@@ -20,7 +20,7 @@ export type Slide<T> =
   | { kind: "end" };
 
 /** A month's photos for its slide: the best first (the first favorite, else the middle one), then the others in their
- *  order. The same pick as the web and Mac apps. */
+ *  order. The same pick as the web app. */
 function monthPhotos<T extends RecapItem>(highlights: T[]): T[] {
   const fav = highlights.findIndex((i) => i.favorite);
   const best = fav >= 0 ? fav : Math.floor((highlights.length - 1) / 2);

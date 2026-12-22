@@ -3,14 +3,12 @@
 Everything here is worked out on the device from the decrypted capture dates and coordinates. There is no endpoint
 for it and nothing is stored: the results live in memory and are worked out again when the library changes. The
 server sees only the thumbnail requests for the covers, the same requests the grid makes. One setting (Account ›
-Memories on the web and Android, Settings › General › Memories on the Mac) turns them off on that device. Custom
+Memories on the web and Android) turns them off on that device. Custom
 reviews are the exception to "nothing is stored": they are saved, encrypted, for all the person's devices (below).
 
 The rules are written once in TypeScript (`web/src/memories/`), used by the web app and by the Android app (the
-`@memories` alias), and ported to Swift for the Mac (`mac/Sources/CipherfilmCore/Memories.swift`, `Trips.swift`,
-`Recap.swift`). `web/src/memories/testdata/trips.json` holds a library and the trips and recap it must give; the web
-tests (`trips.test.ts`) and the Mac tests (`TripsTests.swift`) both check it, so a change on one side that isn't made
-on the other fails.
+`@memories` alias). `web/src/memories/testdata/trips.json` holds a library and the trips and recap it must give; the
+tests (`trips.test.ts`) check it.
 
 ## On this day
 
@@ -47,9 +45,9 @@ thumbnail is shown.
 
 A search the person saves ("dogs", "Anna in Zürich", "beach 2019"), played as a story like the year in review, daily,
 weekly or monthly, with other photos each time. Made, changed and deleted in Account › Memories › Custom reviews on
-the web and Android (Settings › General › Memories on the Mac); the due ones show in "Your reviews" above "Your
-years". The rules are in `web/src/memories/custom.ts` (web and Android) and `CustomReview.swift` (Mac), checked
-against the same fixture (`testdata/custom.json`).
+the web and Android; the due ones show in "Your reviews" above "Your
+years". The rules are in `web/src/memories/custom.ts` (web and Android), checked
+against a fixture (`testdata/custom.json`).
 
 - **What it shows.** The search runs on the device exactly like the search box (words, people, places, dates,
   favorites, videos, text in photos, what the photos show), its close matches only, with that device's explicit
@@ -66,7 +64,7 @@ against the same fixture (`testdata/custom.json`).
 - **Notifications (Android).** Optional per review: "A review is ready", hidden on the lock screen, between 9:00 and
   21:00, at most once a period. The background task can't read the reviews (no master key there), so the app keeps an
   on-device list of review ids, how often, when last watched and whether there were photos; no names, no searches.
-  The web and the Mac show the row only.
+  The web shows the row only.
 - **Google Play.** The Android app from Google Play never shows a review whose search or name is an explicit search
   word, and needs the search model on the device to check that; such a review stays in the document for the other
   devices.
@@ -81,4 +79,4 @@ against the same fixture (`testdata/custom.json`).
 - Items in the trash or that couldn't be verified never count; an item in the locked folder never counts either.
   Archived items are left out of On this day but still count for trips and year recaps (docs/EDITING.md).
 - No aesthetic scoring: the search models don't give one, so highlights are favorites, then spread over the days.
-- The web and Mac apps are in English; town names are those of the place file (English or local), not translated.
+- The web app is in English; town names are those of the place file (English or local), not translated.

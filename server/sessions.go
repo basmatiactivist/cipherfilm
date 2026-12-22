@@ -59,8 +59,6 @@ func deviceName(r *http.Request) string {
 		return "Upload tool"
 	case strings.HasPrefix(ua, "okhttp/"):
 		return "Android app"
-	case strings.Contains(ua, "CFNetwork"):
-		return "Mac app"
 	}
 	return ""
 }

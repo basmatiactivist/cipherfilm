@@ -1,5 +1,5 @@
 // Duplicates and similar photos (Account menu): found in this browser from the decrypted metadata and the image
-// vectors the Android and Mac apps stored (docs/SEARCH.md); the server learns nothing new. What is chosen goes to
+// vectors the Android app stored (docs/SEARCH.md); the server learns nothing new. What is chosen goes to
 // the trash, from where it can be restored for 30 days.
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { Item } from "../items";
@@ -70,9 +70,9 @@ export function Duplicates(p: { items: Item[] | null; retention: number; onTrash
         <ul class="dupchecks small">
           <li>{found.checked === 0 ? "There is nothing in your library to check yet." : found.checked === 1 ? "Checked 1 photo or video for exact copies." : `Checked all ${found.checked} photos and videos for exact copies.`}</li>
           {similar === "off" ? (
-            <li>Similar photos (bursts, near-identical shots) were not checked: that needs search. Turn it on in the Android or Mac app, under Search and people; this browser then uses what the app found.</li>
+            <li>Similar photos (bursts, near-identical shots) were not checked: that needs search. Turn it on in the Android app, under Search and people; this browser then uses what the app found.</li>
           ) : similar === "partial" ? (
-            <li>{found.indexed} of {found.images} photos are indexed, so only those were checked for similar photos. The Android or Mac app indexes the rest while search is on there.</li>
+            <li>{found.indexed} of {found.images} photos are indexed, so only those were checked for similar photos. The Android app indexes the rest while search is on there.</li>
           ) : similar === "complete" ? (
             <li>{found.images === 1 ? "Checked 1 photo for similar ones." : `Checked all ${found.images} photos for similar ones.`}</li>
           ) : null}

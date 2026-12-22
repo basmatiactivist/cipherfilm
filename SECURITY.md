@@ -34,5 +34,5 @@ tests run behind Caddy. Other proxies were not exercised.
 ## Supported versions
 
 Only the latest release (and the default branch it is tagged from). Fixes ship as a new release; older releases
-get no backports. The server, the web app, the Android and the Mac app are released together with one version
+get no backports. The server, the web app and the Android app are released together with one version
 number; keep them on the same version where you can.

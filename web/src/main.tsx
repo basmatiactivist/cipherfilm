@@ -64,7 +64,7 @@ function App() {
       }
     }
     if (path === "/recover") return setScreen({ n: "recover" });
-    // the Mac app's passkey step, done here on the server's own address (it needs nothing of a session)
+    // the Android app's passkey step for a private server, done here on the server's own address (it needs nothing of a session)
     if (path === "/passkey") return setScreen({ n: "passkey" });
     if (await auth.loadSession()) return setScreen(mem.masterKey ? { n: "home" } : { n: "unlock" });
     try {

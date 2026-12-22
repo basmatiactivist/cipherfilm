@@ -1,7 +1,7 @@
 # The models Cipherfilm uses, and where they come from
 
 Cipherfilm's search ("beach", "dog", text in photos) and its people view run open machine-learning models **on your devices**: the
-Android app, the Mac app and, for turning search words into a vector, the web app. No photo, face or search word is
+Android app and, for turning search words into a vector, the web app. No photo, face or search word is
 sent to anyone for this; the server only stores the results, encrypted (docs/SEARCH.md, docs/CRYPTO.md).
 
 This page says which models those are, who made them, under which license, how we got the exact files, and what we
@@ -16,8 +16,7 @@ a branch). Hugging Face answers with a redirect to its CDN (currently `us.aws.cd
 server image.
 
 **One list:** `server/models.json` holds each file's name, pinned URL, SHA-256 and size. The Android app and the web
-app read it when they are built; the Mac app has the same values, and a test (`mac/Tests/.../DownloadTests.swift`)
-fails if they differ; the server uses it to answer older apps (below). A device checks every file's size and SHA-256
+app read it when they are built; the server uses it to answer older apps (below). A device checks every file's size and SHA-256
 before it opens it, so a later change upstream, or anything else on the way, can't slip in.
 
 **Asked first:** Hugging Face is a third party, so no device fetches anything from it before the person agreed, on
@@ -29,13 +28,12 @@ texts name no companies), what that site learns (below), that it happens once pe
 (SHA-256), with the buttons "Download and turn on" and "Not now". The yes is kept on the device (any account) for the
 exact files, by SHA-256: other files (the face models, a model changed in a release, as MobileCLIP's replacement
 below) ask again. Files already on the device count only once their hash was checked, never by their name alone. Without it nothing is fetched: the one download function of each app refuses (`mobile/src/search/models.ts`
-`fetchAll`, `mac/.../Search.swift` `ModelStore.download`, `web/src/search/content.ts` and its worker), search waits
+`fetchAll`, `web/src/search/content.ts` and its worker), search waits
 ("Waiting for your OK"), and there is no prefetch, HEAD request or background download (the background indexers
-never download). Withdrawing: turning search off deletes the models on Android and in the browser, and offers it on
-the Mac ("Turn Off on This Mac" always does); the yes goes with them, as it does with the image model removed from a
+never download). Withdrawing: turning search off deletes the models on Android and in the browser; the yes goes with them, as it does with the image model removed from a
 device that stops indexing. Signing out of the web app deletes its model and the yes. Models already downloaded by an older version count
 as agreed (they aren't downloaded again); the search settings show "Models downloaded on <date>, N MB." (the date from the files, or from the yes). Where the yes is kept: next to the models (`models/consent.json`)
-on Android and the Mac, `localStorage` `cf-models-ok` in the browser. On Android the question also says when the
+on Android, `localStorage` `cf-models-ok` in the browser. On Android the question also says when the
 download waits for Wi-Fi ("Download models only on Wi-Fi", on by default) or uses mobile data.
 
 **What Hugging Face learns:** the device's IP address, that it downloaded these public files, and an ordinary
@@ -76,7 +74,7 @@ The weights are LAION's, published under MIT ([laion/CLIP-ViT-B-32-laion2B-s34B-
 identical to the original's (below). The two model files are the ones explicit search used before, under neutral
 names (they were `nsfw-laion-b32-*`; a device moves them, docs/SEARCH.md "One model").
 
-Downloads per device: indexing (Android, Mac) 609,449,193 bytes, 648,378,135 with the face models, 10,294,339 more
+Downloads per device: indexing (Android) 609,449,193 bytes, 648,378,135 with the face models, 10,294,339 more
 with text in photos (only the indexing device, docs/SEARCH.md "Text in photos"); a device that
 only searches, and the web app: 257,835,469 bytes (text model and tokenizer).
 
@@ -92,20 +90,19 @@ The full commits, SHA-256 values and sizes are in `server/models.json`.
 
 ## What we checked
 
-- **YuNet and SFace:** faces are found with the same boxes on Android and Mac, and the descriptions match.
+- **YuNet and SFace:** when checked, faces were found with the same boxes on Android and in the Mac app of the time
+  (since discontinued), and the descriptions matched.
 - **LAION ViT-B/32:** Immich's ONNX files were compared with **LAION's original OpenCLIP weights**
   (`open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_s34b_b79k")`). For test images and test
   queries the vectors are identical (cosine 1.0, images and text), so the export is the unchanged LAION model. Its
   tokenizer (`textual/tokenizer.json`) has the same vocabulary and merges as CLIP's and gives the ids the apps' own
-  tokenizers are tested against. The browser's text vectors (ONNX Runtime Web) and the Mac's (image and text) match
-  the Python reference with cosine ≥ 0.9999 (`web/src/search/search.test.ts`, `mac/.../LaionParityTests.swift`).
+  tokenizers are tested against. The browser's text vectors (ONNX Runtime Web) match the Python reference with cosine
+  ≥ 0.9999 (`web/src/search/search.test.ts`).
 - **Text in photos:** the repository's monkt/paddleocr-onnx files are ONNX conversions of PaddleOCR's own models
   (`PP-OCRv3_mobile_det`, `latin_PP-OCRv5_mobile_rec`, Apache 2.0, github.com/PaddlePaddle/PaddleOCR); the repository is
   Apache 2.0 too. The reference steps (`scripts/ocr-reference.py`) read the test picture
-  (`web/src/search/ocr-fixture.jpg`) exactly ("BAKERY OPEN Zürich Hauptbahnhof Gleis 7 Fresh bread daily"), and the
-  Mac's and Android's steps are tested against that text.
-- **Mac and Android** produce the same vectors for the same photo (image cosine ≥ 0.998), so entries from either
-  device are used by the other.
+  (`web/src/search/ocr-fixture.jpg`) exactly ("BAKERY OPEN Zürich Hauptbahnhof Gleis 7 Fresh bread daily"), and
+  Android's steps are tested against that text.
 
 ONNX files are computation graphs and numbers, not programs: unlike some Python model formats (pickle), loading one
 can't run foreign code. The worst a wrong file could do is search badly; and a wrong file is refused by its SHA-256.
@@ -133,7 +130,7 @@ can't run foreign code. The worst a wrong file could do is search badly; and a w
   app removes it from its manifest and switches telemetry off in code. Cipherfilm talks only to its own server,
   and to Hugging Face once for these files.
 - **Updates:** a model changes only with a new Cipherfilm release, through a new commit and SHA-256 in
-  `server/models.json` (and the Mac app's list). Index entries name the model they were made with (`m`), so a new model re-indexes the
+  `server/models.json`. Index entries name the model they were made with (`m`), so a new model re-indexes the
   library instead of mixing vectors that don't compare.
 
 ## Credits

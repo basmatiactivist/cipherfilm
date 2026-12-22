@@ -12,7 +12,7 @@ import (
 )
 
 // Live updates: GET /api/events is a Server-Sent Events stream that tells a person's other devices that something in
-// the account changed (a photo uploaded on the phone, an album renamed on the Mac), so they load it again within a
+// the account changed (a photo uploaded on the phone, an album renamed in the browser), so they load it again within a
 // second or two instead of at their next refresh. A ping carries a counter and which lists changed (items, trash,
 // albums, the people document, the search index, the custom reviews), never what changed: the server couldn't read that anyway, and the
 // device fetches it through the usual, authenticated API.

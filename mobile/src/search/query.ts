@@ -72,7 +72,7 @@ export async function search(qRaw: string, library: Item[], today = localDay(Dat
   const snippets: Record<string, string> = {};
   for (const r of read) { snippets[r.id] = r.snippet; add(inPool.get(r.id)); }
   // what the image model ranks: the close matches among the photos the filters let through are results, the rest
-  // similar photos (@websearch/matches, the same cut as the web and the Mac)
+  // similar photos (@websearch/matches, the same cut as the web)
   const ranked = hits.filter((h) => inPool.has(h.id) && !seen.has(h.id));
   const close = closeMatches(ranked.map((h) => h.score));
   for (const h of ranked.slice(0, close)) add(inPool.get(h.id));

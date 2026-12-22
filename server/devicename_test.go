@@ -10,7 +10,7 @@ func TestDeviceNameLabels(t *testing.T) {
 		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36", "", "Chrome on macOS"},
 		{"cipherfilm-upload/2.7.0", "", "Upload tool"},
 		{"okhttp/4.12.0", "", "Android app"},
-		{"Cipherfilm/2.7 CFNetwork/3826 Darwin/25.0.0", "", "Mac app"},
+		{"Cipherfilm/2.7 CFNetwork/3826 Darwin/25.0.0", "", ""}, // the discontinued Mac app gets no label of its own
 		{"okhttp/4.12.0", "Pixel 8 · Android app", "Pixel 8 · Android app"},
 		{"curl/8.7.1", "", ""},
 	} {

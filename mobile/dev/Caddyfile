@@ -1,5 +1,5 @@
-# Test instance only. Clients that connect to an IP address send no server name, so this one is the default. The Mac app
-# (mac/README.md) uses https://localhost:8443, with a certificate from the same local authority.
+# Test instance only. Clients that connect to an IP address send no server name, so this one is the default. A browser on
+# this computer can use https://localhost:8443, with a certificate from the same local authority.
 {
 	default_sni 10.0.2.2
 	skip_install_trust

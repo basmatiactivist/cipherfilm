@@ -46,7 +46,7 @@ describe("passkeys through the browser", () => {
     const ans = { id: "k", response: { clientDataJSON: "x" } };
     const b = btoa(JSON.stringify(ans)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     expect(h.isPasskeyReturn(`cipherfilm://passkey#s=abc&a=${b}`)).toBe(true);
-    expect(h.isPasskeyReturn(`cipherfilm-mac://passkey#${b}`)).toBe(false);
+    expect(h.isPasskeyReturn(`other-app://passkey#${b}`)).toBe(false);
     expect(h.isPasskeyReturn("cipherfilm://expo-sharing")).toBe(false);
     expect(h.readReturn(`cipherfilm://passkey#s=abc&a=${b}`)).toEqual({ state: "abc", answer: ans });
     expect(h.readReturn("cipherfilm://passkey#s=abc&error=cancelled")).toEqual({ state: "abc", answer: null });

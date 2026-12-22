@@ -76,8 +76,8 @@ const clearCache = () => OfflineManager.clearAmbientCache().then(
 );
 
 // Only the hosts the question before the map named (the styles' own hosts, mapHosts) are asked for anything: a style
-// that names tiles, a TileJSON, fonts or icons elsewhere gets them from nowhere, as the web app's and the Mac app's
-// Content-Security-Policy do (docs/MAP.md). MapLibre's requests to any other address are sent to this phone's own
+// that names tiles, a TileJSON, fonts or icons elsewhere gets them from nowhere, as the web app's
+// Content-Security-Policy does (docs/MAP.md). MapLibre's requests to any other address are sent to this phone's own
 // closed port instead, so they fail without leaving it.
 const NOWHERE = "https://127.0.0.1:9/";
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");

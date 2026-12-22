@@ -1,8 +1,8 @@
 // Passkeys through the browser, for a server Android can't vouch for. Before an app may use a passkey of a domain,
 // Google fetches that domain's /.well-known/assetlinks.json from the internet; a server only on a private network
 // (Tailscale, a home LAN) is out of its reach, and Android refuses ("passkeys aren't supported for this app"). A
-// browser checks the address itself, so for such a server the app opens the server's own /passkey page, as the Mac app
-// does (web/src/screens.tsx PasskeyHandoff), and the answer comes back to this app's own address
+// browser checks the address itself, so for such a server the app opens the server's own /passkey page
+// (web/src/screens.tsx PasskeyHandoff), and the answer comes back to this app's own address
 // (cipherfilm://passkey#…, cipherfilm-test:// for a test build), which +native-intent.ts hands here.
 // The options travel in the address's fragment, which the browser never sends to the server. An answer counts only when
 // the browser made it on the configured server's own page for this request (answerFor: origin, kind and challenge).

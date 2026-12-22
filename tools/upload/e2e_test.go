@@ -84,7 +84,7 @@ func TestE2ECheckLibrary(t *testing.T) {
 		t.Fatalf("library holds %d items, want %d", len(p.Items), want)
 	}
 	for i, it := range p.Items {
-		ik, err := keys.itemKey(mustB64(t, it.WrappedItemKey), it.ID) // also sealed ones (the Mac's watched folders and WebDAV import)
+		ik, err := keys.itemKey(mustB64(t, it.WrappedItemKey), it.ID) // also sealed ones
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -812,9 +812,9 @@ function SearchPanel() {
   return (
     <Acc icon="search" title="Search" sub="Find photos by what is in them">
       {!indexChecked() ? <Loading inline label="Checking…" /> : n === 0 && other === 0 ? (
-        <p>To find photos by what's in them (dog, beach, birthday), <strong>turn on search in the Android or Mac app</strong> (Search and people). This browser then uses what the app found.</p>
+        <p>To find photos by what's in them (dog, beach, birthday), <strong>turn on search in the Android app</strong> (Search and people). This browser then uses what the app found.</p>
       ) : (
-        <p>{n === 1 ? "1 photo" : `${n} photos`} can be found by what is in them. Combine with a date or a name, like “beach 2023” or “Anna cake”.{other > 0 && ` ${other === 1 ? "1 more photo" : `${other} more photos`} can be found once your Android or Mac app has updated the index to the new search model.`} Runs in this browser; your search words never leave it. Needs a {mb(TEXT_MODELS[family].size + TOKENIZER.size)} model, downloaded once from the site where the models are published, after you agree.</p>
+        <p>{n === 1 ? "1 photo" : `${n} photos`} can be found by what is in them. Combine with a date or a name, like “beach 2023” or “Anna cake”.{other > 0 && ` ${other === 1 ? "1 more photo" : `${other} more photos`} can be found once your Android app has updated the index to the new search model.`} Runs in this browser; your search words never leave it. Needs a {mb(TEXT_MODELS[family].size + TOKENIZER.size)} model, downloaded once from the site where the models are published, after you agree.</p>
       )}
       {adopted && (agreed || got || (indexChecked() && n + other > 0)) && (
         busyDl || dl.phase === "error" ? <ModelProgress onRetry={fetchModel} /> :
@@ -1152,9 +1152,8 @@ function DefaultLimit({ current, onSaved }: { current: number; onSaved: () => vo
   );
 }
 
-/** /passkey: the Mac and Android apps' passkey step. A Mac app can't use passkeys of any server's name (Apple ties that
- *  to names fixed when the app is built), and an Android app can't for a server that isn't reachable from the internet
- *  (one only on a private network), so the app opens this page on the server's own address; the browser asks for the
+/** /passkey: the Android app's passkey step. An Android app can't use passkeys of a server that isn't reachable from
+ *  the internet (one only on a private network), so the app opens this page on the server's own address; the browser asks for the
  *  passkey here and the answer goes back to the waiting app at its fixed address (docs/THREAT_MODEL.md, "Passkeys"). */
 export function PasskeyHandoff() {
   const [h] = useState(() => { const x = pk.readHandoff(location.hash); history.replaceState(null, "", "/passkey"); return x; });
@@ -1164,20 +1163,19 @@ export function PasskeyHandoff() {
   if (!h || (rp && rp !== location.hostname) || !pk.handoffFits(h.app, navigator.userAgent)) {
     return <Card title="Passkey"><p>{L.nothing}</p></Card>;
   }
-  const where = h.app === "mac" ? L.onMac : L.onPhone;
   // the jump to the app can be blocked after the passkey prompt (Chrome on Android): a link to tap always works
   const back = (answer: Record<string, any> | null, why = "") => { const url = pk.handoffReturn(answer, why, h.app, h.state); setRet(url); location.href = url; };
   if (ret) {
     return (
       <Card title={L.backTitle} sealed>
-        <p class="lead">{ret.includes("#error=") ? L.cancelled : L.done} {L.goBack(where)}</p>
+        <p class="lead">{ret.includes("#error=") ? L.cancelled : L.done} {L.goBack(L.onPhone)}</p>
         <div class="row"><a class="btn" href={ret}>{L.backTitle}</a></div>
       </Card>
     );
   }
   return (
     <Card title={h.op === "get" ? L.confirmTitle : L.createTitle} sealed>
-      <p class="lead">{L.asked(where)}</p>
+      <p class="lead">{L.asked(L.onPhone)}</p>
       {h.pk && <p class="warning small">{L.unlocks}</p>}
       <p class="small">{location.host}</p>
       <ErrorLine text={error} />
@@ -1210,16 +1208,16 @@ async function unlockAnswer(options: Record<string, unknown>, appKey: string): P
 /** The /passkey page's words: German for a German browser (the apps that open it speak German then), else English. */
 const PASSKEY_PAGE = {
   en: {
-    nothing: "The Cipherfilm app on your Mac or phone opens this page when it needs a passkey. There's nothing to do here.",
-    onMac: "on your Mac", onPhone: "on your phone", backTitle: "Back to the app", cancelled: "Cancelled.", done: "Done.",
+    nothing: "The Cipherfilm app on your phone opens this page when it needs a passkey. There's nothing to do here.",
+    onPhone: "on your phone", backTitle: "Back to the app", cancelled: "Cancelled.", done: "Done.",
     goBack: (w: string) => `Go back to the Cipherfilm app ${w} to continue.`, confirmTitle: "Confirm your sign-in", createTitle: "Create a passkey",
     asked: (w: string) => `The Cipherfilm app ${w} asked for this. Continue only if you just started it there.`,
     waiting: "Waiting…", use: "Use your passkey", create: "Create the passkey", cancel: "Cancel",
     unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
   },
   de: {
-    nothing: "Die Cipherfilm-App auf Ihrem Mac oder Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
-    onMac: "auf Ihrem Mac", onPhone: "auf Ihrem Handy", backTitle: "Zurück zur App", cancelled: "Abgebrochen.", done: "Fertig.",
+    nothing: "Die Cipherfilm-App auf Ihrem Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
+    onPhone: "auf Ihrem Handy", backTitle: "Zurück zur App", cancelled: "Abgebrochen.", done: "Fertig.",
     goBack: (w: string) => `Gehen Sie zurück zur Cipherfilm-App ${w}, um weiterzumachen.`, confirmTitle: "Anmeldung bestätigen", createTitle: "Passkey erstellen",
     asked: (w: string) => `Die Cipherfilm-App ${w} hat das angefordert. Fahren Sie nur fort, wenn Sie es dort gerade gestartet haben.`,
     waiting: "Warten …", use: "Passkey verwenden", create: "Passkey erstellen", cancel: "Abbrechen",

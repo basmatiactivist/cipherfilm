@@ -7,7 +7,7 @@ down:
 reset:     ## wipe containers, volumes and image
 	docker compose -f compose.dev.yaml down -v --rmi local
 test: tokens-check test-server test-web decrypt-test upload-test restore-test   ## single test command
-tokens:    ## write the design tokens (design/tokens/tokens.json) into web/, mobile/ and mac/
+tokens:    ## write the design tokens (design/tokens/tokens.json) into web/ and mobile/
 	node design/tokens/build.mjs
 tokens-check: ## fail if a generated token file is out of date or a contrast pair falls short
 	docker run --rm -v "$(CURDIR):/repo:ro" -w /repo node:26-alpine node design/tokens/build.mjs --check

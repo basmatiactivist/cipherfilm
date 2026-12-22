@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { creationOptions, handoffFits, handoffReturn, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u } from "./passkeys";
 
-// The conversions between the server's WebAuthn JSON and what the browser takes, and the Mac app's hand-off.
+// The conversions between the server's WebAuthn JSON and what the browser takes, and the Android app's hand-off.
 const bytes = (b: BufferSource) => Array.from(new Uint8Array(b instanceof ArrayBuffer ? b : b.buffer));
 
 describe("passkey options", () => {
@@ -51,28 +51,29 @@ describe("the apps' hand-off", () => {
   it("reads what the app sends in the fragment, and nothing else", () => {
     const h = { op: "get", options: { challenge: "AQID", rpId: "photos.test", allowCredentials: [{ id: "k", type: "public-key" }] } };
     const frag = "#" + toB64u(new TextEncoder().encode(JSON.stringify(h)));
-    expect(readHandoff(frag)).toEqual({ ...h, app: "mac" }); // an older Mac app names no app
+    expect(readHandoff(frag)).toBeNull(); // no app named: no address to answer (the discontinued Mac app's form)
+    expect(readHandoff("#" + toB64u(new TextEncoder().encode(JSON.stringify({ ...h, app: "android" }))))).toEqual({ ...h, app: "android" });
     expect(readHandoff("#" + toB64u(new TextEncoder().encode(JSON.stringify({ op: "steal", options: { challenge: "x" } }))))).toBeNull();
     expect(readHandoff("#not-base64-json")).toBeNull();
     expect(readHandoff("")).toBeNull();
   });
 
-  it("answers to the Mac app's own address", () => {
-    const back = handoffReturn({ id: "k" });
-    expect(back.startsWith("cipherfilm-mac://passkey#")).toBe(true);
+  it("answers to the Android app's own address", () => {
+    const back = handoffReturn({ id: "k" }, "", "android");
+    expect(back.startsWith("cipherfilm://passkey#")).toBe(true);
     expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(back.split("#")[1].replace(/-/g, "+").replace(/_/g, "/") + "=="), (c) => c.charCodeAt(0))))).toEqual({ id: "k" });
-    expect(handoffReturn(null)).toBe("cipherfilm-mac://passkey#error=cancelled");
+    expect(handoffReturn(null, "", "android")).toBe("cipherfilm://passkey#error=cancelled");
   });
 
   const frag = (x: unknown) => "#" + toB64u(new TextEncoder().encode(JSON.stringify(x)));
   it("knows which app asked, and only the known ones", () => {
     const base = { op: "create", options: { challenge: "AQID", rp: { id: "photos.test" } } };
-    for (const app of ["mac", "android", "android-test"] as const) expect(readHandoff(frag({ ...base, app }))).toEqual({ ...base, options: { ...base.options, attestation: "none" }, app });
-    for (const app of ["ios", "", "cipherfilm://evil", null, 1, {}, "__proto__", "toString"]) expect(readHandoff(frag({ ...base, app }))).toBeNull();
+    for (const app of ["android", "android-test"] as const) expect(readHandoff(frag({ ...base, app }))).toEqual({ ...base, options: { ...base.options, attestation: "none" }, app });
+    // "mac": the discontinued Mac app's custom scheme, which any app on a Mac could claim, is never answered any more
+    for (const app of ["mac", "ios", "", "cipherfilm://evil", null, 1, {}, "__proto__", "toString"]) expect(readHandoff(frag({ ...base, app }))).toBeNull();
   });
 
   it("answers each app at its own fixed address", () => {
-    expect(handoffReturn(null, "cancelled", "mac")).toBe("cipherfilm-mac://passkey#error=cancelled");
     expect(handoffReturn(null, "cancelled", "android")).toBe("cipherfilm://passkey#error=cancelled");
     expect(handoffReturn(null, "no passkey", "android-test")).toBe("cipherfilm-test://passkey#error=no%20passkey");
     expect(handoffReturn({ id: "k" }, "", "android")).toBe("cipherfilm://passkey#" + toB64u(new TextEncoder().encode(JSON.stringify({ id: "k" }))));
@@ -92,7 +93,7 @@ describe("the hand-off page and links made by someone else", () => {
     } }))!;
     expect(h.options).toEqual({ challenge: "c", rp: { id: "photos.example.org", name: "Cipherfilm" }, user: { id: "u", name: "a@b", displayName: "A" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }], attestation: "none" });
-    const g = readHandoff(frag({ op: "get", options: { challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }], extensions: { appid: "https://evil" }, mediation: "silent" } }))!;
+    const g = readHandoff(frag({ op: "get", app: "android", options: { challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }], extensions: { appid: "https://evil" }, mediation: "silent" } }))!;
     expect(g.options).toEqual({ challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }] });
   });
   it("gives the Android app's state back with the answer, and takes only a plain state", () => {
@@ -108,10 +109,12 @@ describe("the hand-off page and links made by someone else", () => {
 
   it("takes an unlock's one-time key only for a get, and only of the right form", () => {
     const key = "A".repeat(43);
-    expect(readHandoff(frag({ op: "get", app: "mac", pk: key, options: { challenge: "c" } }))?.pk).toBe(key);
-    expect(readHandoff(frag({ op: "create", app: "mac", pk: key, options: { challenge: "c" } }))).toBeNull();
-    expect(readHandoff(frag({ op: "get", app: "mac", pk: "short", options: { challenge: "c" } }))).toBeNull();
-    expect(readHandoff(frag({ op: "get", app: "mac", options: { challenge: "c" } }))?.pk).toBeUndefined();
+    const named = { challenge: "c", allowCredentials: [{ id: "k", type: "public-key" }] };
+    expect(readHandoff(frag({ op: "get", app: "android", pk: key, options: { challenge: "c" } }))?.pk).toBe(key);
+    expect(readHandoff(frag({ op: "get", app: "mac", pk: key, options: { challenge: "c" } }))).toBeNull();
+    expect(readHandoff(frag({ op: "create", app: "android", pk: key, options: { challenge: "c" } }))).toBeNull();
+    expect(readHandoff(frag({ op: "get", app: "android", pk: "short", options: { challenge: "c" } }))).toBeNull();
+    expect(readHandoff(frag({ op: "get", app: "android", options: named }))?.pk).toBeUndefined();
   });
 
   it("runs a sign-in by passkey alone only for an app that sent its one-time key", () => {
@@ -124,11 +127,10 @@ describe("the hand-off page and links made by someone else", () => {
   it("sends an answer back only to an app that can be on this device", () => {
     const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 Safari/605.1.15";
     const phone = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36";
-    expect(handoffFits("mac", mac)).toBe(true);
-    expect(handoffFits("mac", phone)).toBe(false);
     expect(handoffFits("android", phone)).toBe(true);
     expect(handoffFits("android-test", phone)).toBe(true);
     expect(handoffFits("android", mac)).toBe(false);
-    expect(handoffFits("mac", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe(false);
+    expect(handoffFits("android", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe(false);
+    expect(handoffFits("mac" as never, mac)).toBe(false); // the discontinued Mac app: no answer from anywhere
   });
 });

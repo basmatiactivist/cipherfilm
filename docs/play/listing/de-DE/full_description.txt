@@ -44,7 +44,7 @@ Betreibt jemand schon einen für Familie oder Freunde: um eine Einladung bitten.
 • Verlieren Sie Passwort und Wiederherstellungsschlüssel, sind Ihre Fotos verloren. Niemand kann das zurücksetzen, auch nicht der Admin.
 • Cipherfilm ist junge Software, noch nicht unabhängig auf Sicherheit geprüft. Behalten Sie eigene Backups.
 • Die App gibt es auf Deutsch und Englisch.
-• Außerdem gibt es eine Web-App, die mit dem Server kommt, und eine Mac-App. Admins verwalten Einladungen, Speichergrenzen und Konten direkt in der App.
+• Außerdem gibt es eine Web-App, die mit dem Server kommt. Admins verwalten Einladungen, Speichergrenzen und Konten direkt in der App.
 
 Wie die Verschlüsselung funktioniert und was der Server sieht: https://github.com/basmatiactivist/cipherfilm
 Fragen: contact@cipherfilm.app

@@ -1,7 +1,4 @@
-# Search and people (computed by Android and Mac; used on the web too)
-
-The Mac app (docs/MAC.md) runs the same models with the same preprocessing and writes the same entries; it indexes
-the whole library in the background while it is unlocked. Entries from either device are used by the other.
+# Search and people (computed by Android; used on the web too)
 
 Cipherfilm can find photos by what is in them ("beach", "birthday cake") and group the faces in them into people
 you can name. All of it runs on the phone. The server stores the results encrypted, so it never learns what a photo
@@ -67,9 +64,8 @@ photos stay exact: the cut is only for what the image model ranks, worked out am
 ("dog Anna" is cut by Anna's best dog photo, not the library's). Explicit content and the locked folder are left out
 before, as always.
 
-- **The rule** (`web/src/search/matches.ts`, shared by the web and Android apps; the Mac's port
-  `mac/Sources/CipherfilmCore/Matches.swift`; numbers and test cases in `web/src/search/matches.json`, run by all
-  three): a photo matches when its score is at least **max(0.21, best − 0.05)**. When none does but the best reaches
+- **The rule** (`web/src/search/matches.ts`, shared by the web and Android apps; numbers and test cases in
+  `web/src/search/matches.json`, run by both): a photo matches when its score is at least **max(0.21, best − 0.05)**. When none does but the best reaches
   **0.20**, the best **3** within 0.05 of the best do (a weak but plausible best match isn't hidden).
 - **Why these numbers.** ViT-B/32 cosines between a photo and words are small and bunched: for a single word, real
   matches score about 0.21–0.32 and everything else about 0.08–0.20 (the bunch differs per word: "screenshot" scores
@@ -94,7 +90,7 @@ before, as always.
   them crowd the top of CLIP's rankings. Blank or abstract pictures may therefore show up for words they don't show.
 - Like the explicit-content thresholds, **the owner should check these numbers on real photos** before a release
   (`scripts/content-cut.py <models> <photos>…` prints the scores and what the cut keeps), and change them in
-  `matches.json` and `Matches.swift` together (the tests compare them).
+  `matches.json`.
 - The web e2e test (`e2e/zzzzzzzzcontent.spec.ts`) checks the cut in the browser with the image vectors of three of
   these photos (`e2e/fixtures/clip-images.json`, made by `scripts/content-cut.py --fixture`).
 
@@ -106,8 +102,8 @@ in code too. Cipherfilm talks only to its own server, and to Hugging Face for th
 
 Until 2.6.x, search used Apple's MobileCLIP S2 for everyone and LAION's ViT-B/32 only for explicit search. MobileCLIP
 S2's weights are under Apple's research-only license (`apple-amlr`, docs/MODELS.md), so no build uses it any more: the
-LAION model, which explicit search already used, is everyone's model now, in every build (Google Play, GitHub, web,
-Mac), with one index per account. Explicit content is filtered instead (below).
+LAION model, which explicit search already used, is everyone's model now, in every build (Google Play, GitHub, web),
+with one index per account. Explicit content is filtered instead (below).
 
 - **Files:** LAION's two files are the same as before under neutral names (`clip-b32-*` instead of `nsfw-laion-b32-*`).
   A device that has them under the old names moves them (no new download; checked by SHA-256 as always) and deletes
@@ -148,11 +144,11 @@ a photo's details, similar photos and duplicates are not filtered: it is the per
 - **Never in the Android app from Google Play** (built with `CF_STORE=play`, `mobile/src/store.ts`): it doesn't offer
   the switch and always filters, whatever the account chose; its admin area (Account › Administration) doesn't show
   "Allow explicit search" either (`explicitSearchOffered()`), and the people list names no explicit permission. The APK
-  from GitHub, the web app and the Mac app offer it.
+  from GitHub and the web app offer it.
 
 How it works: a fixed set of short texts ("concepts") was turned into vectors once with the model's text encoder
 (`scripts/explicit-filter.py`, which writes `server/explicit-filter.json`, read by the web and Android apps when they
-are built, and the Mac's copy `mac/Sources/CipherfilmCore/ExplicitConcepts.swift`; a Mac test compares the two). 12
+are built). 12
 describe explicit photos ("a photo of a naked person", …), 40 what else a photo can be ("a photo of a person", "a
 photo of people at the beach", "a screenshot", "a landscape photo", …), and 61 single words for search (17 explicit,
 44 everyday ones that sound alike: "swimsuit", "bath", "statue", …). No device runs the text model for it.
@@ -164,7 +160,7 @@ photo of people at the beach", "a screenshot", "a landscape photo", …), and 61
 - **Search words** are scored the same way over all concepts (their text vector, which the device computes anyway);
   at or above `query.threshold` (0.03) the search finds nothing.
 - The score is worked out on the device when an entry is opened, from the vector that is in it (Android: the native
-  index, `SearchIndex.kt`; web: the search worker; Mac: `SearchIndex.swift`), and kept in memory only. Nothing is
+  index, `SearchIndex.kt`; web: the search worker), and kept in memory only. Nothing is
   stored for it, in the entry or anywhere else, and nothing is sent: the server learns nothing, entries made before
   the filter existed (the LAION index of explicit search) are filtered without indexing again, and a later release can
   change the concepts or thresholds the same way.
@@ -188,21 +184,17 @@ vector.
   `session_id` (this device) and `indexer` (the indexing device's id, `""` when there is none or its session ended).
 - The first device that writes an entry becomes the indexer. Any other device's `PUT /api/items/{id}/index` gets
   **409 with `"code": "not_indexer"`**: it stops indexing and only reads from then on.
-- `PUT /api/me/indexer` makes this device the indexer (the person chose it: "Index here" on Android, "Index on This
-  Mac Instead" on the Mac), `DELETE /api/me/indexer` gives it up (search turned off here). When the indexer signs out,
+- `PUT /api/me/indexer` makes this device the indexer (the person chose it: "Index here" on Android), `DELETE /api/me/indexer` gives it up (search turned off here). When the indexer signs out,
   is signed out or expires, the next device that indexes takes over.
-- The apps show it in their search settings: "This phone indexes your photos" or "Indexed by <device>" on Android,
-  "This Mac indexes your photos." on the Mac. The device lists (web and Android, Account › Devices) mark the indexing
+- The app shows it in its search settings: "This phone indexes your photos" or "Indexed by <device>" on Android.
+  The device lists (web and Android, Account › Devices) mark the indexing
   device ("indexes your photos for search").
 - Taking over downloads the image (and face) models again: a device that only reads deleted them, and the yes to
-  download them with them (docs/MODELS.md). So "Index here" and "Index on This Mac Instead" ask first; the role moves
+  download them with them (docs/MODELS.md). So "Index here" asks first; the role moves
   after the yes. A device that becomes the indexer any other way (the indexer signed out or gave it up) waits in "Waiting for
   your OK to download the models" until the person answers.
 - **When the indexing device stops.** It may wait for its own OK to download the models after an update, or be gone
-  without signing out; then nobody indexes new photos. The Mac says it where it matters: Settings › Search & People
-  and an empty search name how many photos and videos aren't indexed yet, next to "Index on This Mac Instead"
-  (`Models.waiting`: the photos the indexing device would index, without an up-to-date entry). The role is not handed
-  over automatically: the server can't tell an indexer that stopped from one that waits for power, Wi-Fi or the
+  without signing out; then nobody indexes new photos. The role is not handed over automatically: the server can't tell an indexer that stopped from one that waits for power, Wi-Fi or the
   person's OK, nor (the items' kinds are encrypted) photos that can't be indexed from ones not indexed yet; handing
   it over by itself would make every device download several hundred MB of models it then may not use. A session
   that expires (unused for its lifetime) or is signed out under Account › Devices frees the role as before.
@@ -221,11 +213,11 @@ from another device when it next connects, so it deletes what it keeps of the li
 (`POST /api/me/sessions/end-unused`, in the audit log) ends them at once, never this one, and answers how many.
 
 The device name is what the app sends as `X-CF-Device` at sign-in (Android: "<maker> <model> (Android app)", never the name given to the
-phone in its settings; Mac: "<computer name> (Mac app)"), otherwise a guess from the browser's User-Agent ("Firefox on
-macOS"); it is only a label. Account › Devices on the web and Android, and Settings › Security on the Mac, show the
+phone in its settings), otherwise a guess from the browser's User-Agent ("Firefox on
+macOS"); it is only a label. Account › Devices on the web and Android shows the
 list. A new sign-in also leaves a notice for the devices signed in before it (`GET /api/me/notices`,
 `POST /api/me/notices/{id}/dismiss`, live topic `notices`; server/notices.go); the apps list notices behind a bell
-next to the account button (web), Account (Android) or Lock in the toolbar (Mac), with a count of unread ones.
+next to the account button (web) or Account (Android), with a count of unread ones.
 
 ## Pipeline (`mobile/modules/cf-native/.../Vision.kt`)
 
@@ -244,14 +236,14 @@ next to the account button (web), Account (Android) or Lock in the toolbar (Mac)
   from three photos on. Names and decisions ("same person as…", "not this person", hidden) are anchors: groups holding
   a person's named faces are joined under them, faces taken out never return to them. A face given to a person
   (an anchor) stays with them even where the grouping put it with someone else, so "move to" and naming a single
-  face in a photo's details work (Android and Mac).
+  face in a photo's details work (Android, and the web below).
 
 ## On the web
 
-The web client never looks at a photo: it reads the entries the Android and Mac apps stored. After unlocking it fetches
+The web client never looks at a photo: it reads the entries the Android app stored. After unlocking it fetches
 them (`GET /api/index`, page by page, again at most once a minute), opens them with the account's private key in the
 browser and keeps the image vectors and the faces (box, score, vector) in memory. They are grouped in a Web Worker with a port of the
-same algorithm (`web/src/people/faces.ts`, tested against the Mac's test case), so every device shows the same people.
+same algorithm (`web/src/people/faces.ts`, tested on the same case as Android's `SearchIndex.kt`), so every device shows the same people.
 The people document is read and saved with the same version check and retry as the apps. Face pictures are cropped
 from the decrypted thumbnail or preview in the browser.
 
@@ -270,7 +262,7 @@ from the decrypted thumbnail or preview in the browser.
   It also says when the model was downloaded and turns search off in this browser, deleting the model and the yes.
   Sign-out deletes the cached models and the yes.
 - Without index entries the People item is not shown, and a photo's details, an empty search and Account › Search say
-  to turn on search in the Android or Mac app.
+  to turn on search in the Android app.
 - Everything (vectors, faces, groups, names, crops) is dropped at sign-out and when the tab is closed or reloaded.
 
 ## What is stored, and how
@@ -312,9 +304,8 @@ made-up entries, which could make a photo show up in a search where it doesn't b
 
 One search box takes filters and content together: "dog beach May 2025 Anna Rome" or "Hund Strand 2025 Anna Rom" is
 the photos of Anna, taken in Rome in May 2025 (or in 2025), ranked by how well they show a dog on a beach. The query is
-taken apart on the device by one parser, `web/src/search/parse.ts`, used by the web and the Android app (`@websearch`),
-and a careful port on the Mac (`mac/Sources/CipherfilmCore/QueryParser.swift`); `web/src/search/parse-cases.json`
-holds the cases all of them are tested with.
+taken apart on the device by one parser, `web/src/search/parse.ts`, used by the web and the Android app (`@websearch`);
+`web/src/search/parse-cases.json` holds the cases it is tested with.
 
 - **People:** the name of a named person, whole ("Anna Müller") or one word of it ("anna", "müller"); two people with
   that word: either. Accents and case don't matter ("muller").
@@ -331,7 +322,7 @@ holds the cases all of them are tested with.
 - **Everything left** is what to look for: in file names and cameras (on the web also album names and the names of
   the people and places in a photo; on Android also a place named loosely, "zuri"), in the text read in the photos (below)
   and by what the photos show. The image model knows English, so about 170 common German words are given to it in
-  English ("Hund" → "dog", "Strand" → "beach", `web/src/search/glossary-de.json`; the Mac has a copy, tested equal).
+  English ("Hund" → "dog", "Strand" → "beach", `web/src/search/glossary-de.json`).
 - All filters must hold. Results: photos whose names (above) have the words first, then photos whose text has them,
   then the model's ranking (cut at the close matches, above).
 - **Chips:** each filter shows as a chip under the search box ("Anna Müller", "May 2025", "Rome") with a button that
@@ -339,13 +330,13 @@ holds the cases all of them are tested with.
 
 ## Text in photos
 
-The indexing device (Android or Mac; docs above) also reads the text in each photo: signs, menus, documents,
+The indexing device (Android; docs above) also reads the text in each photo: signs, menus, documents,
 screenshots. Latin script only (English, German, French, Italian, Spanish and about 30 more); other scripts aren't
 read. The open models are PaddleOCR's (Apache 2.0, docs/MODELS.md), 10.3 MB, downloaded only after the person agreed
 in the same question as the other search models; only the indexing device downloads them. Turning "Text in photos"
 off in the search settings deletes them; declining them never stops search by content or faces.
 
-- **Steps** (`scripts/ocr-reference.py` is the reference; Android `Ocr.kt`, Mac `Ocr.swift`): the same decoded
+- **Steps** (`scripts/ocr-reference.py` is the reference; Android `Ocr.kt`): the same decoded
   picture the image model gets (the preview, up to 2048 px; for a video, its one frame) is scaled so its longest side is
   at most 960 px and through the detector; connected text regions (probability > 0.3, mean ≥ 0.6) are grown a little,
   cut out, scaled to 48 px high and read by the recogniser (greedy CTC); lines with a mean confidence below 0.5 are
@@ -364,21 +355,18 @@ off in the search settings deletes them; declining them never stops search by co
   opening the entries: each word must start a word of the text, accents and case ignored ("zurich" finds "Zürich",
   "bake" finds "Bakery"); "the", "and", "der", "und" and the like needn't be there. The web never downloads the text
   model. A photo's details show the text that matched (web) or the text found.
-- **Speed** (measured per photo, detector and recogniser, warm, 2 threads; 2026-11-16): Mac (Apple silicon, Release
-  build, a busy machine) about 70 ms for a photo with little text, 130 ms for the test picture (3 lines), 250–370 ms
-  for screenshots with 28–37 lines: the detector takes about 70 ms, each line 15–20 ms. Android: 257–300 ms for the test
-  picture (decoding included) in the arm64 emulator on that Mac; not measured on a phone yet (expect a few hundred ms
+- **Speed** (measured per photo, detector and recogniser, warm, 2 threads; 2026-11-16): Android 257–300 ms for the
+  test picture (3 lines, decoding included) in the arm64 emulator on an Apple silicon computer; not measured on a phone yet (expect a few hundred ms
   on a mid-range one). At most 40 lines are read per photo. The image model takes longer than that per photo, so
   reading text adds a modest share to indexing; older photos are read only after new ones are indexed.
 - **Limits:** Latin script only; small, rotated or curved text and handwriting are read poorly or not at all; matching
-  is by word starts, without spelling tolerance; about the first 1000 characters of a photo are kept. The Mac app's
-  texts are English only, as the rest of it.
+  is by word starts, without spelling tolerance; about the first 1000 characters of a photo are kept.
 
 ## Free up space
 
 Account › Free up space lists photos and videos on the phone whose name and size match a finished item in the library
 (not in the trash) that this phone uploaded itself or that was made with the account's master key (the Upload button,
-the web, the Mac): an item sealed only to the public key could have been added by someone else, so it never counts
+the web, the upload tool): an item sealed only to the public key could have been added by someone else, so it never counts
 (docs/THREAT_MODEL.md, Server inserts items). Photos this phone backed up before 2.7.0 are not offered for that
 reason. Optionally only older ones and only some folders. They go to Android's own trash
 (`MediaStore.createTrashRequest`, restorable for 30 days) after the system's confirmation dialog.
@@ -404,7 +392,7 @@ already decrypted; nothing new is stored or sent, apart from the usual trash req
   without an entry yet are left out; with search off, only exact duplicates.
 - **What was checked:** the screen always says it: how many photos and videos were checked for exact copies, and for
   similar photos whether search is off (with the way to turn it on: Account › Search and people on Android; on the
-  web, which can't index, the Android or Mac app), how many of the photos are indexed ("X of Y"), or that all were
+  web, which can't index, the Android app), how many of the photos are indexed ("X of Y"), or that all were
   compared. With search off or only part indexed it says "No exact copies found", never "No duplicates found".
 - **Which to keep:** the highest resolution, then the largest file, then one with a location, then the earliest
   upload. All others in a group are chosen for the trash; the person can change that. Items that couldn't be verified
@@ -412,6 +400,6 @@ already decrypted; nothing new is stored or sent, apart from the usual trash req
 
 The grouping is one module shared by both apps (`web/src/cleanup/duplicates.ts`, `@cleanup` on Android). The web app
 scores the pairs in its search worker; on Android the native index scores them (`indexScores`), so the vectors never
-leave native memory. The Mac app doesn't have it yet.
+leave native memory.
 
 Hugging Face is a trademark of Hugging Face, Inc. Cipherfilm is not affiliated with or endorsed by Hugging Face.

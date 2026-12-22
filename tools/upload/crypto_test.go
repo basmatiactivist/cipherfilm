@@ -3,94 +3,11 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"os"
 	"testing"
-
-	"golang.org/x/crypto/poly1305"
 )
-
-// ---- the decrypt side, as in tools/decrypt/crypto.go (kept separate on purpose: it checks the code above) ----
-
-func (s *ssState) pull(c, ad []byte) (msg []byte, tag byte, err error) {
-	if len(c) < ssABytes {
-		return nil, 0, errors.New("chunk too short")
-	}
-	mlen := len(c) - ssABytes
-	block := make([]byte, 64)
-	s.stream(0).XORKeyStream(block, block)
-	var pk [32]byte
-	copy(pk[:], block[:32])
-	tb := make([]byte, 64)
-	tb[0] = c[0]
-	s.stream(1).XORKeyStream(tb, tb)
-	tag = tb[0]
-	tb[0] = c[0]
-	mac := poly1305.New(&pk)
-	mac.Write(adPad(ad))
-	mac.Write(tb)
-	mac.Write(c[1 : 1+mlen])
-	mac.Write(make([]byte, mlen&0xf))
-	var l [16]byte
-	binary.LittleEndian.PutUint64(l[0:], uint64(len(ad)))
-	binary.LittleEndian.PutUint64(l[8:], uint64(64+mlen))
-	mac.Write(l[:])
-	sum := mac.Sum(nil)
-	if subtle.ConstantTimeCompare(sum, c[1+mlen:]) != 1 {
-		return nil, 0, errors.New("authentication failed")
-	}
-	msg = make([]byte, mlen)
-	s.stream(2).XORKeyStream(msg, c[1:1+mlen])
-	for i := 0; i < 8; i++ {
-		s.nonce[4+i] ^= sum[i]
-	}
-	for i := 0; i < 4; i++ {
-		s.nonce[i]++
-		if s.nonce[i] != 0 {
-			break
-		}
-	}
-	return msg, tag, nil
-}
-
-func adPad(ad []byte) []byte { return append(append([]byte{}, ad...), pad16(len(ad))...) }
-
-func decryptSegment(itemKey []byte, itemID string, i, count, total int64, blob []byte) ([]byte, error) {
-	want := min(total-i*segPlain, segPlain)
-	if total == 0 {
-		want = 0
-	}
-	if i < 0 || i >= count || count != segmentCount(total) || want < 0 || int64(len(blob)) != cipherLen(want) {
-		return nil, errors.New("segment failed verification")
-	}
-	st := ssInit(kdfDerive(itemKey, "ITEMSEGM", uint64(i)), blob[:ssHeader])
-	ad := segAD(itemID, i, count, total)
-	out := make([]byte, 0, want)
-	o := int64(ssHeader)
-	for {
-		end := min(o+chunkSize+ssABytes, int64(len(blob)))
-		m, tag, err := st.pull(blob[o:end], ad)
-		if err != nil {
-			return nil, errors.New("segment failed verification")
-		}
-		out = append(out, m...)
-		o = end
-		if tag == tagFinal {
-			break
-		}
-		if o >= int64(len(blob)) {
-			return nil, errors.New("segment truncated")
-		}
-	}
-	if o != int64(len(blob)) || int64(len(out)) != want {
-		return nil, errors.New("segment failed verification")
-	}
-	return out, nil
-}
 
 // ---- vectors written by the web app's own crypto (tools/decrypt/testdata/vectors.json) ----
 

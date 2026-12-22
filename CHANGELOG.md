@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- `cipherfilm export`: your library from a running server into a folder on your computer, every file verified and
+  decrypted there (`Library/<year>/<year-month>/`, albums as links; trash and locked folder by choice). Run it again
+  and only what is new is downloaded; a stopped download continues. See docs/TOOLS.md.
+
 ### Removed
 - The Mac app is discontinued: it gets no more updates and is no longer part of releases. Use the web app on the Mac,
   and the command-line tools for big imports and exports. Installed Mac apps keep working with password sign-in until
@@ -24,6 +29,11 @@ version into the GitHub release notes, so a release cannot be published without 
   device last uploaded, and the warning when a phone stopped backing up.
 - Docs: README and docs/SELF-HOSTING.md describe sign-in passkeys (2.13.0) next to the passkeys of
   two-step sign-in.
+- The command-line uploader is now `cipherfilm import`, part of one tool `cipherfilm` for macOS, Linux and Windows.
+  **Renamed release files:** `cipherfilm-<os>-<arch>` replaces `cipherfilm-upload-darwin-arm64` / `-amd64` (a copy
+  renamed to `cipherfilm-upload` still works as before). It now asks for the code of two-step sign-in, signs out at
+  the end (shown as "cipherfilm CLI" under Devices), and makes thumbnails on Linux and Windows too.
+- `cipherfilm-decrypt` names a file `_CON`, `_NUL.jpg` and so on instead of a Windows device name.
 
 ### Security
 - The server tells its version only to signed-in devices: the setup status no longer names it, and the sign-in

@@ -1,4 +1,4 @@
-.PHONY: bench loadbench up down reset test tokens tokens-check test-server test-web lock e2e e2e-down migration-test restore-test leakcheck prod-config multiarch decrypt-test decrypt-tool upload-test upload-tool upload-e2e play-aab
+.PHONY: bench loadbench up down reset test tokens tokens-check test-server test-web lock e2e e2e-down migration-test restore-test leakcheck prod-config multiarch decrypt-test decrypt-tool upload-test upload-tool upload-e2e cli-e2e play-aab
 up:        ## build and start; app at https://cipherfilm.orb.local
 	docker compose -f compose.dev.yaml up -d --build --wait
 	@echo "https://cipherfilm.orb.local"
@@ -75,17 +75,20 @@ decrypt-tool:   ## build the offline decrypt tool for macOS (Apple silicon and I
 	  'for t in darwin/arm64 darwin/amd64 linux/amd64; do os=$${t%/*}; arch=$${t#*/}; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-decrypt-$$os-$$arch . || exit 1; done'
 	@ls -la dist/decrypt
 
-upload-test:    ## tests of the Mac uploader (tools/upload)
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/tools" -w /tools/upload golang:1.27-alpine sh -c 'go vet ./... && go test ./...'
+upload-test:    ## tests of the cipherfilm command-line tool, import and export (tools/upload)
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/tools" -w /tools/upload golang:1.27-alpine sh -c 'go vet ./... && GOOS=windows go vet ./... && go test ./...'
 
-upload-tool:    ## build the Mac uploader (Apple silicon and Intel) into dist/upload
-	mkdir -p dist/upload
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/upload:/src" -v "$(CURDIR)/dist/upload:/out" -w /src golang:1.27-alpine sh -c \
-	  'for arch in arm64 amd64; do CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-upload-darwin-$$arch . || exit 1; done'
-	@ls -la dist/upload
+upload-tool:    ## build the cipherfilm command-line tool for macOS, Linux and Windows into dist/cli
+	mkdir -p dist/cli
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/upload:/src" -v "$(CURDIR)/dist/cli:/out" -w /src golang:1.27-alpine sh -c \
+	  'for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-$$os-$$arch$$ext . || exit 1; done'
+	@ls -la dist/cli
 
 upload-e2e:     ## uploader end to end on this Mac against a throwaway server (needs Docker and swift)
 	tools/upload/e2e/run.sh
+
+cli-e2e:        ## cipherfilm import and export end to end against a throwaway server (Docker only; its own project and port)
+	tools/upload/e2e/cli.sh
 
 bench:   ## upload benchmark on the e2e stack (run make e2e first; BENCH=<label> [BROWSER=firefox|webkit] make bench)
 	mkdir -p e2e/test-results

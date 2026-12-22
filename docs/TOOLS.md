@@ -1,46 +1,92 @@
 # Tools
 
-Command-line tools for big uploads and for getting your photos back without the app, and a ready-made setup for
-running Cipherfilm on your own Mac.
+Two command-line programs, and a ready-made setup for running Cipherfilm on your own Mac:
 
-## Uploading a large folder from a Mac
+- `cipherfilm` (in `tools/upload`) works with a running server and your account: `import` uploads a folder,
+  `export` downloads your library into a folder. Both encrypt and decrypt on your computer, in exactly the web app's
+  format.
+- `cipherfilm-decrypt` (in `tools/decrypt`) needs no server at all: it restores your photos from the server's data
+  folder or a backup.
+
+Every release has both for macOS (`darwin-arm64` for Apple silicon, `darwin-amd64` for Intel), Linux (`linux-amd64`,
+`linux-arm64`) and Windows (`windows-amd64.exe`), with a `SHA256SUMS` file. Or build them with `make upload-tool`
+(into `dist/cli`) and `make decrypt-tool`.
+
+## Signing in
+
+`cipherfilm import` and `cipherfilm export` sign in like the apps:
+
+- `--server https://photos.example.com --email you@example.org`. Only `https://` addresses; the certificate is
+  checked. For a server with its own certificate authority add `--ca-file ca.pem`; there is no switch that turns the
+  check off. Redirects are not followed, so the password proof only ever goes to `--server`.
+- The password is asked for (nothing is shown), or read from a file with `--password-file`. It is never taken from
+  the command line. (`import` still reads `CIPHERFILM_PASSWORD` for older scripts; `export` does not.)
+- With two-step sign-in on, it asks for the code from your authenticator app; a recovery code works too. Passkeys
+  need a browser or the phone, so an account whose only second step is a passkey has to type a recovery code (which
+  is then used up), or add an authenticator app in Settings first.
+- The session shows as "cipherfilm CLI" under Settings › Devices, and it signs out at the end, also after Ctrl-C.
+
+## Import: upload a large folder
 
 For a big library the browser is not ideal: the tab has to stay open, and one dropped connection costs time.
-`cipherfilm-upload` (in `tools/upload`) does the same encrypted upload from the command line. Every release has
-`cipherfilm-upload-darwin-arm64` (Apple silicon) and `-amd64` (Intel); or run `make upload-tool`.
 
 ```bash
-./cipherfilm-upload-darwin-arm64 --server https://photos.example.com --email you@example.org ~/Pictures/Export
+./cipherfilm-darwin-arm64 import --server https://photos.example.com --email you@example.org ~/Pictures/Export
 ```
 
-- It asks for your password (nothing is shown), or reads it with `--password-file`. The password never goes on the
-  command line, and only ciphertext leaves the Mac, in exactly the web app's format.
 - It takes every JPEG, PNG, WebP, HEIC, GIF, DNG, MP4, MOV and M4V in the folder and its subfolders, and skips hidden
-  files. Capture date, size, camera and position come from the files; thumbnails are made with macOS's own `sips` and
-  QuickLook (or `ffmpeg`, if installed).
+  files. Capture date, size, camera and position come from the files.
+- Thumbnails: on a Mac with macOS's own `sips` and QuickLook. On Linux and Windows JPEG, PNG, GIF and WebP get
+  thumbnails without anything else; HEIC and DNG need ImageMagick (`magick`), videos need `ffmpeg`. Without them the
+  file is uploaded all the same, without a thumbnail, as the web app does with files the browser can't show.
 - Files already in your library (same name, size and capture time) are skipped; `--allow-duplicates` uploads them anyway.
-- Three files and three parts per file go up at the same time (`--parallel`, `--segments`), each on its own
-  connection. Failed requests are retried for several minutes, and an expired session is renewed on its own.
-- Stopped, or the Mac went to sleep? Run the same command again: finished files are skipped and half-finished ones
-  continue from the last part the server has. Its notes live in `~/Library/Application Support/cipherfilm-upload`
-  and hold item keys only in encrypted form.
+- Three files and three parts per file go up at the same time (`--parallel`, `--segments`). Failed requests are
+  retried for several minutes, and an expired session is renewed on its own.
+- Stopped? Run the same command again: finished files are skipped and half-finished ones continue from the last part
+  the server has. Its notes live in `~/Library/Application Support/cipherfilm-upload` (`~/.config/cipherfilm-upload`
+  on Linux, `%AppData%\cipherfilm-upload` on Windows), readable only by you, and hold item keys only in encrypted form.
+  Thumbnails are made in a private temporary folder that is deleted at the end.
 - A full storage limit stops the run with a message; files larger than 8 GB are skipped.
 
-`make upload-e2e` tests it end to end on a Mac against a throwaway local server.
+## Export: your library in a folder
 
-## Getting your photos back without the app
+```bash
+./cipherfilm-darwin-arm64 export --server https://photos.example.com --email you@example.org --out ~/Pictures/Cipherfilm
+```
+
+- Originals come back unchanged under `Library/<year>/<year-month>/`, file dates set to the capture date, and your
+  albums as folders of links under `Albums/` (hard links where a disk allows no symbolic ones). Names and layout are
+  the same as `cipherfilm-decrypt`'s; two files with the same name in a month get the start of their id added.
+- `--include-trash` adds what is in the trash, under `Trash/`. The locked folder is exported with the rest, as by
+  `cipherfilm-decrypt`, and the summary says how many of its items there were; `--skip-locked` leaves them out.
+  Archived items go to `Library/` too. `--no-albums` skips the album folders.
+- Run it again later: only new items are downloaded (the list of what is there is in `.cipherfilm-export/` inside the
+  folder), and a download that stopped continues at its last whole part. A file you deleted from the folder is
+  written again.
+- Nothing in the folder is ever overwritten or deleted. Items you delete in the app stay in the export; a date you
+  change in the app does not move a file that was already exported; a renamed album gets a new folder.
+- Every file is checked as it is decrypted: each part against your keys, the whole against the checksum in its
+  metadata. A file goes into place only when all of it passed. Anything that doesn't authenticate is not written and
+  is listed by item id at the end (exit code 1); everything else is exported.
+- A folder belongs to one account on one server; exporting another account into it is refused.
+
+What a hostile server can and can't do to an export: it can leave items out, or hand out an older version of an item's
+metadata (`cipherfilm-decrypt` doesn't check that either). It can't make the tool write outside
+`--out`, write through a link placed in the folder, use more than a few hundred MB of memory, or accept content that
+doesn't authenticate under your keys. One exception is built into the format (docs/CRYPTO.md §3): items from the
+phone's background backup carry keys sealed to your account's public key, and anyone with that key, the server
+included, could add an item of that kind. The apps show such items too.
+
+`make upload-test` runs the unit tests (also the hostile-server cases), `make cli-e2e` imports and exports end to end
+against a throwaway local server (Docker only), `make upload-e2e` tests the import on a Mac with real HEIC and video.
+
+## Getting your photos back without a server
 
 If the server or its container is gone, your data is still enough. `tools/decrypt` is a separate, self-contained
 program (no network, no Docker, no Cipherfilm code) that restores the original files straight from the data folder.
 
-Every release on the Releases page has ready-made binaries for macOS (Apple silicon and Intel), Linux (amd64
-and arm64) and Windows, with a `SHA256SUMS` file. Or build them yourself:
-
-```bash
-make decrypt-tool          # builds dist/decrypt/cipherfilm-decrypt-darwin-arm64 (and -amd64, linux)
-```
-
-**Do this now and keep the binary next to your data and your backups.** You can build it again from `tools/decrypt` at any time with Go 1.26 or newer.
+**Download it now and keep the binary next to your data and your backups.** You can build it again from
+`tools/decrypt` at any time with Go 1.26 or newer.
 
 ```bash
 ./cipherfilm-decrypt-darwin-arm64 --list DATA_FOLDER                                  # accounts in it, needs no password

@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,5 +85,51 @@ func FuzzPadUnpad(f *testing.F) {
 			t.Fatalf("unpad(pad(%x)) = %x, %v", b, got, err)
 		}
 		unpad(b)
+	})
+}
+
+// The item list comes from the server, which `cipherfilm export` does not trust: any answer must end as items that
+// authenticated or as errors, never a panic, and every place it derives stays inside the export folder.
+func FuzzExportList(f *testing.F) {
+	master := make([]byte, 32)
+	ik := make([]byte, 32)
+	id := "00112233445566778899aabbccddeeff"
+	meta := encryptMeta([]byte(`{"name":"../a.jpg","size":3,"capture_ts":1e3}`), ik, id)
+	good, _ := json.Marshal(itemList{Items: []remoteItem{{ID: id, Size: 3, Count: 1, WrappedItemKey: b64.EncodeToString(wrapItemKey(ik, master, id)), MetaEnc: b64.EncodeToString(meta)}}})
+	f.Add(good)
+	f.Add([]byte(`{"items":[{"id":"../../x","size":-1,"segment_count":0}],"next":"x"}`))
+	f.Add([]byte(`{"items":[{"id":"00112233445566778899aabbccddeeff","size":9e99,"wrapped_item_key":"AQ","meta_enc":"AQ"}]}`))
+	f.Add([]byte(`not json`))
+	keys := newKeyRing(master, "", "a@example.org")
+	out := filepath.Join(os.TempDir(), "cf-fuzz-out")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var l itemList
+		if json.Unmarshal(data, &l) != nil {
+			return
+		}
+		for _, it := range l.Items {
+			e, err := openRecord(keys, it, len(data)%2 == 0)
+			if err != nil {
+				continue
+			}
+			if e.Size != it.Size || e.Count != segmentCount(e.Size) || !idRe.MatchString(e.ID) {
+				t.Fatalf("accepted %+v", it)
+			}
+			if p := placeFor(e); !within(out, filepath.Join(out, p)) || strings.Count(filepath.ToSlash(p), "/") != 3 {
+				t.Fatalf("place %q", p)
+			}
+		}
+	})
+}
+
+func FuzzSafeName(f *testing.F) {
+	for _, s := range []string{"a.jpg", "..", "../../x", "a/b\\c:d", "\x00\x1b[2J", strings.Repeat("ü", 150) + ".jpeg"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		n := safeName(s, "fallback")
+		if n == "" || n == "." || n == ".." || strings.ContainsAny(n, "/\\:*?\"<>|\x00") || len(n) > 216 || n != filepath.Base(n) {
+			t.Fatalf("safeName(%q) = %q", s, n)
+		}
 	})
 }

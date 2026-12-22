@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
 	"io"
@@ -13,12 +14,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
 
 const (
@@ -191,7 +194,7 @@ func readInfo(f *localFile) *fileInfo {
 type thumbs struct{ thumb, preview []byte }
 
 // makeThumbs renders the 640 px thumbnail and the 2048 px preview as JPEG. Images go through sips (it reads HEIC and
-// DNG); videos through QuickLook (qlmanage), else ffmpeg. Without either, the file uploads without a thumbnail, as
+// DNG) on a Mac, elsewhere through imageWithoutSips; videos through QuickLook (qlmanage), else ffmpeg. Without either, the file uploads without a thumbnail, as
 // in the web app. It also fills in the width and height when the file did not say.
 func makeThumbs(ctx context.Context, f *localFile, info *fileInfo, tmp string) (*thumbs, error) {
 	dir, err := os.MkdirTemp(tmp, "t-")
@@ -202,7 +205,7 @@ func makeThumbs(ctx context.Context, f *localFile, info *fileInfo, tmp string) (
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	var src string
-	if f.Kind == "image" {
+	if f.Kind == "image" && haveTool("sips") {
 		w, h := sipsSize(ctx, f.Path)
 		if w > 0 && h > 0 {
 			if info.orientation >= 5 && info.orientation <= 8 {
@@ -217,6 +220,10 @@ func makeThumbs(ctx context.Context, f *localFile, info *fileInfo, tmp string) (
 		}
 		if out, err := exec.CommandContext(ctx, "sips", append(args, f.Path, "--out", src)...).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("sips: %v %s", err, strings.TrimSpace(string(out)))
+		}
+	} else if f.Kind == "image" {
+		if src, err = imageWithoutSips(ctx, f, info, dir); err != nil {
+			return nil, err
 		}
 	} else {
 		if src, err = videoFrame(ctx, f.Path, dir); err != nil {
@@ -253,7 +260,72 @@ func makeThumbs(ctx context.Context, f *localFile, info *fileInfo, tmp string) (
 	return &thumbs{thumb, preview}, nil
 }
 
+func haveTool(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+// maxDecodePixels keeps a decoded image within a few hundred MB of memory.
+const maxDecodePixels = 100_000_000
+
+// imageWithoutSips is the way to a thumbnail where macOS's sips isn't there (Linux, Windows): JPEG, PNG, GIF and WebP are
+// decoded here; HEIC and DNG go through ImageMagick if it is installed, else the file uploads without a thumbnail (as
+// in the web app for files the browser can't show). It also fills in the width and height when the file didn't say.
+func imageWithoutSips(ctx context.Context, f *localFile, info *fileInfo, dir string) (string, error) {
+	switch strings.ToLower(filepath.Ext(f.Path)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp":
+		if f.Size > 512<<20 {
+			return "", errors.New("too large a file to decode here")
+		}
+		h, err := os.Open(f.Path)
+		if err != nil {
+			return "", err
+		}
+		cfg, _, err := image.DecodeConfig(h)
+		h.Close()
+		if err != nil {
+			return "", err
+		}
+		if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxDecodePixels {
+			return "", fmt.Errorf("%dx%d pixels is more than this tool decodes", cfg.Width, cfg.Height)
+		}
+		if info.Meta.Width == 0 {
+			w, h := cfg.Width, cfg.Height
+			if info.orientation >= 5 && info.orientation <= 8 {
+				w, h = h, w
+			}
+			info.Meta.Width, info.Meta.Height = w, h
+		}
+		return f.Path, nil // decoded below; its EXIF orientation is applied there
+	}
+	magick := ""
+	if haveTool("magick") {
+		magick = "magick"
+	} else if runtime.GOOS != "windows" && haveTool("convert") { // Windows has a convert.exe of its own (disks)
+		magick = "convert"
+	}
+	if magick == "" {
+		return "", errors.New("no thumbnail for this kind of file without ImageMagick (install it for HEIC and DNG)")
+	}
+	coder := map[string]string{".heic": "heic", ".heif": "heic", ".dng": "dng"}[strings.ToLower(filepath.Ext(f.Path))]
+	if coder == "" {
+		return "", errors.New("no thumbnail for this kind of file")
+	}
+	out := filepath.Join(dir, "p.jpg")
+	// the first image only, read with the decoder the extension names (never guessed from the content), turned
+	// upright, at most the preview's size
+	cmd := exec.CommandContext(ctx, magick, "-limit", "memory", "512MiB", "-limit", "disk", "2GiB", coder+":"+f.Path+"[0]",
+		"-auto-orient", "-resize", fmt.Sprintf("%dx%d>", previewPx, previewPx), "-quality", "95", "jpg:"+out)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("%s: %v %s", magick, err, strings.TrimSpace(string(b)))
+	}
+	return out, nil
+}
+
 func sipsSize(ctx context.Context, p string) (int, int) {
+	if !haveTool("sips") {
+		return 0, 0
+	}
 	out, err := exec.CommandContext(ctx, "sips", "-g", "pixelWidth", "-g", "pixelHeight", p).Output()
 	if err != nil {
 		return 0, 0

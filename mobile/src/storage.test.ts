@@ -82,4 +82,30 @@ describe("storage overview", () => {
     expect(s.diskShare({ disk_free_bytes: 25, disk_total_bytes: 100 })).toBe(0.75);
     expect(s.diskShare({ disk_free_bytes: 0, disk_total_bytes: 0 })).toBeNull();
   });
+  it("gives Devices each device's backup by id, and nothing from a server without the overview", async () => {
+    const phone = { id: "p", device: "Pixel 8 (Android app)", last_seen: NOW, last_upload_at: NOW - DAY, auto_backup: true, backup_stale: false };
+    const web = { id: "w", device: "Firefox on macOS", last_seen: NOW, last_upload_at: 0, auto_backup: false, backup_stale: false };
+    st.reply = () => account({ devices: [phone, web] });
+    const m = await s.loadMyBackup();
+    expect(st.calls).toEqual([{ method: "GET", path: "/api/me/storage" }]);
+    expect(m.get("p")).toEqual(phone);
+    expect(m.get("w")).toEqual(web);
+    st.reply = () => { throw new Error("not found"); };
+    expect((await s.loadMyBackup()).size).toBe(0);
+  });
+
+  it("says a device's last upload in Devices only where there is something to say", () => {
+    expect(s.uploadLine(undefined, NOW)).toBe("");
+    expect(s.uploadLine({ last_upload_at: 0, auto_backup: false }, NOW)).toBe(""); // a browser that never uploaded
+    expect(s.uploadLine({ last_upload_at: 0, auto_backup: true }, NOW)).toBe("No upload recorded yet");
+    expect(s.uploadLine({ last_upload_at: NOW - 3 * DAY, auto_backup: false }, NOW)).toBe("Last upload 3 days ago");
+    setLang("de");
+    expect(s.uploadLine({ last_upload_at: NOW - DAY, auto_backup: true }, NOW)).toBe("Letzter Upload gestern");
+  });
+
+  it("counts the person's own devices whose backup seems stuck", () => {
+    const d = (backup_stale: boolean) => ({ id: "x", device: "", last_seen: NOW, last_upload_at: NOW - 9 * DAY, auto_backup: true, backup_stale });
+    expect(s.staleDevices(account())).toBe(0);
+    expect(s.staleDevices(account({ devices: [d(true), d(false), d(true)] }))).toBe(2);
+  });
 });

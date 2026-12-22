@@ -20,7 +20,7 @@ import { mapProvider, mapProviderLong, setMapOn, useMapOn } from "../mapConsent"
 import { IDEA_FORM, reportUrl, summary, thisPhone } from "../report";
 import { PLAY_APP_LISTING, PLAY_LISTING, rateOffered, shareMessage } from "../shareApp";
 import { isAdmin } from "../admin";
-import { type AccountStorage, loadMyStorage } from "../storage";
+import { type AccountStorage, loadMyStorage, staleDevices, staleSummary } from "../storage";
 import { StorageView } from "../StorageView";
 import { NoticeAlertsSwitch } from "../NoticeAlertsSetting";
 import { text } from "../tokens";
@@ -43,6 +43,7 @@ export default function Account() {
   const [usage, setUsage] = useState<{ used_bytes: number; quota_bytes: number; unlimited: boolean }>();
   const [storage, setStorage] = useState<AccountStorage>();
   const [error, setError] = useState<string>();
+  const stale = storage ? staleDevices(storage) : 0;
   const [confirmOut, setConfirmOut] = useState(false);
   // Delete account: a warning, then the password (checked here first, then sent as the sign-in proof) and, while
   // two-step sign-in is on, the second step (also when the server says so: it was turned on elsewhere meanwhile)
@@ -116,51 +117,64 @@ export default function Account() {
         <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
         <Appbar.Content title={t("Account")} titleStyle={text.page} />
       </Appbar.Header>
+      {/* Grouped as the web's Account: who and how much at the top; then the library, security (account-wide), this
+          phone's lock and privacy, help and about; leaving and deleting last. Devices (with each one's last upload)
+          has its own screen, so the summary only points there when a phone seems to have stopped backing up. */}
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 24 }}>
         <View style={st.block}>
           <Text variant="titleMedium" numberOfLines={1}>{me?.user.email}</Text>
           <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }} numberOfLines={1}>{server.replace(/^https:\/\//, "")}</Text>
+          {storage ? (
+            <View style={{ marginTop: 16 }}><StorageView a={storage} compact /></View>
+          ) : usage ? (
+            <View style={{ marginTop: 16 }}>
+              <Text variant="bodyMedium" style={{ marginBottom: 8 }}>
+                {usage.unlimited ? t("{used} used", { used: gb(usage.used_bytes) }) : t("{used} of {quota} used", { used: gb(usage.used_bytes), quota: gb(usage.quota_bytes) })}
+              </Text>
+              {!usage.unlimited ? <ProgressBar progress={Math.min(1, usage.used_bytes / Math.max(1, usage.quota_bytes))} color={th.colors.primary} style={{ height: 5, borderRadius: 3, backgroundColor: th.colors.outlineVariant }} /> : null}
+            </View>
+          ) : null}
         </View>
-        {storage ? (
-          <View style={st.block}>
-            <Text variant="labelLarge" style={{ color: th.colors.onSurfaceVariant, marginBottom: 6 }}>{t("Storage and backup")}</Text>
-            <StorageView a={storage} compact />
-          </View>
-        ) : usage ? (
-          <View style={st.block}>
-            <Text variant="bodyMedium" style={{ marginBottom: 8 }}>
-              {usage.unlimited ? t("{used} used", { used: gb(usage.used_bytes) }) : t("{used} of {quota} used", { used: gb(usage.used_bytes), quota: gb(usage.quota_bytes) })}
-            </Text>
-            {!usage.unlimited ? <ProgressBar progress={Math.min(1, usage.used_bytes / Math.max(1, usage.quota_bytes))} color={th.colors.primary} style={{ height: 5, borderRadius: 3, backgroundColor: th.colors.outlineVariant }} /> : null}
-          </View>
-        ) : null}
+        {stale ? <List.Item title={staleSummary(stale)} titleNumberOfLines={3} titleStyle={{ color: th.colors.error }} description={t("Devices")}
+          left={() => <View style={st.icon}><Icon name="phone" color={th.colors.error} /></View>} onPress={() => router.push("/devices")} style={st.item} /> : null}
         <View style={{ paddingHorizontal: 16 }}><Problem>{error}</Problem></View>
+        {isAdmin(me) ? <List.Item title={t("Administration")} description={t("People, invites, storage limits and the server")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="users" color={th.colors.primary} /></View>} onPress={() => router.push("/admin")} style={st.item} /> : null}
+
         <Divider />
+        <List.Subheader>{t("Photos")}</List.Subheader>
         <List.Item title={t("Backup")} description={t("Back up new photos and videos automatically")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="cloud" color={th.colors.primary} /></View>} onPress={() => router.push("/backup")} style={st.item} />
         <List.Item title={t("Search and people")} description={t("Find photos by what and who is in them")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="search" color={th.colors.primary} /></View>} onPress={() => router.push("/search-settings")} style={st.item} />
-        <List.Item title={t("Devices")} description={t("Where you're signed in")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/devices")} style={st.item} />
-        <List.Item title={t("Sign in with passkey")} description={t("Sign in and unlock without your password")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
-        <List.Item title={t("Two-step sign-in")} description={me?.two_factor ? t("On: a new sign-in also needs a code") : t("Off: ask for a code from an authenticator app too")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />
-        <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />
-        {isAdmin(me) ? <List.Item title={t("Administration")} description={t("People, invites, storage limits and the server")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="users" color={th.colors.primary} /></View>} onPress={() => router.push("/admin")} style={st.item} /> : null}
-        <List.Item title={t("Free up space")} description={t("Remove photos from this phone that are already in Cipherfilm")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/free-space")} style={st.item} />
-        <List.Item title={t("Duplicates and similar photos")} description={t("Find photos that are there twice or look nearly the same")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="similar" color={th.colors.primary} /></View>} onPress={() => router.push("/duplicates")} style={st.item} />
-        {me?.map ? <SwitchItem title={t("Map")} description={t("Your photos on a map. Map images from {who}.", { who: mapProviderLong() })}
-          left={() => <View style={st.icon}><Icon name="map" color={th.colors.primary} /></View>}
-          value={mapOn} onValueChange={(v) => setMapOn(v)} style={st.item} /> : null}
         <SwitchItem title={t("Memories")} description={t("Show photos from this day in earlier years, a look back at each year, and trips suggested in Albums. Found on this phone; the server learns nothing unless you save a trip as an album.")}
           left={() => <View style={st.icon}><Icon name="photos" color={th.colors.primary} /></View>}
           value={memoriesOn} onValueChange={setMemoriesOn} style={st.item} />
         {memoriesOn ? <List.Item title={t("Custom reviews")} description={t("Your own searches as a story, daily, weekly or monthly")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="sparkle" color={th.colors.primary} /></View>} onPress={() => router.push("/reviews")} style={st.item} /> : null}
+        {me?.map ? <SwitchItem title={t("Map")} description={t("Your photos on a map. Map images from {who}.", { who: mapProviderLong() })}
+          left={() => <View style={st.icon}><Icon name="map" color={th.colors.primary} /></View>}
+          value={mapOn} onValueChange={(v) => setMapOn(v)} style={st.item} /> : null}
+        <List.Item title={t("Duplicates and similar photos")} description={t("Find photos that are there twice or look nearly the same")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="similar" color={th.colors.primary} /></View>} onPress={() => router.push("/duplicates")} style={st.item} />
+        <List.Item title={t("Free up space")} description={t("Remove photos from this phone that are already in Cipherfilm")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/free-space")} style={st.item} />
+
+        <Divider />
+        <List.Subheader>{t("Security")}</List.Subheader>
+        <List.Item title={t("Two-step sign-in")} description={me?.two_factor ? t("On: a new sign-in also needs a code") : t("Off: ask for a code from an authenticator app too")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />
+        <List.Item title={t("Sign in with passkey")} description={t("Sign in and unlock without your password")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
+        <List.Item title={t("Devices")} description={t("Where you're signed in, and when each last uploaded")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/devices")} style={st.item} />
+        <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />
+        <Text variant="bodySmall" style={[st.note, { color: th.colors.onSurfaceVariant }]}>
+          {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. Change your password and make a new recovery key in Cipherfilm in the browser.")}
+        </Text>
+
+        <Divider />
+        <List.Subheader>{t("This phone")}</List.Subheader>
         <SwitchItem title={t("Unlock with fingerprint or face")}
           description={bioOk || biometric ? t("Your key stays in this phone's secure hardware") : t("Set up fingerprint or face unlock in Android settings first")}
           left={() => <View style={st.icon}><Icon name="fingerprint" color={bioOk || biometric ? th.colors.primary : th.colors.onSurfaceDisabled} /></View>}
@@ -174,43 +188,43 @@ export default function Account() {
           description={t("Two strong shakes lock and close Cipherfilm")}
           left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>}
           value={shake} onValueChange={setShake} style={st.item} />
-        <SwitchItem title={t("Ask before Back closes the app")}
-          description={t("On Photos, Search, Albums and Map")}
-          left={() => <View style={st.icon}><Icon name="back" color={th.colors.primary} /></View>}
-          value={askClose} onValueChange={setAskBeforeClosing} style={st.item} />
         <SwitchItem title={t("Allow screenshots")}
           description={shots ? t("Other apps and the recent-apps preview can see what's on screen") : t("Blocked, and recent apps show only the icon")}
           left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>}
           value={shots} onValueChange={setScreenshots} style={st.item} />
-        <List.Item title={t("Lock now")} description={t("Unlock again to see your photos")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => leave("lock")} style={st.item} />
-        <List.Item title={t("Sign out")} description={t("Removes your account from this phone")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="logout" color={th.colors.primary} /></View>} onPress={() => setConfirmOut(true)} style={st.item} />
-        <List.Item title={t("Delete account")} titleStyle={{ color: th.colors.error }} description={t("Deletes your account and all your photos")}
-          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="trash" color={th.colors.error} /></View>} onPress={() => setDel("warn")} style={st.item} />
+        <SwitchItem title={t("Ask before Back closes the app")}
+          description={t("On Photos, Search, Albums and Map")}
+          left={() => <View style={st.icon}><Icon name="back" color={th.colors.primary} /></View>}
+          value={askClose} onValueChange={setAskBeforeClosing} style={st.item} />
+
         <Divider />
-        <Text variant="bodySmall" style={[st.block, { color: th.colors.onSurfaceVariant }]}>
-          {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. Change your password and make a new recovery key in Cipherfilm in the browser.")}
-        </Text>
-        <Divider />
-        <List.Subheader>{t("About")}</List.Subheader>
-        <List.Item title={t("App version")} description={app ?? t("Unknown")} style={st.item} />
-        <List.Item title={t("Server version")} description={serverVersion ?? t("Unknown")} style={st.item} />
-        <List.Item title={t("Privacy policy")} description={privacyUrl().replace("https://", "")}
-          onPress={() => { expectAway(); Linking.openURL(privacyUrl()); }} style={st.item} />
-        {/* the sources ask to be named: GeoNames for the place names (always used), the text-in-photos models' license, OpenStreetMap for the map */}
-        <List.Item title={t("Credits")} description={[t("Place names: GeoNames, CC BY 4.0."), t("Text recognition: PaddleOCR models, Apache 2.0."), me?.map ? (mapProvider() === "OpenFreeMap" ? t("Map data © OpenStreetMap contributors, © OpenMapTiles.") : t("Map data: see the credits on the map.")) : ""].filter(Boolean).join(" ")}
-          descriptionNumberOfLines={4} style={st.item} />
+        <List.Subheader>{t("Help and about")}</List.Subheader>
+        <List.Item title={t("Report a problem")} description={t("Opens the issue form in the browser")}
+          onPress={() => setReport(true)} style={st.item} />
+        <List.Item title={t("Suggest an idea")} description={t("Opens the idea form in the browser")}
+          onPress={() => { expectAway(); inBrowser(IDEA_FORM); }} style={st.item} />
         <List.Item title={t("How Cipherfilm works")} description={t("The short introduction again")}
           onPress={() => router.push({ pathname: "/welcome", params: { again: "1" } })} style={st.item} />
         <List.Item title={t("Share Cipherfilm")} description={t("Send a link to the app, or copy it")}
           onPress={() => { expectAway(); Share.share({ message: shareMessage() }, { dialogTitle: t("Share Cipherfilm") }).catch(() => {}); }} style={st.item} />
         {rateOffered() ? <List.Item title={t("Rate Cipherfilm")} description={t("Opens the app's page in the Play Store")}
           onPress={() => { expectAway(); Linking.openURL(PLAY_APP_LISTING).catch(() => inBrowser(PLAY_LISTING)); }} style={st.item} /> : null}
-        <List.Item title={t("Suggest an idea")} description={t("Opens the idea form in the browser")}
-          onPress={() => { expectAway(); inBrowser(IDEA_FORM); }} style={st.item} />
-        <List.Item title={t("Report a problem")} description={t("Opens the issue form in the browser")}
-          onPress={() => setReport(true)} style={st.item} />
+        <List.Item title={t("Privacy policy")} description={privacyUrl().replace("https://", "")}
+          onPress={() => { expectAway(); Linking.openURL(privacyUrl()); }} style={st.item} />
+        <List.Item title={t("App version")} description={app ?? t("Unknown")} style={st.item} />
+        <List.Item title={t("Server version")} description={serverVersion ?? t("Unknown")} style={st.item} />
+        {/* the sources ask to be named: GeoNames for the place names (always used), the text-in-photos models' license, OpenStreetMap for the map */}
+        <List.Item title={t("Credits")} description={[t("Place names: GeoNames, CC BY 4.0."), t("Text recognition: PaddleOCR models, Apache 2.0."), me?.map ? (mapProvider() === "OpenFreeMap" ? t("Map data © OpenStreetMap contributors, © OpenMapTiles.") : t("Map data: see the credits on the map.")) : ""].filter(Boolean).join(" ")}
+          descriptionNumberOfLines={4} style={st.item} />
+
+        {/* leaving and deleting last, the one that can't be undone at the very end */}
+        <Divider />
+        <List.Item title={t("Lock now")} description={t("Unlock again to see your photos")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => leave("lock")} style={st.item} />
+        <List.Item title={t("Sign out")} description={t("Removes your account from this phone")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="logout" color={th.colors.primary} /></View>} onPress={() => setConfirmOut(true)} style={st.item} />
+        <List.Item title={t("Delete account")} titleStyle={{ color: th.colors.error }} description={t("Deletes your account and all your photos")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="trash" color={th.colors.error} /></View>} onPress={() => setDel("warn")} style={st.item} />
       </ScrollView>
       <Portal>
         <Dialog visible={pickLock} onDismiss={() => setPickLock(false)}>
@@ -285,6 +299,7 @@ export default function Account() {
 
 const st = StyleSheet.create({
   block: { paddingHorizontal: 16, paddingVertical: 16 },
+  note: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16 },
   item: { minHeight: 64, paddingHorizontal: 8 },
   icon: { width: 40, alignItems: "center", justifyContent: "center", marginLeft: 8 },
   stacked: { flexDirection: "column", alignItems: "flex-end", gap: 4 },

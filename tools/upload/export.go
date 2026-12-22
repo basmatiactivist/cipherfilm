@@ -49,7 +49,7 @@ Options:
 `
 
 type exportOptions struct {
-	server, email, pwFile, caFile, out  string
+	server, email, pwFile, caFile, out string
 	includeTrash, skipLocked, noAlbums bool
 	parallel                           int
 }
@@ -211,12 +211,11 @@ func openRecord(keys *keyRing, it remoteItem, trashed bool) (*exportItem, error)
 		return nil, errors.New("its metadata could not be verified")
 	}
 	var m struct {
-		Name         any `json:"name"`
-		Size         any `json:"size"`
-		CaptureTS    any `json:"capture_ts"`
-		LastModified any `json:"lastModified"`
-		Locked       any `json:"locked"`
-		SHA256       any `json:"sha256"`
+		Name      any `json:"name"`
+		Size      any `json:"size"`
+		CaptureTS any `json:"capture_ts"`
+		Locked    any `json:"locked"`
+		SHA256    any `json:"sha256"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, errors.New("its metadata is unreadable")
@@ -226,11 +225,10 @@ func openRecord(keys *keyRing, it remoteItem, trashed bool) (*exportItem, error)
 	}
 	e := &exportItem{remoteItem: it, trashed: trashed, key: ik}
 	e.name, _ = m.Name.(string)
+	// as cipherfilm-decrypt: the capture date, else (none, or not after 1970) the upload date
 	var ok bool
-	if e.when, ok = msTime(m.CaptureTS); !ok {
-		if e.when, ok = msTime(m.LastModified); !ok {
-			e.when = time.Unix(max(0, min(it.Created, 253402300799)), 0)
-		}
+	if e.when, ok = msTime(m.CaptureTS); !ok || e.when.UnixMilli() <= 0 {
+		e.when = time.Unix(max(0, min(it.Created, 253402300799)), 0)
 	}
 	e.locked = m.Locked == true
 	if s, _ := m.SHA256.(string); sha256Re.MatchString(s) {
@@ -763,4 +761,3 @@ func (x *exporter) progress(stop <-chan struct{}, finished *atomic.Int64, total,
 		}
 	}
 }
-

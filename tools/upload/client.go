@@ -67,8 +67,8 @@ type client struct {
 	// askCode asks for the second step of a two-step sign-in (kind "totp" or "recovery"); nil: there is nobody to ask
 	askCode func(kind string) (string, error)
 	mu      sync.Mutex
-	csrf           string
-	gen            int64 // bumped on every sign-in
+	csrf    string
+	gen     int64 // bumped on every sign-in
 
 	sent atomic.Int64 // bytes of request bodies written, for the progress line
 	// tests shorten the waits

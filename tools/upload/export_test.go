@@ -326,10 +326,10 @@ func TestExportWritesTheLibraryAndOnlyNewItemsLater(t *testing.T) {
 	}
 	got := e.files()
 	want := map[string][]byte{
-		"Library/" + ym(d1) + "/IMG_0001.JPG":                          a.data,
-		"Library/" + ym(d1) + "/img_0001-" + c.id[:6] + ".jpg":         c.data,
-		"Library/" + ym(d2) + "/clip.mov":                              b.data,
-		"Library/" + ym(d2) + "/empty.png":                             nil,
+		"Library/" + ym(d1) + "/IMG_0001.JPG":                  a.data,
+		"Library/" + ym(d1) + "/img_0001-" + c.id[:6] + ".jpg": c.data,
+		"Library/" + ym(d2) + "/clip.mov":                      b.data,
+		"Library/" + ym(d2) + "/empty.png":                     nil,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got files %v", got)

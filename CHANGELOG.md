@@ -7,6 +7,8 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-12-22
+
 ### Security
 - Post-quantum protection for what the Android app writes without the master key: photos from the background backup
   and search index entries are now sealed with X-Wing (X25519 together with ML-KEM-768), so a copy of the server's
@@ -31,8 +33,10 @@ version into the GitHub release notes, so a release cannot be published without 
   are stored, so turning it on meanwhile can't be skipped. A new sign-in passkey must be finished with the second step
   it began with. A password change from another device than the one that made the recovery key shows the
   recovery-key notice again.
-- Server: wrong passkey answers no longer block a right one from the same address; the rate limiters have a size
-  bound; the passkey origin takes a port only from `PUBLIC_HOSTS`.
+- Server: wrong passkey answers no longer block a right one from the same address; the rate limiters keyed by address
+  have a size bound and drop their oldest entries when full. The passkey origin takes a port only from `PUBLIC_HOSTS`:
+  a server reached on a port other than 443 must list the name with its port there, and the server warns at start
+  when `PUBLIC_HOSTS` is not set.
 - `cipherfilm-decrypt` opens a backup's database read-only and without trusting anything in it.
 - Release builds use the newest Go 1.27 patch release.
 

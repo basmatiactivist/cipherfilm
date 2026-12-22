@@ -1,0 +1,1 @@
+Post-Quanten-Schutz: Fotos aus der Hintergrundsicherung und der Suchindex sind jetzt so verschlüsselt, dass auch künftige Quantencomputer sie nicht öffnen können. Jede Passkey-Abfrage, die im Browser weitergehen würde, fragt vorher. Nach dem Sperren wird nichts mehr gespeichert, und die App sagt, wenn das Sperren einen Upload anhält.

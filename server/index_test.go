@@ -391,3 +391,30 @@ func TestIndexListCountsTheFamily(t *testing.T) {
 		t.Fatalf("later page: %v", c)
 	}
 }
+
+// One model download per account at a time: an account that holds one (reading it slowly) gets no second place, and
+// the server's places stay free for the others.
+func TestModelPassThroughIsOnePerAccount(t *testing.T) {
+	fakeModelHost(t)
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	u, _ := e.app.userByEmail("admin@x.org")
+	release, ok := e.app.modelBusy.take(u.ID, 1) // admin's download under way
+	if !ok {
+		t.Fatal("take")
+	}
+	if code, _ := admin.model("clip-b32-text.onnx"); code != 503 {
+		t.Fatalf("a second download of the same account: %d", code)
+	}
+	if code, _ := bob.model("clip-b32-text.onnx"); code != 200 {
+		t.Fatalf("another account: %d", code)
+	}
+	release()
+	if code, _ := admin.model("clip-b32-text.onnx"); code != 200 {
+		t.Fatalf("after the first ended: %d", code)
+	}
+	if len(modelSlots) != 0 {
+		t.Fatal("server places still held")
+	}
+}

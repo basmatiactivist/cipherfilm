@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The reference for text in photos (docs/SEARCH.md "Text in photos"): the same steps the Android app (Ocr.kt) and the
-Mac app (Ocr.swift) take, written plainly, so their output can be checked against it.
+"""The reference for text in photos (docs/SEARCH.md "Text in photos"): the same steps the Android app (Ocr.kt) takes,
+written plainly, so their output can be checked against it.
 
     python3 -I scripts/ocr-reference.py <models dir> <image>...      prints the text found and the time per image
     python3 -I scripts/ocr-reference.py <models dir> --fixture <out.png>   draws the test picture the apps' tests use

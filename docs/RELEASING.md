@@ -7,16 +7,6 @@ Versions follow [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`.
 - **MAJOR** (2.0.0): anything that needs action from the operator or changes the encrypted format.
   The crypto format version is part of `docs/CRYPTO.md`; a format change is always a major release.
 
-## The Mac app in pull requests
-
-GitHub's macOS runners were often not handed out for hours, so the Mac workflow no longer runs on pushes and pull
-requests (it still runs for a release tag, and by hand). A change that touches `mac/`, `web/src/places/` or the
-shared test vectors is built and tested on a Mac before it is merged:
-
-```sh
-cd mac && swift build && swift test
-```
-
 ## Cutting a release
 
 1. Move the entries from `## [Unreleased]` in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section.
@@ -50,12 +40,12 @@ The `Release` workflow then:
    `ghcr.io/<owner>/cipherfilm` as `X.Y.Z`, and as `X.Y`, `X` and `latest` only where it is the highest release
    (a fix for an older line, `v2.0.9` after `v2.3.0`, gets `2.0.9` and `2.0` but leaves `2` and `latest` alone;
    pre-release tags such as `v1.1.0-rc.1` only get their own tag), with provenance and an SBOM;
-3. builds the offline decrypt tool for macOS, Linux and Windows and the Mac uploader (`cipherfilm-upload`, Apple
-   silicon and Intel) plus `SHA256SUMS`;
+3. builds the offline decrypt tool and the command-line tool `cipherfilm` (import and export) for macOS, Linux and
+   Windows, plus `SHA256SUMS`;
 4. builds the Android APK (`cipherfilm-android-X.Y.Z.apk`, signed with the app signing key), the Google Play App
    Bundle (`cipherfilm-play-X.Y.Z.aab`, `CF_STORE=play`, signed with the key Play takes for uploads; see "Google Play" below), checks
    both for 16 KB memory pages (`mobile/scripts/check-page-size.sh`) and the Play manifest
-   (`mobile/scripts/check-play-manifest.sh`), and builds the Mac app (`cipherfilm-mac-X.Y.Z.zip`, unsigned);
+   (`mobile/scripts/check-play-manifest.sh`);
 5. creates the GitHub Release with the changelog section as notes and everything attached, after checking that the
    tag still points at the commit that was built. On the public repository every attached file also gets a signed
    build provenance (`gh attestation verify <file> --repo <owner>/cipherfilm`): `SHA256SUMS` sits next to the files
@@ -64,28 +54,10 @@ The `Release` workflow then:
    `alpha`) and to **production** (full rollout; Play reviews it before it goes live), not for pre-releases (see
    "Google Play from CI" below). The **Google Play promote** workflow stays for a staged rollout or a run by hand.
 
-GitHub's macOS arm64 runners are sometimes unavailable for a long time ("not acquired by Runner … capacity
-constraints"). The release then goes out without the Mac app. First choice: **Re-run failed jobs** on the release run
-once runners are back; the release job then attaches the Mac app (with provenance) and a new `SHA256SUMS` to the
-existing release, and Google Play is left alone. If that isn't possible, build it locally from the tagged commit and
-attach it:
-
-```bash
-git worktree add /tmp/cf-rel vX.Y.Z && cd /tmp/cf-rel/mac
-./scripts/fetch-onnxruntime.sh && ./scripts/bundle.sh
-ditto -c -k --keepParent "build/Cipherfilm.app" cipherfilm-mac-X.Y.Z.zip
-../scripts/check-artifacts.sh cipherfilm-mac-X.Y.Z.zip   # must say "clean"
-gh release upload vX.Y.Z cipherfilm-mac-X.Y.Z.zip   # then add its line to SHA256SUMS
-```
-
-A Mac app attached this way has no build provenance (it was not built by the workflow). Say so in the release notes,
-and attach it only from the tagged commit, built on your own machine.
-
 **Nothing built on a personal machine goes up without `scripts/check-artifacts.sh`.** Compilers write source and
 cache paths into binaries, and on a Mac those start with the home folder, which is named after the person. Releases
-1.8.0 to 1.11.1 had locally built Mac apps and APKs with such paths; they were removed from the releases. The check
-unpacks `.zip` and `.apk` files and fails on the home folder or the user name. `mac/scripts/bundle.sh` maps the
-repository to `.` and the home folder to `~` for that reason. An Android APK built locally needs the same care:
+1.8.0 to 1.11.1 had locally built apps and APKs with such paths; they were removed from the releases. The check
+unpacks `.zip` and `.apk` files and fails on the home folder or the user name. An Android APK built locally needs care:
 build it from a worktree outside the home folder with `GRADLE_USER_HOME` there too (the native libraries keep
 Gradle cache paths), then run the check. CI builds don't have the problem (their paths name no one).
 
@@ -187,18 +159,15 @@ Insights › Dependency graph › Dependabot: a rejected file stops every update
   reports them to the dependency graph (GitHub doesn't read Gradle builds itself). Docker images get no Dependabot
   alerts; `.github/workflows/image-scan.yml` scans the published server image with Trivy (weekly, after each
   release) and lists what it finds under Security › Code scanning.
-- **The Mac app's Swift packages** (`swift-sodium`, pinned exactly in `mac/Package.swift`): the package needs the
-  ONNX Runtime framework that `mac/scripts/fetch-onnxruntime.sh` downloads, so Dependabot can't resolve it. Check
-  swift-sodium's releases by hand before each release, like ONNX Runtime's version in that script (on
-  nuget.org, `Microsoft.ML.OnnxRuntime`; keep it the same version as Android's `onnxruntime-android` from Maven Central).
 - **Caddy's Cloudflare module** in `deploy/tailnet/domain/Dockerfile` (`xcaddy build --with
   github.com/caddy-dns/cloudflare@…`) is invisible to Dependabot; check its releases by hand.
 - **Helper images** in the `Makefile` and `scripts/` (`alpine`, `golang`, `node`) are invisible to Dependabot.
   Check them by hand before each release; Go and Node must match the `Dockerfile`. The `alpine` of `scripts/` is pinned by digest, the same as the `Dockerfile`'s: move them together.
 - **The image build's own images** in `release.yml` are invisible to Dependabot too: the BuildKit daemon
-  (`driver-opts` of `setup-buildx-action`, `moby/buildkit` by digest) and QEMU (`image` of `setup-qemu-action`,
-  `tonistiigi/binfmt`, taken without the Actions cache). Move them by hand: `docker buildx imagetools inspect
-  moby/buildkit:buildx-stable-1` shows the current digest. The `Dockerfile` has no `# syntax=` line, so BuildKit's
+  (`driver-opts` of `setup-buildx-action`, `moby/buildkit` by digest), QEMU (`image` of `setup-qemu-action`,
+  `tonistiigi/binfmt` by digest, taken without the Actions cache) and the SBOM generator (`attests` of
+  `build-push-action`, `docker/buildkit-syft-scanner` by digest). Move them by hand: `docker buildx imagetools inspect
+  <image>:<tag>` shows the current digest. The `Dockerfile` has no `# syntax=` line, so BuildKit's
   built-in frontend reads it and no frontend image is fetched.
 
 ## Weekly canary
@@ -210,9 +179,7 @@ the latest release's tag, not master, and tests it against the newest releases o
 - the end-to-end tests with the newest Playwright, in Chromium, Firefox and WebKit;
 - the Android app built for the newest stable Android version and started on its emulator, and the same APK started
   on the current Android beta's emulator (the next Android; that leg passes with a note while no beta is out);
-- Google Play's rule that the target API is at most one version behind the newest;
-- the Mac app built and tested on the newest stable macOS runner with the newest stable Xcode, and any macOS API the
-  app uses that Apple newly deprecated (known ones are listed in `.github/canary/mac-deprecations.txt`).
+- Google Play's rule that the target API is at most one version behind the newest.
 
 A failing part opens an issue "Canary: <part>" labelled `canary`; later runs comment on it while it fails and close it
 once it passes. Releases don't wait for it: CI and the release workflow keep their pinned versions.

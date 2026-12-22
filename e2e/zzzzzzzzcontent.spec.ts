@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pw } from "./creds";
 
-// Search by what is in a photo: the Android or Mac app stores an image vector per photo in the index, sealed to the
+// Search by what is in a photo: the Android app stores an image vector per photo in the index, sealed to the
 // account's public key. Here two photos get the text vectors of "dog" and "city at night" (LAION's ViT-B/32, the one
 // search model) from the Python reference (onnxruntime 1.31.1) as their image vectors, a third a random one. The
 // browser downloads the real text model from Hugging Face, turns the typed words into a vector in its worker and must rank the right photo first.

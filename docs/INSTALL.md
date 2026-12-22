@@ -105,29 +105,19 @@ Every APK is signed with the same key. To check it, compare the certificate's SH
 
 ## Mac
 
-File: `cipherfilm-mac-X.Y.Z.zip`, for Macs with Apple silicon and macOS 15 or newer. On Intel Macs, use the web app.
-
-1. Download the zip, open it and move **Cipherfilm** to **Applications**.
-2. Open it. The app is not signed and notarised by Apple yet, so macOS stops the first start.
-3. Open **System Settings › Privacy & Security**, scroll down and choose **Open Anyway** next to Cipherfilm. Confirm
-   with your password. After that it starts normally.
-
-**Updates:** quit the app and replace it in Applications with the newer one. If macOS stops it again, repeat step 3.
+The Mac app is discontinued and gets no more updates. On a Mac, use the web app in any current browser,
+and the command-line tools below for big imports and exports.
 
 ## Tools (optional)
 
 | File | What for |
 | --- | --- |
-| `cipherfilm-upload-darwin-arm64` / `-amd64` | Uploads a big folder from a Mac, encrypted, from the command line ([TOOLS.md](TOOLS.md#uploading-a-large-folder-from-a-mac)). |
+| `cipherfilm-<os>-<arch>` | The command-line tool: imports a big folder encrypted, and exports your library from the server as plain files ([TOOLS.md](TOOLS.md)). macOS, Linux and Windows. |
 | `cipherfilm-decrypt-<os>-<arch>` | Restores your originals from the server's data folder or a backup, without the app ([TOOLS.md](TOOLS.md#getting-your-photos-back-without-the-app)). macOS, Linux and Windows. |
 
-On macOS, a downloaded tool is blocked the first time, like the app. Make it executable and allow it once:
+On macOS, a downloaded tool is blocked the first time. Make it executable and allow it once:
 
 ```bash
 chmod +x cipherfilm-decrypt-darwin-arm64
 xattr -d com.apple.quarantine cipherfilm-decrypt-darwin-arm64
 ```
-
-## Coming later
-
-A Mac app signed and notarised by Apple.

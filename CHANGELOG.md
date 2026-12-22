@@ -7,16 +7,67 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-22
+
+### Added
+- `cipherfilm export`: your library from a running server into a folder on your computer, every file verified and
+  decrypted there (`Library/<year>/<year-month>/`, albums as links; trash and locked folder by choice). Run it again
+  and only what is new is downloaded; a stopped download continues. See docs/TOOLS.md.
+
 ### Removed
-- The public demo and the read-only demo accounts (`DEMO_ACCOUNTS`, `DEMO_LOGIN`) are gone: the server, the web,
-  Android and Mac apps, `deploy/demo` and the docs no longer carry them. A server that still sets these variables
+- The Mac app is discontinued: it gets no more updates and is no longer part of releases. Use the web app on the Mac,
+  and the command-line tools for big imports and exports. Installed Mac apps keep working with password sign-in until
+  a later server change breaks them; their passkey steps through the server's `/passkey` page stop working now (the
+  page no longer answers the Mac app's `cipherfilm-mac://` address, which any other app on a Mac could claim).
+- The public demo and the read-only demo accounts (`DEMO_ACCOUNTS`, `DEMO_LOGIN`) are gone: the server, the web
+  and Android apps, `deploy/demo` and the docs no longer carry them. A server that still sets these variables
   ignores them. Android's Share Cipherfilm (GitHub build) now shares the GitHub page.
   **Before updating:** on a server that used `DEMO_ACCOUNTS`, those accounts become ordinary full accounts. If their
   password was published, delete or disable them first (`cipherfilm delete-user EMAIL` or `disable-user EMAIL`).
 
+### Fixed
+- Android: scrolling far down a large library no longer makes the photo grid flicker and stop showing its pictures.
+  Thumbnails are now kept in ordinary memory instead of one graphics buffer each.
+
 ### Changed
-- Docs: README, docs/SELF-HOSTING.md and docs/MAC.md describe sign-in passkeys (2.13.0) next to the passkeys of
+- Account (web and Android) is tidier: settings grouped under headings (Photos, Security, then on Android This phone
+  and Help and about), deleting the account last. The device list under storage is gone: Devices now shows when each
+  device last uploaded, and the warning when a phone stopped backing up.
+- Docs: README and docs/SELF-HOSTING.md describe sign-in passkeys (2.13.0) next to the passkeys of
   two-step sign-in.
+- The command-line uploader is now `cipherfilm import`, part of one tool `cipherfilm` for macOS, Linux and Windows.
+  **Renamed release files:** `cipherfilm-<os>-<arch>` replaces `cipherfilm-upload-darwin-arm64` / `-amd64` (a copy
+  renamed to `cipherfilm-upload` still works as before). It now asks for the code of two-step sign-in, signs out at
+  the end (shown as "cipherfilm CLI" under Devices), and makes thumbnails on Linux and Windows too.
+- `cipherfilm-decrypt` names a file `_CON`, `_NUL.jpg` and so on instead of a Windows device name.
+
+### Security
+- The server tells its version only to signed-in devices: the setup status no longer names it, and the sign-in
+  screen no longer shows it (Account still does).
+- Server image built with Go 1.27.5 (fixes in net/http and mime: CVE-2026-97044, -97047, -97048, -97049, -97050,
+  -97053) and BusyBox 1.37.0-r35 (CVE-2026-38753, -38754, -38755, -124747).
+- Updated: golang.org/x/crypto 0.61.0 and modernc.org/sqlite 1.64.0 (server and tools), Expo 58.1.3 patch releases
+  on Android.
+- Account recovery of an account with two-step sign-in now also asks for the second step (a code, a recovery code
+  or a passkey) before it replaces the password and recovery key, and it shows in the activity log.
+- Android: when Android's own passkey dialog can't check a server, unlocking or signing in with a passkey asks
+  before it continues in the browser, every time, and says that the server's page then sees the key that opens the
+  library. A plain second step still goes to the browser as before.
+- Android only changes an item (edits, folders, archive, locked folder) when it can tell the item is the person's
+  own: made by this phone, or wrapped with the master key. Background backups of another phone can be changed on
+  that phone or on the web.
+- Removing a sign-in passkey signs out the devices it signed in (from this version on; sign out older ones under
+  Account › Devices). Signing out other devices also ends their "known device" standing at sign-in.
+- Codes for changes on a signed-in device are counted per device (with a daily ceiling per account), so wrong codes
+  elsewhere don't block them. Notices about an unfinished sign-in, model downloads, unfinished uploads and passkey
+  sign-in challenges are counted more carefully.
+- The record of metadata versions already seen (web and Android) is now kept under a name derived from the
+  account's public key and merged between browser tabs. Android also checks album ids before use, keeps a lock that
+  falls due during an unlock, and forgets looked-up trip places when it locks.
+- `cipherfilm export` and `cipherfilm-decrypt`: file names lose bidi and invisible characters, files and folders are
+  private to you (0600/0700), the export keeps a memory bound, and items sealed only to the public key keep only a
+  photo or video extension (anything else gets `.bin`).
+- Release images (QEMU, SBOM generator) are pinned by digest.
 
 ## [2.13.0] - 2026-12-14
 

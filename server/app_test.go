@@ -212,7 +212,8 @@ func TestServerVersion(t *testing.T) {
 	version = "1.2.3"
 	t.Cleanup(func() { version = old })
 	e := newEnv(t)
-	if code, out := e.client().do("GET", "/api/setup/status", nil, false); code != 200 || out["server_version"] != "1.2.3" {
+	// without a session the version stays unknown
+	if code, out := e.client().do("GET", "/api/setup/status", nil, false); code != 200 || out["server_version"] != nil {
 		t.Fatalf("setup status: %d %v", code, out)
 	}
 	admin, _ := e.setupAdmin("a@x.org")
@@ -679,6 +680,40 @@ func TestForwardedForOnlyFromTheProxy(t *testing.T) {
 	}
 	if _, err := trustedProxies("not-an-address"); err == nil {
 		t.Fatal("a bad TRUSTED_PROXIES entry was accepted")
+	}
+}
+
+// TRUST_PROXY=1 says a proxy is in front, which may pass a client's own Tailscale-User-Login through: the header is
+// never a source key then, also when TRUST_PROXY has no effect for lack of PUBLIC_HOSTS.
+func TestTailscaleHeaderIgnoredWhenTrustProxyIsSet(t *testing.T) {
+	t.Setenv("TRUST_PROXY", "1")
+	t.Setenv("TRUST_TAILSCALE_HEADERS", "1")
+	t.Setenv("PUBLIC_HOSTS", "")
+	a, err := newApp(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.db.Close()
+	if a.trustProxy {
+		t.Fatal("X-Forwarded-For trusted without PUBLIC_HOSTS")
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.RemoteAddr = "127.0.0.1:5000"
+	for i := 0; i < 3; i++ {
+		r.Header.Set("Tailscale-User-Login", fmt.Sprintf("guess%d@example.com", i))
+		if got := a.clientIP(r); got != "127.0.0.1" {
+			t.Fatalf("the client chose its source key: %s", got)
+		}
+	}
+	// the tailnet overlay (TRUST_PROXY=0) keeps it
+	t.Setenv("TRUST_PROXY", "0")
+	b, err := newApp(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.db.Close()
+	if got := b.clientIP(r); got != "tailscale:guess2@example.com" {
+		t.Fatalf("behind Tailscale Serve: %s", got)
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -395,7 +396,15 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 		fail(w, 404, "not found")
 		return
 	}
-	// a few at once for the whole server: each one is a download and an upload of the full file
+	// one at a time per account, and a few at once for the whole server: each one is a download and an upload of the
+	// full file, and one account must not hold every place by reading slowly
+	mine, ok := a.modelBusy.take(u.ID, 1)
+	if !ok {
+		w.Header().Set("Retry-After", "60")
+		fail(w, 503, "busy, try again in a minute")
+		return
+	}
+	defer mine()
 	select {
 	case modelSlots <- struct{}{}:
 		defer func() { <-modelSlots }()
@@ -407,7 +416,11 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 	// Apps since 2.1.4 download from Hugging Face themselves. Older ones ask here and follow no redirect (their
 	// download kept the session cookie to this server), so the file is passed through from its pinned URL; they
 	// check its SHA-256 as before. A Range header goes along, so their resume still works.
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
+	// and for at most modelMaxTime: a client that reads ever so slowly gives its place up then (the apps resume with a
+	// Range request)
+	ctx, cancel := context.WithTimeout(r.Context(), modelMaxTime)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		fail(w, 500, "server error")
 		return
@@ -439,6 +452,9 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 
 // modelSlots: how many model downloads the server passes through at once.
 var modelSlots = make(chan struct{}, 2)
+
+// modelMaxTime: how long one model download passed through may take.
+const modelMaxTime = 30 * time.Minute
 
 // modelClient fetches a pinned model for an older app: Hugging Face's redirect to its CDN is followed (https only),
 // and a host that doesn't start answering within half a minute is given up on.

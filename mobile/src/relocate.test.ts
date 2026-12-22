@@ -31,13 +31,16 @@ const puts = vi.hoisted(() => [] as { path: string; body: { meta_enc: string } }
 vi.mock("./api", () => ({
   newSignIn: () => {}, api: async (method: string, path: string, body: { meta_enc: string }) => { if (method === "PUT") puts.push({ path, body }); return {}; } }));
 const lib = vi.hoisted(() => ({ items: [] as unknown[] }));
-vi.mock("./session", () => ({ session: () => ({ me: { user: { id: "u1" } }, masterKey: new Uint8Array(32) }), onOwnSignOut: () => {}, onWipe: () => {}, onSignOut: () => {} }));
+// the account: its private key sealed with the master key (writing a change opens it for the record of versions seen)
+const acct = vi.hoisted(() => ({ me: { user: { id: "u1", email: "a@x.org" }, wrapped_privkey: "" }, master: new Uint8Array(32) }));
+vi.mock("./session", () => ({ session: () => ({ me: acct.me, masterKey: acct.master }), onOwnSignOut: () => {}, onWipe: () => {}, onSignOut: () => {} }));
 vi.mock("./libraryStore", () => ({ libraryItems: () => lib.items, refreshLibrary: async () => {} }));
 
 const { lacking, matchOnPhone, relocate } = await import("./relocate");
 const { noteOwnUpload } = await import("./ownUploads");
 const { getSodium, b64 } = await import("@crypto/sodium");
 const { decryptMeta, newItemKey, sealItemKey, unwrapAnyItemKey } = await import("@crypto/item");
+const { seal, LABEL } = await import("@crypto/wrap");
 type Item = Parameters<typeof lacking>[0][number];
 
 const item = (id: string, name: string, size: number, extra: Partial<Item> = {}): Item => ({
@@ -79,6 +82,7 @@ describe("adding where photos were taken afterwards", () => {
     const s = await getSodium();
     const pair = s.crypto_box_keypair();
     const kp = { pk: pair.publicKey, sk: pair.privateKey };
+    acct.me.wrapped_privkey = b64(s, seal(s, kp.sk, acct.master, LABEL.privkey, "a@x.org"));
     const id = (n: number) => n.toString(16).padStart(32, "0");
     // an item as the library decrypts it: the key sealed to the account's public key, by whoever added the item
     const sealed = (n: number, name: string, size: number) => {

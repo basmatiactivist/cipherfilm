@@ -1,5 +1,5 @@
-// The explicit-content filter of search (docs/SEARCH.md, "Explicit content"), shared by the web and Android apps (the
-// Mac has a port: mac/Sources/CipherfilmCore/Explicit.swift). Plain functions, no model run: an image vector, or a
+// The explicit-content filter of search (docs/SEARCH.md, "Explicit content"), shared by the web and Android apps.
+// Plain functions, no model run: an image vector, or a
 // query's text vector, is compared with the text vectors of fixed explicit and neutral concepts made once by
 // scripts/explicit-filter.py (server/explicit-filter.json, read when the app is built).
 //

@@ -1,7 +1,6 @@
 // Custom reviews: a search the person saved ("dogs", "Anna in Zürich"), played as a story like the year in review, once
 // a day, week or month, with different photos each time. Pure, so it's tested (custom.test.ts) and shared: the web app
-// and the Android app use it (@memories); the Mac app has the same rules in CustomReview.swift, checked against the
-// same fixture (testdata/custom.json). The search itself is each app's own; this only works out when a review is due,
+// and the Android app use it (@memories), checked against a fixture (testdata/custom.json). The search itself is each app's own; this only works out when a review is due,
 // which of its matches it shows, and the slides.
 //
 // The reviews live in one document per account, encrypted with the master key (encryptReviews in crypto/search.ts):
@@ -105,7 +104,7 @@ export function seedOf(id: string, period: number): number {
   return h >>> 0;
 }
 
-/** mulberry32: small, fast, and the same in Swift; numbers in [0, 1). */
+/** mulberry32: small and fast; numbers in [0, 1). */
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {

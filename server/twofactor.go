@@ -42,6 +42,7 @@ const (
 	totpAcctWin  = 15 * time.Minute
 	totpAcctMax  = 5  // codes per account in totpAcctWin
 	totpDayMax   = 20 // codes per account per day
+	stepDayMax   = 50 // step-up codes per account per day, across its sessions (stepSlots)
 	pendingTTL   = 5 * time.Minute
 	pendingTries = 5 // wrong codes per pending sign-in; then the password is needed again
 	pendingMax   = 10000
@@ -270,11 +271,17 @@ func (a *App) codeSlots(userID string) []slot {
 }
 
 // stepSlots are the buckets of the second step a signed-in session is asked for (to change the password or two-step
-// sign-in, rotate the recovery key, delete the account), as large as the sign-in's but apart: someone who has only the
-// password and fills the sign-in buckets with wrong codes must not keep the real person, on a device that is signed
-// in, from changing the password. A password change never resets them (only a right code does).
-func (a *App) stepSlots(userID string) []slot {
-	return []slot{{a.totpAcct, "stepup|" + userID, true}, {a.totpDay, "stepup|" + userID, true}}
+// sign-in, rotate the recovery key, delete the account, finish an authenticator setup), as large as the sign-in's but
+// apart: someone who has only the password and fills the sign-in buckets with wrong codes must not keep the real
+// person, on a device that is signed in, from changing the password. They are kept per session, like the password
+// proofs: another session of the account (a stolen one, with or without the password) filling its own must not keep
+// the person's session from these changes either. With two-step sign-in on, a new session needs a right second step
+// first; sessions from before it was turned on stay, though, so the account has a daily ceiling across its sessions
+// as well (stepDayMax, above one session's totpDayMax), which bounds what many sessions can guess. A password change
+// never resets them (only a right code does).
+func (a *App) stepSlots(userID, sessionHash string) []slot {
+	k := "stepup|" + userID + "|" + sessionHash
+	return []slot{{a.totpAcct, k, true}, {a.totpDay, k, true}, {a.stepDay, "stepup|" + userID, true}}
 }
 
 // ---- pending sign-ins ----
@@ -294,10 +301,13 @@ type pendingStore struct {
 	// password_used notices of pending sign-ins that ended without a right code (expired, worn out, pushed out,
 	// ended by a password change): they stay, also when another sign-in that shares the notice finishes
 	kept map[int64]time.Time
+	// password_used notices this process made for a pending sign-in. Only one of these can be known to be needed by no
+	// unfinished sign-in: one made before a restart may belong to a sign-in the restart forgot
+	made map[int64]time.Time
 }
 
 func newPendingStore() *pendingStore {
-	return &pendingStore{m: map[string]*pendingSignIn{}, kept: map[int64]time.Time{}}
+	return &pendingStore{m: map[string]*pendingSignIn{}, kept: map[int64]time.Time{}, made: map[int64]time.Time{}}
 }
 
 // lost removes a pending sign-in that didn't finish; its notice stays.
@@ -317,6 +327,11 @@ func (p *pendingStore) sweep(now time.Time) {
 	for n, at := range p.kept {
 		if now.Sub(at) > passwordUsedEvery+pendingTTL {
 			delete(p.kept, n)
+		}
+	}
+	for n, at := range p.made {
+		if now.Sub(at) > passwordUsedEvery+pendingTTL {
+			delete(p.made, n)
 		}
 	}
 }
@@ -394,14 +409,17 @@ func (p *pendingStore) setChallenge(tokHash string, ch *waChallenge, now time.Ti
 }
 
 // done ends a check: used is true when the code was right (the pending sign-in is gone, single use), counted when
-// a wrong code counts against it, false when it was turned away unchecked (rate limit). After a right code it returns
-// the sign-in's password_used notice if nothing else needs it: no unfinished sign-in shares it.
-func (p *pendingStore) done(tokHash string, used, counted bool, now time.Time) (unneeded int64) {
+// a wrong code counts against it, false when it was turned away unchecked (rate limit). After a right code it calls
+// drop with the sign-in's password_used notice if it is certain nothing else needs it: this process made it, no
+// unfinished sign-in shares it or ended with it, and none of the account's is still being given its notice (a
+// password step at the same moment may be about to share it). drop runs under the store's lock, so no sign-in can
+// take the notice up while it is deleted. When unsure, the notice stays.
+func (p *pendingStore) done(tokHash string, used, counted bool, now time.Time, drop func(notice int64)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	x := p.m[tokHash]
 	if x == nil {
-		return 0
+		return
 	}
 	x.busy = false
 	if counted {
@@ -409,23 +427,27 @@ func (p *pendingStore) done(tokHash string, used, counted bool, now time.Time) (
 	}
 	if used {
 		delete(p.m, tokHash)
-		if x.notice == 0 {
-			return 0
+		if x.notice == 0 || drop == nil {
+			return
 		}
 		if _, ok := p.kept[x.notice]; ok {
-			return 0
+			return
+		}
+		if _, ok := p.made[x.notice]; !ok {
+			return
 		}
 		for _, o := range p.m {
-			if o.notice == x.notice {
-				return 0
+			if o.notice == x.notice || (o.notice == 0 && o.userID == x.userID) {
+				return
 			}
 		}
-		return x.notice
+		drop(x.notice)
+		delete(p.made, x.notice)
+		return
 	}
 	if x.tries >= pendingTries {
 		p.lost(tokHash, now)
 	}
-	return 0
 }
 
 func (p *pendingStore) drop(tokHash string, now time.Time) {
@@ -444,11 +466,21 @@ func (p *pendingStore) dropUser(userID string, now time.Time) {
 	}
 }
 
-func (p *pendingStore) setNotice(tokHash string, id int64) {
+// setNotice gives a pending sign-in its password_used notice; made says this process just made it (not reused). A
+// sign-in that ended meanwhile (pushed out, ended by a password change) didn't finish: its notice stays.
+func (p *pendingStore) setNotice(tokHash string, id int64, made bool, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if id == 0 {
+		return
+	}
+	if made {
+		p.made[id] = now
+	}
 	if x := p.m[tokHash]; x != nil {
 		x.notice = id
+	} else {
+		p.kept[id] = now
 	}
 }
 
@@ -467,7 +499,8 @@ func (a *App) startPending(w http.ResponseWriter, r *http.Request, u *user) {
 		failBusy(w)
 		return
 	}
-	a.pending.setNotice(sha256hex(tok), a.passwordUsedNotice(u))
+	id, made := a.passwordUsedNotice(u)
+	a.pending.setNotice(sha256hex(tok), id, made, now)
 	// which second steps the account has (only told after the right password): an authenticator app, a passkey here
 	writeJSON(w, http.StatusUnauthorized, map[string]any{"error": twoFactorMsg, "code": twoFactorRequired, "pending": tok,
 		"expires_in": int(pendingTTL.Seconds()), "totp": u.TOTPSecret != "", "passkey": a.hasPasskeysHere(r, u)})
@@ -516,7 +549,7 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 	ip := limiterIP(a.clientIP(r))
 	at, ok := reserve(append([]slot{{a.loginIP, "2fa|" + ip + "|" + p.userID, true}}, a.codeSlots(p.userID)...)...)
 	if !ok {
-		a.pending.done(h, false, false, a.now())
+		a.pending.done(h, false, false, a.now(), nil)
 		fail(w, 429, "too many attempts, try later")
 		return
 	}
@@ -530,18 +563,17 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasPasskey(req.Passkey) {
 		if !a.usePasskey(r, u, p.wa, req.Passkey) {
-			a.pending.done(h, false, true, a.now())
+			a.pending.done(h, false, true, a.now(), nil)
 			writeJSON(w, 401, map[string]string{"error": "that passkey wasn't accepted", "code": "wrong_passkey"})
 			return
 		}
 	} else if !a.useCode(u, req.Code) {
-		a.pending.done(h, false, true, a.now())
+		a.pending.done(h, false, true, a.now(), nil)
 		writeJSON(w, 401, map[string]string{"error": "that code isn't right", "code": "wrong_code"})
 		return
 	}
-	if n := a.pending.done(h, true, false, a.now()); n != 0 { // single use
-		a.dropPasswordUsed(n) // it finished: nothing to tell
-	}
+	a.pending.done(h, true, false, a.now(), a.dropPasswordUsed) // single use; it finished: nothing to tell
+
 	at.success()
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
 	if errors.Is(err, errCredentialsChanged) {
@@ -584,7 +616,7 @@ func hasPasskey(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) !
 // secondFactor checks the second step sent with a change to two-step sign-in: a code (used up) or a passkey's answer
 // to this session's challenge. Counted like a code at sign-in.
 func (a *App) secondFactor(w http.ResponseWriter, r *http.Request, u *user, s *session, req proofReq) bool {
-	at, ok := reserve(a.stepSlots(u.ID)...)
+	at, ok := reserve(a.stepSlots(u.ID, s.IDHash)...)
 	if !ok {
 		fail(w, 429, "too many attempts, try later")
 		return false
@@ -738,7 +770,7 @@ func (a *App) twoFactorEnable(w http.ResponseWriter, r *http.Request, u *user, s
 		fail(w, http.StatusConflict, "start the setup again")
 		return
 	}
-	at, ok := reserve(a.stepSlots(u.ID)...)
+	at, ok := reserve(a.stepSlots(u.ID, s.IDHash)...)
 	if !ok {
 		fail(w, 429, "too many attempts, try later")
 		return
@@ -885,12 +917,15 @@ func (a *App) twoFactorRemoveTOTP(w http.ResponseWriter, r *http.Request, u *use
 		fail(w, 500, "server error")
 		return
 	}
+	// the passkey registrations begun meanwhile go, also when passkeys stay: one checked with a code of this app would
+	// otherwise still add a second step (the UPDATE above ended its setups)
+	a.waReg.dropUser(u.ID)
+	a.waSignin.dropUser(u.ID)
 	if keys == 0 {
 		// two-step sign-in is off now: as in turnOff and removePasskey, the sign-ins and passkey ceremonies begun
-		// under it go (a registration checked with a code would otherwise turn it on again)
+		// under it go
 		a.pending.dropUser(u.ID, a.now())
 		a.waProof.dropUser(u.ID)
-		a.waReg.dropUser(u.ID)
 		a.audit(u.Email, "turned off two-step sign-in", u.Email, "")
 		a.factorNotice(u, s, r, noticeTwoFactorOff)
 	} else {

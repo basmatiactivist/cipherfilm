@@ -16,8 +16,8 @@ address is declared as collected; photos, videos and location are exempt because
 
 1. **Title and lead.** Keep `<h1>Privacy</h1>` / `<h1>Datenschutz</h1>`, but make the page title
    "Privacy policy · Cipherfilm" / "Datenschutzerklärung · Cipherfilm" and change the lead so it covers both:
-   - EN: "This privacy policy covers the Cipherfilm apps (Android, Mac and the web app that comes with the server) and this website. In short: the apps send your data only to the server you sign in to, encrypted, and never to us. This website sets no cookies, has no analytics and loads nothing from other servers."
-   - DE: "Diese Datenschutzerklärung gilt für die Cipherfilm-Apps (Android, Mac und die Web-App, die mit dem Server kommt) und für diese Website. Kurz gesagt: Die Apps schicken Ihre Daten nur an den Server, bei dem Sie sich anmelden, verschlüsselt, und nie an uns. Diese Website setzt keine Cookies, hat keine Statistik und lädt nichts von anderen Servern."
+   - EN: "This privacy policy covers the Cipherfilm apps (Android and the web app that comes with the server) and this website. In short: the apps send your data only to the server you sign in to, encrypted, and never to us. This website sets no cookies, has no analytics and loads nothing from other servers."
+   - DE: "Diese Datenschutzerklärung gilt für die Cipherfilm-Apps (Android und die Web-App, die mit dem Server kommt) und für diese Website. Kurz gesagt: Die Apps schicken Ihre Daten nur an den Server, bei dem Sie sich anmelden, verschlüsselt, und nie an uns. Diese Website setzt keine Cookies, hat keine Statistik und lädt nichts von anderen Servern."
 2. **"Who is responsible"** stays ("Cipherfilm, the open-source project …, Contact: `<Mail />`"). Add one sentence:
    - EN: "Cipherfilm is the name shown as the developer on Google Play."
    - DE: "Cipherfilm ist der Name, der auf Google Play als Entwickler angezeigt wird."
@@ -74,7 +74,7 @@ address is declared as collected; photos, videos and location are exempt because
 <p>No ads, no analytics, no tracking, no crash reporting, no advertising ID, and no data shared with or sold to anyone. The apps contain no third-party SDK that sends data elsewhere.</p>
 
 <h3>How long data is kept, and how to delete it</h3>
-<p>Your data stays on your server until you delete it. Deleted items go to the trash and are permanently removed after 30 days, or at once when you empty the trash. You can delete your account with all its photos, videos, albums and search data at any time: in the Android app under Account → Delete account, in the Mac app under Settings → Account → Delete Account, in the web app, or by asking your server's administrator. Copies in the administrator's server backups are kept, encrypted, until the administrator's backup retention removes them. Details: <a href="/delete-account">Delete your Cipherfilm account</a>.</p>
+<p>Your data stays on your server until you delete it. Deleted items go to the trash and are permanently removed after 30 days, or at once when you empty the trash. You can delete your account with all its photos, videos, albums and search data at any time: in the Android app under Account → Delete account, in the web app, or by asking your server's administrator. Copies in the administrator's server backups are kept, encrypted, until the administrator's backup retention removes them. Details: <a href="/delete-account">Delete your Cipherfilm account</a>.</p>
 <p>Signing out in the app deletes what the app keeps for your account on that phone. Uninstalling the app removes everything it stored on the phone.</p>
 
 <h3>Children</h3>
@@ -130,7 +130,7 @@ Addition to **"Your rights"** (EN):
 <p>Keine Werbung, keine Statistik, kein Tracking, keine Absturzberichte, keine Werbe-ID, und keine Daten werden an andere weitergegeben oder verkauft. Die Apps enthalten kein Drittanbieter-SDK, das Daten anderswohin schickt.</p>
 
 <h3>Wie lange Daten bleiben und wie Sie sie löschen</h3>
-<p>Ihre Daten bleiben auf Ihrem Server, bis Sie sie löschen. Gelöschte Einträge kommen in den Papierkorb und werden nach 30 Tagen endgültig entfernt, oder sofort, wenn Sie den Papierkorb leeren. Ihr Konto mit allen Fotos, Videos, Alben und Suchdaten können Sie jederzeit löschen: in der Android-App unter Account → Delete account, in der Mac-App unter Settings → Account → Delete Account, in der Web-App oder über den Administrator Ihres Servers. Kopien in den Server-Backups des Administrators bleiben verschlüsselt erhalten, bis seine Aufbewahrungsfrist sie entfernt. Einzelheiten: <a href="/de/konto-loeschen">Cipherfilm-Konto löschen</a>.</p>
+<p>Ihre Daten bleiben auf Ihrem Server, bis Sie sie löschen. Gelöschte Einträge kommen in den Papierkorb und werden nach 30 Tagen endgültig entfernt, oder sofort, wenn Sie den Papierkorb leeren. Ihr Konto mit allen Fotos, Videos, Alben und Suchdaten können Sie jederzeit löschen: in der Android-App unter Account → Delete account, in der Web-App oder über den Administrator Ihres Servers. Kopien in den Server-Backups des Administrators bleiben verschlüsselt erhalten, bis seine Aufbewahrungsfrist sie entfernt. Einzelheiten: <a href="/de/konto-loeschen">Cipherfilm-Konto löschen</a>.</p>
 <p>Abmelden in der App löscht, was die App für Ihr Konto auf diesem Handy speichert. Deinstallieren entfernt alles, was sie auf dem Handy gespeichert hat.</p>
 
 <h3>Kinder</h3>
@@ -149,11 +149,7 @@ Ergänzung zu **„Ihre Rechte“** (DE):
 
 - [ ] The facts still match the app: permissions in the merged manifest, no analytics SDK, `expo-updates` off,
       HTTPS-only, search models downloaded from Hugging Face (pinned, SHA-256 checked), the default map service
-      (OpenFreeMap, VersaTiles as fallback; `web/src/places/mapHosts.ts`), "Delete account" present in the Android, Mac and web apps.
-- [ ] The Mac app accesses chosen folders (watched and export folders) and Touch ID; if the Mac app is meant to be
-      covered in detail, add one line: "On the Mac: the folders you choose to watch or export to, and Touch ID
-      (handled by macOS)." / "Auf dem Mac: die Ordner, die Sie zum Beobachten oder Exportieren wählen, und Touch ID
-      (erledigt macOS)."
+      (OpenFreeMap, VersaTiles as fallback; `web/src/places/mapHosts.ts`), "Delete account" present in the Android and web apps.
 - [x] The app links this page on the sign-in screen and under Account (since 2.1.8). The model and map questions link
       `#models` and `#map` (the ids in the sections above), since the apps' texts name no companies.
 - [ ] Page reachable without cookies or geo-blocking; `/privacy` returns 200 (it does today).

@@ -11,7 +11,7 @@ import { editedName, normEdit, sameEdit, turnedSize, versionName, withPicture, t
 import { retagJpeg, withExif } from "@edit/exif";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { ApiError, putBytes } from "./api";
-import { forgetPictures, writable, writeMeta, type Item, type ItemMeta } from "./library";
+import { forgetPictures, NOT_OWNED, ownedHere, writable, writeMeta, type Item, type ItemMeta } from "./library";
 import { decryptTo, OUT, safeName, sweepLater } from "./outbox";
 import { session } from "./session";
 import { t } from "./i18n";
@@ -152,6 +152,8 @@ async function storePictures(it: Item, src: Upright, e: Edit | undefined): Promi
 export async function saveEdit(it: Item, next: ItemMeta, onStep?: (label: string, progress: number) => void, opened?: Opened | null): Promise<void> {
   if (!session().masterKey || !it.itemKey) throw new Error(t("Unlock your library first."));
   if (!writable(it)) throw new Error(t("This item's newest details aren't known on this phone. Reload the library and try again."));
+  // before anything is made with the item key (the new pictures too)
+  if (!(await ownedHere(it))) throw new Error(NOT_OWNED());
   let meta = next;
   const newPictures = !sameEdit(it.meta?.edit, next.edit);
   if (newPictures) {

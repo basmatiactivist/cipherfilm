@@ -1,5 +1,5 @@
 // Which photos a search by what is in them really finds (docs/SEARCH.md "Close matches"), shared by the web and the
-// Android app (@websearch/matches); the Mac has a port (CipherfilmCore/Matches.swift) that runs the same cases.
+// Android app (@websearch/matches).
 // The image model ranks every photo; only the ones that score close to what the words describe count as results, the
 // rest are "More similar photos". Filters, names and text in photos are exact and never cut.
 import M from "./matches.json";

@@ -154,17 +154,17 @@ export function suggestName(ua: string): string {
 
 // ---- the apps' hand-off (docs/THREAT_MODEL.md, "Passkeys") ----
 
-/** Which app asked: the Mac app, or the Android app (its release or test build). An older Mac app sends none. */
-export type HandoffApp = "mac" | "android" | "android-test";
+/** Which app asked: the Android app (its release or test build). A hand-off that names no app, or another one, is
+ *  refused: only these fixed addresses are ever answered. */
+export type HandoffApp = "android" | "android-test";
 /** Where each app's answer goes: fixed here, never an address taken from the hand-off. */
 const RETURN: Record<HandoffApp, string> = {
-  mac: "cipherfilm-mac://passkey#",
   android: "cipherfilm://passkey#",
   "android-test": "cipherfilm-test://passkey#",
 };
 
 /** What an app hands to /passkey in the address's fragment (never sent to the server): what to do, the options, which
- *  app it is, and (the Android app) a random state its answer must carry back, so the app takes only the answer to its
+ *  app it is, and a random state its answer must carry back, so the app takes only the answer to its
  *  own request. */
 export interface Handoff { op: "get" | "create"; options: J; app: HandoffApp; state?: string; pk?: string }
 
@@ -185,7 +185,7 @@ export function readHandoff(hash: string): Handoff | null {
   try {
     const h = JSON.parse(new TextDecoder().decode(fromB64u(hash.replace(/^#/, ""))));
     if (!((h?.op === "get" || h?.op === "create") && h.options && typeof h.options.challenge === "string")) return null;
-    const app: unknown = h.app === undefined ? "mac" : h.app;
+    const app: unknown = h.app;
     if (typeof app !== "string" || !own(RETURN, app)) return null;
     if (h.state !== undefined && !(typeof h.state === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(h.state))) return null;
     // pk: an unlock (passkey unlock): the app's one-time public key, which the passkey's secret is sealed to
@@ -199,17 +199,16 @@ export function readHandoff(hash: string): Handoff | null {
   return null;
 }
 
-/** Whether the app the hand-off names can be on this device (ua: the browser's user agent): the Mac app's answer goes
- *  back only from a Mac, the Android app's only from Android. So a link opened on a phone can't send its answer to an
- *  address no Cipherfilm app there claims (another app could), nor a link on a Mac to the Android app's. */
+/** Whether the app the hand-off names can be on this device (ua: the browser's user agent): the Android app's answer
+ *  goes back only from Android. So a link opened on a computer can't send its answer to an address no Cipherfilm app
+ *  there claims (another app could). */
 export function handoffFits(app: HandoffApp, ua: string): boolean {
-  const android = /Android/.test(ua);
-  return app === "mac" ? !android && /Macintosh|Mac OS X/.test(ua) : android;
+  return own(RETURN, app) && /Android/.test(ua);
 }
 
-/** Where the answer goes back to the app: its own fixed address. With a state (the Android app):
- *  "s=<state>&a=<answer>" or "s=<state>&error=…"; without (the Mac app): the answer or "error=…" alone. */
-export function handoffReturn(answer: J | null, error = "", app: HandoffApp = "mac", state?: string): string {
+/** Where the answer goes back to the app: its own fixed address. With a state: "s=<state>&a=<answer>" or
+ *  "s=<state>&error=…"; without: the answer or "error=…" alone. */
+export function handoffReturn(answer: J | null, error: string, app: HandoffApp, state?: string): string {
   const body = answer ? toB64u(new TextEncoder().encode(JSON.stringify(answer))) : "error=" + encodeURIComponent(error || "cancelled");
   return RETURN[app] + (state ? `s=${state}&` + (answer ? `a=${body}` : body) : body);
 }

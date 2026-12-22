@@ -2,8 +2,8 @@
 // "Hund Strand 2025 Anna Rom" is the photos of Anna, taken in Rome in May 2025 (or in 2025), that show a dog on a beach.
 // This file splits such a query into filters (people, dates, places, favorites, videos, screenshots) and the words
 // left for what is in a photo (the image model) and the text in it. Shared by the web and the Android app
-// (mobile/ imports it as @websearch/parse); the Mac has a careful port (mac/.../QueryParser.swift). The same cases
-// (parse-cases.json) test all of them. Pure: nothing is looked up here but what the caller passes.
+// (mobile/ imports it as @websearch/parse). The cases
+// in parse-cases.json test it. Pure: nothing is looked up here but what the caller passes.
 import GLOSSARY from "./glossary-de.json";
 
 export interface ParseContext {

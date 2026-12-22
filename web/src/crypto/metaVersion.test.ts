@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HighWater, metaDigest, metaVersion, nextVersion } from "./metaVersion";
+import { HighWater, metaDigest, metaVersion, nextVersion, versionStoreId } from "./metaVersion";
 
 const A = "a".repeat(32), B = "b".repeat(32), C = "c".repeat(32);
 
@@ -79,5 +79,26 @@ describe("every change raises the version", () => {
     for (const changed of [withDate(m, 5), withPlace(m, null), withPicture(m, { rot: 90 }, "v1"), reverted(withPlace(m, null))]) {
       expect(nextVersion(changed).mv).toBe(4);
     }
+  });
+
+  it("names the record by the first 16 bytes of the SHA-256 of the account's public key, as hex", () => {
+    expect(versionStoreId(new Uint8Array(32))).toBe("66687aadf862bd776c8fc18b8e9f8e20");
+    expect(versionStoreId(new Uint8Array(32).fill(1))).toBe("72cd6e8422c407fb6d098690f1130b7d");
+    expect(() => versionStoreId(new Uint8Array(31))).toThrow();
+  });
+
+  it("merges what another tab stored before saving: the higher version of each item stays", () => {
+    const D1 = "1".repeat(64), D2 = "2".repeat(64);
+    let stored: unknown = [[A, 5, D1], [B, 1]];
+    const h = new HighWater((e) => { stored = e; }, [], undefined, () => stored);
+    h.check(B, 3, D2); h.check(C, 2);
+    h.flush();
+    expect(stored).toEqual(expect.arrayContaining([[A, 5, D1.slice(0, 16)], [B, 3, D2.slice(0, 16)], [C, 2]]));
+    expect(h.accepts(A, 4)).toBe(false); // learnt from the other tab
+    stored = [[C, 9], ["not an id", 3], [B, "x"]];
+    h.check(A, 6);
+    h.flush();
+    expect(h.highest(C)).toBe(9);
+    expect((stored as unknown[]).length).toBe(3);
   });
 });

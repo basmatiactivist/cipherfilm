@@ -1,6 +1,7 @@
-// One account's storage and backup (storage.ts): used against the limit with a bar, what it is taken by, and per
-// signed-in device when it last uploaded, with a warning for a phone whose automatic backup seems to have stopped.
-// Shown in Account (compact: the person's own) and in Administration › Storage and backup (every account).
+// One account's storage and backup (storage.ts): used against the limit with a bar, what it is taken by, and (not
+// compact) per signed-in device when it last uploaded, with a warning for a phone whose automatic backup seems to have
+// stopped. Account shows the person's own compact, without devices: Devices lists them, with the same upload lines.
+// Administration › Storage and backup shows every account in full.
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Button, ProgressBar, Text } from "react-native-paper";
@@ -22,7 +23,7 @@ export function StorageView({ a, compact = false }: { a: AccountStorage; compact
   const muted = { color: th.colors.onSurfaceVariant };
   // a long list of devices (every browser that ever signed in) stays folded: this phone and what needs a look first
   const [open, setOpen] = useState(false);
-  const fold = foldDevices(a.devices, open);
+  const fold = foldDevices(compact ? [] : a.devices, open);
   return (
     <View>
       <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{storageLine(a)}</Text>
@@ -50,7 +51,7 @@ export function StorageView({ a, compact = false }: { a: AccountStorage; compact
           </View>
         );
       })}
-      {(fold.hidden > 0 || open) && a.devices.length > 3 ? (
+      {!compact && (fold.hidden > 0 || open) && a.devices.length > 3 ? (
         <Button compact mode="text" onPress={() => setOpen(!open)} style={{ alignSelf: "flex-start", marginTop: 6, marginLeft: 20 }}>
           {open ? t("Show fewer devices") : tn(fold.hidden, "Show {n} more device", "Show {n} more devices")}
         </Button>

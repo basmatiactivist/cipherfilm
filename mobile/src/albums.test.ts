@@ -64,4 +64,21 @@ describe("albums on the phone", () => {
     await loadAlbums();
     expect(st.asked).toEqual([`/api/albums?since=${E}.5`, "/api/albums"]);
   });
+
+  it("an id that isn't an album id (say from a link) never goes into a request path", async () => {
+    const { deleteAlbum, renameAlbum, addToAlbum, removeFromAlbum, isAlbumId } = await import("./albums");
+    const ok = "0123456789abcdef0123456789abcdef";
+    for (const bad of ["../trash", "..%2Ftrash", "me", ok.toUpperCase(), ok + "0", ""]) {
+      expect(isAlbumId(bad)).toBe(false);
+      await expect(deleteAlbum(bad)).rejects.toThrow("This album couldn't be found.");
+      await expect(renameAlbum(bad, "x")).rejects.toThrow("This album couldn't be found.");
+      await expect(addToAlbum(bad, [ok])).rejects.toThrow("This album couldn't be found.");
+      await expect(removeFromAlbum(bad, [ok])).rejects.toThrow("This album couldn't be found.");
+    }
+    await expect(removeFromAlbum(ok, ["../../me"])).rejects.toThrow("This album couldn't be found.");
+    expect(st.asked).toEqual([]);
+    st.answers[`/api/albums/${ok}`] = {};
+    await deleteAlbum(ok);
+    expect(st.asked).toEqual([`/api/albums/${ok}`]);
+  });
 });

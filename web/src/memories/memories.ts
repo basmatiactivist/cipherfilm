@@ -1,6 +1,6 @@
 // Memories, "On this day": the photos taken around today's date in earlier years, one group per year. Worked out on
 // the device from the decrypted capture dates; nothing about it goes to the server. Shared by the web app and the
-// Android app (mobile: the @memories alias); the Mac app has the same rules in Memories.swift.
+// Android app (mobile: the @memories alias).
 //
 // Dates are the capture time's local calendar day, the same day the timeline puts a photo under.
 

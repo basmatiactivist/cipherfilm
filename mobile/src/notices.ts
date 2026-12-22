@@ -36,11 +36,11 @@ export const noticeTime = (at: number): string =>
 /** A device's label as the server keeps it ("Chrome on macOS", "Pixel 8 (Android app)", "Upload tool"), in the
  *  phone's language. Anything else stays as it is. */
 export function deviceLabel(d: string): string {
-  const app = /^(.*) \((Android app|Mac app)\)$/.exec(d);
+  const app = /^(.*) \((Android app)\)$/.exec(d);
   if (app) return `${app[1]} (${t(app[2])})`;
   const on = /^(Chrome|Firefox|Safari|Edge) on (Android|iPhone|iPad|macOS|Windows|Linux)$/.exec(d);
   if (on) return t("{browser} on {os}", { browser: on[1], os: on[2] });
-  if (d === "Upload tool" || d === "Android app" || d === "Mac app") return t(d);
+  if (d === "Upload tool" || d === "Android app") return t(d);
   return d;
 }
 

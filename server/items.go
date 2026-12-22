@@ -301,16 +301,18 @@ func (a *App) createItem(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		fail(w, 413, "this would go over your storage limit")
 		return
 	}
-	var open int
-	a.db.QueryRow(`SELECT COUNT(*) FROM items WHERE user_id=? AND state='uploading'`, u.ID).Scan(&open)
-	if open >= maxOpenUploads {
-		fail(w, 429, "too many unfinished uploads; finish or cancel some first")
+	// the count of unfinished uploads and the new row in one statement, so a burst of creates can't all pass the count
+	// before any of them is stored
+	id := randID()
+	res, err := a.db.Exec(`INSERT INTO items(id,user_id,kind,size_bytes,segment_count,created_at) SELECT ?,?,?,?,?,?
+		WHERE (SELECT COUNT(*) FROM items WHERE user_id=? AND state='uploading') < ?`,
+		id, u.ID, req.Kind, req.Size, req.SegmentCount, a.now().Unix(), u.ID, maxOpenUploads)
+	if err != nil {
+		fail(w, 500, "server error")
 		return
 	}
-	id := randID()
-	if _, err := a.db.Exec(`INSERT INTO items(id,user_id,kind,size_bytes,segment_count,created_at) VALUES (?,?,?,?,?,?)`,
-		id, u.ID, req.Kind, req.Size, req.SegmentCount, a.now().Unix()); err != nil {
-		fail(w, 500, "server error")
+	if rowsAffected(res, nil) != 1 {
+		fail(w, 429, "too many unfinished uploads; finish or cancel some first")
 		return
 	}
 	writeJSON(w, 201, map[string]any{"id": id})

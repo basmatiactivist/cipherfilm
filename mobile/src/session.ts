@@ -130,11 +130,34 @@ async function checkKey(me: Me, key: Uint8Array): Promise<boolean> {
   }
 }
 
+// An unlock (or a sign-in) takes a while (Argon2, the fingerprint prompt, the server): a lock that falls due meanwhile
+// (the screen turned off, the timer in the background) finds nothing to lock yet. It is remembered and done as soon as
+// the key is there, so the library never ends up open after the screen went off.
+let unlocks = 0;
+let lockPending = false;
+/** A lock fell due while the library was not open: if an unlock is running, it locks again right when it opens. */
+export function lockAfterUnlock() { if (unlocks > 0) lockPending = true; }
+/** Android's own prompts during an unlock (the fingerprint, the passkey dialog) are no leave that locks: autolock.ts
+ *  hands in its away() here when it loads (no import of it here: it imports this module). */
+type Away = <T>(show: () => Promise<T>) => Promise<T>;
+let ownPrompt: Away = (show) => show();
+export function setOwnPrompt(f: Away) { ownPrompt = f; }
+
+async function unlocking<T>(f: () => Promise<T>): Promise<T> {
+  unlocks++;
+  try {
+    return await f();
+  } finally {
+    if (--unlocks === 0) lockPending = false;
+  }
+}
+
 function adopt(me: Me, masterKey: Uint8Array | null) {
   if (state.me && state.me.user.id !== me.user.id) { wipe("ended"); handedOver(); }
   SecureStore.setItemAsync(LAST_USER, me.user.id).catch(() => {});
   setCsrf(me.csrf);
   set({ me, masterKey, phase: masterKey ? "unlocked" : "locked", notice: undefined, byHand: false });
+  if (masterKey && lockPending) { lockPending = false; lock(); }
 }
 
 whenSessionEnds(() => {
@@ -273,7 +296,7 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
   let open = true;
   const cancel = () => { if (open) { open = false; s.memzero(kek); } };
   const expired = () => new CodeExpired(t("This sign-in expired. Enter your password again."));
-  const send = async (second: { code: string } | { passkey: Record<string, unknown> }, wrong: string) => {
+  const send = (second: { code: string } | { passkey: Record<string, unknown> }, wrong: string) => unlocking(async () => {
     let me: Me;
     try {
       me = await api<Me>("POST", "/api/auth/login/2fa", { pending, ...second });
@@ -285,7 +308,7 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
     }
     open = false;
     await signedIn(s, e, kek, me);
-  };
+  });
   return {
     ...has,
     cancel,
@@ -302,7 +325,7 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
         if (codeProblem(err) === "expired") { cancel(); throw expired(); }
         throw err;
       }
-      const passkey = await getPasskey(options);
+      const passkey = await ownPrompt(() => getPasskey(options));
       if (!open) throw expired();
       await send({ passkey }, t("That passkey wasn't accepted. Try again, or use a code."));
     },
@@ -310,7 +333,8 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
 }
 
 /** Signs in; returns a code step when the account has two-step sign-in (null when already signed in). */
-export async function login(email: string, password: string): Promise<CodeStep | null> {
+export const login = (email: string, password: string): Promise<CodeStep | null> => unlocking(() => loginNow(email, password));
+async function loginNow(email: string, password: string): Promise<CodeStep | null> {
   const s = await getSodium();
   const e = normEmail(email);
   setServer(state.server); // the server shown on the sign-in screen, always
@@ -348,7 +372,8 @@ export async function passwordProof(password: string): Promise<string> {
 }
 
 /** After a reload the session cookie is still valid; only the password (or a fingerprint) is needed for the keys. */
-export async function unlockWithPassword(password: string) {
+export const unlockWithPassword = (password: string) => unlocking(() => unlockWithPasswordNow(password));
+async function unlockWithPasswordNow(password: string) {
   const s = await getSodium();
   const me = state.me!;
   assertSaneKdf(me.kdf);
@@ -395,12 +420,13 @@ export async function disableBiometric() {
 }
 
 /** Returns false when the person cancelled; throws when the stored key no longer works (new fingerprint added). */
-export async function unlockWithBiometric(): Promise<boolean> {
+export const unlockWithBiometric = (): Promise<boolean> => unlocking(unlockWithBiometricNow);
+async function unlockWithBiometricNow(): Promise<boolean> {
   const s = await getSodium();
   const me = state.me!;
   let stored: string | null;
   try {
-    stored = await SecureStore.getItemAsync(keyName(me.user.id), { requireAuthentication: true, authenticationPrompt: prompt() });
+    stored = await ownPrompt(() => SecureStore.getItemAsync(keyName(me.user.id), { requireAuthentication: true, authenticationPrompt: prompt() }));
   } catch (e) {
     if (/cancel/i.test(String((e as Error).message))) return false;
     await disableBiometric(); // the system invalidated the key, e.g. after a new fingerprint was added
@@ -477,11 +503,12 @@ function passkeyProblem(e: unknown): Error {
 }
 
 /** Signs in and unlocks with a passkey alone: no e-mail, no password (one of the account's sign-in passkeys). */
-export async function loginWithPasskey(): Promise<void> {
+export const loginWithPasskey = (): Promise<void> => unlocking(loginWithPasskeyNow);
+async function loginWithPasskeyNow(): Promise<void> {
   const s = await getSodium();
   setServer(state.server);
   const { options, token } = await api<{ options: Record<string, unknown>; token: string }>("POST", "/api/auth/passkey/begin", {}).catch((e) => { throw passkeyProblem(e); });
-  const { answer, secret } = await passkeyWithSecret(options);
+  const { answer, secret } = await ownPrompt(() => passkeyWithSecret(options));
   if (!secret) throw new Error(noSecret());
   try {
     const me = await api<Me & PasskeyCopy>("POST", "/api/auth/passkey", { token, credential: answer }).catch((e) => { throw passkeyProblem(e); });

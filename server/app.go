@@ -40,8 +40,9 @@ const (
 type App struct {
 	db         *sql.DB
 	dataDir    string
-	secret     []byte // HMAC key for fake KDF params; persisted in data dir
-	trustProxy bool
+	secret     []byte          // HMAC key for fake KDF params; persisted in data dir
+	trustProxy bool            // X-Forwarded-For counts: TRUST_PROXY=1 and PUBLIC_HOSTS set
+	proxySet   bool            // TRUST_PROXY=1 as configured, also when it has no effect without PUBLIC_HOSTS
 	tsHeaders  bool            // TRUST_TAILSCALE_HEADERS: key per-source limits by Tailscale Serve's user header
 	proxies    []netip.Prefix  // TRUSTED_PROXIES: the peers whose X-Forwarded-For counts; empty: loopback and private
 	hosts      map[string]bool // PUBLIC_HOSTS; empty: any
@@ -55,10 +56,13 @@ type App struct {
 	sourceBusy inFlight         // credential checks of unknown browsers per source (device.go)
 	proofBusy  inFlight         // password proofs of signed-in sessions per session (proofOK)
 	proofs     *limiter         // password proofs of signed-in sessions per session, right or wrong (proofOK)
-	tickets    sync.Map         // recovery tickets: token hash -> ticket
+	modelBusy  inFlight         // model downloads passed through per account (index.go getModel)
+	tickets    sync.Map         // recovery tickets: token hash -> *ticket
+	ticketMu   sync.Mutex       // guards the second-step state of tickets (tries, busy, wa)
 	pending    *pendingStore    // sign-ins waiting for their second step (twofactor.go)
 	totpAcct   *limiter         // second-step codes per account, short window (twofactor.go)
 	totpDay    *limiter         // second-step codes per account, per day
+	stepDay    *limiter         // step-up codes per account across its sessions, per day (twofactor.go stepSlots)
 	android    androidApps      // the apps that may use this server's passkeys (passkeys.go)
 	waProof    *challengeStore  // passkey challenges of signed-in sessions, answered instead of a code
 	waReg      *challengeStore  // passkeys being added, per session
@@ -96,6 +100,7 @@ type user struct {
 	TOTPLast                               int64  // the last time step a code was accepted for
 	Passkeys                               int    // how many passkeys it has (passkeys.go)
 	IdleDays                               int    // a device unused this many days is signed out (sessions.go)
+	DeviceEpoch                            int64  // part of the device cookie; moves on when a device is signed out (device.go)
 }
 
 // twoFactor: the account signs in with a code from an authenticator app, or a passkey, after the password.
@@ -136,6 +141,7 @@ func newApp(dataDir string) (*App, error) {
 	a := &App{
 		db: db, dataDir: dataDir, secret: secret, dummyHash: dummy,
 		trustProxy: os.Getenv("TRUST_PROXY") == "1",
+		proxySet:   os.Getenv("TRUST_PROXY") == "1",
 		tsHeaders:  os.Getenv("TRUST_TAILSCALE_HEADERS") == "1",
 		proxies:    proxies,
 		hosts:      publicHosts(os.Getenv("PUBLIC_HOSTS")),
@@ -148,6 +154,7 @@ func newApp(dataDir string) (*App, error) {
 		pending:    newPendingStore(),
 		totpAcct:   newLimiter(totpAcctWin, totpAcctMax),
 		totpDay:    newLimiter(24*time.Hour, totpDayMax),
+		stepDay:    newLimiter(24*time.Hour, stepDayMax),
 		android:    android,
 		waProof:    newChallengeStore(),
 		waReg:      newChallengeStore(),
@@ -272,9 +279,10 @@ func (a *App) clientIP(r *http.Request) string {
 // Tailscale-User-Login to the user it identified and removes the header from what the client sent; it sets none for
 // tagged devices (they keep sharing 127.0.0.1). Only with TRUST_TAILSCALE_HEADERS=1, TRUST_PROXY off and a loopback
 // peer: anything else that can reach the app on loopback (a proxy that passes client headers through, such as Caddy
-// in the domain overlay) could otherwise choose its own key. "" when it does not apply.
+// in the domain overlay) could otherwise choose its own key. TRUST_PROXY counts as set when the operator set it, also
+// when it has no effect for lack of PUBLIC_HOSTS: it says a proxy is in front. "" when it does not apply.
 func (a *App) tailscaleUser(r *http.Request, peer string) string {
-	if !a.tsHeaders || a.trustProxy {
+	if !a.tsHeaders || a.trustProxy || a.proxySet {
 		return ""
 	}
 	if addr, err := netip.ParseAddr(peer); err != nil || !addr.Unmap().IsLoopback() {
@@ -355,6 +363,7 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 		if s.renewed {
 			setSessionCookie(w, c.Value, s.Created+int64(sessionAbs.Seconds())-a.now().Unix())
 		}
+		a.refreshDevice(w, r, u)
 		if admin && u.Role != "admin" {
 			fail(w, http.StatusNotFound, "not found")
 			return
@@ -406,8 +415,8 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 func (a *App) userBy(where string, arg any) (*user, error) {
 	var u user
 	err := a.db.QueryRow(`SELECT id,email,role,status,kdf,auth_hash,pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,created_at,nsfw,indexer,totp_secret,totp_pending,totp_last,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days FROM users WHERE `+where, arg).
-		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays)
+		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days,device_epoch FROM users WHERE `+where, arg).
+		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +538,7 @@ var _ = sha256.Size
 func (a *App) revokeTickets(userID string) {
 	now := a.now()
 	a.tickets.Range(func(k, v any) bool {
-		if t, ok := v.(ticket); ok && (t.userID == userID || now.After(t.expires)) {
+		if t, ok := v.(*ticket); ok && (t.userID == userID || now.After(t.expires)) {
 			a.tickets.Delete(k)
 		}
 		return true

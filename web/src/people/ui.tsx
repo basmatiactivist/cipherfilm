@@ -8,7 +8,7 @@ import { Loader, Loading } from "../loader";
 import { faceCrop, facesIn, hasIndex, knownNames, MAX_NAME, nameFace, nameGroup, type FaceInPhoto, type Group } from "./people";
 import type { Cover } from "./faces";
 
-export const NO_INDEX = "Turn on search in the Android or Mac app to find the faces in your photos.";
+export const NO_INDEX = "Turn on search in the Android app to find the faces in your photos.";
 
 /** The decrypted image a face is cut from: the preview when it is at hand (sharper), else the thumbnail. */
 async function imageOf(it: Item): Promise<string> {
@@ -127,7 +127,7 @@ export function PeopleList(p: { groups: Group[] | null; ready: boolean; error: s
       <section class="panel empty">
         <span class="emptyicon"><Icon name="users" size={32} /></span>
         <h2>No people yet</h2>
-        <p>Someone shows up here once their face is in at least three photos. Your Android or Mac app may still be looking.</p>
+        <p>Someone shows up here once their face is in at least three photos. Your Android app may still be looking.</p>
       </section>
     );
   }
@@ -149,7 +149,7 @@ export function PeopleList(p: { groups: Group[] | null; ready: boolean; error: s
           <ul class="persons" aria-label="People not named yet">{others.map(card)}</ul>
         </>
       )}
-      <p class="small">Faces are found by your Android or Mac app. Faces and names are stored encrypted and shared by your devices.</p>
+      <p class="small">Faces are found by your Android app. Faces and names are stored encrypted and shared by your devices.</p>
     </div>
   );
 }

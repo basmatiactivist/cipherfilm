@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 // Android's own passkey dialog: an ordinary answer (a second step) gets only what a sign-in needs from the server, and
 // nothing an extension gave goes back to it (a server could otherwise ask for the PRF secret that opens a passkey's copy
 // of the master key).
-const native = vi.hoisted(() => ({ asked: [] as any[], made: [] as any[], prf: { enabled: true } as any }));
+const native = vi.hoisted(() => ({ asked: [] as any[], made: [] as any[], prf: { enabled: true } as any, refuse: false }));
+// the browser route (passkeyHandoff.ts): whether it is remembered for the host, and what went through it
+const hand = vi.hoisted(() => ({ remembered: false, viaPage: [] as string[], rememberedNow: [] as string[], server: "https://photos.example.org" }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
   default: {
     passkeyCreate: async (json: string) => {
@@ -12,14 +14,25 @@ vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
     },
     passkeyGet: async (json: string) => {
       native.asked.push(JSON.parse(json));
+      if (native.refuse) throw Object.assign(new Error("cannot be validated"), { code: "ERR_PASSKEY" });
       return JSON.stringify({ id: "k", rawId: "k", type: "public-key", response: {}, clientExtensionResults: { prf: { results: { first: "c2VjcmV0" } } } });
     },
   },
 }));
 const sent = vi.hoisted(() => ({ calls: [] as [string, string, unknown][] }));
-vi.mock("./api", () => ({ api: async (m: string, path: string, body?: unknown) => { sent.calls.push([m, path, body]); return { options: { challenge: "x" } }; }, server: () => "https://photos.example.org" }));
-vi.mock("./passkeyHandoff", () => ({ viaBrowser: async () => false, rememberBrowser: () => {}, viaBrowserPasskey: async () => ({}) }));
-vi.mock("./twoStep", () => ({ passkeyFor: () => true, passkeyTrouble: () => "other" }));
+vi.mock("./api", () => ({ api: async (m: string, path: string, body?: unknown) => { sent.calls.push([m, path, body]); return { options: { challenge: "x" } }; }, server: () => hand.server }));
+vi.mock("./passkeyHandoff", async (orig) => {
+  const real = await orig<typeof import("./passkeyHandoff")>();
+  return {
+    hostOf: real.hostOf, privateHost: real.privateHost,
+    viaBrowser: async () => hand.remembered,
+    rememberBrowser: (srv: string) => { hand.rememberedNow.push(srv); },
+    viaBrowserPasskey: async (srv: string) => { hand.viaPage.push(srv); return {}; },
+  };
+});
+vi.mock("./twoStep", () => ({ passkeyFor: () => true, passkeyTrouble: (e: { code?: string }) => (e?.code === "ERR_PASSKEY" ? "server" : "other") }));
+vi.mock("expo-secure-store", () => ({ getItemAsync: async () => null, setItemAsync: async () => {} }));
+vi.mock("expo-constants", () => ({ default: { expoConfig: { scheme: "cipherfilm" } } }));
 vi.mock("./i18n", () => ({ t: (s: string) => s }));
 vi.mock("@crypto/account", () => ({ prfSalt: () => new Uint8Array(32).fill(7) }));
 
@@ -89,5 +102,59 @@ describe("sign-in passkeys", () => {
 
   it("no longer offer the 2.12.0 unlock of a two-step passkey", () => {
     expect("beginUnlock" in pk || "finishUnlock" in pk || "removeUnlock" in pk).toBe(false);
+  });
+});
+
+describe("the unlock's way through the browser (its page sees the secret that opens the master key)", () => {
+  const options = { challenge: "abc", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }] };
+  const reset = () => Object.assign(hand, { remembered: false, viaPage: [], rememberedNow: [], server: "https://photos.example.org" });
+
+  it("a server Android refuses: only after the person said yes, and never remembered", async () => {
+    reset();
+    native.refuse = true;
+    const asked: number[] = [];
+    pk.setAskBrowser(async () => { asked.push(1); return false; });
+    await expect(pk.passkeyWithSecret(options)).rejects.toThrow(/couldn't check this server/);
+    expect(hand.viaPage).toEqual([]);
+    pk.setAskBrowser(async () => { asked.push(1); return true; });
+    await pk.passkeyWithSecret(options);
+    expect(hand.viaPage).toEqual(["https://photos.example.org"]);
+    expect(asked).toHaveLength(2);
+    expect(hand.rememberedNow).toEqual([]);
+    native.refuse = false;
+    pk.setAskBrowser(null);
+  });
+
+  it("an ordinary prompt's refusal is remembered for ordinary prompts only: the unlock still asks Android first", async () => {
+    reset();
+    native.refuse = true;
+    await pk.getPasskey(options);
+    expect(hand.rememberedNow).toEqual(["https://photos.example.org"]);
+    hand.remembered = true; hand.viaPage = [];
+    native.refuse = false;
+    native.asked.length = 0;
+    pk.setAskBrowser(async () => { throw new Error("not to be asked"); });
+    await pk.passkeyWithSecret(options);
+    expect(native.asked).toHaveLength(1);
+    expect(hand.viaPage).toEqual([]);
+    pk.setAskBrowser(null);
+  });
+
+  it("a server on a private network goes through the browser at once (Android can't check it)", async () => {
+    reset();
+    hand.server = "https://nas.local";
+    native.asked.length = 0;
+    await pk.passkeyWithSecret({ ...options, rpId: "nas.local" });
+    expect(hand.viaPage).toEqual(["https://nas.local"]);
+    expect(native.asked).toEqual([]);
+    // a public name that only starts like a private address is no private network
+    reset();
+    hand.server = "https://fd.example.org";
+    native.refuse = true;
+    pk.setAskBrowser(async () => false);
+    await expect(pk.passkeyWithSecret({ ...options, rpId: "fd.example.org" })).rejects.toThrow();
+    expect(hand.viaPage).toEqual([]);
+    native.refuse = false;
+    pk.setAskBrowser(null);
   });
 });

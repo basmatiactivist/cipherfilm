@@ -1,6 +1,6 @@
 // "Tinte und Papier" (DESIGN.md) carried into Material 3: warm paper, ink, one deep teal. Dark is its own scheme,
 // ink-blue night paper with a lighter teal, not an inversion. The values come from tokens.ts, generated from
-// design/tokens/tokens.json like the web's CSS and the Mac's Ink; here they only become Material roles.
+// design/tokens/tokens.json like the web's CSS; here they only become Material roles.
 import { MD3DarkTheme, MD3LightTheme, configureFonts, type MD3Theme } from "react-native-paper";
 import { dark, light, radius, text, type Palette } from "./tokens";
 

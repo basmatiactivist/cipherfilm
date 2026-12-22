@@ -2,7 +2,6 @@
 // Writes the design tokens (design/tokens/tokens.json) into each client's own form:
 //   web/src/tokens.css                      CSS custom properties, dark under prefers-color-scheme
 //   mobile/src/tokens.ts                    palettes and scales for the react-native-paper theme
-//   mac/Sources/Cipherfilm/Tokens.swift     Ink colors (light/dark), radii, spacing and fonts for SwiftUI
 // and checks every contrast pair the JSON lists, in both modes.
 //   node design/tokens/build.mjs           write the files
 //   node design/tokens/build.mjs --check   fail if a file is out of date or a pair falls short (for tests and CI)
@@ -56,7 +55,7 @@ function css() {
   }
   for (const [k, v] of entries(T.space)) L.push(`  --space-${k}: ${v}px;`);
   for (const [k, v] of entries(T.radius)) L.push(`  --radius-${k}: ${v}px;`);
-  for (const [k, v] of entries(T.size)) if (!k.endsWith("-mac") && k !== "touch-android") L.push(`  --${k}: ${typeof v.value === "number" ? v.value + "px" : v.value};`);
+  for (const [k, v] of entries(T.size)) if (k !== "touch-android") L.push(`  --${k}: ${typeof v.value === "number" ? v.value + "px" : v.value};`);
   for (const [k, v] of entries(T.elevation)) L.push(`  --shadow-${k}: ${v.web};`);
   L.push(`  --fast: ${T.motion.fast.ms / 1000}s;`, `  --medium: ${T.motion.medium.ms / 1000}s;`);
   L.push(`  --turn: ${T.motion.turn.ms / 1000}s;`, `  --seal: ${T.motion.seal.ms / 1000}s;`, `  --breathe: ${T.motion.breathe.ms / 1000}s;`);
@@ -77,7 +76,7 @@ function ts() {
     return `  ${k}: { ${fam ? `fontFamily: ${JSON.stringify(fam)}, ` : ""}fontSize: ${v.android}, lineHeight: ${lh}, fontWeight: "${v.weight}" as const, letterSpacing: 0 },`;
   }).join("\n");
   return `// ${HEAD}
-// Colors are the same roles as the web's CSS variables and the Mac's Ink, in camelCase.
+// Colors are the same roles as the web's CSS variables, in camelCase.
 
 export interface Palette {
 ${keys.map((k) => `  ${k}: string;`).join("\n")}
@@ -110,70 +109,9 @@ export const loader = { small: ${T.size.loader.value}, medium: ${T.size["loader-
 `;
 }
 
-// ---- Mac ----
-function swift() {
-  const hex = (c) => { const [r, g, b] = rgba(c); return "0x" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase(); };
-  const alpha = (c) => rgba(c)[3];
-  const col = colors.map(([k, v]) => {
-    const a = [alpha(v.light), alpha(v.dark)];
-    return `  static let ${camel(k)} = c(${hex(v.light)}, ${hex(v.dark)}${a[0] !== 1 || a[1] !== 1 ? `, alpha: ${a[0]}, ${a[1]}` : ""})`;
-  }).join("\n");
-  const stg = stage.map(([k, v]) => `  static let ${camel(k)} = c(${hex(v.value)}, ${hex(v.value)}${alpha(v.value) !== 1 ? `, alpha: ${alpha(v.value)}, ${alpha(v.value)}` : ""})`).join("\n");
-  const font = types.map(([k, v]) => {
-    const w = { 400: "", 600: ", weight: .semibold", 700: ", weight: .bold" }[v.weight];
-    return v.family === "serif" ? `  static let ${k} = Font.custom(${JSON.stringify(T.font.serif.mac)}, size: ${v.mac})` : `  static let ${k} = Font.system(size: ${v.mac}${w})`;
-  }).join("\n");
-  return `// ${HEAD}
-import SwiftUI
-
-/** The color roles, light and dark (see Theme.swift for how they resolve). */
-extension Ink {
-${col}
-
-  // the photo viewer: black in both modes
-${stg}
-}
-
-/** Type roles in points (macOS's base is 13). Serif only for time and place. */
-enum Typo {
-${font}
-
-  enum Size {
-${types.map(([k, v]) => `    static let ${k}: CGFloat = ${v.mac}`).join("\n")}
-  }
-}
-
-enum Space {
-${entries(T.space).map(([k, v]) => `  static let s${k}: CGFloat = ${v}`).join("\n")}
-}
-
-enum Radius {
-${entries(T.radius).filter(([k]) => k !== "round").map(([k, v]) => `  static let ${k}: CGFloat = ${v}`).join("\n")}
-}
-
-enum Metric {
-  static let control: CGFloat = ${T.size["control-mac"].value}
-  static let field: CGFloat = ${T.size["field-mac"].value}
-  static let menuShadowRadius: CGFloat = ${T.elevation.menu.radius}
-  static let menuShadowY: CGFloat = ${T.elevation.menu.y}
-  static let loader: CGFloat = ${T.size["loader-mac"].value}
-  static let loaderLarge: CGFloat = ${T.size["loader-large-mac"].value}
-}
-
-enum Motion {
-  static let fast: Double = ${T.motion.fast.ms / 1000}
-  static let medium: Double = ${T.motion.medium.ms / 1000}
-  static let turn: Double = ${T.motion.turn.ms / 1000}
-  static let seal: Double = ${T.motion.seal.ms / 1000}
-  static let breathe: Double = ${T.motion.breathe.ms / 1000}
-}
-`;
-}
-
 const out = {
   "web/src/tokens.css": css(),
   "mobile/src/tokens.ts": ts(),
-  "mac/Sources/Cipherfilm/Tokens.swift": swift(),
 };
 let stale = [];
 for (const [f, text] of Object.entries(out)) {

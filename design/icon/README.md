@@ -15,9 +15,7 @@ the website (kept in the website repository under `design/logo-concepts/`).
   slightly thicker shackle (5.4 / 2.4) and larger cut-outs for 16 px.
 - Android: the mark at 2.3x on the 108 dp canvas, centred, inside the 66 dp safe zone; background paper; monochrome
   is the same shape in black.
-- In code: `web/src/icons.tsx` (`Logo`) and `mac/Sources/Cipherfilm/Theme.swift` (`PhotoLock`, `Mark`, `MenuBarIcon`)
-  draw the same shapes in the theme's teal (template black in the menu bar).
-- `mac/scripts/make-icon.swift` builds `AppIcon.icns` from `icon-1024.png`.
+- In code: `web/src/icons.tsx` (`Logo`) draws the same shapes in the theme's teal.
 
 Until 1.x the icon was variant D below ("padlock corner").
 

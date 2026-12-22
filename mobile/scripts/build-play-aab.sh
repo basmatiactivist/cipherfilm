@@ -15,7 +15,7 @@ NDK="${NDK:-30.0.16248370}"
 SIGNING="${CF_SIGNING_DIR:-$HOME/.cipherfilm-android-signing}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${OUT:-$ROOT/dist}"
-export ANDROID_HOME GRADLE_USER_HOME="${GRADLE_USER_HOME:-/tmp/cf-gradle}"
+export ANDROID_HOME GRADLE_USER_HOME="${GRADLE_USER_HOME:-${TMPDIR:?set TMPDIR to a private folder}/cf-gradle}"
 
 case "$ROOT" in "$HOME"/*) echo "warning: $ROOT is inside the home folder; the bundle will likely fail the artifact check" >&2 ;; esac
 [ -f "$SIGNING/upload.p12" ] && [ -f "$SIGNING/upload-password.txt" ] || { echo "no upload key in $SIGNING" >&2; exit 1; }

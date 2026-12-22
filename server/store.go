@@ -346,6 +346,20 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	// sessions.signin_key: the sign-in passkey (signin_passkeys.id) a session was started with, '' for a password
+	// sign-in; removing that passkey ends the session (signinDelete)
+	if !scols["signin_key"] {
+		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN signin_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	// users.device_epoch: part of the device cookie (device.go); signing a device out from another one moves it on,
+	// so the cookies of browsers signed out that way no longer count as known
+	if !userCols["device_epoch"] {
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN device_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	if _, err := db.Exec(`UPDATE sessions SET pub=lower(hex(randomblob(12))) WHERE pub=''`); err != nil {
 		return err
 	}

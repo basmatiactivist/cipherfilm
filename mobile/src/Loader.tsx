@@ -1,4 +1,4 @@
-// The loading badge, the same as the web's (web/src/loader.tsx) and the Mac's: the mark ("Photo lock") on a round seal
+// The loading badge, the same as the web's (web/src/loader.tsx): the mark ("Photo lock") on a round seal
 // whose outer edge is the loading ring, a teal arc turning around it. The large one also seals the mark: tiles pass
 // over the photo, then the shackle closes. With reduced motion the ring only fades in and out. The medium one sits in a
 // corner over a photo (the viewer), where it shouldn't cover the photo, so it only turns, like the small one.

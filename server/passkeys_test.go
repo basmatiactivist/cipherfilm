@@ -742,7 +742,8 @@ func TestRegistrationEndsWithTheSecondStepItWasCheckedWith(t *testing.T) {
 		}
 	}
 
-	// a registration begun while on, with the second step still there, is finished (also when another one went meanwhile)
+	// a registration begun while on, with the second step still there, is finished; once any second step was removed
+	// meanwhile it is not, also when another one stays: it may have been the one it was checked with
 	e := newEnv(t)
 	e.pinClock()
 	admin, ab, k, codes := e.adminWithPasskey()
@@ -756,7 +757,56 @@ func TestRegistrationEndsWithTheSecondStepItWasCheckedWith(t *testing.T) {
 	if code, out := admin.do("DELETE", "/api/me/passkeys/"+id, map[string]any{"current_auth": ab["auth"], "passkey": e.proofPasskey(admin, k)}, true); code != 200 || out["two_factor"] != true {
 		t.Fatalf("remove one: %d %v", code, out)
 	}
+	if code, out := admin.do("POST", "/api/me/passkeys/register/finish", map[string]any{"credential": newSoftKey(t).create(begin["options"].(map[string]any))}, true); code != 409 || out["code"] != "passkey_expired" {
+		t.Fatalf("finished after a second step was removed: %d %v", code, out)
+	}
+	code, begin = admin.do("POST", "/api/me/passkeys/register/begin", map[string]any{"current_auth": ab["auth"], "code": codes[2]}, true)
+	if code != 200 {
+		t.Fatalf("begin: %d %v", code, begin)
+	}
 	if code, out := admin.do("POST", "/api/me/passkeys/register/finish", map[string]any{"credential": newSoftKey(t).create(begin["options"].(map[string]any))}, true); code != 200 {
 		t.Fatalf("finish: %d %v", code, out)
+	}
+}
+
+// An authenticator setup, and a passkey registration, checked with a second step end when any second step is removed,
+// also when another one stays: the one removed may be the one they were checked with.
+func TestSetupsEndWhenASecondStepIsRemoved(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab, k, codes := e.adminWithPasskey()
+	e.addPasskey(admin, ab, newSoftKey(t), "code", codes[0])
+	code, setup := admin.do("POST", "/api/me/2fa/setup", map[string]any{"current_auth": ab["auth"], "code": codes[1]}, true)
+	if code != 200 {
+		t.Fatalf("setup: %d %v", code, setup)
+	}
+	_, l := admin.do("GET", "/api/me/passkeys", nil, false)
+	id := l["passkeys"].([]any)[0].(map[string]any)["id"].(string)
+	if code, out := admin.do("DELETE", "/api/me/passkeys/"+id, map[string]any{"current_auth": ab["auth"], "passkey": e.proofPasskey(admin, k)}, true); code != 200 || out["two_factor"] != true {
+		t.Fatalf("remove one: %d %v", code, out)
+	}
+	if code, out := admin.do("POST", "/api/me/2fa/enable", map[string]any{"code": codeAt(t, setup["secret"].(string), clk.at)}, true); code != 409 {
+		t.Fatalf("setup finished after a second step was removed: %d %v", code, out)
+	}
+
+	// the authenticator app removed while a passkey stays: a registration checked with one of its codes ends
+	code, setup = admin.do("POST", "/api/me/2fa/setup", map[string]any{"current_auth": ab["auth"], "code": codes[2]}, true)
+	if code != 200 {
+		t.Fatalf("setup: %d %v", code, setup)
+	}
+	secret := setup["secret"].(string)
+	if code, out := admin.do("POST", "/api/me/2fa/enable", map[string]any{"code": codeAt(t, secret, clk.at)}, true); code != 200 {
+		t.Fatalf("enable: %d %v", code, out)
+	}
+	clk.tick(30 * time.Second)
+	code, begin := admin.do("POST", "/api/me/passkeys/register/begin", map[string]any{"current_auth": ab["auth"], "code": codeAt(t, secret, clk.at)}, true)
+	if code != 200 {
+		t.Fatalf("begin: %d %v", code, begin)
+	}
+	if code, out := admin.do("POST", "/api/me/2fa/totp/remove", map[string]any{"current_auth": ab["auth"], "code": codes[3]}, true); code != 200 || out["two_factor"] != true {
+		t.Fatalf("remove the app: %d %v", code, out)
+	}
+	if code, out := admin.do("POST", "/api/me/passkeys/register/finish", map[string]any{"credential": newSoftKey(t).create(begin["options"].(map[string]any))}, true); code != 409 || out["code"] != "passkey_expired" {
+		t.Fatalf("registration finished after the app was removed: %d %v", code, out)
 	}
 }

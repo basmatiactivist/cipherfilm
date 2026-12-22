@@ -5,7 +5,7 @@ import { Places } from "../places/places";
 import { findTrips, homeOf, savedAs, TRIP_MIN_DAYS, TRIP_MIN_ITEMS, TRIP_MIN_KM, tripDates, whereOf, whereText, type TripItem } from "./trips";
 import { highlights, recapYears, yearRecap, type RecapItem } from "./recap";
 
-// the fixture the Mac checks too (mac/Tests/CipherfilmCoreTests/TripsTests.swift)
+// the fixture: a library and the trips and recap it must give
 const fx = JSON.parse(readFileSync(new URL("./testdata/trips.json", import.meta.url), "utf8"));
 const bin = readFileSync(new URL("../places/places-v1.bin", import.meta.url));
 const places = new Places(bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) as ArrayBuffer);

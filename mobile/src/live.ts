@@ -1,6 +1,6 @@
 // Live updates: while the app is on screen and unlocked, the server tells it (GET /api/events, Server-Sent Events read
 // from a streaming fetch) when something in the account changed on another device, and the app loads again what
-// changed: a photo uploaded on the Mac shows here within a second or two. Nothing streams in the background (battery,
+// changed: a photo uploaded in the browser shows here within a second or two. Nothing streams in the background (battery,
 // and Android's rules for apps that aren't on screen): the stream ends when the app leaves the screen or locks, and
 // the first answer after coming back says whether anything changed meanwhile.
 import { fetch } from "expo/fetch";

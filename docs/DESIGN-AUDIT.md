@@ -1,5 +1,7 @@
 # Design audit: one system for web, Android and Mac
 
+> A record of the November 2026 audit. The Mac app has since been discontinued; its rows below are kept as they were.
+
 November 2026, with the `impeccable` skill: `audit` on the web, the native `audit` on Android and the Mac, and a
 `critique`/`polish` pass on how the platforms match. The goal was refinement, not a redesign. "Tinte und Papier" stays
 as it is: paper ground, ink text, one deep teal, and a serif for time and place. How the system works and how to change

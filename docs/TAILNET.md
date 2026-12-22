@@ -132,7 +132,7 @@ Admin › Server. Restoring: [MIGRATION.md](MIGRATION.md).
 
 ## Passkeys
 
-Two-step sign-in with passkeys works here too. The browser and the Mac app use the server's name directly. The
+Two-step sign-in with passkeys works here too. The browser uses the server's name directly. The
 Android app can't use Android's own passkey check for a server that isn't on the internet (Google fetches
 `/.well-known/assetlinks.json` from the internet first), so for a `*.ts.net` name it opens the server's `/passkey` page
 in the browser and takes the answer back; with your own name it tries Android's way once and, when Android refuses,

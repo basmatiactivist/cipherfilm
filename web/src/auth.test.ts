@@ -96,4 +96,12 @@ describe("signing out", () => {
     expect(mem.me).toBeNull();
     expect(server.dropped).toBe(1); // requests still on their way are dropped
   });
+
+  it("forgets the decrypted custom reviews too", async () => {
+    const reviews = await import("./memories/reviews");
+    const spy = vi.spyOn(reviews, "clearReviews");
+    const { forgetLocal } = await import("./auth");
+    forgetLocal(); // own sign-out (logout), account deleted, session ended
+    expect(spy).toHaveBeenCalled();
+  });
 });

@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"math"
 	"os"
@@ -304,6 +309,58 @@ func TestScanMessagesCarryNoControlCharacters(t *testing.T) {
 	for i, c := range out {
 		if c < 0x20 && !(c == '\n' && i == len(out)-1) && c != '\n' {
 			t.Fatalf("control character %#x in %q", c, out)
+		}
+	}
+}
+
+// Without sips (Linux, Windows) JPEG, PNG and GIF thumbnails are made here; HEIC needs ImageMagick.
+func TestThumbnailsWithoutSips(t *testing.T) {
+	dir := t.TempDir()
+	img := image.NewRGBA(image.Rect(0, 0, 3000, 1000))
+	for x := 0; x < 100; x++ {
+		for y := 0; y < 100; y++ {
+			img.Set(x, y, color.White)
+		}
+	}
+	var pngb, jpgb bytes.Buffer
+	png.Encode(&pngb, img)
+	jpeg.Encode(&jpgb, img, nil)
+	for name, data := range map[string][]byte{"a.png": pngb.Bytes(), "b.jpg": jpgb.Bytes()} {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, data, 0o600)
+		f := &localFile{Path: p, Name: name, Size: int64(len(data)), Kind: "image", MTime: time.Now()}
+		info := readInfo(f)
+		src, err := imageWithoutSips(context.Background(), f, info, dir)
+		if err != nil || src != p {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if info.Meta.Width != 3000 || info.Meta.Height != 1000 {
+			t.Fatalf("%s: size %dx%d", name, info.Meta.Width, info.Meta.Height)
+		}
+	}
+	heic := filepath.Join(dir, "c.heic")
+	os.WriteFile(heic, []byte("not really"), 0o600)
+	f := &localFile{Path: heic, Name: "c.heic", Size: 10, Kind: "image"}
+	if !haveTool("magick") && !haveTool("convert") {
+		if _, err := imageWithoutSips(context.Background(), f, readInfo(f), dir); err == nil || !strings.Contains(err.Error(), "ImageMagick") {
+			t.Fatalf("HEIC without ImageMagick: %v", err)
+		}
+	}
+	if !haveTool("sips") { // the whole way, as on Linux
+		p := filepath.Join(dir, "a.png")
+		f := &localFile{Path: p, Name: "a.png", Size: int64(pngb.Len()), Kind: "image"}
+		th, err := makeThumbs(context.Background(), f, readInfo(f), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			b   []byte
+			max int
+		}{{th.thumb, thumbPx}, {th.preview, previewPx}} {
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(c.b))
+			if err != nil || cfg.Width != c.max || cfg.Height < c.max/3 || cfg.Height > c.max/3+1 {
+				t.Fatalf("thumbnail %+v %v", cfg, err)
+			}
 		}
 	}
 }

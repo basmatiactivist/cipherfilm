@@ -115,7 +115,9 @@ export const deApp: Record<string, string> = {
   "Delete account": "Konto löschen",
   "Deletes your account and all your photos": "Löscht Ihr Konto und alle Ihre Fotos",
   "Photos are encrypted on this phone before upload. The server only stores encrypted data. Change your password and make a new recovery key in Cipherfilm in the browser.": "Fotos werden vor dem Hochladen auf diesem Handy verschlüsselt. Der Server speichert nur verschlüsselte Daten. Passwort ändern und einen neuen Wiederherstellungsschlüssel erstellen können Sie in Cipherfilm im Browser.",
-  "About": "Info",
+  // Account's groups
+  "Security": "Sicherheit",
+  "Help and about": "Hilfe und Info",
   "App version": "App-Version",
   "Unknown": "Unbekannt",
   "Server version": "Server-Version",
@@ -140,6 +142,7 @@ export const deApp: Record<string, string> = {
   "Rename": "Umbenennen",
   "Delete album": "Album löschen",
   "This album isn't there anymore. It may have been deleted on another device.": "Dieses Album gibt es nicht mehr. Es wurde vielleicht auf einem anderen Gerät gelöscht.",
+  "This album couldn't be found.": "Dieses Album wurde nicht gefunden.",
   "This album is empty. In Photos, long-press photos and tap Add to album.": "Dieses Album ist leer. Halten Sie in „Fotos“ Fotos gedrückt und tippen Sie auf „Zu Album“.",
   "Remove": "Entfernen",
   "Removed {n} item from {album}. Still in Photos.": "{n} Element aus „{album}“ entfernt. Weiterhin in „Fotos“.",

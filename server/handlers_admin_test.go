@@ -219,7 +219,7 @@ func TestExplicitQuotaSurvivesARoleChangeInTheSameRequest(t *testing.T) {
 	}
 }
 
-// The Android and Mac apps show Administration only to admins, but that is a hint: every admin request the apps make
+// The web and Android apps show Administration only to admins, but that is a hint: every admin request the apps make
 // is refused by the server for a regular user, and refused requests change nothing.
 func TestEveryAdminRouteTheAppsUseRefusesNonAdmins(t *testing.T) {
 	e := newEnv(t)

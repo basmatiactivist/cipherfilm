@@ -1,7 +1,7 @@
 // The loading badge: the mark ("Photo lock") on a round seal whose outer edge is the loading ring, a teal arc that
 // turns around it. The large one also seals the mark, like the website's hero: tiles pass over the photo, then the
-// shackle closes. With reduced motion the ring only fades in and out. Geometry on the 48 grid, the same on Android and
-// the Mac (mobile/src/Loader.tsx, mac/Sources/Cipherfilm/Loader.swift).
+// shackle closes. With reduced motion the ring only fades in and out. Geometry on the 48 grid, the same on Android
+// (mobile/src/Loader.tsx).
 
 /** The mark on the 48 grid, the 24-grid mark centred: half the badge tall on the large one (like the website's seal),
  *  a little more on the small one, whose thicker ring would otherwise leave it a speck. */

@@ -184,7 +184,7 @@ internal object SearchIndex {
     }
     val rejected = rejects.mapValues { it.value.toSet() }
     // a face given to a person (an anchor) is theirs even where the grouping put it with someone else ("move to");
-    // the same rule as the Mac app (mac/Sources/CipherfilmCore/SearchIndex.swift)
+    // the web's grouping (web/src/people/faces.ts) keeps the same rule
     val anchorOwner = HashMap<String, String>()
     for ((person, keys) in anchors) for (k in keys) if (k !in anchorOwner && k !in rejected[person].orEmpty()) anchorOwner[k] = person
     val rootOf = HashMap<String, Int>()

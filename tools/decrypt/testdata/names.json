@@ -1,0 +1,181 @@
+{
+ "safe": [
+  {
+   "in": "IMG_0001.JPG",
+   "fallback": "id",
+   "want": "IMG_0001.JPG"
+  },
+  {
+   "in": "../../../escape.jpg",
+   "fallback": "id",
+   "want": "_.._.._escape.jpg"
+  },
+  {
+   "in": "..",
+   "fallback": "id",
+   "want": "id"
+  },
+  {
+   "in": ".",
+   "fallback": "id",
+   "want": "id"
+  },
+  {
+   "in": "",
+   "fallback": "id",
+   "want": "id"
+  },
+  {
+   "in": "  . hidden . ",
+   "fallback": "id",
+   "want": "hidden"
+  },
+  {
+   "in": "/etc/passwd",
+   "fallback": "id",
+   "want": "_etc_passwd"
+  },
+  {
+   "in": "a\\..\\..\\b.jpg",
+   "fallback": "id",
+   "want": "a_.._.._b.jpg"
+  },
+  {
+   "in": "con:trol\u001b[31m.jpg",
+   "fallback": "id",
+   "want": "con_trol_[31m.jpg"
+  },
+  {
+   "in": "we*ird?\"<>|.png",
+   "fallback": "id",
+   "want": "we_ird_____.png"
+  },
+  {
+   "in": "C1ctrl.jpg",
+   "fallback": "id",
+   "want": "C1_ctrl.jpg"
+  },
+  {
+   "in": "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü.jpg",
+   "fallback": "id",
+   "want": "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü.jpg"
+  },
+  {
+   "in": "Ferien am Meer",
+   "fallback": "id",
+   "want": "Ferien am Meer"
+  },
+  {
+   "in": "NUL.jpg",
+   "fallback": "id",
+   "want": "_NUL.jpg"
+  },
+  {
+   "in": "con",
+   "fallback": "id",
+   "want": "_con"
+  },
+  {
+   "in": "Com1.tar.gz",
+   "fallback": "id",
+   "want": "_Com1.tar.gz"
+  },
+  {
+   "in": "console.jpg",
+   "fallback": "id",
+   "want": "console.jpg"
+  },
+  {
+   "in": "lpt10.jpg",
+   "fallback": "id",
+   "want": "lpt10.jpg"
+  },
+  {
+   "in": "IMG_\u202egpj.exe",
+   "fallback": "id",
+   "want": "IMG_gpj.exe"
+  },
+  {
+   "in": "\ufeffa\u200b\u200c\u200d\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u2066\u2067\u2068\u2069b.jpg",
+   "fallback": "id",
+   "want": "ab.jpg"
+  },
+  {
+   "in": "\u200b.\u202e",
+   "fallback": "id",
+   "want": "id"
+  }
+ ],
+ "sealed": [
+  {
+   "in": "IMG_0001.JPG",
+   "want": "IMG_0001.JPG"
+  },
+  {
+   "in": "clip.mov",
+   "want": "clip.mov"
+  },
+  {
+   "in": "setup.exe",
+   "want": "setup.exe.bin"
+  },
+  {
+   "in": "IMG_1.jpg.lnk",
+   "want": "IMG_1.jpg.lnk.bin"
+  },
+  {
+   "in": "noextension",
+   "want": "noextension.bin"
+  }
+ ],
+ "free": [
+  {
+   "rels": [
+    "Library/2021/2021-06/IMG_1.JPG",
+    "Library/2021/2021-06/img_1.jpg",
+    "Library/2021/2021-06/IMG_1.JPG"
+   ],
+   "ids": [
+    "aaaaaa00000000000000000000000000",
+    "bbbbbb00000000000000000000000000",
+    "cccccc00000000000000000000000000"
+   ],
+   "want": [
+    "Library/2021/2021-06/IMG_1.JPG",
+    "Library/2021/2021-06/img_1-bbbbbb.jpg",
+    "Library/2021/2021-06/IMG_1-cccccc.JPG"
+   ]
+  },
+  {
+   "rels": [
+    "Library/2021/2021-06/a.jpg.partial",
+    "Library/2021/2021-06/a.jpg"
+   ],
+   "ids": [
+    "dddddd00000000000000000000000000",
+    "eeeeee00000000000000000000000000"
+   ],
+   "want": [
+    "Library/2021/2021-06/a.jpg.partial",
+    "Library/2021/2021-06/a-eeeeee.jpg"
+   ]
+  },
+  {
+   "rels": [
+    "Albums/Straße",
+    "Albums/STRASSE",
+    "Albums/straſse"
+   ],
+   "ids": [
+    "111111000000000000000000000000ff",
+    "222222000000000000000000000000ff",
+    "333333000000000000000000000000ff"
+   ],
+   "want": [
+    "Albums/Straße",
+    "Albums/STRASSE-222222",
+    "Albums/straſse-333333"
+   ]
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 // The faces of the search index, in memory only, and how they are grouped into people: a port of SearchIndex.cluster
-// (mac/Sources/CipherfilmCore/SearchIndex.swift, SearchIndex.kt on Android), so every device shows the same groups.
-// The web never computes vectors itself; it reads what the Android and Mac apps stored (docs/SEARCH.md).
+// (SearchIndex.kt on Android), so every device shows the same groups.
+// The web never computes vectors itself; it reads what the Android app stored (docs/SEARCH.md).
 
 export const FACE_DIM = 128;
 
@@ -40,7 +40,10 @@ export class FaceIndex {
   put(item: string, fs: FaceFound[]) {
     this.remove(item);
     const keys: string[] = [];
+    if (!Array.isArray(fs)) return;
     fs.forEach((f, k) => {
+      // what an index file holds is checked, not trusted: a malformed face is left out
+      if (!f || !(f.emb instanceof Uint8Array) || !Array.isArray(f.box)) return;
       if (f.emb.length < FACE_DIM * 2 || f.box.length !== 4) return;
       const emb = unhalf(f.emb.subarray(0, FACE_DIM * 2));
       if (!allFinite(emb) || !f.box.every(Number.isFinite) || !Number.isFinite(f.score)) return;

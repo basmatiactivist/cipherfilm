@@ -151,7 +151,7 @@ The serif is a typographic signature held back for a few places: the brand name,
 - Serif for headings of time and place; sans for everything operational.
 - One hand-drawn icon set (24px grid, 1.8 stroke, currentColor), inline SVG.
 - Equal care for phone and desktop: sidebar becomes a bottom tab bar at 860px.
-- One system across the web, the Android app and the Mac app: the same tokens, each in its platform's own form.
+- One system across the web and the Android app: the same tokens, each in its platform's own form.
 
 ## Tokens
 
@@ -162,19 +162,18 @@ dependencies) writes it into each client:
 |---|---|---|
 | Web | `web/src/tokens.css` | CSS custom properties, imported first by `styles.css`; dark values under `prefers-color-scheme: dark` |
 | Android | `mobile/src/tokens.ts` | `light` / `dark` palettes become Material roles in `theme.ts`; `text`, `radius`, `space`, `stage` are used directly |
-| Mac | `mac/Sources/Cipherfilm/Tokens.swift` | `Ink.<role>` colors (light/dark resolved by the window's appearance), `Typo`, `Space`, `Radius`, `Metric`, `Motion` |
 
 What the JSON holds:
 - **color**: 26 roles, each with a light and a dark value (paper, paper-deep, card, ink, muted, faint, rule, rule-strong,
   teal, teal-ink, teal-tint, teal-over, on-teal, danger, danger-ink, danger-press, danger-tint, on-danger, ok, ok-tint,
-  and the veils and shades). Names are kebab-case in CSS (`--teal-ink`) and camelCase in TypeScript and Swift (`tealInk`).
+  and the veils and shades). Names are kebab-case in CSS (`--teal-ink`) and camelCase in TypeScript (`tealInk`).
 - **stage**: the photo viewer's colors, the same in both modes (black ground, white text, the translucent button states,
   the dark tile badge).
 - **type**: roles, not sizes (`page`, `auth`, `dialog`, `brand`, `heading`, `name`, `title`, `body`, `label`, `caption`,
-  `small`, `micro`). Each role has a size per platform because each platform has its own base: web 16 px, Android 16 sp,
-  macOS 13 pt. The serif roles are the "time and place" ones.
+  `small`, `micro`). Each role has a size per platform because each platform has its own base: web 16 px, Android 16 sp.
+  The serif roles are the "time and place" ones.
 - **space** (the 4-point steps), **radius** (tile 3, pill 4, control 6, card 8), **size** (touch 44 web / 48 Android,
-  Mac control and field heights, top bar, sidebar, icon grid, focus ring, measure), **elevation** (the two shadows),
+  top bar, sidebar, icon grid, focus ring, measure), **elevation** (the two shadows),
   **motion** (150 and 250 ms, two curves; the loading badge's turn, seal and breathe).
 - **contrast**: the text and surface pairs the build checks in light and dark, each with its minimum ratio.
 
@@ -214,7 +213,7 @@ A restrained paper-and-ink palette with one teal and two status hues used only f
 
 ### Night
 With `prefers-color-scheme: dark` the same tokens turn over: the ink becomes the ground (#161b20 page, #1e252b deep, #1b2127 card), the paper the writing (#ebe5da, muted #b4bcc2, faint #9aa4ab), rules #2b343b and #3e4851, teal lifts to #6cbdb4 (pressed #8fd0c8, wash #1d3532) with dark text on teal fills (#0e1f1d), brick #f08a80 on #3a1f1d, moss #7fcf9f on #1b3326. Every text pair stays at 6:1 or more. The lightbox is black in both.
-The Android and Mac apps use exactly this night palette (they read it from the same tokens); text on a teal or brick
+The Android app uses exactly this night palette (they read it from the same tokens); text on a teal or brick
 fill turns dark in dark mode (`on-teal`, `on-danger`), never white on the lighter teal.
 
 ### Named Rules
@@ -242,8 +241,7 @@ fill turns dark in dark mode (`on-teal`, `on-danger`), never white on the lighte
 ### On the apps
 The same roles carry over at each platform's own base size (see Tokens). Android: page titles in the app bar are the
 serif at 24 sp, signed-out titles 26 sp, dialog titles 22 sp, day headings 17 sp and album names 16 sp, all at weight
-400; everything else is Material's Roboto scale. Mac: five sans steps (10, 11, 12, 13 body, 15 title) and the serif at
-28 (page), 24 (auth), 20 (dialogs, empty states), 19 (brand), 17 (day and section heads), 15 (album and person names).
+400; everything else is Material's Roboto scale.
 
 ### Named Rules
 **The Serif Is For Time And Place Rule.** Serif is limited to brand name, day headings, page titles, auth card titles and album names. Buttons, labels, menus and body stay sans.
@@ -295,8 +293,8 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 - Card (auth): 8px radius, 1px sand border, card white, 28px/24px padding, serif title. Panel: 20px padding, max 720px. Empty state: dashed strong-sand border on deep paper with a 64px teal-wash icon disc.
 
 ### Navigation
-- **Sidebar item:** 44px, 6px radius, muted semibold text and 22px icon; hover deep paper; current page uses Teal Wash fill with teal-ink text. Items: Timeline, Favorites, Albums, People (only when the Android or Mac app has indexed faces), Map (unless the server turned the map off), Archive, Locked folder, Trash. Storage card at the bottom: bordered 8px card, lock icon with "Private to you", and a 5px teal meter.
-- **Top bar:** brand (mark plus serif name), search (names, dates, places, cameras, albums, people, the text in photos and what is in a photo once the Android or Mac app has indexed it; filters show as removable chips above the results), Upload, the notices bell (security notices, with a count of unread ones), avatar button (40px circle, teal ring on hover or open) opening a 280px menu with Account, Duplicates and similar, Admin (admins), Lock, Keyboard shortcuts, Report a problem, Sign out.
+- **Sidebar item:** 44px, 6px radius, muted semibold text and 22px icon; hover deep paper; current page uses Teal Wash fill with teal-ink text. Items: Timeline, Favorites, Albums, People (only when the Android app has indexed faces), Map (unless the server turned the map off), Archive, Locked folder, Trash. Storage card at the bottom: bordered 8px card, lock icon with "Private to you", and a 5px teal meter.
+- **Top bar:** brand (mark plus serif name), search (names, dates, places, cameras, albums, people, the text in photos and what is in a photo once the Android app has indexed it; filters show as removable chips above the results), Upload, the notices bell (security notices, with a count of unread ones), avatar button (40px circle, teal ring on hover or open) opening a 280px menu with Account, Duplicates and similar, Admin (admins), Lock, Keyboard shortcuts, Report a problem, Sign out.
 - **Phones:** the sidebar becomes a bottom tab bar with the same current-state treatment.
 - **Admin:** own sidebar items Users, Storage, Defaults, Server, Activity.
 
@@ -308,19 +306,22 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 
 ### Accordion Cards (Account)
 - Native details: 8px radius, sand border (strong when open), 64px summary with teal icon, teal-ink bold title, muted subtitle and a chevron that rotates 180deg over 0.15s. Body padding 4px/16px/16px, forms capped at 420px.
+- Grouped under quiet labels (label size, 600, muted; more room above than below), in the same order as the Android
+  app's Account: the profile and Storage first; Photos; Security (two-step sign-in, sign-in passkeys, recovery key,
+  password, devices); About; Delete account last. Each device and its last upload is listed once, under Devices.
 
 ### Lightbox
 - Full-screen black dialog. Top row of 44px icon-only buttons (back, favorite, info, download, trash or restore) with the file name and "n of m" beside them; 44px translucent circular prev/next; filmstrip of 52px thumbnails (4px radius, white border on current); info panel 340px in paper and ink (overlay on phones) showing date, file, size, camera, location and the people in the photo.
 
 ### Loading Badge
-- One design on all three clients (`web/src/loader.tsx`, `mobile/src/Loader.tsx`, `mac/Sources/Cipherfilm/Loader.swift`),
+- One design on both clients (`web/src/loader.tsx`, `mobile/src/Loader.tsx`),
   on a 48 grid: a card-colored disc, the mark centred on it (1.2x the 24-grid mark large, 1.3x small), and on its outer
   edge a ring: a rule track (rule-strong at night) with a teal arc of 26% and round caps turning once per `motion.turn`
   (1.1 s, linear). Ring width 2.5 units large, 5 small.
-- Large (`size.loader-large`, 88 web and Android, 72 on the Mac) with a muted caption saying what is opening ("Opening
+- Large (`size.loader-large`, 88) with a muted caption saying what is opening ("Opening
   your library…"), centred where the content will be; it also seals the mark once per `motion.seal` (2.4 s): the
   shackle stands open, a 4 by 3 grid of tiles in the disc's color glints across the photo from the top left (the
-  website's hero), then the shackle snaps shut. Small (`size.loader`, 20; 16 on the Mac) in front of a busy button's
+  website's hero), then the shackle snaps shut. Small (`size.loader`, 20) in front of a busy button's
   words and in status lines, without the sealing.
 - Fades in after 0.2 s so a quick load doesn't flash. Reduced motion: no turning or sealing, the full ring fades
   between 35% and 100% over `motion.breathe`. Announced as a polite status with its caption (or "Loading"); the badge
@@ -343,7 +344,7 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 - **Do** say plainly when something cannot be verified or recovered; use brick for errors and moss for confirmations.
 
 ### Don't:
-- **Don't** edit `tokens.css`, `tokens.ts` or `Tokens.swift` by hand, or put literal hex values into a client.
+- **Don't** edit `tokens.css` or `tokens.ts` by hand, or put literal hex values into a client.
 - **Don't** add shadows to cards, buttons or tiles; shadows belong to menus and the drag tray.
 - **Don't** introduce a second accent hue or tint the chrome with photo-derived color.
 - **Don't** use the serif for buttons, labels, menus or body copy.

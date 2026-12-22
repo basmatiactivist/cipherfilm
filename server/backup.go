@@ -269,6 +269,15 @@ func carryAccounts(tx *sql.Tx) error {
 			return err
 		}
 	}
+	// the device cookies of browsers signed out since stay void (device.go)
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name='device_epoch'`).Scan(&cols); err != nil {
+		return err
+	}
+	if cols == 1 {
+		if _, err := tx.Exec(`UPDATE main.users SET device_epoch=MAX(users.device_epoch, p.device_epoch) FROM prev.users p WHERE p.id=users.id`); err != nil {
+			return err
+		}
+	}
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='settings'`).Scan(&tables); err != nil {
 		return err
 	}

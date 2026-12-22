@@ -49,7 +49,7 @@ jobs:
         run: cd web && npm ci --ignore-scripts && npm run build && npm test
       - name: Decrypt tool tests
         run: cd tools/decrypt && go vet ./... && go test ./...
-      - name: Uploader tests
+      - name: Command-line tool tests
         run: cd tools/upload && go vet ./... && go test ./...
 
   e2e:
@@ -86,10 +86,10 @@ jobs:
           major="${v%%.*}"; rest="${v#*.}"; minor="$major.${rest%%.*}"
           { echo "minor=$(top "$minor.")"; echo "major=$(top "$major.")"; echo "latest=$(top "")"; } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
-      # QEMU runs the arm64 steps of the image's last stage. Its image is never taken from the Actions cache.
-      # TODO(owner): pin it by digest, image: docker.io/tonistiigi/binfmt:<version>@sha256:<digest> (docs/RELEASING.md)
+      # QEMU runs the arm64 steps of the image's last stage. Its image is pinned by digest and never taken from the Actions cache.
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           cache-image: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -125,7 +125,8 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: mode=max
-          sbom: true
+          # the SBOM generator image by digest, not BuildKit's default moving tag
+          attests: type=sbom,generator=docker.io/docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
           no-cache: true  # every layer built in this run, none taken from an earlier one
       - name: Sign the build provenance (GitHub only offers this for public repositories)
         if: ${{ !github.event.repository.private }}
@@ -145,7 +146,7 @@ jobs:
         with: { persist-credentials: false }  # no token left in .git for later steps
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: "1.27", cache: false }  # a release builds without caches: nothing earlier can slip in
-      - name: Build the offline decrypt tool and the Mac uploader
+      - name: Build the offline decrypt tool and the command-line tool
         id: build
         run: |
           mkdir -p dist
@@ -154,11 +155,12 @@ jobs:
             os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=".exe"
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../../dist/cipherfilm-decrypt-$os-$arch$ext" .
           done
-          cd ../upload
-          for arch in arm64 amd64; do
-            CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o ../../dist/cipherfilm-upload-darwin-$arch .
+          cd ../upload  # the cipherfilm command-line tool (import and export)
+          for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
+            os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=".exe"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o "../../dist/cipherfilm-$os-$arch$ext" .
           done
-          cd ../../dist && sha256sum cipherfilm-decrypt-* cipherfilm-upload-* > SHA256SUMS
+          cd ../../dist && sha256sum cipherfilm-decrypt-* cipherfilm-darwin-* cipherfilm-linux-* cipherfilm-windows-* > SHA256SUMS
           echo "sums=$(base64 -w0 SHA256SUMS)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: decrypt-tool, path: dist/ }
@@ -173,17 +175,8 @@ jobs:
     with: { version: "${{ github.ref_name }}" }
     secrets: inherit  # zizmor: ignore[secrets-inherit] only the release environment's own secrets exist
 
-  mac:
-    # macOS runner, also alongside the tests
-    needs: on-master
-    uses: ./.github/workflows/mac.yml
-    with: { version: "${{ github.ref_name }}" }
-
   release:
-    needs: [image, tool, android, mac]
-    # GitHub's macOS arm64 runners are sometimes not available for a long time: the release then goes out without the
-    # Mac app. "Re-run failed jobs" later builds it and this job attaches it to the existing release; or build it locally
-    # (mac/scripts/bundle.sh) and attach it with `gh release upload` (docs/RELEASING.md)
+    needs: [image, tool, android]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.tool.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     outputs:
@@ -201,19 +194,15 @@ jobs:
         with: { name: android-app, path: dist }
       - name: The Android app and its Play bundle are both there
         run: ls "dist/cipherfilm-android-${GITHUB_REF_NAME#v}.apk" "dist/cipherfilm-play-${GITHUB_REF_NAME#v}.aab"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ needs.mac.result == 'success' }}
-        with: { name: mac-app, path: dist }
       - name: Exactly the files their jobs built
         # each building job hands over its files' checksums as a job output: a file swapped in the run's artifacts
         # after it was built doesn't match, and nothing else may come along
         env:
           TOOL_SUMS: ${{ needs.tool.outputs.sums }}
           ANDROID_SUMS: ${{ needs.android.outputs.sums }}
-          MAC_SUMS: ${{ needs.mac.result == 'success' && needs.mac.outputs.sums || '' }}
         run: |
           cd dist && rm -f SHA256SUMS
-          { echo "$TOOL_SUMS" | base64 -d; echo "$ANDROID_SUMS" | base64 -d; [ -z "$MAC_SUMS" ] || echo "$MAC_SUMS" | base64 -d; } > "$RUNNER_TEMP/built"
+          { echo "$TOOL_SUMS" | base64 -d; echo "$ANDROID_SUMS" | base64 -d; } > "$RUNNER_TEMP/built"
           sha256sum -c --strict "$RUNNER_TEMP/built" || { echo "a file is not the one its job built"; exit 1; }
           [ "$(ls -1A | sort)" = "$(awk '{print $2}' "$RUNNER_TEMP/built" | sed 's/^\*//' | sort)" ] || { echo "files no job built:"; ls -lA; exit 1; }
       - name: Checksums for everything attached
@@ -232,7 +221,7 @@ jobs:
             echo
             echo "Image: \`ghcr.io/${GITHUB_REPOSITORY}:${v}\` (linux/amd64, linux/arm64), with provenance and SBOM. See the README for setup and updating."
             echo
-            echo "Attached below: the Mac app (\`cipherfilm-mac-${v}.zip\`, Apple silicon, macOS 15 or newer; not signed by Apple yet, so the first start needs System Settings › Privacy & Security › Open Anyway), the Android app (\`cipherfilm-android-${v}.apk\`, arm64, Android 7 or newer; \`cipherfilm-play-${v}.aab\` is the same app as uploaded to Google Play), the offline decrypt tool (macOS, Linux, Windows), the Mac uploader (\`cipherfilm-upload-darwin-arm64\` / \`-amd64\`) and \`SHA256SUMS\`."
+            echo "Attached below: the Android app (\`cipherfilm-android-${v}.apk\`, arm64, Android 7 or newer; \`cipherfilm-play-${v}.aab\` is the same app as uploaded to Google Play), the offline decrypt tool (macOS, Linux, Windows), the command-line tool for import and export (\`cipherfilm-<os>-<arch>\`, macOS, Linux, Windows) and \`SHA256SUMS\`."
           } >> notes.md
       - name: No build paths or names in the files (docs/RELEASING.md)
         # built on GitHub's machines, where every build path is the CI user's (/home/runner, /Users/runner) and names
@@ -257,7 +246,7 @@ jobs:
           [ "$sha" = "$(git rev-parse HEAD)" ] || { echo "$GITHUB_REF_NAME moved to $sha during the run: not released"; exit 1; }
           pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            # a re-run (the Mac app came later): attach what is new, replace SHA256SUMS; Google Play has the bundle already
+            # a re-run: attach what is new, replace SHA256SUMS; Google Play has the bundle already
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
             echo "created=false" >> "$GITHUB_OUTPUT"
           else

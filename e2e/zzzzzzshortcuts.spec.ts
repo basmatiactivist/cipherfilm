@@ -93,8 +93,8 @@ test.describe("shortcuts and quick actions", () => {
     await expect(page.locator("dialog.lightbox")).toBeVisible();
     await page.keyboard.press("i");
     await expect(page.getByRole("complementary", { name: "Details" })).toBeVisible();
-    // no index entries from an Android or Mac app: no People section, and the details say how to get one
-    await expect(page.getByRole("complementary", { name: "Details" })).toContainText("Turn on search in the Android or Mac app");
+    // no index entries from the Android app: no People section, and the details say how to get one
+    await expect(page.getByRole("complementary", { name: "Details" })).toContainText("Turn on search in the Android app");
     await expect(page.getByRole("button", { name: "People" })).toHaveCount(0);
     await ctx.close();
   });

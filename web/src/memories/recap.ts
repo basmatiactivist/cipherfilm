@@ -1,7 +1,7 @@
 // The year recap: per year, how many photos and videos, the places and people seen most, and a few photos for each
 // month. Worked out on the device from the decrypted capture dates, places and faces; nothing about it goes to the
-// server. Shared by the web app and the Android app (@memories); the Mac app has the same rules in Recap.swift,
-// checked against the same fixture (testdata/trips.json).
+// server. Shared by the web app and the Android app (@memories), checked
+// against a fixture (testdata/trips.json).
 import { looksLikeScreenshot, sample } from "./memories";
 import { captured, counts, dayOf, gpsOf, type Lookup, type TripItem } from "./trips";
 

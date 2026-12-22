@@ -2,7 +2,7 @@
 
 Simple, non-destructive editing: turn a photo by quarter turns, crop it (free or in a common shape), and change when and
 where a photo or video was taken. Available in the web app (lightbox › Edit, key `E`) and the Android app (viewer ›
-Edit). The Mac app shows edits made elsewhere; it doesn't edit.
+Edit).
 
 ## The original is never changed
 
@@ -18,12 +18,11 @@ metadata (`meta_enc`), which only the person's devices can read, and goes up thr
 
 "Revert to original" puts `capture_ts` and `gps` back from `orig`, drops `edit` and `orig`, and makes the thumbnail
 and preview from the original again. Every field is optional; older apps ignore what they don't know (checked for the
-web, Android and Mac decoders and `tools/decrypt`). Whatever a device reads is checked again (`normEdit`, `normOrig`):
+web and Android decoders and `tools/decrypt`). Whatever a device reads is checked again (`normEdit`, `normOrig`):
 a nonsense edit becomes "no edit", never an unreadable item.
 
 The rules (turning a crop with the picture, the crop in the original's pixels, the crop shapes, dragging the crop
-frame) are pure functions in `web/src/edit/edit.ts`, shared with the Android app (`@edit/edit`) and mirrored for the
-Mac in `mac/Sources/CipherfilmCore/PictureEdit.swift`; all three have unit tests on the same numbers.
+frame) are pure functions in `web/src/edit/edit.ts`, shared with the Android app (`@edit/edit`), with unit tests.
 
 ## New pictures for a turned or cropped photo
 
@@ -34,8 +33,7 @@ the same size limits as at upload; the difference counts toward the storage limi
 metadata, so a device that sees the new edit finds them. Each device caches pictures by item and `edit.v`, so a new
 version is fetched once and old ones are never shown for it.
 
-The viewers show the edit: the web lightbox and the Android viewer show the preview (made with the edit); the Mac
-viewer, which shows the original at full size, draws the original turned and cropped.
+The viewers show the edit: the web lightbox and the Android viewer show the preview (made with the edit).
 
 On Android the original is decrypted for this into the app's private outbox folder (as for sharing), removed right
 after, and with the outbox at every lock (and by the native clean-up job if the app is killed).
@@ -61,17 +59,15 @@ the person removed or set is left alone by the apps that add missing locations a
   written, and nothing after the picture's end is kept (a motion photo's video). Another format (HEIC, PNG) is drawn
   anew as a JPEG, as an edited copy. "Download original", "Share original" and "Save original" give the file as
   uploaded. Videos keep their place in the file (it is not rewritten).
-- **Mac:** Save Original, sharing and the export folder keep the originals as uploaded; the edit is not applied to
-  exported files. `tools/decrypt` exports originals too (filed under the date as last set).
+- **`tools/decrypt`** exports the originals as uploaded (filed under the date as last set); the edit is not applied.
 
 An edited copy is a new JPEG: its EXIF holds only the date and place as last set (and orientation "upright"); nothing
 else of the original's EXIF (camera, serial numbers) is copied.
 
 ## Archive and locked folder
 
-Two folders besides the library, on every app (web, Android, Mac). The rules are pure functions in
-`web/src/edit/folders.ts`, shared with the Android app (`@edit/folders`) and mirrored for the Mac in
-`mac/Sources/CipherfilmCore/Folders.swift`, with tests on the same cases.
+Two folders besides the library, on every app (web, Android). The rules are pure functions in
+`web/src/edit/folders.ts`, shared with the Android app (`@edit/folders`), with tests.
 
 | folder | where the item shows |
 |---|---|
@@ -93,17 +89,15 @@ moved: writing over an older copy would undo a change.
 
 **The locked folder's check.** Every time the folder opens, also while the app is unlocked: the web asks for the
 password (checked in the browser by opening the master key with it, as unlocking does; nothing is sent); Android asks
-for the fingerprint or the phone's screen lock, and for the password where neither is set up; the Mac asks for Touch
-ID, or the password. The folder closes when it is left, when the web tab is hidden, when the app goes to the
+for the fingerprint or the phone's screen lock, and for the password where neither is set up. The folder closes when it is left, when the web tab is hidden, when the app goes to the
 background (Android) and when the app locks. This is a gate in the app, not a second key: the item keys and metadata
 are opened with the library's master key as before, so anyone who has the unlocked app in hand and gets past the
 check sees the folder.
 
 **Nothing on disk.** The locked folder's thumbnails and previews are never written to a cache on disk (the web's
-Cache Storage, the Android cache folder and native thumbnail cache, the Mac's caches), and copies stored before an item
+Cache Storage, the Android cache folder and native thumbnail cache), and copies stored before an item
 was moved in are deleted when it moves. Decrypted pictures are kept in memory only while the folder is open. Sharing,
-saving and downloading out of the folder go through the usual paths (the Android outbox, the web download, the Mac
-outbox), with their usual clean-up. The decrypted metadata of every item, locked or not, stays in memory while the app
+saving and downloading out of the folder go through the usual paths (the Android outbox, the web download), with their usual clean-up. The decrypted metadata of every item, locked or not, stays in memory while the app
 is unlocked, as before: an app has to read it to know an item is locked.
 
 **Albums.** Moving an item into the locked folder doesn't change any album: album views just don't show or count it,
@@ -117,13 +111,11 @@ the locked folder ("in the trash"), to restore or delete.
 **Search.** Locked items never show in search results; an index may still hold entries for them (made before the move
 or by an app that doesn't know the folder), which are never shown.
 
-**Platform notes.** The Mac also leaves archived items out of its Videos view (part of the main grid there), keeps
-locked items out of the export folder (an earlier exported copy is deleted, not moved to the macOS Trash) and still
-counts their names and sizes when it checks watched folders for files already uploaded. On Android the native
+**Platform notes.** On Android the native
 thumbnail pipeline is never given a locked item's key; one moved into the folder during a session keeps its key in
 that pipeline's memory until the next lock (nothing asks for it, and its cached files are deleted). On Android the
 actions are under More in the selection bar and ⋮ in the viewer; the web has them under More in the selection bar and
-in the right-click menu; the Mac in the context and Photo menus.
+in the right-click menu.
 
 **Older apps.** App versions from before the folders ignore the field and show archived and locked items in the
 library as usual. Update every app before relying on the locked folder. `tools/decrypt` doesn't know the folders

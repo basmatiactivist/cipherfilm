@@ -461,3 +461,84 @@ func TestSignedInBrowserUnlocksWithASigninPasskey(t *testing.T) {
 		t.Fatalf("answered twice: %d", code)
 	}
 }
+
+// Removing a sign-in passkey ends the sessions it started (signed out on purpose: they delete what they keep), not the
+// others, and not the session that removes it.
+func TestRemovingASigninPasskeyEndsItsSessions(t *testing.T) {
+	e := newEnv(t)
+	e.pinClock()
+	admin, ab := e.plainAdmin()
+	k, mine := newSoftKey(t), newSoftKey(t)
+	e.addSignin(admin, ab["auth"], k)
+	e.addSignin(admin, ab["auth"], mine)
+	intruder := e.hostClient()
+	if r := e.passkeySignIn(intruder, k); r.code != 200 {
+		t.Fatalf("passkey sign-in: %d %v", r.code, r.body)
+	}
+	self := e.hostClient()
+	if r := e.passkeySignIn(self, mine); r.code != 200 {
+		t.Fatalf("passkey sign-in: %d %v", r.code, r.body)
+	}
+	pw := e.login("admin@x.org", ab)
+	keyOf := func(c *client) (id string) {
+		e.app.db.QueryRow(`SELECT signin_key FROM sessions WHERE id_hash=?`, sessionHashOf(t, c)).Scan(&id)
+		return
+	}
+	ids := []string{keyOf(intruder), keyOf(self)}
+	if ids[0] == "" || ids[1] == "" || ids[0] == ids[1] {
+		t.Fatalf("sessions not linked to their passkeys: %v", ids)
+	}
+	if code, out := admin.do("DELETE", "/api/me/signin-passkeys/"+ids[0], nil, true); code != 200 {
+		t.Fatalf("remove: %d %v", code, out)
+	}
+	if code, _ := intruder.do("GET", "/api/me", nil, false); code != 401 {
+		t.Fatalf("the session the passkey started stays: %d", code)
+	}
+	if r := intruder.post("/api/auth/logout", nil); r.code != 401 || r.header.Get("X-CF-Session") != "revoked" {
+		t.Fatal("not told it was signed out on purpose")
+	}
+	for _, c := range []*client{admin, pw, self} {
+		if code, _ := c.do("GET", "/api/me", nil, false); code != 200 {
+			t.Fatalf("another session ended: %d", code)
+		}
+	}
+	// removing the passkey a session was started with, from that session, keeps it
+	if code, out := self.do("DELETE", "/api/me/signin-passkeys/"+ids[1], nil, true); code != 200 {
+		t.Fatalf("remove own: %d %v", code, out)
+	}
+	if code, _ := self.do("GET", "/api/me", nil, false); code != 200 {
+		t.Fatalf("the removing session ended: %d", code)
+	}
+}
+
+// One source holds at most unlockPerSource open passwordless sign-ins (a newer one replaces its oldest), so a few
+// sources can't fill the server's store.
+func TestPasswordlessChallengesAreCappedPerSource(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	c := e.hostClient()
+	var first string
+	for i := 0; i < 3*unlockPerSource; i++ {
+		r := c.post("/api/auth/passkey/begin", map[string]any{})
+		if r.code != 200 {
+			t.Fatalf("begin %d: %d %v", i, r.code, r.body)
+		}
+		if i == 0 {
+			first = r.body["token"].(string)
+		}
+		clk.tick(time.Millisecond)
+	}
+	if n := e.app.waLogin.live(clk.at); n != unlockPerSource {
+		t.Fatalf("%d open from one source", n)
+	}
+	if r := c.post("/api/auth/passkey", map[string]any{"token": first, "credential": map[string]any{}}); r.code != 401 || r.body["code"] != "passkey_expired" {
+		t.Fatalf("the oldest wasn't replaced: %d %v", r.code, r.body)
+	}
+	// the server-wide cap stays below that
+	for i := 0; i < unlockPending; i++ {
+		e.app.waLogin.put(randToken(), &waChallenge{source: itoa(int64(i)), expires: clk.at.Add(waTTL)}, clk.at)
+	}
+	if r := c.post("/api/auth/passkey/begin", map[string]any{}); r.code != 503 {
+		t.Fatalf("over the server's cap: %d", r.code)
+	}
+}

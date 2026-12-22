@@ -1,5 +1,6 @@
 // Account › Devices: everywhere this account is signed in (what each device calls itself, when it signed in, when it
-// was last active), and signing out one that is lost or not yours. A device signed out this way deletes what it keeps
+// was last active, when it last uploaded, with a warning for a phone in use whose backup seems to have stopped), and
+// signing out one that is lost or not yours. A device signed out this way deletes what it keeps
 // of the library at its next request.
 import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -16,6 +17,7 @@ import { NoticeAlertsHint } from "../NoticeAlertsSetting";
 import { text } from "../tokens";
 import { locale, t, tn } from "../i18n";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, unusedDevices } from "../deviceIdle";
+import { type StorageDevice, loadMyBackup, staleText, uploadLine } from "../storage";
 
 interface Device { id: string; device: string; created_at: number; last_seen: number; current: boolean; indexer: boolean }
 
@@ -25,14 +27,17 @@ export default function Devices() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
   const [list, setList] = useState<Device[] | null>(null);
+  // the backup side from the storage overview, by device id; empty from an older server
+  const [backup, setBackup] = useState<Map<string, StorageDevice>>(new Map());
   const [idle, setIdle] = useState(IDLE_DEFAULT);
   const [ask, setAsk] = useState<Device | "others" | "unused" | null>(null);
   const page = useAction();
   const act = useAction();
   const choice = useAction();
   const load = () => page.run(async () => {
-    const r = await api<{ sessions: Device[]; idle_days?: number }>("GET", "/api/me/sessions");
+    const [r, b] = await Promise.all([api<{ sessions: Device[]; idle_days?: number }>("GET", "/api/me/sessions"), loadMyBackup()]);
     setList(r.sessions);
+    setBackup(b);
     setIdle(idleDaysOf(r.idle_days));
   });
   useEffect(() => { load(); }, []);
@@ -63,13 +68,23 @@ export default function Devices() {
         </View>
         <NoticeAlertsHint />
         <Divider />
-        {(list ?? []).map((d) => (
-          <List.Item key={d.id} title={d.device ? deviceLabel(d.device) : t("Unknown device")} titleNumberOfLines={2} descriptionNumberOfLines={3}
-            description={[d.current ? t("This phone") : lastActive(d.last_seen), t("signed in {date}", { date: day(d.created_at) }), d.indexer ? t("indexes your photos for search") : ""].filter(Boolean).join(" · ")}
-            left={() => <View style={st.icon}><Icon name="phone" color={d.current ? th.colors.primary : th.colors.onSurfaceVariant} /></View>}
-            right={d.current ? undefined : () => <Button compact onPress={() => setAsk(d)}>{t("Sign out")}</Button>}
-            style={st.item} />
-        ))}
+        {(list ?? []).map((d) => {
+          const up = backup.get(d.id);
+          const stale = up ? staleText(up) : undefined;
+          const line = [d.current ? t("This phone") : lastActive(d.last_seen), uploadLine(up), t("signed in {date}", { date: day(d.created_at) }), d.indexer ? t("indexes your photos for search") : ""].filter(Boolean).join(" · ");
+          return (
+            <List.Item key={d.id} title={d.device ? deviceLabel(d.device) : t("Unknown device")} titleNumberOfLines={2}
+              description={({ color, fontSize }) => (
+                <View>
+                  <Text style={{ color, fontSize }} numberOfLines={3}>{line}</Text>
+                  {stale ? <Text variant="bodySmall" style={{ color: th.colors.error, fontWeight: "600", marginTop: 2 }}>{stale}</Text> : null}
+                </View>
+              )}
+              left={() => <View style={st.icon}><Icon name="phone" color={stale ? th.colors.error : d.current ? th.colors.primary : th.colors.onSurfaceVariant} /></View>}
+              right={d.current ? undefined : () => <Button compact onPress={() => setAsk(d)}>{t("Sign out")}</Button>}
+              style={st.item} />
+          );
+        })}
         {others > 1 ? (
           <View style={st.block}>
             <Button mode="outlined" textColor={th.colors.error} onPress={() => setAsk("others")}>{t("Sign out all other devices")}</Button>

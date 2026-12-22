@@ -7,6 +7,7 @@ export const deEdit: Record<string, string> = {
   "This item can't be edited.": "Dieses Objekt kann nicht bearbeitet werden.",
   "This item was changed on another device meanwhile. Open it again to change the current version.": "Dieses Objekt wurde inzwischen auf einem anderen Gerät geändert. Öffnen Sie es erneut, um die aktuelle Fassung zu ändern.",
   "This item's newest details aren't known on this phone. Reload the library and try again.": "Die neuesten Angaben zu diesem Objekt sind auf diesem Telefon nicht bekannt. Laden Sie die Bibliothek neu und versuchen Sie es noch einmal.",
+  "This phone can't confirm that you added this item, so it doesn't change it here. Change it on the device that uploaded it.": "Dieses Telefon kann nicht bestätigen, dass Sie dieses Objekt hinzugefügt haben, und ändert es deshalb hier nicht. Ändern Sie es auf dem Gerät, das es hochgeladen hat.",
   "Crop frame": "Zuschnittrahmen",
   "Decrypting the original…": "Original wird entschlüsselt …",
   "Decrypting the original": "Original wird entschlüsselt",

@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { accountMe } from "./test-account";
 import { b64, getSodium, type Sodium } from "./crypto/sodium";
 import { encryptMeta, newItemKey, wrapItemKey } from "./crypto/item";
 import { encryptSegment, segmentCount, SEG_PLAIN } from "./crypto/file";
@@ -38,7 +39,7 @@ beforeEach(async () => {
   store.clear();
   srv.fetched = 0;
   const { mem } = await import("./state");
-  mem.me = { user: { id: "u1", email: "a@x.org", role: "user" } } as never;
+  mem.me = accountMe(s, master) as never;
   mem.masterKey = master.slice();
 });
 

@@ -20,7 +20,17 @@ describe("float16", () => {
   });
 });
 
-describe("cluster: the same groups as SearchTests.indexAndClusters (Mac) and SearchIndex.kt", () => {
+describe("malformed index entries", () => {
+  it("are left out instead of throwing", () => {
+    const idx = new FaceIndex();
+    const bad = [null, { score: 1, emb: face(3).emb }, { box: "x", score: 1, emb: face(3).emb }, { box: [0, 0, 1, 1], score: 1, emb: "x" }, face(3)];
+    expect(() => idx.put("p", bad as never)).not.toThrow();
+    expect(idx.count).toBe(1);
+    expect(() => idx.put("q", undefined as never)).not.toThrow();
+  });
+});
+
+describe("cluster: the same groups as SearchIndex.kt", () => {
   const idx = new FaceIndex();
   for (let i = 0; i < 4; i++) idx.put(`p${i}`, [face(3)]);
 

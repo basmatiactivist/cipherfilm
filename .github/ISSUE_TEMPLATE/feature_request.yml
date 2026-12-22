@@ -24,7 +24,6 @@ body:
       options:
         - Android
         - Web
-        - Mac
         - Server/self-hosting
         - All of them
     validations:

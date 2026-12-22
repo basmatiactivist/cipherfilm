@@ -4,11 +4,11 @@
 
 ## Platform
 
-web (plus a native Android app and a native Mac app that share its design tokens; DESIGN.md)
+web (plus a native Android app that shares its design tokens; DESIGN.md)
 
 ## Stack
 
-Decided in PLAN.md: Go + SQLite server, Preact + TypeScript + Vite client, libsodium (WASM), plain CSS, self-hosted assets only (strict CSP, no CDNs or external fonts). Android: Expo / React Native with a Kotlin module (`mobile/`). Mac: Swift and SwiftUI (`mac/`).
+Decided in PLAN.md: Go + SQLite server, Preact + TypeScript + Vite client, libsodium (WASM), plain CSS, self-hosted assets only (strict CSP, no CDNs or external fonts). Android: Expo / React Native with a Kotlin module (`mobile/`).
 
 ## Users
 
@@ -28,7 +28,7 @@ Runs behind any HTTPS reverse proxy the operator picks: a public site, or privat
 
 ## Capabilities and Constraints
 
-Setup and auth flows: one-time first-admin setup (token printed in container logs), invite acceptance, login, recovery with the recovery key, password change. Recovery key is shown once with copy, download and print and an "I've saved it" confirmation. Built since: chunked upload, timeline by capture date, albums, favorites, lightbox, video, ZIP download, trash (30 days), admin user management, devices, on-device search and people (computed by the Android and Mac apps), account self-deletion, two-step sign-in with passkeys, a map, On this day, trips and year recaps, turning and cropping, archive and locked folder, and a storage and backup overview.
+Setup and auth flows: one-time first-admin setup (token printed in container logs), invite acceptance, login, recovery with the recovery key, password change. Recovery key is shown once with copy, download and print and an "I've saved it" confirmation. Built since: chunked upload, timeline by capture date, albums, favorites, lightbox, video, ZIP download, trash (30 days), admin user management, devices, on-device search and people (computed by the Android app), account self-deletion, two-step sign-in with passkeys, a map, On this day, trips and year recaps, turning and cropping, archive and locked folder, and a storage and backup overview.
 Constraints: crypto APIs need a secure context; no inline scripts or third-party origins; no custom crypto; the UI must say plainly that lost password plus lost recovery key means lost data.
 
 ## Brand Commitments

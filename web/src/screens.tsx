@@ -11,6 +11,7 @@ import { browserAlertsPossible, setBrowserAlerts, useBrowserAlerts } from "./not
 import { Loader, Loading } from "./loader";
 import { BackupReport, backupState } from "./backup";
 import { AdminStorage, MyStorage } from "./storageui";
+import { type AccountStorage, type StorageDevice, backupById, staleText, uploadLine } from "./storage";
 import { gbBytes, gbText, uptimeText } from "./limits";
 import { explicitChosen, indexChecked, loadPeople, refreshIndex, setExplicit } from "./people/people";
 import { forgetContentModels, loadModel, oldCount, useModelDownload, useModelOnDevice, vectorCount } from "./search/content";
@@ -85,8 +86,10 @@ export function RecoveryKey({ pending, onDone, title = "Save your recovery key",
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const { busy, error, run } = useAction();
-  // a replaced key is stored on Continue: with two-step sign-in on, the second step goes with it (a code is used up)
-  const step = useSecondStep(replacing ? {} : { on: false });
+  // a replaced key is stored on Continue: with two-step sign-in on, the second step goes with it (a code is used up).
+  // A recovery has no session: what the step can be comes with the pending key, as the server told it
+  const need = pending.step;
+  const step = useSecondStep(need ? { on: need.on, passkey: need.passkey && pk.passkeysSupported(), challenge: need.challenge } : replacing ? {} : { on: false });
   useEffect(() => { if (saved) step.warm(); }, [saved, step.passkey]);
   const go = (withPasskey = false) => run(() => step.send(async (sec) => { await pending.commit(sec); onDone(); }, withPasskey));
   const text = words.join(" ");
@@ -105,10 +108,14 @@ export function RecoveryKey({ pending, onDone, title = "Save your recovery key",
       <p class="warning"><strong>If you lose both your password and your recovery key, your photos are lost.</strong> Not even the administrator can recover them.</p>
       {replacing && <p class="small">Server backups made before today still need your old password or old recovery key. Keep the old key until those backups are gone.</p>}
       <label class="check no-print"><input type="checkbox" checked={saved} onChange={(e) => setSaved((e.target as HTMLInputElement).checked)} /> I've saved my recovery key somewhere safe</label>
-      {step.on && <div class="no-print"><p class="small">Your account uses two-step sign-in: confirm the new key with a code from your app or a recovery code{step.passkey ? ", or a passkey" : ""}.</p>{step.field}</div>}
-      {error && <ErrorLine text={`The new key isn't saved yet. ${error} Press Continue to try again.`} />}
+      {step.on && <div class="no-print"><p class="small">Your account uses two-step sign-in: confirm the new key with {need && !need.totp ? "a recovery code" : "a code from your app or a recovery code"}{step.passkey ? ", or a passkey" : ""}.</p>{step.field}
+        {need && <p class="hint small">Lost your phone, your passkeys and your recovery codes? Ask your administrator to turn off two-step sign-in for your account.</p>}</div>}
+      {error === auth.RECOVERY_ENDED ? <><ErrorLine text={error} /><a class="btn no-print" href="/recover">Start again</a></>
+        : error && <ErrorLine text={`The new key isn't saved yet. ${error} Press Continue to try again.`} />}
+      {error !== auth.RECOVERY_ENDED && <>
       <button class="btn no-print" disabled={!saved || busy || (step.on && !step.code.trim())} onClick={() => go()}>{busy ? <><Loader />Saving…</> : "Continue"}</button>
       {step.passkey && <button class="btn secondary no-print" disabled={!saved || busy} onClick={() => go(true)}>Continue with a passkey</button>}
+      </>}
     </Card>
   );
 }
@@ -145,6 +152,7 @@ export function Recover({ nav, onKeys }: { nav: Nav; onKeys: (k: auth.PendingKey
   return (
     <Card title="Choose a new password" sealed>
       <p>Recovery key accepted. Choose a new password. You'll get a <strong>new</strong> recovery key, and the old one stops working.</p>
+      {handle.twoFactor && <p class="small">Your account uses two-step sign-in: after saving the new recovery key, you confirm the reset with {handle.totp ? "a code from your app or a recovery code" : "a recovery code"}{handle.passkey && pk.passkeysSupported() ? ", or a passkey" : ""}.</p>}
       <form onSubmit={(e) => {
         e.preventDefault();
         const p = passwordProblem(pw, pw2);
@@ -169,22 +177,27 @@ export function Account({ open }: { open?: string }) {
         <span class="avatar" aria-hidden="true">{mem.me!.user.email.slice(0, 1).toUpperCase()}</span>
         <div><strong class="email">{mem.me!.user.email}</strong><p class="small">{mem.me!.user.role === "admin" ? "Administrator" : "Member"}. Only you can see your photos.</p></div>
       </section>
+      {/* grouped as Android's Account: how much at the top; then the library, then security; about, and deleting
+          the account last. Each device's last upload is under Devices, not repeated under Storage. */}
+      <StoragePanel />
+      <h2 class="sethead">Photos</h2>
+      <SearchPanel />
+      <MemoriesPanel />
+      {mem.me!.map && <MapPanel />}
+      <h2 class="sethead">Security</h2>
+      <TwoFactorPanel open={open === "2fa"} />
+      <SigninPasskeysPanel open={open === "signin"} />
       <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />
       <ChangePassword open={open === "password"} />
-      <SigninPasskeysPanel open={open === "signin"} />
-      <TwoFactorPanel open={open === "2fa"} />
       <DevicesPanel open={open === "devices"} />
-      <SearchPanel />
-      {mem.me!.map && <MapPanel />}
-      <MemoriesPanel />
-      <StoragePanel />
-      <DeleteAccount />
+      <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
       {/* the sources ask to be named: GeoNames (CC BY 4.0) for the place names, always used; OpenStreetMap (ODbL) for the map */}
       <p class="hint small">
         Place names: GeoNames (geonames.org), CC BY 4.0.
         {mem.me!.map ? (mapProvider() === "OpenFreeMap" ? " Map data © OpenStreetMap contributors, © OpenMapTiles, drawn with MapLibre GL JS (BSD-3-Clause)." : " Map drawn with MapLibre GL JS (BSD-3-Clause); its data is credited on the map.") : ""}
       </p>
+      <DeleteAccount />
     </div>
   );
 }
@@ -415,13 +428,15 @@ function TwoFactorPanel({ open }: { open?: boolean }) {
  *  key and deleting the account): a code from the app or a recovery code, or a passkey where this address has one.
  *  on, passkey: what the caller knows; left out, they follow the account (mem.me, the passkeys listed here), and a
  *  "second step required" answer turns the step on (two-step sign-in was turned on elsewhere). */
-function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id?: string } = {}) {
+function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id?: string; challenge?: () => Promise<Record<string, any>> } = {}) {
   const [known, setKnown] = useState(() => !!mem.me?.two_factor);
   const [asked, setAsked] = useState(false);
+  // the server asked for the step and said a passkey of this address would do (a change without a session: recovery)
+  const [askedKey, setAskedKey] = useState(false);
   const [hereKeys, setHereKeys] = useState(false);
   const [code, setCode] = useState("");
   const [changed, setChanged] = useState(0);
-  const on = o.on ?? (known || asked);
+  const on = (o.on ?? known) || asked;
   useEffect(() => {
     if (o.on !== undefined) return;
     const f = () => { setKnown(!!mem.me?.two_factor); setAsked(false); setChanged((n) => n + 1); };
@@ -431,23 +446,27 @@ function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id
   useEffect(() => {
     if (o.passkey === undefined && on && pk.passkeysSupported()) pk.list().then((l) => setHereKeys(l.passkeys.some((k) => k.here)), () => setHereKeys(false));
   }, [on, changed]);
-  const passkey = on && (o.passkey ?? (pk.passkeysSupported() && hereKeys));
+  const passkey = on && ((o.passkey ?? (pk.passkeysSupported() && hereKeys)) || (askedKey && !!o.challenge && pk.passkeysSupported()));
   // the passkey's challenge is fetched ahead, so the browser's dialog opens right on the tap (some allow it only then)
   const challenge = useRef<Promise<Record<string, any>> | null>(null);
-  const fetchChallenge = () => api<{ options: Record<string, any> }>("POST", "/api/me/2fa/passkey", {}).then((r) => r.options);
+  const fetchChallenge = o.challenge ?? (() => api<{ options: Record<string, any> }>("POST", "/api/me/2fa/passkey", {}).then((r) => r.options));
   const warm = () => { if (passkey && !challenge.current) { challenge.current = fetchChallenge(); challenge.current.catch(() => {}); } };
   useEffect(() => { if (o.eager) warm(); }, [passkey]);
   /** Runs act with the second step: the code typed (nothing while the step is off), or a passkey's answer. */
   const send = async (act: (second: tf.SecondStep) => Promise<void>, withPasskey = false) => {
     try {
-      if (!withPasskey) return await act(on ? { code } : {});
+      if (!withPasskey) {
+        // a code check uses up a challenge fetched ahead (a recovery's does): the passkey gets a new one
+        if (on) challenge.current = null;
+        try { return await act(on ? { code } : {}); } catch (e) { warm(); throw e; }
+      }
       const ready = challenge.current ?? fetchChallenge();
       challenge.current = null; // a challenge is answered once
       try {
         await act({ passkey: await pk.getPasskey(await ready) });
       } catch (e) { warm(); throw e; }
     } catch (e) {
-      if (tf.needsStep(e)) setAsked(true);
+      if (tf.needsStep(e)) { setAsked(true); if ((e as { body?: { passkey?: unknown } }).body?.passkey === true) setAskedKey(true); }
       throw tf.stepError(e);
     }
   };
@@ -676,7 +695,7 @@ function RecoveryKeyPanel({ onNew, open: shown }: { onNew: (k: auth.PendingKey) 
 
 function StoragePanel() {
   return (
-    <Acc icon="cloud" title="Storage" sub="How much you use, and backup by device">
+    <Acc icon="cloud" title="Storage" sub="How much you use, and what takes the space">
       <MyStorage />
     </Acc>
   );
@@ -699,9 +718,13 @@ function DevicesPanel({ open }: { open?: boolean }) {
   const [list, setList] = useState<Device[] | null>(null);
   const [idle, setIdle] = useState(IDLE_DEFAULT);
   const [ask, setAsk] = useState<Device | "others" | "unused" | null>(null);
+  // each device's last upload, from the storage overview (an older server has none)
+  const [backup, setBackup] = useState<Map<string, StorageDevice>>(new Map());
   const { busy, error, run } = useAction();
-  const load = () => api<{ sessions: Device[]; idle_days?: number }>("GET", "/api/me/sessions")
-    .then((r) => { setList(r.sessions); setIdle(idleDaysOf(r.idle_days)); }, () => setList([]));
+  const load = () => Promise.all([
+    api<{ sessions: Device[]; idle_days?: number }>("GET", "/api/me/sessions").then((r) => { setList(r.sessions); setIdle(idleDaysOf(r.idle_days)); }, () => setList([])),
+    api<AccountStorage>("GET", "/api/me/storage").then((a) => setBackup(backupById(a)), () => {}),
+  ]);
   useEffect(() => { load(); }, []);
   const others = list?.filter((d) => !d.current).length ?? 0;
   const unused = list ? unusedDevices(list, idle, Date.now() / 1000).length : 0;
@@ -711,17 +734,22 @@ function DevicesPanel({ open }: { open?: boolean }) {
     setAsk(null);
   });
   return (
-    <Acc icon="shield" title="Devices" sub="Where you're signed in" open={open}>
+    <Acc icon="shield" title="Devices" sub="Where you're signed in, and when each last uploaded" open={open}>
       {!list ? <Loading inline label="Checking…" /> : (
         <ul class="devices">
-          {list.map((d) => (
-            <li key={d.id}>
+          {list.map((d) => {
+            const up = backup.get(d.id);
+            const warn = up ? staleText(up) : "";
+            const upload = uploadLine(up);
+            return (
+            <li key={d.id} class={warn ? "stale" : undefined}>
               <div class="devtext">
                 <strong>{d.device || "Unknown device"}</strong>
                 <span class="small">
-                  {d.current ? "This browser" : seenAgo(d.last_seen)} · signed in {new Date(d.created_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                  {d.current ? "This browser" : seenAgo(d.last_seen)}{upload && ` · ${upload}`} · signed in {new Date(d.created_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
                   {d.indexer && " · indexes your photos for search"}
                 </span>
+                {warn && <span class="warnline" role="note"><Icon name="info" size={16} />{warn}</span>}
               </div>
               {!d.current && (ask === d ? (
                 <span class="row">
@@ -730,7 +758,8 @@ function DevicesPanel({ open }: { open?: boolean }) {
                 </span>
               ) : <button class="btn secondary small" onClick={() => setAsk(d)}>Sign out…</button>)}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       {ask && ask !== "others" && ask !== "unused" && <p class="hint">{ask.device || "This device"} must sign in again, and deletes what it keeps of your library (thumbnails, search) the next time it reaches the server.</p>}
@@ -812,9 +841,9 @@ function SearchPanel() {
   return (
     <Acc icon="search" title="Search" sub="Find photos by what is in them">
       {!indexChecked() ? <Loading inline label="Checking…" /> : n === 0 && other === 0 ? (
-        <p>To find photos by what's in them (dog, beach, birthday), <strong>turn on search in the Android or Mac app</strong> (Search and people). This browser then uses what the app found.</p>
+        <p>To find photos by what's in them (dog, beach, birthday), <strong>turn on search in the Android app</strong> (Search and people). This browser then uses what the app found.</p>
       ) : (
-        <p>{n === 1 ? "1 photo" : `${n} photos`} can be found by what is in them. Combine with a date or a name, like “beach 2023” or “Anna cake”.{other > 0 && ` ${other === 1 ? "1 more photo" : `${other} more photos`} can be found once your Android or Mac app has updated the index to the new search model.`} Runs in this browser; your search words never leave it. Needs a {mb(TEXT_MODELS[family].size + TOKENIZER.size)} model, downloaded once from the site where the models are published, after you agree.</p>
+        <p>{n === 1 ? "1 photo" : `${n} photos`} can be found by what is in them. Combine with a date or a name, like “beach 2023” or “Anna cake”.{other > 0 && ` ${other === 1 ? "1 more photo" : `${other} more photos`} can be found once your Android app has updated the index to the new search model.`} Runs in this browser; your search words never leave it. Needs a {mb(TEXT_MODELS[family].size + TOKENIZER.size)} model, downloaded once from the site where the models are published, after you agree.</p>
       )}
       {adopted && (agreed || got || (indexChecked() && n + other > 0)) && (
         busyDl || dl.phase === "error" ? <ModelProgress onRetry={fetchModel} /> :
@@ -1152,9 +1181,8 @@ function DefaultLimit({ current, onSaved }: { current: number; onSaved: () => vo
   );
 }
 
-/** /passkey: the Mac and Android apps' passkey step. A Mac app can't use passkeys of any server's name (Apple ties that
- *  to names fixed when the app is built), and an Android app can't for a server that isn't reachable from the internet
- *  (one only on a private network), so the app opens this page on the server's own address; the browser asks for the
+/** /passkey: the Android app's passkey step. An Android app can't use passkeys of a server that isn't reachable from
+ *  the internet (one only on a private network), so the app opens this page on the server's own address; the browser asks for the
  *  passkey here and the answer goes back to the waiting app at its fixed address (docs/THREAT_MODEL.md, "Passkeys"). */
 export function PasskeyHandoff() {
   const [h] = useState(() => { const x = pk.readHandoff(location.hash); history.replaceState(null, "", "/passkey"); return x; });
@@ -1164,20 +1192,19 @@ export function PasskeyHandoff() {
   if (!h || (rp && rp !== location.hostname) || !pk.handoffFits(h.app, navigator.userAgent)) {
     return <Card title="Passkey"><p>{L.nothing}</p></Card>;
   }
-  const where = h.app === "mac" ? L.onMac : L.onPhone;
   // the jump to the app can be blocked after the passkey prompt (Chrome on Android): a link to tap always works
   const back = (answer: Record<string, any> | null, why = "") => { const url = pk.handoffReturn(answer, why, h.app, h.state); setRet(url); location.href = url; };
   if (ret) {
     return (
       <Card title={L.backTitle} sealed>
-        <p class="lead">{ret.includes("#error=") ? L.cancelled : L.done} {L.goBack(where)}</p>
+        <p class="lead">{ret.includes("#error=") ? L.cancelled : L.done} {L.goBack(L.onPhone)}</p>
         <div class="row"><a class="btn" href={ret}>{L.backTitle}</a></div>
       </Card>
     );
   }
   return (
     <Card title={h.op === "get" ? L.confirmTitle : L.createTitle} sealed>
-      <p class="lead">{L.asked(where)}</p>
+      <p class="lead">{L.asked(L.onPhone)}</p>
       {h.pk && <p class="warning small">{L.unlocks}</p>}
       <p class="small">{location.host}</p>
       <ErrorLine text={error} />
@@ -1210,16 +1237,16 @@ async function unlockAnswer(options: Record<string, unknown>, appKey: string): P
 /** The /passkey page's words: German for a German browser (the apps that open it speak German then), else English. */
 const PASSKEY_PAGE = {
   en: {
-    nothing: "The Cipherfilm app on your Mac or phone opens this page when it needs a passkey. There's nothing to do here.",
-    onMac: "on your Mac", onPhone: "on your phone", backTitle: "Back to the app", cancelled: "Cancelled.", done: "Done.",
+    nothing: "The Cipherfilm app on your phone opens this page when it needs a passkey. There's nothing to do here.",
+    onPhone: "on your phone", backTitle: "Back to the app", cancelled: "Cancelled.", done: "Done.",
     goBack: (w: string) => `Go back to the Cipherfilm app ${w} to continue.`, confirmTitle: "Confirm your sign-in", createTitle: "Create a passkey",
     asked: (w: string) => `The Cipherfilm app ${w} asked for this. Continue only if you just started it there.`,
     waiting: "Waiting…", use: "Use your passkey", create: "Create the passkey", cancel: "Cancel",
     unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
   },
   de: {
-    nothing: "Die Cipherfilm-App auf Ihrem Mac oder Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
-    onMac: "auf Ihrem Mac", onPhone: "auf Ihrem Handy", backTitle: "Zurück zur App", cancelled: "Abgebrochen.", done: "Fertig.",
+    nothing: "Die Cipherfilm-App auf Ihrem Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
+    onPhone: "auf Ihrem Handy", backTitle: "Zurück zur App", cancelled: "Abgebrochen.", done: "Fertig.",
     goBack: (w: string) => `Gehen Sie zurück zur Cipherfilm-App ${w}, um weiterzumachen.`, confirmTitle: "Anmeldung bestätigen", createTitle: "Passkey erstellen",
     asked: (w: string) => `Die Cipherfilm-App ${w} hat das angefordert. Fahren Sie nur fort, wenn Sie es dort gerade gestartet haben.`,
     waiting: "Warten …", use: "Passkey verwenden", create: "Passkey erstellen", cancel: "Abbrechen",

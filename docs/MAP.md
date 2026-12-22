@@ -1,6 +1,6 @@
 # The map
 
-The Map tab shows photos where they were taken, as clustered thumbnails on a world map, in the web, Android and Mac
+The Map tab shows photos where they were taken, as clustered thumbnails on a world map, in the web and Android
 apps. A photo's details show the place's name and a small map of its spot. Search finds photos by place: "zurich",
 "Zürich", "switzerland", "new york".
 
@@ -45,11 +45,10 @@ sees the device's IP address and which areas and zoom levels are looked at, neve
 thumbnail or anything else from the library. To keep that small:
 
 - The map opens on the area that holds the most photos (2° cells, the fullest one and its neighbours), never closer
-  than zoom 8 (on Android: at least about two degrees across), with those photos in the panel beside it (web, Mac). So the tile server learns that region (like "Switzerland"),
+  than zoom 8 (on Android: at least about two degrees across), with those photos in the panel beside it (web). So the tile server learns that region (like "Switzerland"),
   not a street; anything closer is loaded only where the person zooms or moves to. With no located photo, it opens on
   the whole world.
-- A photo's small map in its details loads only when the details are opened (on the Mac, whose details column stays
-  open from photo to photo, only after "Show Map" for that photo), at district level (zoom 11), not street level. Looking at a photo's details tells the tile server roughly where that one photo was taken.
+- A photo's small map in its details loads only when the details are opened, at district level (zoom 11), not street level. Looking at a photo's details tells the tile server roughly where that one photo was taken.
 - No cookies and no referrer go to the tile server (the web app's `Referrer-Policy: no-referrer`; MapLibre's requests
   carry this server's cookies only to this server).
 - OpenFreeMap: no account, no API key, no cookies; IP addresses are not in its access logs, error logs are deleted after
@@ -63,7 +62,7 @@ the app asks and says what the map server sees: with the default map it speaks o
 the privacy policy, which names it (the apps' texts name no companies); with the server's own `MAP_STYLE` it names those
 hosts. Nothing is loaded before "Turn on map", and "Not now"
 leaves it off. While it is off, a photo's details offer "Show on the map", which only opens that question. Account ›
-Map (Settings › General › Map on the Mac) turns it off again; on Android that also clears the map's cache of loaded
+Map turns it off again; on Android that also clears the map's cache of loaded
 map images, as locking and signing out do.
 
 What a device stores is the list of map servers the person agreed to. If the Cipherfilm server later names other
@@ -104,10 +103,10 @@ them.
 1. **Put the map server behind https**, on a host the devices can reach (your domain, your LAN, or your tailnet, the
    same way they reach Cipherfilm), with a certificate the devices trust: a public one (for example from Let's Encrypt,
    which Caddy gets by itself, as in compose.yaml for Cipherfilm, or `tailscale cert` on a tailnet). With a self-signed or private certificate
-   browsers and the Mac app refuse the map ("the map couldn't be loaded"), even when Cipherfilm itself was opened
+   browsers refuse the map ("the map couldn't be loaded"), even when Cipherfilm itself was opened
    past a warning.
 2. **Check the styles.** Every URL inside them (`sources` › `url` or `tiles`, `glyphs`, `sprite`) must point at the
-   same host as the style itself: the web app's and the Mac app's Content-Security-Policy allow the styles' hosts and
+   same host as the style itself: the web app's Content-Security-Policy allows the styles' hosts and
    nothing else, and the Android app sends a map request only over https to those hosts, so a font or tile from
    another host is blocked. To list the hosts a style uses:
 
@@ -117,9 +116,9 @@ them.
 
    If a style points somewhere else, edit its URLs (or serve those files from your host) before using it. When the
    style uses a TileJSON `url`, check that file's `tiles` too.
-3. **Allow cross-origin requests.** The web app (on your Cipherfilm address) and the Mac app's map view load the map
+3. **Allow cross-origin requests.** The web app (on your Cipherfilm address) loads the map
    from another origin, so the map server must answer with `Access-Control-Allow-Origin: *` (or your Cipherfilm
-   address plus `cfmap://app` for the Mac app). Most map servers send it already. No cookies or logins: the apps send
+   address). Most map servers send it already. No cookies or logins: the apps send
    none to the map server.
 4. **Set `MAP_STYLE`** in the server's `.env` to the two style URLs, light first, separated by a space, and restart.
    It is a setting of the server, not of the web app's admin area: it decides which outside server every device loads
@@ -148,7 +147,7 @@ until it is back. Place names and search by place don't use the map server and k
 
 ## Software and data
 
-- Map rendering: MapLibre GL JS 6 (web, and inside the Mac app's map view), MapLibre React Native 11 (Android); BSD-3 /
+- Map rendering: MapLibre GL JS 6 (web), MapLibre React Native 11 (Android); BSD-3 /
   MIT, no telemetry, no key.
 - Map data: © OpenStreetMap contributors (ODbL), tiles © OpenMapTiles / OpenFreeMap, or VersaTiles. The map shows this
   attribution.

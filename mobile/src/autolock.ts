@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { File, Paths } from "expo-file-system";
 import N from "../modules/cf-native/src/CfNativeModule";
-import { lock, onSignOut, session } from "./session";
+import { lock, lockAfterUnlock, onSignOut, session, setOwnPrompt } from "./session";
 import { onUploadsIdle, uploadsRunning } from "./upload";
 import { t } from "./i18n";
 
@@ -68,6 +68,9 @@ export async function away<T>(show: () => Promise<T>): Promise<T> {
   try { return await show(); } finally { open--; }
 }
 
+// the unlock's own prompts (the fingerprint, the passkey dialog) count as the app's own screens too
+setOwnPrompt(away);
+
 function ownLeave() {
   const now = N.elapsedRealtime();
   return (open > 0 && now - openedAt < OWN_MAX) || (markedAt >= 0 && now - markedAt < STARTS_WITHIN);
@@ -78,8 +81,10 @@ let overdue = false;
 
 /** Locks now, or after the uploads that are running. The unlock screen then asks for the fingerprint at once (only
  *  "Lock now" and shaking wait for a tap). */
-function due() {
-  if (session().phase !== "unlocked") return;
+function due(why?: string) {
+  // the screen turned off while an unlock still runs: it locks again as soon as it opens. Only then: a timer that ran
+  // out meanwhile may have been started by the unlock's own prompt.
+  if (session().phase !== "unlocked") { if (why === "screen") lockAfterUnlock(); return; }
   if (uploadsRunning() === 0) { overdue = false; lock(); } else overdue = true;
 }
 
@@ -88,7 +93,7 @@ export function startAutoLock() {
   N.watchScreen(settings.screenOff);
   N.addListener("onLockDue", (e) => {
     if (e.why === "screen" && !settings.screenOff) return;
-    due();
+    due(e.why);
   });
   // the native timer: React Native's would not run once the uploads' headless task has ended
   onUploadsIdle(() => { if (overdue) N.lockAfter(AFTER_UPLOADS); });

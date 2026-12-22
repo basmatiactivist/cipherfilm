@@ -96,19 +96,18 @@ func (a *App) pruneNotices() {
 
 // passwordUsedNotice is called when the password step of an account with two-step sign-in succeeded. The notice is
 // stored at once and shown pendingTTL later, once that pending sign-in can no longer finish; a right code deletes it
-// again (dropPasswordUsed). Within passwordUsedEvery of one, the same notice is used again, unchanged: it is shown
-// pendingTTL after the first unfinished password step, however often the step is repeated meanwhile (moving it on
-// with every step let someone with the password keep it hidden for ever). It returns the notice's id for the pending
-// sign-in.
-func (a *App) passwordUsedNotice(u *user) int64 {
+// again (dropPasswordUsed, only when that is certain: pendingStore.done). Within passwordUsedEvery of one, the same
+// notice is used again, unchanged: it is shown pendingTTL after the first unfinished password step, however often the
+// step is repeated meanwhile (moving it on with every step let someone with the password keep it hidden for ever). It
+// returns the notice's id for the pending sign-in, and made: whether it was made now rather than used again.
+func (a *App) passwordUsedNotice(u *user) (id int64, made bool) {
 	now := a.now()
-	var id int64
 	if a.db.QueryRow(`SELECT id FROM notices WHERE user_id=? AND kind=? AND at>=? ORDER BY id DESC LIMIT 1`,
 		u.ID, noticePasswordUsed, now.Add(-passwordUsedEvery).Unix()).Scan(&id) == nil {
-		return id
+		return id, false
 	}
 	if id = a.addNotice(u.ID, noticePasswordUsed, "", ""); id == 0 {
-		return 0
+		return 0, false
 	}
 	// the devices hear of it when it is shown; after a restart meanwhile, at their next start
 	time.AfterFunc(pendingTTL+2*time.Second, func() {
@@ -117,11 +116,11 @@ func (a *App) passwordUsedNotice(u *user) int64 {
 			a.changed(u.ID, tNotices)
 		}
 	})
-	return id
+	return id, true
 }
 
-// dropPasswordUsed deletes the notice of a pending sign-in that finished, if no unfinished one shares it and it is
-// not shown yet.
+// dropPasswordUsed deletes the notice of a pending sign-in that finished, once pendingStore.done found that no
+// unfinished one needs it, and only while it is not shown yet.
 func (a *App) dropPasswordUsed(id int64) {
 	a.db.Exec(`DELETE FROM notices WHERE id=? AND kind=? AND at>?`, id, noticePasswordUsed, a.now().Add(-pendingTTL).Unix())
 }

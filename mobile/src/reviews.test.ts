@@ -15,6 +15,7 @@ const st = vi.hoisted(() => ({
   facts: [] as unknown[],
   seen: [] as Record<string, unknown>[],
   found: [] as unknown[],
+  wipe: null as (() => void) | null,
 }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: {} }));
 vi.mock("@crypto/search", () => ({
@@ -40,7 +41,7 @@ vi.mock("./api", () => {
     },
   };
 });
-vi.mock("./session", () => ({ onWipe: () => {}, session: () => ({ me: { user: { id: "alice" } }, masterKey: new Uint8Array(32) }) }));
+vi.mock("./session", () => ({ onWipe: (f: () => void) => { st.wipe = f; }, session: () => ({ me: { user: { id: "alice" } }, masterKey: new Uint8Array(32) }) }));
 vi.mock("./search/query", () => ({ search: async () => ({ items: st.found }) }));
 vi.mock("./search/engine", () => ({
   indexVersion: () => 0, searchReady: () => true, useSearchProgress: () => ({ phase: "ready" }),
@@ -100,6 +101,15 @@ describe("the reviews document", () => {
     expect(serverDoc().reviews.map((r) => r.query)).toEqual(["beach", "snow", "dog"]);
     expect(st.server!.version).toBe(5);
     expect(R.reviewDoc().reviews).toHaveLength(3);
+  });
+
+  it("a lock while the save is on its way: the decrypted document is not put back afterwards", async () => {
+    st.server = { doc: { ...emptyDoc(), reviews: [review("a", "beach")] }, version: 1 };
+    await R.loadReviews();
+    st.beforePut = () => { st.beforePut = null; st.wipe!(); };
+    await expect(R.saveReview({ name: "Dogs", query: "dog", every: "day", count: 12, notify: false })).rejects.toThrow("Unlock your library first.");
+    expect(R.reviewDoc().reviews).toEqual([]);
+    expect(R.reviewsLoaded()).toBe(false);
   });
 
   it("gives up after four conflicts", async () => {

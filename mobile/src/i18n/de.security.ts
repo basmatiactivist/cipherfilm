@@ -100,10 +100,14 @@ export const deSecurity: Record<string, string> = {
   "This server asked for a passkey of another site. Use a code instead.": "Dieser Server wollte einen Passkey einer anderen Website. Verwenden Sie stattdessen einen Code.",
   "Android couldn't check this server for passkeys: it must be reachable from the internet by its https name. Use a code instead.":
     "Android konnte diesen Server für Passkeys nicht prüfen: Er muss unter seinem https-Namen aus dem Internet erreichbar sein. Verwenden Sie einen Code.",
+  "Continue in the browser?": "Im Browser fortfahren?",
+  "Android couldn't check this server for passkeys. In the browser, the server's own page sees the key that opens your library. Only continue if you trust this server.":
+    "Android konnte diesen Server für Passkeys nicht prüfen. Im Browser sieht die Seite des Servers den Schlüssel, der Ihre Bibliothek öffnet. Fahren Sie nur fort, wenn Sie diesem Server vertrauen.",
+  "Continue in browser": "Im Browser fortfahren",
   "That passkey wasn't accepted. Try again, or use a code.": "Dieser Passkey wurde nicht angenommen. Versuchen Sie es noch einmal oder verwenden Sie einen Code.",
   // Account › Devices
   "Devices": "Geräte",
-  "Where you're signed in": "Wo Sie angemeldet sind",
+  "Where you're signed in, and when each last uploaded": "Wo Sie angemeldet sind und wann jedes Gerät zuletzt hochgeladen hat",
   "Where you're signed in. Sign out a device that is lost or isn't yours.": "Wo Sie angemeldet sind. Melden Sie ein Gerät ab, das verloren ist oder nicht Ihnen gehört.",
   "Unknown device": "Unbekanntes Gerät",
   "This phone": "Dieses Handy",
@@ -166,7 +170,6 @@ export const deSecurity: Record<string, string> = {
   "The passkey didn't work. Try again, or use a code instead.": "Der Passkey hat nicht funktioniert. Versuchen Sie es noch einmal oder verwenden Sie einen Code.",
   "{browser} on {os}": "{browser} auf {os}",
   "Android app": "Android-App",
-  "Mac app": "Mac-App",
   "Upload tool": "Upload-Programm",
   "Dismiss": "Ausblenden",
   // several notices in one banner (notices.ts noticeSummary)

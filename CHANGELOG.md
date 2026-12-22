@@ -19,6 +19,9 @@ version into the GitHub release notes, so a release cannot be published without 
   password was published, delete or disable them first (`cipherfilm delete-user EMAIL` or `disable-user EMAIL`).
 
 ### Changed
+- Account (web and Android) is tidier: settings grouped under headings (Photos, Security, then on Android This phone
+  and Help and about), deleting the account last. The device list under storage is gone: Devices now shows when each
+  device last uploaded, and the warning when a phone stopped backing up.
 - Docs: README and docs/SELF-HOSTING.md describe sign-in passkeys (2.13.0) next to the passkeys of
   two-step sign-in.
 

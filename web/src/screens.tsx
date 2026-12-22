@@ -11,6 +11,7 @@ import { browserAlertsPossible, setBrowserAlerts, useBrowserAlerts } from "./not
 import { Loader, Loading } from "./loader";
 import { BackupReport, backupState } from "./backup";
 import { AdminStorage, MyStorage } from "./storageui";
+import { type AccountStorage, type StorageDevice, backupById, staleText, uploadLine } from "./storage";
 import { gbBytes, gbText, uptimeText } from "./limits";
 import { explicitChosen, indexChecked, loadPeople, refreshIndex, setExplicit } from "./people/people";
 import { forgetContentModels, loadModel, oldCount, useModelDownload, useModelOnDevice, vectorCount } from "./search/content";
@@ -169,22 +170,27 @@ export function Account({ open }: { open?: string }) {
         <span class="avatar" aria-hidden="true">{mem.me!.user.email.slice(0, 1).toUpperCase()}</span>
         <div><strong class="email">{mem.me!.user.email}</strong><p class="small">{mem.me!.user.role === "admin" ? "Administrator" : "Member"}. Only you can see your photos.</p></div>
       </section>
+      {/* grouped as Android's Account: how much at the top; then the library, then security; about, and deleting
+          the account last. Each device's last upload is under Devices, not repeated under Storage. */}
+      <StoragePanel />
+      <h2 class="sethead">Photos</h2>
+      <SearchPanel />
+      <MemoriesPanel />
+      {mem.me!.map && <MapPanel />}
+      <h2 class="sethead">Security</h2>
+      <TwoFactorPanel open={open === "2fa"} />
+      <SigninPasskeysPanel open={open === "signin"} />
       <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />
       <ChangePassword open={open === "password"} />
-      <SigninPasskeysPanel open={open === "signin"} />
-      <TwoFactorPanel open={open === "2fa"} />
       <DevicesPanel open={open === "devices"} />
-      <SearchPanel />
-      {mem.me!.map && <MapPanel />}
-      <MemoriesPanel />
-      <StoragePanel />
-      <DeleteAccount />
+      <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
       {/* the sources ask to be named: GeoNames (CC BY 4.0) for the place names, always used; OpenStreetMap (ODbL) for the map */}
       <p class="hint small">
         Place names: GeoNames (geonames.org), CC BY 4.0.
         {mem.me!.map ? (mapProvider() === "OpenFreeMap" ? " Map data © OpenStreetMap contributors, © OpenMapTiles, drawn with MapLibre GL JS (BSD-3-Clause)." : " Map drawn with MapLibre GL JS (BSD-3-Clause); its data is credited on the map.") : ""}
       </p>
+      <DeleteAccount />
     </div>
   );
 }
@@ -676,7 +682,7 @@ function RecoveryKeyPanel({ onNew, open: shown }: { onNew: (k: auth.PendingKey) 
 
 function StoragePanel() {
   return (
-    <Acc icon="cloud" title="Storage" sub="How much you use, and backup by device">
+    <Acc icon="cloud" title="Storage" sub="How much you use, and what takes the space">
       <MyStorage />
     </Acc>
   );
@@ -699,9 +705,13 @@ function DevicesPanel({ open }: { open?: boolean }) {
   const [list, setList] = useState<Device[] | null>(null);
   const [idle, setIdle] = useState(IDLE_DEFAULT);
   const [ask, setAsk] = useState<Device | "others" | "unused" | null>(null);
+  // each device's last upload, from the storage overview (an older server has none)
+  const [backup, setBackup] = useState<Map<string, StorageDevice>>(new Map());
   const { busy, error, run } = useAction();
-  const load = () => api<{ sessions: Device[]; idle_days?: number }>("GET", "/api/me/sessions")
-    .then((r) => { setList(r.sessions); setIdle(idleDaysOf(r.idle_days)); }, () => setList([]));
+  const load = () => Promise.all([
+    api<{ sessions: Device[]; idle_days?: number }>("GET", "/api/me/sessions").then((r) => { setList(r.sessions); setIdle(idleDaysOf(r.idle_days)); }, () => setList([])),
+    api<AccountStorage>("GET", "/api/me/storage").then((a) => setBackup(backupById(a)), () => {}),
+  ]);
   useEffect(() => { load(); }, []);
   const others = list?.filter((d) => !d.current).length ?? 0;
   const unused = list ? unusedDevices(list, idle, Date.now() / 1000).length : 0;
@@ -711,17 +721,22 @@ function DevicesPanel({ open }: { open?: boolean }) {
     setAsk(null);
   });
   return (
-    <Acc icon="shield" title="Devices" sub="Where you're signed in" open={open}>
+    <Acc icon="shield" title="Devices" sub="Where you're signed in, and when each last uploaded" open={open}>
       {!list ? <Loading inline label="Checking…" /> : (
         <ul class="devices">
-          {list.map((d) => (
-            <li key={d.id}>
+          {list.map((d) => {
+            const up = backup.get(d.id);
+            const warn = up ? staleText(up) : "";
+            const upload = uploadLine(up);
+            return (
+            <li key={d.id} class={warn ? "stale" : undefined}>
               <div class="devtext">
                 <strong>{d.device || "Unknown device"}</strong>
                 <span class="small">
-                  {d.current ? "This browser" : seenAgo(d.last_seen)} · signed in {new Date(d.created_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                  {d.current ? "This browser" : seenAgo(d.last_seen)}{upload && ` · ${upload}`} · signed in {new Date(d.created_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
                   {d.indexer && " · indexes your photos for search"}
                 </span>
+                {warn && <span class="warnline" role="note"><Icon name="info" size={16} />{warn}</span>}
               </div>
               {!d.current && (ask === d ? (
                 <span class="row">
@@ -730,7 +745,8 @@ function DevicesPanel({ open }: { open?: boolean }) {
                 </span>
               ) : <button class="btn secondary small" onClick={() => setAsk(d)}>Sign out…</button>)}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       {ask && ask !== "others" && ask !== "unused" && <p class="hint">{ask.device || "This device"} must sign in again, and deletes what it keeps of your library (thumbnails, search) the next time it reaches the server.</p>}

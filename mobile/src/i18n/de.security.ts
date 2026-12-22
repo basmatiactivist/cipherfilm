@@ -103,7 +103,7 @@ export const deSecurity: Record<string, string> = {
   "That passkey wasn't accepted. Try again, or use a code.": "Dieser Passkey wurde nicht angenommen. Versuchen Sie es noch einmal oder verwenden Sie einen Code.",
   // Account › Devices
   "Devices": "Geräte",
-  "Where you're signed in": "Wo Sie angemeldet sind",
+  "Where you're signed in, and when each last uploaded": "Wo Sie angemeldet sind und wann jedes Gerät zuletzt hochgeladen hat",
   "Where you're signed in. Sign out a device that is lost or isn't yours.": "Wo Sie angemeldet sind. Melden Sie ein Gerät ab, das verloren ist oder nicht Ihnen gehört.",
   "Unknown device": "Unbekanntes Gerät",
   "This phone": "Dieses Handy",

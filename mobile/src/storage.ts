@@ -75,6 +75,21 @@ export function staleText(d: Pick<StorageDevice, "last_upload_at" | "backup_stal
 /** A device's name as the device list shows it. */
 export const deviceName = (d: Pick<StorageDevice, "device">): string => (d.device ? deviceLabel(d.device) : t("Unknown device"));
 
+/** Devices: each device's backup by its id (the ids of /api/me/sessions), from the person's own overview. An older
+ *  server without the overview gives none, and the list shows what it showed before. */
+export const loadMyBackup = (): Promise<Map<string, StorageDevice>> =>
+  loadMyStorage().then((a) => new Map(a.devices.map((d) => [d.id, d] as const)), () => new Map());
+
+/** A device's upload line in Devices: when it last uploaded; nothing for a device that never backs up and never
+ *  uploaded (most browsers), so the list doesn't fill with "No upload recorded yet". */
+export function uploadLine(d: Pick<StorageDevice, "last_upload_at" | "auto_backup"> | undefined, now = Date.now() / 1000): string {
+  if (!d || (!d.last_upload_at && !d.auto_backup)) return "";
+  return lastUploadText(d, now);
+}
+
+/** How many of the person's own devices seem to have stopped backing up (Account's summary points to Devices). */
+export const staleDevices = (a: Pick<AccountStorage, "devices">): number => a.devices.filter((d) => d.backup_stale).length;
+
 /** The admin overview's top line: "12.0 GB stored · 4,000 items". */
 export const totalLine = (s: Pick<ServerStorage, "used_bytes" | "item_count">): string =>
   t("{stored} stored · {items}", { stored: size(s.used_bytes), items: tn(s.item_count, "{n} item", "{n} items") });

@@ -93,8 +93,8 @@ too.
   sign-in changes, collected under a bell with a count of unread ones, also as a notification on Android
   while the app is closed (no push service).
 - **Storage and backup overview.** How much your library takes on the server, split into photos, videos, other files,
-  thumbnails and search data, and when each of your devices last uploaded, with a warning when a phone in use seems to
-  have stopped backing up. Administrators see it for every account, with the server's free disk space (when another
+  thumbnails and search data; under Devices, when each of your devices last uploaded, with a warning when a phone in use
+  seems to have stopped backing up. Administrators see it for every account, with the server's free disk space (when another
   account's device was last used only to the day).
 - **Made for a small group.** Invite-only, a private library per person, storage limits, an admin area that never
   shows anyone's photos, on the web and in the Android app. Its activity log shows administrators account

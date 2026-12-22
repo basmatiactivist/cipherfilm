@@ -262,9 +262,11 @@ test.describe.serial("manage", () => {
     expect(await f.page.evaluate(async () => (await fetch("/api/admin/storage")).status)).toBe(404);
     await openMenuItem(f.page, "Account");
     await f.page.locator("summary", { hasText: "Storage" }).click();
-    await expect(f.page.getByRole("heading", { name: "Backup by device" })).toBeVisible();
-    await expect(f.page.locator(".backupdevs li").filter({ hasText: "This browser" })).toBeVisible();
     await expect(f.page.locator(".splitlegend")).toContainText("Photos");
+    // the person's own devices are listed once, under Devices (with their last upload), not again under Storage
+    await expect(f.page.locator(".backupdevs")).toHaveCount(0);
+    await f.page.locator("summary", { hasText: /^Devices/ }).click();
+    await expect(f.page.locator(".devices li").filter({ hasText: "This browser" })).toBeVisible();
     await expect(f.page.getByText(ADMIN)).toHaveCount(0);
     await f.ctx.close();
   });

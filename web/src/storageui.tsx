@@ -33,7 +33,7 @@ export function StorageBreakdown({ acc }: { acc: AccountStorage }) {
 }
 
 /** Each signed-in device with when it last uploaded, and a warning for a phone whose backup seems to have stopped. */
-export function BackupDevices({ acc, mine }: { acc: AccountStorage; mine?: boolean }) {
+export function BackupDevices({ acc }: { acc: AccountStorage }) {
   // every browser that ever signed in can make a long list: folded to this one and what needs a look first
   const [open, setOpen] = useState(false);
   if (acc.devices.length === 0) return <p class="hint small">Not signed in on any device.</p>;
@@ -47,7 +47,7 @@ export function BackupDevices({ acc, mine }: { acc: AccountStorage; mine?: boole
           <li key={d.id} class={warn ? "stale" : undefined}>
             <div class="devtext">
               <strong>{d.device || "Unknown device"}</strong>
-              <span class="small">{mine && d.current ? "This browser" : seen(d.last_seen)} · {lastUploadText(d)}</span>
+              <span class="small">{seen(d.last_seen)} · {lastUploadText(d)}</span>
               {warn && <span class="warnline" role="note"><Icon name="info" size={16} />{warn}</span>}
             </div>
           </li>
@@ -63,19 +63,20 @@ export function BackupDevices({ acc, mine }: { acc: AccountStorage; mine?: boole
   );
 }
 
-/** Account › Storage: the person's own overview. */
+/** Account › Storage: the person's own overview. Its devices are under Account › Devices, each with its last upload;
+ *  here only a pointer there when a phone seems to have stopped backing up. */
 export function MyStorage() {
   const [acc, setAcc] = useState<AccountStorage | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => { api<AccountStorage>("GET", "/api/me/storage").then(setAcc, () => setFailed(true)); }, []);
   if (failed) return <p class="usage small">Couldn't load the storage overview.</p>;
   if (!acc) return <div class="usage"><Loading inline label="Checking…" /></div>;
+  const stale = staleCount([acc]);
   return (
     <>
+      {stale > 0 && <p class="warning small" role="note">{stale === 1 ? "One phone seems to have stopped backing up." : `${stale} phones seem to have stopped backing up.`} Details under Devices.</p>}
       <StorageBreakdown acc={acc} />
       <p class="hint small">Items in the trash count until they're deleted. Thumbnails and previews are the small copies for browsing.</p>
-      <h3 class="subhead">Backup by device</h3>
-      <BackupDevices acc={acc} mine />
     </>
   );
 }

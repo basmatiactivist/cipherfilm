@@ -50,7 +50,7 @@ The recoveryKey is high-entropy, so it is not stretched; its verifier is still h
 
 `wrapped = 0x02 || crypto_box_seal(plaintext = itemKey(32) || itemId(16 raw bytes), pk)` (97 bytes)
 
-The item id inside the sealed plaintext binds the key to its item, as the AD does for version 1. The app pins `pk` when backup is turned on, after checking it equals `scalarmult_base(sk)` for the private key it opens with the master key, so a server that later swaps the stored public key cannot redirect new uploads to a key of its own. Readers (web, Android, `cipherfilm-decrypt`, `cipherfilm-upload`) open such keys with the private key from `wrapped_privkey` and compute the public half themselves. Consequence: the backup can add items but read none. The same is true of anyone who holds the public key — including the server — so the server could insert items into a library (it still cannot read any); this is the price of uploading without the master key. Test vector: `tools/decrypt/testdata/vectors.json` (`sealed`).
+The item id inside the sealed plaintext binds the key to its item, as the AD does for version 1. The app pins `pk` when backup is turned on, after checking it equals `scalarmult_base(sk)` for the private key it opens with the master key, so a server that later swaps the stored public key cannot redirect new uploads to a key of its own. Readers (web, Android, `cipherfilm-decrypt`, the `cipherfilm` command-line tool) open such keys with the private key from `wrapped_privkey` and compute the public half themselves. Consequence: the backup can add items but read none. The same is true of anyone who holds the public key — including the server — so the server could insert items into a library (it still cannot read any); this is the price of uploading without the master key. Test vector: `tools/decrypt/testdata/vectors.json` (`sealed`).
 
 ### Search index entries and the people list
 
@@ -80,9 +80,9 @@ ad for every chunk = "seg" || itemId || u32(i) || u32(segment_count) || u64(tota
 - Independent segments give: parallel and resumable upload, retry per segment, and random access (a Range request maps to segment + chunk offsets, so video seeking works).
 - Thumbnail and preview: single-shot AEAD, `ad = "thumb"|"preview" || itemId` (single-shot AEAD via the wrap format, so the label and owner are joined with a NUL byte).
 - Metadata: JSON (`name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`, `duration`, `gps`, `make`, `model`, `sha256`) padded to a multiple of 256 B (small leak reduction), single-shot AEAD under `metaKey`, `ad = "meta" || itemId`.
-  `sha256` (optional, written by uploads from the web and Android apps and `cipherfilm-upload` since it was
-  added) is the SHA-256 of the plaintext original as 64 lowercase hex characters, computed from the segments as they
-  are read for encryption (`cipherfilm-upload` reads the file once more alongside). It only lets the apps find the
+  `sha256` (optional, written by uploads from the web and Android apps and the `cipherfilm` command-line import since
+  it was added) is the SHA-256 of the plaintext original as 64 lowercase hex characters, computed from the segments as they
+  are read for encryption (the command-line import reads the file once more alongside). It only lets the apps find the
   same file again (Duplicates, docs/SEARCH.md); clients drop a value of any other form, and older clients and
   `cipherfilm-decrypt` ignore the field. Older items have none. (Earlier versions of this list named a
   `content_hash` that no client ever wrote; `sha256` is that field.)

@@ -112,7 +112,7 @@ and the command-line tools below for big imports and exports.
 
 | File | What for |
 | --- | --- |
-| `cipherfilm-upload-darwin-arm64` / `-amd64` | Uploads a big folder from a Mac, encrypted, from the command line ([TOOLS.md](TOOLS.md#uploading-a-large-folder-from-a-mac)). |
+| `cipherfilm-<os>-<arch>` | The command-line tool: imports a big folder encrypted, and exports your library from the server as plain files ([TOOLS.md](TOOLS.md)). macOS, Linux and Windows. |
 | `cipherfilm-decrypt-<os>-<arch>` | Restores your originals from the server's data folder or a backup, without the app ([TOOLS.md](TOOLS.md#getting-your-photos-back-without-the-app)). macOS, Linux and Windows. |
 
 On macOS, a downloaded tool is blocked the first time. Make it executable and allow it once:

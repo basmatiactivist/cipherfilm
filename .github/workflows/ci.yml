@@ -154,7 +154,7 @@ jobs:
         working-directory: tools/decrypt
         run: go vet ./... && go test ./...
   upload-tool:
-    # the Mac uploader is released next to the decrypt tool and derives the same keys: its tests run on every change
+    # the command-line tool (import, export) is released next to the decrypt tool and derives the same keys: its tests run on every change
     needs: changes
     # see "changes"; runs if that job itself failed
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master') }}

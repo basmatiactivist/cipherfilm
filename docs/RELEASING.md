@@ -40,8 +40,8 @@ The `Release` workflow then:
    `ghcr.io/<owner>/cipherfilm` as `X.Y.Z`, and as `X.Y`, `X` and `latest` only where it is the highest release
    (a fix for an older line, `v2.0.9` after `v2.3.0`, gets `2.0.9` and `2.0` but leaves `2` and `latest` alone;
    pre-release tags such as `v1.1.0-rc.1` only get their own tag), with provenance and an SBOM;
-3. builds the offline decrypt tool for macOS, Linux and Windows and the Mac uploader (`cipherfilm-upload`, Apple
-   silicon and Intel) plus `SHA256SUMS`;
+3. builds the offline decrypt tool and the command-line tool `cipherfilm` (import and export) for macOS, Linux and
+   Windows, plus `SHA256SUMS`;
 4. builds the Android APK (`cipherfilm-android-X.Y.Z.apk`, signed with the app signing key), the Google Play App
    Bundle (`cipherfilm-play-X.Y.Z.aab`, `CF_STORE=play`, signed with the key Play takes for uploads; see "Google Play" below), checks
    both for 16 KB memory pages (`mobile/scripts/check-page-size.sh`) and the Play manifest

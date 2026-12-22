@@ -52,6 +52,35 @@ The recoveryKey is high-entropy, so it is not stretched; its verifier is still h
 
 The item id inside the sealed plaintext binds the key to its item, as the AD does for version 1. The app pins `pk` when backup is turned on, after checking it equals `scalarmult_base(sk)` for the private key it opens with the master key, so a server that later swaps the stored public key cannot redirect new uploads to a key of its own. Readers (web, Android, `cipherfilm-decrypt`, the `cipherfilm` command-line tool) open such keys with the private key from `wrapped_privkey` and compute the public half themselves. Consequence: the backup can add items but read none. The same is true of anyone who holds the public key — including the server — so the server could insert items into a library (it still cannot read any); this is the price of uploading without the master key. Test vector: `tools/decrypt/testdata/vectors.json` (`sealed`).
 
+**Sealed blobs, version 3 (post-quantum).** Version 2 rests on X25519 alone: whoever keeps a copy of the server's data
+today could open those blobs once a large quantum computer can compute the private key from the stored public key
+("harvest now, decrypt later"). Version 3 seals to a second account key pair, **X-Wing** (`crypto_kem_xwing`,
+X25519 combined with ML-KEM-768; a blob stays closed while either of the two holds):
+
+```
+kemSeed            = KDF(masterKey, "KEMSEED1", 1)
+(kemPk, kemSk)     = crypto_kem_xwing_seed_keypair(kemSeed)        kemPk 1216 B, kemSk 32 B
+(ct, ss)           = crypto_kem_xwing_enc(kemPk)                   ct 1120 B, ss 32 B
+key                = KDF(ss, "SEALEDV3", 1)
+wrapped            = 0x03 || ct(1120) || nonce(24) || AEAD(plaintext, ad = label, key)
+```
+
+`label` is `"sealed/item"` for an item key and `"sealed/index"` for an index entry; the plaintexts are the same as in
+version 2 (`itemKey(32) || itemId(16)`, and `itemId(16) || sodium_pad(JSON, 512)`), so an item key is 1209 bytes.
+The key pair is derived, not stored: every client that holds the master key computes it, so a password change or a
+recovery keeps it. The server stores only `kem_pubkey` (account bundle, `PUT /api/me/kem-pubkey`); the clients that
+hold the master key set it when it is missing or differs from the one they compute. The Android background backup
+pins `kemPk` the same way it pins the X25519 key (only after checking it against the one it derives from the master
+key) and seals new item keys and index entries with version 3 from then on; until it has pinned one, it keeps
+writing version 2. Every reader opens versions 2 and 3.
+
+Existing version-2 blobs are moved off X25519 when a client with the master key meets them: an item key is wrapped
+again under the master key as version 1 (`POST /api/items/{id}/rewrap`, which only replaces a version-2 key with a
+version-1 key, after the client has checked that the new one opens to the same key), and the indexing device seals
+its index entries again as version 3. This cannot help against a copy taken before; it stops new X25519-only blobs
+from piling up. Test vectors: `tools/decrypt/testdata/xwing.json` (made by `xwing-gen.c` with libsodium; the
+command-line tools compute X-Wing from Go's `crypto/mlkem`, `crypto/ecdh` and `crypto/sha3` and must match them).
+
 ### Search index entries and the people list
 
 Index entries (what the phone found in a photo) use the sealed format too, with the item id inside:

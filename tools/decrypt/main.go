@@ -179,6 +179,8 @@ type meta struct {
 
 var unsafeName = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}/\\:*?"<>|]`)
 
+var winDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)`)
+
 // idRe is the id format the server issues for items and albums. Ids come from the (untrusted) database and end up in
 // paths, so anything else is refused before it is used.
 var idRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -194,6 +196,9 @@ func safeName(n, fallback string) string {
 	n = strings.Trim(n, ". ")
 	if n == "" {
 		return fallback
+	}
+	if winDevice.MatchString(n) { // CON, NUL.jpg, COM1.txt...: device names on Windows, whatever the extension
+		n = "_" + n
 	}
 	if len(n) > 200 { // keep the extension
 		ext := filepath.Ext(n)

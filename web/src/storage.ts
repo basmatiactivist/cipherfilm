@@ -53,6 +53,17 @@ export function staleText(d: StorageDevice, now = Date.now() / 1000): string {
   return `No uploads for ${daysSince(d.last_upload_at, now)} days although this phone is in use. Automatic backup may be off or stuck: open the app on it and check Backup.`;
 }
 
+/** Account › Devices: each device's backup by its id (the ids of /api/me/sessions). */
+export const backupById = (a: Pick<AccountStorage, "devices"> | null): Map<string, StorageDevice> =>
+  new Map((a?.devices ?? []).map((d) => [d.id, d] as const));
+
+/** A device's upload line in Devices: when it last uploaded; "" for a device that never backs up and never uploaded
+ *  (most browsers), so the list doesn't fill with "No upload recorded yet". */
+export function uploadLine(d: Pick<StorageDevice, "last_upload_at" | "auto_backup"> | undefined, now = Date.now() / 1000): string {
+  if (!d || (!d.last_upload_at && !d.auto_backup)) return "";
+  return lastUploadText(d, now);
+}
+
 export const staleCount = (accounts: AccountStorage[]) => accounts.reduce((n, a) => n + a.devices.filter((d) => d.backup_stale).length, 0);
 /** Devices shown before "Show all": this phone, any whose backup seems stuck, then the most recent uploaders. */
 export const DEVICES_SHOWN = 3;

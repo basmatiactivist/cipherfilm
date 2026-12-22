@@ -95,8 +95,8 @@ too.
 - **Mac app.** Keeps an export folder up to date, uploads watched folders, imports WebDAV folders (streamed, without a
   local copy) and indexes for search in the background ([docs/MAC.md](docs/MAC.md)).
 - **Storage and backup overview.** How much your library takes on the server, split into photos, videos, other files,
-  thumbnails and search data, and when each of your devices last uploaded, with a warning when a phone in use seems to
-  have stopped backing up. Administrators see it for every account, with the server's free disk space (when another
+  thumbnails and search data; under Devices, when each of your devices last uploaded, with a warning when a phone in use
+  seems to have stopped backing up. Administrators see it for every account, with the server's free disk space (when another
   account's device was last used only to the day).
 - **Made for a small group.** Invite-only, a private library per person, storage limits, an admin area that never
   shows anyone's photos, on the web and in the Android and Mac apps. Its activity log shows administrators account

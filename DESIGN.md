@@ -308,6 +308,9 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 
 ### Accordion Cards (Account)
 - Native details: 8px radius, sand border (strong when open), 64px summary with teal icon, teal-ink bold title, muted subtitle and a chevron that rotates 180deg over 0.15s. Body padding 4px/16px/16px, forms capped at 420px.
+- Grouped under quiet labels (label size, 600, muted; more room above than below), in the same order as the Android
+  app's Account: the profile and Storage first; Photos; Security (two-step sign-in, sign-in passkeys, recovery key,
+  password, devices); About; Delete account last. Each device and its last upload is listed once, under Devices.
 
 ### Lightbox
 - Full-screen black dialog. Top row of 44px icon-only buttons (back, favorite, info, download, trash or restore) with the file name and "n of m" beside them; 44px translucent circular prev/next; filmstrip of 52px thumbnails (4px radius, white border on current); info panel 340px in paper and ink (overlay on phones) showing date, file, size, camera, location and the people in the photo.

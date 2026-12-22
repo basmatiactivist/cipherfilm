@@ -1,0 +1,1 @@
+Smoother library: scrolling far down no longer makes the photo grid flicker. Account is tidier, with settings grouped under headings. Security: if Android can't check your server, a passkey unlock asks before it continues in the browser; more careful checks throughout.

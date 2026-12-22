@@ -7,6 +7,8 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-22
+
 ### Added
 - `cipherfilm export`: your library from a running server into a folder on your computer, every file verified and
   decrypted there (`Library/<year>/<year-month>/`, albums as links; trash and locked folder by choice). Run it again
@@ -46,6 +48,26 @@ version into the GitHub release notes, so a release cannot be published without 
   -97053) and BusyBox 1.37.0-r35 (CVE-2026-38753, -38754, -38755, -124747).
 - Updated: golang.org/x/crypto 0.61.0 and modernc.org/sqlite 1.64.0 (server and tools), Expo 58.1.3 patch releases
   on Android.
+- Account recovery of an account with two-step sign-in now also asks for the second step (a code, a recovery code
+  or a passkey) before it replaces the password and recovery key, and it shows in the activity log.
+- Android: when Android's own passkey dialog can't check a server, unlocking or signing in with a passkey asks
+  before it continues in the browser, every time, and says that the server's page then sees the key that opens the
+  library. A plain second step still goes to the browser as before.
+- Android only changes an item (edits, folders, archive, locked folder) when it can tell the item is the person's
+  own: made by this phone, or wrapped with the master key. Background backups of another phone can be changed on
+  that phone or on the web.
+- Removing a sign-in passkey signs out the devices it signed in (from this version on; sign out older ones under
+  Account › Devices). Signing out other devices also ends their "known device" standing at sign-in.
+- Codes for changes on a signed-in device are counted per device (with a daily ceiling per account), so wrong codes
+  elsewhere don't block them. Notices about an unfinished sign-in, model downloads, unfinished uploads and passkey
+  sign-in challenges are counted more carefully.
+- The record of metadata versions already seen (web and Android) is now kept under a name derived from the
+  account's public key and merged between browser tabs. Android also checks album ids before use, keeps a lock that
+  falls due during an unlock, and forgets looked-up trip places when it locks.
+- `cipherfilm export` and `cipherfilm-decrypt`: file names lose bidi and invisible characters, files and folders are
+  private to you (0600/0700), the export keeps a memory bound, and items sealed only to the public key keep only a
+  photo or video extension (anything else gets `.bin`).
+- Release images (QEMU, SBOM generator) are pinned by digest.
 
 ## [2.13.0] - 2026-12-14
 

@@ -1,0 +1,1 @@
+Ruhigere Bibliothek: Weit nach unten scrollen lässt das Fotoraster nicht mehr flackern. Das Konto ist aufgeräumter, mit Einstellungen unter Überschriften. Sicherheit: Kann Android Ihren Server nicht prüfen, fragt das Entsperren mit Passkey, bevor es im Browser weitergeht; sorgfältigere Prüfungen überall.

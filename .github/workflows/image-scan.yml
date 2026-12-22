@@ -26,7 +26,7 @@ jobs:
       security-events: write  # upload the findings to code scanning
     steps:
       - name: Scan the image
-        uses: docker://ghcr.io/aquasecurity/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+        uses: docker://ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
         with:
           # fixable findings of medium severity and up: an unfixed one can't be acted on, and low ones bury the rest.
           # The vulnerability database comes from GitHub's registry, with AWS's mirror when that is rate limited.

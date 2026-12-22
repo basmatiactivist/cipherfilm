@@ -65,11 +65,11 @@ updates:
     cooldown: { default-days: 7 }   # docker, docker-compose and github-actions take no per-semver days
     open-pull-requests-limit: 2
     groups: { docker: { patterns: ["*"] } }
-  # images in the compose files: Caddy of the e2e stack (Playwright's image follows e2e/package.json).
-  # The helper images in the Makefile and scripts/ (alpine, golang, node) are not seen by Dependabot;
-  # docs/RELEASING.md lists them.
+  # images in the compose files: Caddy of the e2e stack and of the Android and uploader test stacks (Playwright's image
+  # follows e2e/package.json). The Makefile's helper images are the Dockerfile's; what Dependabot can't see at all
+  # (libsodium, the NDK, the release's images, …) is checked weekly by workflows/pins.yml.
   - package-ecosystem: docker-compose
-    directory: /
+    directories: ["/", "/mobile/dev", "/tools/upload/e2e"]
     cooldown: { default-days: 7 }   # docker, docker-compose and github-actions take no per-semver days
     multi-ecosystem-group: e2e-stack
     patterns: ["*"]

@@ -14,7 +14,7 @@ services:
     environment:
       LISTEN_ADDR: ":8080"
   proxy:
-    image: caddy:2.11.7-alpine
+    image: caddy:2.11.9-alpine
     depends_on: [app]
     ports:
       - "127.0.0.1:8463:443"

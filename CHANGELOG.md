@@ -14,6 +14,10 @@ version into the GitHub release notes, so a release cannot be published without 
   **Before updating:** on a server that used `DEMO_ACCOUNTS`, those accounts become ordinary full accounts. If their
   password was published, delete or disable them first (`cipherfilm delete-user EMAIL` or `disable-user EMAIL`).
 
+### Fixed
+- Android: scrolling far down a large library no longer makes the photo grid flicker and stop showing its pictures.
+  Thumbnails are now kept in ordinary memory instead of one graphics buffer each.
+
 ### Changed
 - Docs: README, docs/SELF-HOSTING.md and docs/MAC.md describe sign-in passkeys (2.13.0) next to the passkeys of
   two-step sign-in.

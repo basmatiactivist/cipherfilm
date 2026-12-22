@@ -343,6 +343,12 @@ internal object Thumbs {
 
   private fun decode(jpeg: ByteArray, px: Int): Bitmap? = try {
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(jpeg))) { d, info, _ ->
+      // In ordinary memory, not a hardware bitmap (ImageDecoder's default): each hardware bitmap is a graphics buffer of
+      // its own that goes only when the garbage collector gets to its Bitmap, so a long scroll through the grid kept
+      // hundreds of them (300-380 at once, about 1 MB each) and the GPU stalled for seconds per frame: the grid stopped
+      // drawing its pictures and flickered. Drawn from ordinary memory, the GPU holds only the textures of what is on
+      // screen, in its own bounded cache.
+      d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
       val w = info.size.width
       val h = info.size.height
       // as small as the tile allows (it is cropped to a square: the shorter side fills it), never larger than it is

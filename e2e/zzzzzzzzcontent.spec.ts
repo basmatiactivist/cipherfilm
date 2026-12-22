@@ -243,8 +243,9 @@ test.describe.serial("search by what is in a photo", () => {
 
 // Post-quantum sealed keys (docs/CRYPTO.md section 3, version 3): the phone's background backup seals new item keys to
 // the account's X-Wing key, which the browser sets on the server after unlocking (kem_pubkey). An item sealed that way
-// shows like any other; one sealed the old way (version 2, X25519 only) is wrapped again under the master key
-// (version 1) by the browser once it has opened it, and the server keeps that one from then on.
+// shows like any other. One sealed the old way (version 2, X25519 only) shows too, but the browser never wraps it again
+// as version 1: anyone with the public key (the server too) can make a version 2 key, and a version 1 key would pass
+// such an item off as made by the owner's own devices.
 test.describe.serial("item keys sealed to the account", () => {
   const b64 = (u: Uint8Array) => sodium.to_base64(u, sodium.base64_variants.URLSAFE_NO_PADDING);
   const unb64 = (t: string) => sodium.from_base64(t, sodium.base64_variants.URLSAFE_NO_PADDING);
@@ -305,7 +306,7 @@ test.describe.serial("item keys sealed to the account", () => {
     }
   }
 
-  test("a version 3 key shows; a version 2 key is wrapped again as version 1 by the browser", async ({ browser }) => {
+  test("a version 3 key shows; a version 2 key shows and stays version 2", async ({ browser }) => {
     test.setTimeout(120_000);
     await sodium.ready;
     const ctx = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
@@ -329,13 +330,14 @@ test.describe.serial("item keys sealed to the account", () => {
     await expect(page.locator(`button.tile[data-id="${v3}"]`)).toHaveCount(1);
     await expect(page.locator(`button.tile[data-id="${v2}"]`)).toHaveCount(1);
 
-    // the version 2 key is now version 1, under the master key; the version 3 one stays as it is
-    await expect.poll(async () => Array.from((await storedKey(page, v2)).subarray(0, 1)), { timeout: 15_000 }).toEqual([1]);
-    expect((await storedKey(page, v2)).length).toBe(73);
-    expect((await storedKey(page, v3))[0]).toBe(3);
-    // and still opens: a fresh load of the library shows it
+    // the browser had both keys open: neither is written back. After a while and another load, both are as uploaded
+    await page.waitForTimeout(3000);
     await page.reload();
     await expect(page.getByRole("button", { name: "Open sealed-v2.png, no preview" })).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2000);
+    const k2 = await storedKey(page, v2), k3 = await storedKey(page, v3);
+    expect([k2[0], k2.length]).toEqual([2, 97]);
+    expect([k3[0], k3.length]).toEqual([3, 1209]);
 
     // leave carol's library as it was
     const H = { "X-CSRF-Token": me.csrf };

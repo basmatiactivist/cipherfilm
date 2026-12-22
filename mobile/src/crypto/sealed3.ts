@@ -39,6 +39,17 @@ export function pinnableKem(s: Sodium, master: Uint8Array, serverKemB64: string 
 export const kemToPin = (s: Sodium, master: Uint8Array, bundle: { kem_pubkey?: string }): string | undefined =>
   serverHasKem(bundle) ? pinnableKem(s, master, bundle.kem_pubkey).kemPubkey : undefined;
 
+/** What the background seals to (it has no master key, only what was pinned): version 3 with the pinned X-Wing key,
+ *  version 2 while none is pinned (backup or search turned on with a server from before version 3, or by an older
+ *  version of the app and not unlocked since). Once a key is pinned it never goes back to version 2: null when the
+ *  server's bundle no longer has kem_pubkey, which only a server trying to have the phone write version 2 again (or one
+ *  rolled back) does; nothing is written then. */
+export function backgroundSealTo(s: Sodium, pk: Uint8Array, pinnedB64: string | undefined, bundle: unknown): SealTo | null {
+  const kemPk = pinnedKem(s, pinnedB64);
+  if (kemPk) return serverHasKem(bundle) ? { pk, kemPk } : null;
+  return { pk, kemPk: null };
+}
+
 /** A pinned X-Wing key as stored (base64), checked for its length; null when none is pinned or it is unusable. */
 export function pinnedKem(s: Sodium, b64: string | undefined): Uint8Array | null {
   if (!b64) return null;

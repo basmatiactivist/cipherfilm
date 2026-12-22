@@ -4,7 +4,7 @@
 // Photos that exist only on the server are indexed while the app is open (engine.ts).
 import { AppState } from "react-native";
 import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
-import { pinnedKem, sealIndexEntryTo, serverHasKem, type SealTo } from "../crypto/sealed3";
+import { backgroundSealTo, sealIndexEntryTo, type SealTo } from "../crypto/sealed3";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError, remote, type Remote } from "../api";
 import { savedServer } from "../session";
@@ -107,8 +107,9 @@ export async function runBackgroundIndex(): Promise<number> {
     if (me.user.id !== st.userId) return 0;
     to.csrf = me.csrf;
     const s = await getSodium();
-    // version 3 once the X-Wing key is pinned, and only while the server still knows it (its /api/me has kem_pubkey)
-    const sealTo: SealTo = { pk: unb64(s, st.pubkey), kemPk: serverHasKem(me) ? pinnedKem(s, st.kemPubkey) : null };
+    // version 3 once the X-Wing key is pinned, never version 2 again after that: nothing is indexed then
+    const sealTo = backgroundSealTo(s, unb64(s, st.pubkey), st.kemPubkey, me);
+    if (!sealTo) { console.log("search index (background): the server no longer offers version 3 entries"); return 0; }
     const media = await N.phoneMedia();
     const todo: { id: string; uri: string; video: boolean }[] = [];
     for (const m of media.reverse()) { // newest first

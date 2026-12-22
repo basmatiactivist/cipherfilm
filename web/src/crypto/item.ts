@@ -18,7 +18,7 @@ export const unwrapItemKey = (s: Sodium, wrapped: Uint8Array, masterKey: Uint8Ar
 // Item keys made where the master key is not available (the phone's background backup) are sealed to the account's
 // public key instead: that uploader can add photos but never read any. The item id is sealed in with the key, so a
 // key can't be moved to another item. version(2) || crypto_box_seal(itemKey || item id as 16 bytes)
-export const SEALED = 2;
+const SEALED = 2;
 export const SEALED_ITEM_KEY_LEN = 1 + 48 + 48;
 /** Version 3 (crypto/sealed.ts): the same plaintext, sealed to the account's X-Wing key. 1209 bytes. */
 export const SEALED_V3_ITEM_KEY_LEN = SEALED_V3_OVERHEAD + 48;

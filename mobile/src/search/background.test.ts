@@ -116,8 +116,8 @@ describe("background indexing after one model", () => {
 });
 
 describe("background indexing and version 3", () => {
-  it("seals entries with version 3 only once the X-Wing key is pinned and while the server knows it", async () => {
-    const sealedWith = async (kemPubkey?: string) => {
+  it("seals entries with version 3 once the X-Wing key is pinned, and never with version 2 again after that", async () => {
+    const sealedWith = async (kemPubkey?: string, n = 1) => {
       vi.resetModules();
       const { getSodium, b64, unb64 } = await import("@crypto/sodium");
       const { fingerprint } = await import("../prints");
@@ -126,22 +126,25 @@ describe("background indexing and version 3", () => {
       st.local = { v: 2, userId: "alice", prints: { [await fingerprint("IMG_1.jpg", 10)]: ID }, done: [] };
       st.sent = []; st.models = []; st.bodies = []; st.saved = "https://a.test";
       const { runBackgroundIndex } = await import("./background");
-      expect(await runBackgroundIndex()).toBe(1);
-      expect(st.bodies).toHaveLength(1);
-      return unb64(s, JSON.parse(st.bodies[0]).data_enc);
+      expect(await runBackgroundIndex()).toBe(n);
+      expect(st.bodies).toHaveLength(n);
+      return n ? unb64(s, JSON.parse(st.bodies[0]).data_enc) : null;
     };
-    expect((await sealedWith())[0]).toBe(2);
+    expect((await sealedWith())![0]).toBe(2);
     const { getSodium, b64 } = await import("@crypto/sodium");
     const s = await getSodium();
     const { kemKeyPair } = await import("@crypto/sealed");
     const kem = kemKeyPair(s, new Uint8Array(32).fill(4));
     const v3 = await sealedWith(b64(s, kem.pk));
-    expect(v3[0]).toBe(3);
-    expect(v3.length).toBe(1 + 1120 + 24 + 16 + 512 + 16);
+    expect(v3![0]).toBe(3);
+    expect(v3!.length).toBe(1 + 1120 + 24 + 16 + 512 + 16);
     // a pinned key of the wrong length is not used: version 2 as before
-    expect((await sealedWith("AAAA"))[0]).toBe(2);
-    // a server from before version 3 (no kem_pubkey in /api/me): version 2 although a key is pinned
+    expect((await sealedWith("AAAA"))![0]).toBe(2);
+    // the server's /api/me drops kem_pubkey: with a key pinned, nothing is indexed (no version 2); without, version 2
     st.kem = false;
-    try { expect((await sealedWith(b64(s, kem.pk)))[0]).toBe(2); } finally { st.kem = true; }
+    try {
+      expect(await sealedWith(b64(s, kem.pk), 0)).toBeNull();
+      expect((await sealedWith())![0]).toBe(2);
+    } finally { st.kem = true; }
   });
 });

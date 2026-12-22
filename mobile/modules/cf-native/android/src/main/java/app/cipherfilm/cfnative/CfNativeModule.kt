@@ -305,31 +305,47 @@ class CfNativeModule : Module() {
       ByteArray(m.size + 48).also { check(na.crypto_box_seal(it, m, len(m), pk), "box_seal") }
     }
     Function("crypto_box_seal_open") { c: ByteArray, pk: ByteArray, sk: ByteArray ->
-      if (c.size < 48 || pk.size != 32 || sk.size != 32) throw SodiumFailed("box_seal_open")
-      ByteArray(c.size - 48).also { check(na.crypto_box_seal_open(it, c, len(c), pk, sk), "box_seal_open") }
+      try {
+        if (c.size < 48 || pk.size != 32 || sk.size != 32) throw SodiumFailed("box_seal_open")
+        ByteArray(c.size - 48).also { check(na.crypto_box_seal_open(it, c, len(c), pk, sk), "box_seal_open") }
+      } finally {
+        sk.fill(0) // the bridge's copy of the secret key; JavaScript keeps its own
+      }
     }
     // X-Wing: version 3 sealed blobs (docs/CRYPTO.md section 3); the key pair comes from a seed derived from the master key
     Function("crypto_kem_xwing_seed_keypair") { seed: ByteArray ->
       if (seed.size != Sodium.XWING_SEED) throw SodiumFailed("xwing_seed_keypair")
       val pk = ByteArray(Sodium.XWING_PK); val sk = ByteArray(Sodium.XWING_SK)
-      check(na.crypto_kem_xwing_seed_keypair(pk, sk, seed), "xwing_seed_keypair")
-      mapOf("publicKey" to pk, "privateKey" to sk)
+      try {
+        check(na.crypto_kem_xwing_seed_keypair(pk, sk, seed), "xwing_seed_keypair")
+        mapOf("publicKey" to pk, "privateKey" to sk) // handed to JavaScript, which wipes its copy
+      } finally {
+        seed.fill(0) // the bridge's copy of the seed
+      }
     }
     Function("crypto_kem_xwing_enc") { pk: ByteArray ->
       if (pk.size != Sodium.XWING_PK) throw SodiumFailed("xwing_enc")
       val ct = ByteArray(Sodium.XWING_CT); val ss = ByteArray(Sodium.XWING_SS)
       check(na.crypto_kem_xwing_enc(ct, ss, pk), "xwing_enc")
-      mapOf("ciphertext" to ct, "sharedSecret" to ss)
+      mapOf("ciphertext" to ct, "sharedSecret" to ss) // handed to JavaScript, which wipes its copy
     }
     Function("crypto_kem_xwing_enc_deterministic") { pk: ByteArray, seed: ByteArray ->
       if (pk.size != Sodium.XWING_PK || seed.size != Sodium.XWING_ENC_SEED) throw SodiumFailed("xwing_enc_deterministic")
       val ct = ByteArray(Sodium.XWING_CT); val ss = ByteArray(Sodium.XWING_SS)
-      check(na.crypto_kem_xwing_enc_deterministic(ct, ss, pk, seed), "xwing_enc_deterministic")
-      mapOf("ciphertext" to ct, "sharedSecret" to ss)
+      try {
+        check(na.crypto_kem_xwing_enc_deterministic(ct, ss, pk, seed), "xwing_enc_deterministic")
+        mapOf("ciphertext" to ct, "sharedSecret" to ss)
+      } finally {
+        seed.fill(0)
+      }
     }
     Function("crypto_kem_xwing_dec") { ct: ByteArray, sk: ByteArray ->
-      if (ct.size != Sodium.XWING_CT || sk.size != Sodium.XWING_SK) throw SodiumFailed("xwing_dec")
-      ByteArray(Sodium.XWING_SS).also { check(na.crypto_kem_xwing_dec(it, ct, sk), "xwing_dec") }
+      try {
+        if (ct.size != Sodium.XWING_CT || sk.size != Sodium.XWING_SK) throw SodiumFailed("xwing_dec")
+        ByteArray(Sodium.XWING_SS).also { check(na.crypto_kem_xwing_dec(it, ct, sk), "xwing_dec") }
+      } finally {
+        sk.fill(0) // the bridge's copy of the secret key; JavaScript keeps its own
+      }
     }
     Function("crypto_scalarmult_base") { n: ByteArray ->
       if (n.size != 32) throw SodiumFailed("scalarmult_base")

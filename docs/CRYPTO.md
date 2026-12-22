@@ -74,11 +74,20 @@ pins `kemPk` the same way it pins the X25519 key (only after checking it against
 key) and seals new item keys and index entries with version 3 from then on; until it has pinned one, it keeps
 writing version 2. Every reader opens versions 2 and 3.
 
-Existing version-2 blobs are moved off X25519 when a client with the master key meets them: an item key is wrapped
-again under the master key as version 1 (`POST /api/items/{id}/rewrap`, which only replaces a version-2 key with a
-version-1 key, after the client has checked that the new one opens to the same key), and the indexing device seals
-its index entries again as version 3. This cannot help against a copy taken before; it stops new X25519-only blobs
-from piling up. Test vectors: `tools/decrypt/testdata/xwing.json` (made by `xwing-gen.c` with libsodium; the
+Once a phone has pinned `kemPk` for an account and server it keeps writing version 3: a later account bundle
+without `kem_pubkey` is reported as a backup problem, not answered by falling back to version 2, so a server can't
+quietly downgrade it. Before the first pin, a server whose bundle has no `kem_pubkey` field (an older server) gets
+version 2 as before.
+
+Existing version-2 blobs are moved off X25519 by the phone that made them: an item key that the phone's own-upload
+record proves it uploaded is wrapped again under the master key as version 1 (`POST /api/items/{id}/rewrap`, which
+only replaces a version-2 key with a version-1 key, after the phone has checked that the new one opens to the same
+key), and the indexing phone seals its index entries again as version 3. No other client re-wraps: anyone holding the
+public key, the server included, can make a version-2 key, and version 1 counts as made by the owner's devices
+(docs/THREAT_MODEL.md), so a client that can't prove where a key came from must leave it sealed. Version-2 keys from a
+phone that is gone stay version 2. None of this helps against a copy taken before; it stops new X25519-only blobs from
+piling up. Version 3 needs current readers on every device of the account: an older app or command-line tool shows a
+version-3 item as one it can't open (nothing is deleted). Test vectors: `tools/decrypt/testdata/xwing.json` (made by `xwing-gen.c` with libsodium; the
 command-line tools compute X-Wing from Go's `crypto/mlkem`, `crypto/ecdh` and `crypto/sha3` and must match them).
 
 ### Search index entries and the people list

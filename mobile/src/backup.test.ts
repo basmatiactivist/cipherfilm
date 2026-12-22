@@ -185,7 +185,7 @@ describe("automatic backup", () => {
     expect((await backup.loadStatus()).problem).toBeUndefined();
   });
 
-  it("seals new item keys with version 3 once the X-Wing key is pinned and while the server knows it, with version 2 else", async () => {
+  it("seals new item keys with version 3 once the X-Wing key is pinned, and never with version 2 again after that", async () => {
     const { session, backup } = await load();
     const { getSodium, b64, unb64 } = await import("@crypto/sodium");
     const { kemKeyPair } = await import("@crypto/sealed");
@@ -212,14 +212,32 @@ describe("automatic backup", () => {
     expect([w[0], w.length]).toEqual([3, 1209]);
     const { openSealedItemKeyV3 } = await import("@crypto/item");
     expect(openSealedItemKeyV3(s, w, kem, "2".padStart(32, "0")).length).toBe(32);
-    // a server from before version 3 (no kem_pubkey in /api/me, it would refuse 1209 bytes): version 2, pin or not
+    // the server's /api/me drops kem_pubkey (one that wants version 2 again, or rolled back): nothing is uploaded,
+    // the backup says why, and the pin stays
     srv.kem = false;
     await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: b64(s, kem.pk), folders: { cam: { name: "Camera", after: 0 } } });
     media.splice(0, media.length, ...photos(3).slice(2));
+    srv.log = [];
     run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97], [3, 1209], [2, 97]]);
+    expect(srv.wraps).toHaveLength(2);
+    expect(srv.log.filter((l) => l.startsWith("create") || l.startsWith("finalize"))).toEqual([]);
+    expect((await backup.loadStatus()).problem).toBe("The server no longer supports the newer encryption. Backup paused until it does again.");
+    expect((await backup.loadConfig())!.kemPubkey).toBe(b64(s, kem.pk));
+  });
+
+  it("with a server from before version 3 and nothing pinned, version 2 as before", async () => {
+    const { session, backup } = await load();
+    const { getSodium, b64, unb64 } = await import("@crypto/sodium");
+    const s = await getSodium();
+    await session.start();
+    await backup.saveConfig(config(b64(s, s.crypto_box_keypair().publicKey)));
+    media.splice(0, media.length, ...photos(1));
+    const run = backup.runBackup("app");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await run;
+    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97]]);
   });
 
   it("an empty file (0 bytes) is skipped at once and named, and the files after it are backed up", async () => {

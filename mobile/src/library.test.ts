@@ -19,6 +19,9 @@ const st = vi.hoisted(() => ({
   status: 409,
   pk: new Uint8Array(32).fill(5),
   foreign: new Set<string>(),
+  kem: false, // the server knows version 3: its bundle has kem_pubkey
+  noted: [] as string[], // version 2 keys handed to rewrap.ts
+  kicked: 0,
 }));
 vi.mock("expo-file-system", () => {
   const pathOf = (p: unknown) => (typeof p === "string" ? p : (p as { uri: string }).uri);
@@ -61,13 +64,15 @@ vi.mock("./api", () => ({
   csrfToken: () => "", server: () => "https://x", getBytes: async () => new Uint8Array(), postForBytes: async () => new Uint8Array(),
 }));
 vi.mock("./session", () => ({
-  session: () => ({ me: { user: { id: st.user, email: "a@x.org" }, wrapped_privkey: "" }, masterKey: st.master }),
+  session: () => ({ me: { user: { id: st.user, email: "a@x.org" }, wrapped_privkey: "", ...(st.kem ? { kem_pubkey: "" } : {}) }, masterKey: st.master }),
   onWipe: (f: (how: string) => void) => { st.wipes.push(f); },
   onOwnSignOut: (f: () => void) => { st.own.push(f); },
 }));
 // items whose key only the public key sealed, not uploaded here: what matchable leaves out
 vi.mock("./ownUploads", () => ({ matchable: async (_u: string, items: { id: string }[]) => items.filter((it) => !st.foreign.has(it.id)) }));
-vi.mock("@crypto/sodium", () => ({ getSodium: async () => ({ memzero: () => {} }), unb64: (_s: unknown, v: string) => v, b64: (_s: unknown, v: string) => v }));
+// "v2:…" stands for a key sealed with version 2 (first byte 2)
+vi.mock("@crypto/sodium", () => ({ getSodium: async () => ({ memzero: () => {} }), unb64: (_s: unknown, v: string) => (v.startsWith("v2:") ? new Uint8Array([2, 0]) : v), b64: (_s: unknown, v: string) => v }));
+vi.mock("./rewrap", () => ({ noteSealedV2: (id: string) => { st.noted.push(id); }, kickRewrap: () => { st.kicked++; } }));
 vi.mock("@crypto/account", () => ({ normEmail: (e: string) => e }));
 vi.mock("@crypto/item", () => ({
   accountKeyPair: () => ({ sk: new Uint8Array(32), pk: st.pk }),
@@ -90,7 +95,20 @@ describe("the library on the phone", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.useRealTimers();
-    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409, pk: new Uint8Array(32).fill(5), foreign: new Set() });
+    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409, pk: new Uint8Array(32).fill(5), foreign: new Set(), kem: false, noted: [], kicked: 0 });
+  });
+
+  it("hands version 2 keys to rewrap.ts only where the server can take them back (its bundle has kem_pubkey)", async () => {
+    let lib = await import("./library");
+    st.answers["/api/items"] = { items: [rec(A, 1, { wrapped_item_key: "v2:a" }), rec(B, 2)], next: "", cursor: "e.5" };
+    await lib.loadLibrary();
+    expect([st.noted, st.kicked]).toEqual([[], 0]); // a server from before version 3: no POST /rewrap there
+    vi.resetModules();
+    st.kem = true;
+    lib = await import("./library");
+    await lib.loadLibrary();
+    expect(st.noted).toEqual([A]);
+    expect(st.kicked).toBeGreaterThan(0);
   });
 
   it("after the whole list, a live update fetches and decrypts only what changed", async () => {

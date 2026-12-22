@@ -7,6 +7,15 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Security
+- Post-quantum protection for what the Android app writes without the master key: photos from the background backup
+  and search index entries are now sealed with X-Wing (X25519 together with ML-KEM-768), so a copy of the server's
+  data kept until quantum computers exist can't open them. Photos, metadata and everything else were already
+  protected by symmetric cryptography alone. The phone also wraps its earlier background-backup photos again under
+  the master key, and the indexing phone seals its earlier index entries again (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+  Update the server first: the app writes the new format only to a server that knows it, and every device and
+  command-line tool of an account needs this version to open such photos.
+
 ## [2.14.1] - 2026-12-22
 
 ### Fixed

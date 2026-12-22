@@ -23,6 +23,7 @@ const st = vi.hoisted(() => ({
   files: new Map<string, string>(),
   master: new Uint8Array(32).fill(7),
   kem: true, // the server knows version 3 (its bundle has kem_pubkey)
+  pinned: "", // the X-Wing key pinned in the search settings
   sealed: [] as number[], // the version of each entry sent: 2, or 3
   vision: { clip: null as string | null, dir: null as string | null, text: false, image: false, faces: false },
 }));
@@ -122,7 +123,7 @@ vi.mock("../library", () => ({ imageBytes: async () => new Uint8Array(4) }));
 vi.mock("../prints", () => ({ fingerprint: async () => "" }));
 vi.mock("../keepAlive", () => ({ keepRunning: () => true, letGo: () => {}, onlyHolder: () => true }));
 vi.mock("./settings", () => ({
-  loadSettings: async () => ({ enabled: true, faces: st.faces, background: false, wifiOnly: false, chargingOnly: false, asked: true }),
+  loadSettings: async () => ({ enabled: true, faces: st.faces, background: false, wifiOnly: false, chargingOnly: false, asked: true, userId: "alice", ...(st.pinned ? { kemPubkey: st.pinned } : {}) }),
   saveSettings: async () => {}, settingsDir: () => ({}),
 }));
 vi.mock("./models", async (orig) => ({ ...(await orig<typeof import("./models")>()), haveModels: async () => true, downloadModels: async () => {}, dropOtherModels: () => [] }));
@@ -139,7 +140,7 @@ const textOf = (k: number) => new Uint8Array(halfs(conceptData().vecs.slice(k * 
 
 beforeEach(() => {
   engine.forgetSearch(false); // a fresh start: nothing in memory or the cache here
-  Object.assign(st, { explicit: false, offered: true, faces: true, server: { mcs2: [], laionb32: [] }, clock: 1, puts: [], gets: [], deletes: [], analyzed: [], opens: [], searches: [], kem: true, sealed: [] });
+  Object.assign(st, { explicit: false, offered: true, faces: true, server: { mcs2: [], laionb32: [] }, clock: 1, puts: [], gets: [], deletes: [], analyzed: [], opens: [], searches: [], kem: true, sealed: [], pinned: "" });
   st.files.clear();
   st.vision = { clip: null, dir: null, text: false, image: false, faces: false };
 });
@@ -219,6 +220,17 @@ describe("index entries of version 2", () => {
     await engine.startSearch(lib([A, B])); // b has no entry yet
     expect(st.puts.map((p) => p.id)).toEqual([B]);
     expect(st.sealed).toEqual([2]);
+  });
+
+  it("with a key pinned, a bundle without kem_pubkey writes nothing (no version 2 again); search still works", async () => {
+    st.pinned = b64u(new Uint8Array(1216).fill(1));
+    st.kem = false;
+    st.server.laionb32 = [{ item_id: A, data_enc: v2({ v: 1, m: L, clip: "AQ", faces: [FACE] }), updated_at: 1 }];
+    st.clock = 5;
+    await engine.startSearch(lib([A, B]));
+    expect(st.puts).toEqual([]);
+    expect(st.analyzed).toEqual([]);
+    expect(engine.searchProgress()).toMatchObject({ phase: "ready" });
   });
 
   it("with a server that knows version 3, new entries are sealed with version 3", async () => {

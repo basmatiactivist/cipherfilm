@@ -15,7 +15,7 @@ import { accountKeyPair, type KeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
 import { decryptPeople, entryText, OCR_TAG, openIndexEntry, textSlot, type IndexEntry } from "@crypto/search";
 import { kemKeyPair, type KemPair } from "@crypto/sealed";
-import { sealIndexEntryTo, SEALED_V2, serverHasKem, type SealTo } from "../crypto/sealed3";
+import { pinnedKem, sealIndexEntryTo, SEALED_V2, serverHasKem, type SealTo } from "../crypto/sealed3";
 import N, { type Analysis, type Hit } from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError } from "../api";
 import { onWipe, refreshMe, session, type Me } from "../session";
@@ -450,10 +450,15 @@ export async function startSearch(library: Item[]) {
     const pk = unb64(s, me.pubkey);
     if (!s.memcmp(pk, pair!.pk)) throw new Error(t("Your account's keys don't match."));
     // the unlocked app seals with version 3 where the server knows it (its bundle has kem_pubkey), with its X-Wing key
-    // from the master key, not from the server; with an older server version 2 as before, and nothing sealed again
-    const sealTo: SealTo = { pk, kemPk: serverHasKem(me) ? kem!.pk : null };
+    // from the master key, not from the server; with an older server version 2 as before, and nothing sealed again.
+    // Once a key is pinned for this account (search settings), never version 2 again: a bundle without kem_pubkey then
+    // means nothing is written (only searched)
+    const v3 = serverHasKem(me);
+    const refuse = !v3 && st.userId === me.user.id && !!pinnedKem(s, st.kemPubkey);
+    const sealTo: SealTo = { pk, kemPk: v3 ? kem!.pk : null };
+    if (refuse) { console.log("search index: the server no longer offers version 3 entries; not indexing"); todo.length = 0; }
     const work = async () => {
-      while (todo.length && live()) {
+      while (!refuse && todo.length && live()) {
         await pause(); // between photos: the app stays responsive (see pause)
         absorb();
         if (!todo.length || !live()) return;
@@ -498,7 +503,7 @@ export async function startSearch(library: Item[]) {
     }
     if (live()) set({ phase: "ready", done, total });
     // last and least: the text of photos indexed before text in photos (or before its files were here)
-    if (live() && (await ocrReady) && !queued) {
+    if (live() && !refuse && (await ocrReady) && !queued) {
       const r = await rereadText(s, needsText(lib, st.faces, cache.entries), cache, sealTo, st.faces, live, master);
       if (r === "notIndexer") {
         indexes = false; stopOcr(); await saveSettings({ indexes: false }); dropOtherModels(clip, false); N.visionOpen(modelPath(), st.faces, clip, false).catch(() => {});

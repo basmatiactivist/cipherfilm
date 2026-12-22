@@ -6,7 +6,9 @@
 //    the next unlock).
 // The server's kem_pubkey is never pinned: a server that sent another key would otherwise get the new uploads sealed
 // to a key of its own. A server from before version 3 (its bundle has no kem_pubkey field at all) gets none of this:
-// nothing is set there, and a key pinned for it earlier is dropped, so the background writes version 2 it can take.
+// nothing is set there and nothing pinned. A key pinned earlier stays pinned: a bundle that drops the field doesn't
+// take the phone back to version 2 (the background then pauses instead, crypto/sealed3.ts backgroundSealTo); only
+// another account or server (where backup and search are turned on again) starts without it.
 import { getSodium } from "@crypto/sodium";
 import { pinnableKem, serverHasKem } from "./crypto/sealed3";
 import { api, server } from "./api";
@@ -20,8 +22,8 @@ onWipe(() => { doneFor = null; });
 const bare = (o: string) => o.replace(/\/+$/, "");
 
 /** Pins `kemPubkey` (computed from the master key, base64) where the backup or the search indexer runs for `me` on
- *  `here` and doesn't have it pinned yet (or has another); undefined (a server without version 3) drops a pin. */
-export async function pinKem(me: Pick<Me, "user">, kemPubkey: string | undefined, here: string) {
+ *  `here` and doesn't have it pinned yet (or has another). */
+export async function pinKem(me: Pick<Me, "user">, kemPubkey: string, here: string) {
   const c = await loadConfig().catch(() => null);
   if (c && c.userId === me.user.id && bare(c.server) === bare(here) && c.pubkey && c.kemPubkey !== kemPubkey) {
     await saveConfig({ ...c, kemPubkey });
@@ -39,7 +41,7 @@ export async function afterUnlock(): Promise<void> {
   doneFor = master;
   try {
     const s = await getSodium();
-    if (!serverHasKem(me)) { await pinKem(me, undefined, server()); return; }
+    if (!serverHasKem(me)) return; // a server from before version 3: nothing to set or pin (a pin stays)
     const { kemPubkey, differs } = pinnableKem(s, master, me.kem_pubkey);
     if (differs) await api("PUT", "/api/me/kem-pubkey", { kem_pubkey: kemPubkey }).catch(() => { /* next unlock */ });
     if (session().masterKey !== master) return; // locked meanwhile

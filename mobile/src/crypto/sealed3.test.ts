@@ -46,7 +46,7 @@ import { openSealedItemKeyV3, sealItemKey, sealItemKeyV3, SEALED_V3_ITEM_KEY_LEN
 import { openIndexEntry, sealIndexEntry, sealIndexEntryV3 } from "@crypto/search";
 import shim from "./libsodium";
 import v from "../../../tools/decrypt/testdata/xwing.json";
-import { kemToPin, pinnableKem, pinnedKem, sealIndexEntryTo, sealItemKeyTo, serverHasKem } from "./sealed3";
+import { backgroundSealTo, kemToPin, pinnableKem, pinnedKem, sealIndexEntryTo, sealItemKeyTo, serverHasKem } from "./sealed3";
 
 // the shared readers (@crypto/item, @crypto/search) under the names the phone's code reads them with
 const openItemKeyV3 = (s: Sodium, blob: Uint8Array, sk: Uint8Array, id: string) => openSealedItemKeyV3(s, blob, { pk: new Uint8Array(0), sk }, id);
@@ -195,6 +195,14 @@ describe("pinning", () => {
     expect(serverHasKem(null)).toBe(false);
     expect(kemToPin(s, master, { kem_pubkey: "" })).toBe(v.kem_pubkey);
     expect(kemToPin(s, master, {})).toBeUndefined();
+  });
+
+  it("the background: version 2 until a key is pinned, version 3 after, and never version 2 again", () => {
+    const pk = new Uint8Array(32);
+    expect(backgroundSealTo(s, pk, undefined, { kem_pubkey: "" })).toEqual({ pk, kemPk: null });
+    expect(backgroundSealTo(s, pk, undefined, {})).toEqual({ pk, kemPk: null });
+    expect(backgroundSealTo(s, pk, v.kem_pubkey, { kem_pubkey: "" })!.kemPk!.length).toBe(1216);
+    expect(backgroundSealTo(s, pk, v.kem_pubkey, { user: {} })).toBeNull(); // the bundle dropped kem_pubkey: nothing written
   });
 
   it("a pinned key is used only when it has the right length", () => {

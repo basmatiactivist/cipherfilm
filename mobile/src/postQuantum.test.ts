@@ -105,13 +105,22 @@ describe("the X-Wing key after an unlock", () => {
     expect(st.puts).toEqual([ours]); // the next one
   });
 
-  it("a server from before version 3 (no kem_pubkey in its bundle): nothing set there, nothing pinned, an old pin dropped", async () => {
+  it("a server from before version 3 (no kem_pubkey in its bundle): nothing set there or pinned", async () => {
     st.me = { user: { id: "alice" } };
-    st.settings = { ...st.settings, kemPubkey: ours }; // pinned while the server knew version 3
     await afterUnlock();
     expect(st.puts).toEqual([]);
     expect(st.config!.kemPubkey).toBeUndefined();
     expect(st.settings.kemPubkey).toBeUndefined();
+  });
+
+  it("a bundle that drops kem_pubkey later doesn't unpin: the phone never goes back to version 2", async () => {
+    st.me = { user: { id: "alice" } };
+    st.config = { ...st.config!, kemPubkey: ours };
+    st.settings = { ...st.settings, kemPubkey: ours };
+    await afterUnlock();
+    expect(st.config!.kemPubkey).toBe(ours);
+    expect(st.settings.kemPubkey).toBe(ours);
+    expect(st.puts).toEqual([]);
   });
 
   it("does nothing while locked", async () => {

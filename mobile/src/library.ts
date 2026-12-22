@@ -8,7 +8,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, decryptMeta, decryptPreview, decryptThumb, encryptMeta, kemKeyPair, unwrapAnyItemKey, type KemPair, type KeyPair } from "@crypto/item";
-import { SEALED_V2 } from "./crypto/sealed3";
+import { SEALED_V2, serverHasKem } from "./crypto/sealed3";
 import { kickRewrap, noteSealedV2 } from "./rewrap";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
@@ -118,7 +118,7 @@ function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): 
   return hw;
 }
 
-function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => KemPair, x: any, hw?: HighWater): Item {
+function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => KemPair, x: any, hw?: HighWater, rewrap = false): Item {
   const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
   const k = known.get(x.id);
   if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && k.meta.size === x.size) {
@@ -129,8 +129,8 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     it.base = metaDigest(x.meta_enc);
     const wrapped = unb64(s, x.wrapped_item_key);
     it.itemKey = unwrapAnyItemKey(s, wrapped, master, pair, x.id, kem);
-    // sealed to X25519 alone: moved under the master key (rewrap.ts), if this phone uploaded it
-    if (wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey);
+    // sealed to X25519 alone: moved under the master key (rewrap.ts), if this phone uploaded it and the server can
+    if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey);
     it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id));
     if (it.meta.size !== it.size) throw new Error("size mismatch");
     it.kind = kindOf(it.meta);
@@ -185,11 +185,13 @@ function decryptSome(raw: any[]): Item[] {
   let xw: KemPair | undefined;
   const kem = () => (xw ??= kemKeyPair(s, master));
   const hw = highWater(s, master, me, pair);
-  const out = raw.map((x) => decrypt(s, master, pair, kem, x, hw)).sort(newest);
+  // only a server that knows version 3 (its bundle has kem_pubkey) has POST /api/items/{id}/rewrap
+  const rewrap = serverHasKem(me);
+  const out = raw.map((x) => decrypt(s, master, pair, kem, x, hw, rewrap)).sort(newest);
   hw.flush();
   if (kp) s.memzero(kp.sk);
   if (xw) s.memzero(xw.sk);
-  kickRewrap(rewrapped);
+  if (rewrap) kickRewrap(rewrapped);
   giveThumbKeys(out);
   return out;
 }

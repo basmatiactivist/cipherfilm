@@ -11,7 +11,7 @@ import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { accountKeyPair } from "@crypto/item";
-import { kemToPin, pinnedKem, sealItemKeyTo, serverHasKem, type SealTo } from "./crypto/sealed3";
+import { backgroundSealTo, kemToPin, sealItemKeyTo } from "./crypto/sealed3";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, ApiError, remote, type Remote } from "./api";
@@ -183,6 +183,8 @@ const CHECK_EVERY = 30_000;
 const EMPTY = () => t("The file is empty (0 bytes).");
 const SIGNED_OUT = () => t("You were signed out. Sign in to continue the backup.");
 const CANT_CONNECT = () => t("Can't connect to the server. Trying again in a few minutes.");
+/** The server's answer lacks what it offered before (the X-Wing key's field): nothing is uploaded with weaker keys. */
+const SERVER_OLD = () => t("The server no longer supports the newer encryption. Backup paused until it does again.");
 
 /** Whether a run may start now, and if not, why (in plain words). Manual runs ignore Wi-Fi and charging. */
 export function blocker(c: Config, manual: boolean): string | undefined {
@@ -277,8 +279,9 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
 
     const s = await getSodium();
     const pk = unb64(s, c.pubkey);
-    // version 3 once the X-Wing key is pinned, and only while the server still knows it (its /api/me has kem_pubkey)
-    const sealTo: SealTo = { pk, kemPk: serverHasKem(me) ? pinnedKem(s, c.kemPubkey) : null };
+    // version 3 once the X-Wing key is pinned, never version 2 again after that (crypto/sealed3.ts backgroundSealTo)
+    const sealTo = backgroundSealTo(s, pk, c.kemPubkey, me);
+    if (!sealTo) { console.log("backup: the server no longer offers version 3 keys"); status.problem = SERVER_OLD(); return; }
     const kept = await readJson<{ userId?: string; prints?: string[] }>(KNOWN(), {});
     const known = new Set(kept.userId === c.userId && Array.isArray(kept.prints) ? kept.prints : []);
     // uploaded by a run that died before its account check: confirmed now (this session still belongs to c.userId,

@@ -159,16 +159,20 @@ Insights › Dependency graph › Dependabot: a rejected file stops every update
   reports them to the dependency graph (GitHub doesn't read Gradle builds itself). Docker images get no Dependabot
   alerts; `.github/workflows/image-scan.yml` scans the published server image with Trivy (weekly, after each
   release) and lists what it finds under Security › Code scanning.
-- **Caddy's Cloudflare module** in `deploy/tailnet/domain/Dockerfile` (`xcaddy build --with
-  github.com/caddy-dns/cloudflare@…`) is invisible to Dependabot; check its releases by hand.
-- **Helper images** in the `Makefile` and `scripts/` (`alpine`, `golang`, `node`) are invisible to Dependabot.
-  Check them by hand before each release; Go and Node must match the `Dockerfile`. The `alpine` of `scripts/` is pinned by digest, the same as the `Dockerfile`'s: move them together.
-- **The image build's own images** in `release.yml` are invisible to Dependabot too: the BuildKit daemon
-  (`driver-opts` of `setup-buildx-action`, `moby/buildkit` by digest), QEMU (`image` of `setup-qemu-action`,
-  `tonistiigi/binfmt` by digest, taken without the Actions cache) and the SBOM generator (`attests` of
-  `build-push-action`, `docker/buildkit-syft-scanner` by digest). Move them by hand: `docker buildx imagetools inspect
-  <image>:<tag>` shows the current digest. The `Dockerfile` has no `# syntax=` line, so BuildKit's
-  built-in frontend reads it and no frontend image is fetched.
+- **Versions Dependabot can't see** are checked every Monday by `.github/workflows/pins.yml`
+  (`scripts/check-pins.py`, also runs locally): libsodium of the Android app (`build-libsodium.sh`), the NDK, Caddy's
+  Cloudflare module (`deploy/tailnet/domain/Dockerfile`), Trivy of the image scan, the release's BuildKit daemon,
+  QEMU and SBOM generator (a newer version, or the same tag rebuilt under another digest), the backup scripts'
+  `alpine` against the `Dockerfile`, the NDK and Gradle of `canary.yml` and `android-deps.yml` against `android.yml`,
+  the workflows' Go and Node against the `Dockerfile`, and the Expo SDK. Each pin that should move gets an issue
+  "Pinned version: …" (label `pinned-version`) saying where and how; it closes itself once the pin is current. A
+  newer release counts only after 7 days, the same wait as Dependabot's cooldown. Move a release image's tag and
+  digest together: `docker buildx imagetools inspect <image>:<tag>` shows the digest. The `Dockerfile` has no
+  `# syntax=` line, so BuildKit's built-in frontend reads it and no frontend image is fetched.
+- **Helper images** in the `Makefile` are the `Dockerfile`'s own (tag and digest), read from it when `make` runs, so
+  Dependabot's `Dockerfile` update moves them too.
+- **Gradle** follows the wrapper that `expo prebuild` writes; the Android jobs stop when it wants another version than
+  the pinned one, and the Expo SDK upgrade moves it.
 
 ## Weekly canary
 

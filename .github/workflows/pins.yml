@@ -1,0 +1,56 @@
+name: Pinned versions
+# Once a week, the versions Dependabot can't see (scripts/check-pins.py, docs/RELEASING.md "Dependencies"): libsodium of
+# the Android app, the NDK, Caddy's Cloudflare module, the images the release and the image scan run, the backup
+# scripts' alpine, the Go and Node versions of the workflows, and the Expo SDK. Each pin that should move gets an issue
+# "Pinned version: <name>" (label pinned-version) saying where and how; it closes itself once the pin is current.
+# Newer releases count only after the same 7-day wait as Dependabot's cooldown. Reads public metadata only; changes
+# nothing in the repository.
+on:
+  schedule:
+    - cron: "41 5 * * 1"  # Mondays, 05:41 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pins
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Check the pins
+        env: { GH_TOKEN: "${{ github.token }}" }
+        # exit 2: a source couldn't be read; the issues are still kept for what was checked, and the run shows red
+        run: python3 scripts/check-pins.py --json "$RUNNER_TEMP/pins.json" || echo "failed=$?" >> "$GITHUB_ENV"
+      - name: Keep one issue per pin
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          GH_REPO: "${{ github.repository }}"
+          RUN: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          gh label create pinned-version --color 0E8A16 --description "a version Dependabot can't see should move" 2>/dev/null || true
+          open=$(gh issue list --label pinned-version --state open --limit 100 --json number,title)
+          ids=$(jq -r '.findings[].id' "$RUNNER_TEMP/pins.json" | sort -u)
+          for id in $ids; do
+            title="Pinned version: $id"
+            body=$(jq -r --arg id "$id" '.findings[] | select(.id == $id) |
+              "**\(.title)**\n\n- where: `\(.where)`\n- now: `\(.current)`\n- newer: `\(.latest)`\n\n\(.how)\n"' "$RUNNER_TEMP/pins.json")
+            body="$body
+          Found by the weekly check of the versions Dependabot can't see ($RUN). This issue closes itself once the pin is current."
+            n=$(echo "$open" | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -1)
+            if [ -n "$n" ]; then gh issue edit "$n" --body "$body"
+            else gh issue create --label pinned-version --title "$title" --body "$body"; fi
+          done
+          # close what is current again, but only after a run that could read every source
+          if [ "$(jq '.errors | length' "$RUNNER_TEMP/pins.json")" = 0 ]; then
+            echo "$open" | jq -r '.[] | "\(.number) \(.title)"' | while read -r n title; do
+              echo "$ids" | grep -qx "${title#Pinned version: }" || gh issue close "$n" --comment "Current again: $RUN"
+            done
+          fi
+          test -z "${failed:-}"

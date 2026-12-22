@@ -1,4 +1,9 @@
 .PHONY: bench loadbench up down reset test tokens tokens-check test-server test-web lock e2e e2e-down migration-test restore-test leakcheck prod-config multiarch decrypt-test decrypt-tool upload-test upload-tool upload-e2e cli-e2e play-aab
+# The helper images are the Dockerfile's own (tag and digest), so Dependabot's Dockerfile update moves them too.
+image = $(shell awk '/^FROM/ { for (i = 2; i <= NF; i++) if (index($$i, "$(1):") == 1) print $$i }' Dockerfile)
+NODE_IMG := $(call image,node)
+GO_IMG := $(call image,golang)
+ALPINE_IMG := $(call image,alpine)
 up:        ## build and start; app at https://cipherfilm.orb.local
 	docker compose -f compose.dev.yaml up -d --build --wait
 	@echo "https://cipherfilm.orb.local"
@@ -10,13 +15,13 @@ test: tokens-check test-server test-web decrypt-test upload-test restore-test   
 tokens:    ## write the design tokens (design/tokens/tokens.json) into web/ and mobile/
 	node design/tokens/build.mjs
 tokens-check: ## fail if a generated token file is out of date or a contrast pair falls short
-	docker run --rm -v "$(CURDIR):/repo:ro" -w /repo node:26-alpine node design/tokens/build.mjs --check
+	docker run --rm -v "$(CURDIR):/repo:ro" -w /repo $(NODE_IMG) node design/tokens/build.mjs --check
 test-server:
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/server:/src" -w /src golang:1.27-alpine sh -c 'mkdir -p static && go vet ./... && go test ./...'
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo/server $(GO_IMG) sh -c 'mkdir -p static && go vet ./... && go test ./...'
 test-web:
-	docker run --rm -v "$(CURDIR)/web:/web" -v /web/node_modules -v "$(CURDIR)/server/models.json:/server/models.json:ro" -v "$(CURDIR)/server/explicit-filter.json:/server/explicit-filter.json:ro" -v "$(CURDIR)/tools/decrypt/testdata:/tools/decrypt/testdata:ro" -w /web node:26-alpine sh -c 'npm ci --ignore-scripts --silent && npm run build --silent && npm test --silent'
+	docker run --rm -v "$(CURDIR)/web:/web" -v /web/node_modules -v "$(CURDIR)/server/models.json:/server/models.json:ro" -v "$(CURDIR)/server/explicit-filter.json:/server/explicit-filter.json:ro" -v "$(CURDIR)/tools/decrypt/testdata:/tools/decrypt/testdata:ro" -w /web $(NODE_IMG) sh -c 'npm ci --ignore-scripts --silent && npm run build --silent && npm test --silent'
 lock:      ## regenerate web/package-lock.json
-	docker run --rm -v "$(CURDIR)/web:/web" -w /web node:26-alpine npm install --package-lock-only
+	docker run --rm -v "$(CURDIR)/web:/web" -w /web $(NODE_IMG) npm install --package-lock-only
 # Playwright's browser image in compose.e2e.yaml follows the npm package, so Dependabot bumps one version, not two
 export PLAYWRIGHT_VERSION := $(shell sed -n 's/.*"@playwright\/test": "\([0-9][0-9.]*\)".*/\1/p' e2e/package.json)
 E2E = docker compose -f compose.e2e.yaml
@@ -37,19 +42,19 @@ restore-test: ## offline checks of scripts/restore.sh and the Mac-local restore 
 	scripts/test-restore.sh
 
 migration-test: ## move the e2e stack to a second, empty stack with scripts/backup.sh + scripts/restore.sh, sign in there and decrypt offline (run make e2e first)
-	mkdir -p dist && docker run --rm -v "$(CURDIR)/dist:/d" alpine:3.24 rm -rf /d/migration && mkdir -p dist/migration/extracted
+	mkdir -p dist && docker run --rm -v "$(CURDIR)/dist:/d" $(ALPINE_IMG) rm -rf /d/migration && mkdir -p dist/migration/extracted
 	COMPOSE_FILE=compose.e2e.yaml COMPOSE_PROJECT_NAME=cipherfilm-e2e DATA_VOLUME=cipherfilm-e2e_appdata scripts/backup.sh dist/migration
 	$(MIGRATED) --profile test down -v --remove-orphans
 	COMPOSE_FILE=compose.e2e.yaml COMPOSE_PROJECT_NAME=cipherfilm-migrated DATA_VOLUME=cipherfilm-migrated_appdata scripts/restore.sh dist/migration/cipherfilm-*.tar --yes
 	$(MIGRATED) up -d --wait app proxy
 	$(MIGRATED) run --rm playwright sh -c 'npx playwright test -c restore.config.ts'
-	docker run --rm -v "$(CURDIR)/dist/migration:/m" alpine:3.24 sh -c 'tar -xf /m/cipherfilm-*.tar -C /m/extracted'   # the backup is root-owned, mode 600
-	docker run --rm -v "$(CURDIR)/e2e:/e2e:ro" -v "$(CURDIR)/dist/migration:/m" node:26-alpine \
+	docker run --rm -v "$(CURDIR)/dist/migration:/m" $(ALPINE_IMG) sh -c 'tar -xf /m/cipherfilm-*.tar -C /m/extracted'   # the backup is root-owned, mode 600
+	docker run --rm -v "$(CURDIR)/e2e:/e2e:ro" -v "$(CURDIR)/dist/migration:/m" $(NODE_IMG) \
 	  node -e 'require("fs").writeFileSync("/m/pw", require("/e2e/.e2e-passwords.json").frank, { mode: 0o600 })'   # written by the test container as root
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -v "$(CURDIR)/dist/migration:/m" -w /src golang:1.27-alpine \
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -v "$(CURDIR)/dist/migration:/m" -w /src $(GO_IMG) \
 	  go run . --verify --email frank@example.org --password-file /m/pw /m/extracted
 	$(MIGRATED) --profile test down -v --remove-orphans
-	docker run --rm -v "$(CURDIR)/dist:/d" alpine:3.24 rm -rf /d/migration
+	docker run --rm -v "$(CURDIR)/dist:/d" $(ALPINE_IMG) rm -rf /d/migration
 	@echo "migration test passed: backup, restore on a new stack, sign-in and offline decrypt all work"
 
 prod-config: ## validate the production compose files
@@ -67,20 +72,20 @@ multiarch: ## prove the image builds for amd64 and arm64 (not loaded, just built
 	docker buildx build --platform linux/amd64,linux/arm64 -o type=oci,dest=/tmp/cipherfilm-multiarch.tar . && echo "multi-arch build OK: /tmp/cipherfilm-multiarch.tar"
 
 decrypt-test:   ## tests of the offline decrypt tool (tools/decrypt)
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -w /src golang:1.27-alpine sh -c 'go vet ./... && go test ./...'
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -w /src $(GO_IMG) sh -c 'go vet ./... && go test ./...'
 
 decrypt-tool:   ## build the offline decrypt tool for macOS (Apple silicon and Intel) and Linux into dist/decrypt
 	mkdir -p dist/decrypt
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -v "$(CURDIR)/dist/decrypt:/out" -w /src golang:1.27-alpine sh -c \
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -v "$(CURDIR)/dist/decrypt:/out" -w /src $(GO_IMG) sh -c \
 	  'for t in darwin/arm64 darwin/amd64 linux/amd64; do os=$${t%/*}; arch=$${t#*/}; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-decrypt-$$os-$$arch . || exit 1; done'
 	@ls -la dist/decrypt
 
 upload-test:    ## tests of the cipherfilm command-line tool, import and export (tools/upload)
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/tools" -w /tools/upload golang:1.27-alpine sh -c 'go vet ./... && GOOS=windows go vet ./... && go test ./...'
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/tools" -w /tools/upload $(GO_IMG) sh -c 'go vet ./... && GOOS=windows go vet ./... && go test ./...'
 
 upload-tool:    ## build the cipherfilm command-line tool for macOS, Linux and Windows into dist/cli
 	mkdir -p dist/cli
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/upload:/src" -v "$(CURDIR)/dist/cli:/out" -w /src golang:1.27-alpine sh -c \
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/upload:/src" -v "$(CURDIR)/dist/cli:/out" -w /src $(GO_IMG) sh -c \
 	  'for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-$$os-$$arch$$ext . || exit 1; done'
 	@ls -la dist/cli
 

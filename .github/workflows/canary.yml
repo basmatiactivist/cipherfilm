@@ -128,6 +128,9 @@ jobs:
         id: api
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          # a new Android version can need a newer sdkmanager than the runner's ("Failed to find package")
+          yes | "$SDKM" --licenses >/dev/null
+          "$SDKM" --install "cmdline-tools;latest" >/dev/null
           list=$("$SDKM" --list 2>/dev/null)
           # stable platforms are numbered (android-37 or android-37.0); previews have names
           api=$(printf '%s\n' "$list" | grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?\b' | sed 's/.*android-//' | cut -d. -f1 | sort -n | tail -1)
@@ -135,7 +138,7 @@ jobs:
           test -n "$api" && test -n "$plat"
           yes | "$SDKM" --licenses >/dev/null
           # the list can name a platform as android-38.0 while only android-38 installs (and the other way round)
-          "$SDKM" --install "$plat" >/dev/null 2>&1 || "$SDKM" --install "platforms;android-$api" >/dev/null
+          "$SDKM" --install "$plat" >/dev/null || "$SDKM" --install "platforms;android-$api" >/dev/null
           test -d "$ANDROID_HOME/platforms/android-$api" || test -d "$ANDROID_HOME/platforms/${plat#platforms;}"
           echo "api=$api" | tee -a "$GITHUB_OUTPUT"
       - name: Install the NDK (pinned hash)

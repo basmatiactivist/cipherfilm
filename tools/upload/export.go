@@ -260,6 +260,14 @@ type exporter struct {
 
 func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 	log := &lockedWriter{w: w}
+	c, err := newClient(o.server, o.email, o.caFile, o.parallel+2)
+	if err != nil {
+		return 2, err
+	}
+	c.askCode = askCode
+	if testClient != nil {
+		testClient(c)
+	}
 	out, err := filepath.Abs(o.out)
 	if err != nil {
 		return 2, err
@@ -285,14 +293,6 @@ func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 	}
 	defer unlock()
 
-	c, err := newClient(o.server, o.email, o.caFile, o.parallel+2)
-	if err != nil {
-		return 2, err
-	}
-	c.askCode = askCode
-	if testClient != nil {
-		testClient(c)
-	}
 	pw, err := readPassword(o.pwFile, false)
 	if err != nil {
 		return 1, err

@@ -570,6 +570,22 @@ describe("automatic backup", () => {
     expect(srv.log.filter((l) => l.startsWith("create")).length).toBeLessThan(30); // no new files once it saw bob
   });
 
+  it("never writes a file's name to the system log, also when the run stops on that file", async () => {
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig(config(pubkey));
+    media.splice(0, media.length, ...photos(3));
+    srv.hook = (method, path) => (method === "POST" && path === "/api/items" && srv.items === 1 ? (srv.items++, new Response(JSON.stringify({ error: "bad" }), { status: 400 })) : undefined);
+    const logged: string[] = [];
+    const spies = (["log", "warn", "error", "info"] as const).map((k) => vi.spyOn(console, k).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(" ")); }));
+    try {
+      await backup.runBackup("app");
+    } finally { spies.forEach((x) => x.mockRestore()); }
+    expect((await backup.loadStatus()).problem).toMatch(/^IMG_2\.jpg: /); // the Backup screen still says which
+    expect(logged.some((l) => l.startsWith("backup (app)"))).toBe(true);
+    expect(logged.filter((l) => /IMG_\d/.test(l))).toEqual([]);
+  });
+
   it("a failure in one of the files under way stops the run, and the others still count", async () => {
     const { session, backup, pubkey } = await load();
     await session.start();

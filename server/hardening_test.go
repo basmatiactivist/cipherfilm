@@ -241,6 +241,55 @@ func TestLimiterSweepsAtMostOnceAMinute(t *testing.T) {
 	}
 }
 
+// A limiter keeps at most its number of keys within a window: a new key beyond that is refused (never an old one
+// dropped, which would give its attempts back), keys already counted go on, and expired ones make room again. A
+// refunded attempt leaves no key behind.
+func TestLimiterKeysAreBounded(t *testing.T) {
+	now := time.Now()
+	l := newLimiter(time.Minute, 3)
+	l.now = func() time.Time { return now }
+	l.keys = 100
+	for i := 0; i < 100; i++ {
+		if !l.take(fmt.Sprint(i)) {
+			t.Fatalf("key %d refused", i)
+		}
+	}
+	if l.take("new") || l.allowed("new") {
+		t.Fatal("a key beyond the bound was counted")
+	}
+	l.fail("new")
+	if len(l.m) != 100 || l.m["new"] != nil {
+		t.Fatalf("the map grew: %d", len(l.m))
+	}
+	// one already counted goes on, up to its own limit
+	if !l.take("0") || !l.take("0") || l.take("0") {
+		t.Fatal("a counted key")
+	}
+	// refunds leave nothing behind
+	l.give("1")
+	if l.m["1"] != nil {
+		t.Fatal("a refunded key stayed")
+	}
+	if !l.take("new") {
+		t.Fatal("no room after a refund")
+	}
+	l.give("new")
+	at, ok := reserve(slot{l, "r", false})
+	if !ok {
+		t.Fatal("reserve")
+	}
+	at.refund()
+	if l.m["r"] != nil {
+		t.Fatal("a refunded reservation stayed")
+	}
+	// once the window is over, the expired ones make room
+	l.take("1")
+	now = now.Add(2 * time.Minute)
+	if !l.take("later") || len(l.m) != 1 {
+		t.Fatalf("expired keys kept: %d", len(l.m))
+	}
+}
+
 // The HEIC policy (which allows eval) goes only to files under /heic/ after the path is resolved; frames are refused.
 func TestHeicPolicyOnlyForHeicFiles(t *testing.T) {
 	e := newEnv(t)

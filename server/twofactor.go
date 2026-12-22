@@ -643,6 +643,28 @@ func (a *App) secondFactor(w http.ResponseWriter, r *http.Request, u *user, s *s
 // it, and show this message.
 const stepUpRequired = "second_step_required"
 
+// noSecondStep is the condition (on users) that the account has no second step. stepUp decides from the account as it
+// was when the request was let in, and its body may take a while to arrive: a change it let through without a second
+// step is stored only if this still holds, so two-step sign-in turned on meanwhile isn't skipped.
+const noSecondStep = `(totp_secret='' AND NOT EXISTS (SELECT 1 FROM passkeys WHERE user_id=users.id))`
+
+type queryRower interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// stepUpLate answers a change that stepUp let through without a second step when, by the time it was to be stored,
+// two-step sign-in had been turned on: the client asks for the second step and sends the change again. False when
+// that isn't why it wasn't stored.
+func stepUpLate(w http.ResponseWriter, q queryRower, userID string, checked bool) bool {
+	var on bool
+	if checked || q.QueryRow(`SELECT NOT `+noSecondStep+` FROM users WHERE id=?`, userID).Scan(&on) != nil || !on {
+		return false
+	}
+	writeJSON(w, 403, map[string]string{"code": stepUpRequired,
+		"error": "two-step sign-in was just turned on for this account: confirm with a code from your authenticator app, a recovery code or a passkey"})
+	return true
+}
+
 // stepUp checks the second step for changing the password, rotating the recovery key or deleting the account, when
 // two-step sign-in is on: the same as turning it off needs, so a session and the password alone can't do it.
 func (a *App) stepUp(w http.ResponseWriter, r *http.Request, u *user, s *session, code string, passkey json.RawMessage) bool {
@@ -877,6 +899,7 @@ func (a *App) turnOff(ctx context.Context, userID, secret string) bool {
 	a.pending.dropUser(userID, a.now())
 	a.waProof.dropUser(userID)
 	a.waReg.dropUser(userID)
+	a.waSignin.dropUser(userID) // a sign-in passkey being added may have been checked with a second step now gone
 	return true
 }
 

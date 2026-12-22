@@ -1202,10 +1202,11 @@ export function PasskeyHandoff() {
       </Card>
     );
   }
+  const warn = pk.handoffWarning(h);
   return (
     <Card title={h.op === "get" ? L.confirmTitle : L.createTitle} sealed>
       <p class="lead">{L.asked(L.onPhone)}</p>
-      {h.pk && <p class="warning small">{L.unlocks}</p>}
+      {warn && <p class="warning small">{L[warn]}</p>}
       <p class="small">{location.host}</p>
       <ErrorLine text={error} />
       <div class="row">
@@ -1243,6 +1244,7 @@ const PASSKEY_PAGE = {
     asked: (w: string) => `The Cipherfilm app ${w} asked for this. Continue only if you just started it there.`,
     waiting: "Waiting…", use: "Use your passkey", create: "Create the passkey", cancel: "Cancel",
     unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
+    signsIn: "This can sign the app in to your account. If you didn't just sign in or confirm a change in the Cipherfilm app, cancel.",
   },
   de: {
     nothing: "Die Cipherfilm-App auf Ihrem Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
@@ -1251,6 +1253,7 @@ const PASSKEY_PAGE = {
     asked: (w: string) => `Die Cipherfilm-App ${w} hat das angefordert. Fahren Sie nur fort, wenn Sie es dort gerade gestartet haben.`,
     waiting: "Warten …", use: "Passkey verwenden", create: "Passkey erstellen", cancel: "Abbrechen",
     unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort. Wenn Sie nicht gerade in der Cipherfilm-App «Passkey verwenden» gewählt oder das Entsperren eingeschaltet haben, brechen Sie ab.",
+    signsIn: "Damit kann die App bei Ihrem Konto angemeldet werden. Wenn Sie sich nicht gerade in der Cipherfilm-App angemeldet oder dort eine Änderung bestätigt haben, brechen Sie ab.",
   },
 };
 const L = (typeof navigator !== "undefined" && /^de\b/i.test(navigator.language ?? "")) ? PASSKEY_PAGE.de : PASSKEY_PAGE.en;

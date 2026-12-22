@@ -16,6 +16,7 @@ import {
 } from "@memories/custom";
 import { api, ApiError } from "./api";
 import { onWipe, session } from "./session";
+import { currentUnlock } from "./unlock";
 import { search } from "./search/query";
 import { explicitAmong, indexVersion, searchFiltered, searchReady, useSearchProgress, wordsBlocked } from "./search/engine";
 import { isPlayBuild } from "./store";
@@ -76,7 +77,9 @@ export function loadReviews(): Promise<ReviewDoc> {
  * applied to theirs, up to 4 times. f returns null when there is nothing to change (any more).
  */
 async function change(f: (d: ReviewDoc) => ReviewDoc | null): Promise<void> {
-  const { me, masterKey } = need();
+  // bound to this unlock: a lock zeroes the master key in place, and a document sealed with zeros anyone can open
+  const u = currentUnlock();
+  const { me, masterKey } = u;
   const w = wipes;
   const s = await getSodium();
   for (let i = 0; i < 4; i++) {
@@ -84,10 +87,12 @@ async function change(f: (d: ReviewDoc) => ReviewDoc | null): Promise<void> {
     const changed = f(JSON.parse(JSON.stringify(doc)) as ReviewDoc);
     if (!changed) return;
     const next = tidy(changed, Date.now());
+    if (w !== wipes) throw new Error(t("Unlock your library first."));
+    u.check(); // locked (and maybe unlocked again) while the document was read: never sealed with the zeroed key
     try {
       const r = await api<{ version: number }>("PUT", PATH, { data_enc: b64(s, encryptReviews(s, next, masterKey, me.user.id)), version });
       // Locked or signed out while the change was on its way: the decrypted document stays dropped.
-      if (w !== wipes) throw new Error(t("Unlock your library first."));
+      if (w !== wipes || !u.live()) throw new Error(t("Unlock your library first."));
       doc = next; version = r.version; bump();
       void syncSchedule();
       return;

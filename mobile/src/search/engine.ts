@@ -219,6 +219,7 @@ function saveCopy(master: Uint8Array): Promise<void> {
     if (session().masterKey !== master || !ready) return;
     const at = await copyPlace(master);
     if (!at) return;
+    if (session().masterKey !== master || !ready) { at.key.fill(0); return; } // locked meanwhile: its key was zeroed
     // per item: the entry's tag and stamp, then (v 2) the text reader's tag and the text, where there are any; an
     // older app reads the first two and ignores the rest
     const items: Record<string, string[]> = {};
@@ -387,6 +388,7 @@ export async function startSearch(library: Item[]) {
     // models below if the server's entries leave something to do.
     const opening = openVision(st, indexes && library.some((i) => eligible(i) && missing(i.id, st.faces).length > 0));
     opening.catch(() => {}); // (awaited below)
+    if (!live()) return; // the X-Wing pair below is computed from the master key: never from one a lock zeroed
     pair ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
     kem ??= kemKeyPair(s, master);
     if (!live()) return;

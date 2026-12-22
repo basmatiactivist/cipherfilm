@@ -48,7 +48,8 @@ export async function indexUploaded(s: Sodium, id: string, uri: string, video: b
     await indexFile(s, id, uri, video, st.faces, sealTo, clip, to, await openOcr(st));
   } catch (e) {
     if (e instanceof ApiError && e.code === "not_indexer") await saveSettings({ indexes: false }).catch(() => {});
-    console.log(`search index (upload): skipped, ${e instanceof Error ? e.message : e}`); // the app indexes it later
+    // the app indexes it later; only the kind of error, never its text (it can carry the file's path or name)
+    console.log(`search index (upload): skipped, ${e instanceof ApiError ? `server ${e.status}` : e instanceof Error ? e.name : typeof e}`);
   }
 }
 

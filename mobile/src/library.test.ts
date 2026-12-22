@@ -76,7 +76,7 @@ vi.mock("./rewrap", () => ({ noteSealedV2: (id: string) => { st.noted.push(id); 
 vi.mock("@crypto/account", () => ({ normEmail: (e: string) => e }));
 vi.mock("@crypto/item", () => ({
   accountKeyPair: () => ({ sk: new Uint8Array(32), pk: st.pk }),
-  unwrapAnyItemKey: (_s: unknown, _w: unknown, _m: unknown, _p: unknown, id: string) => { st.decrypted.push(id); return new Uint8Array(32); },
+  unwrapAnyItemKey: (_s: unknown, _w: unknown, _m: unknown, _p: unknown, id: string) => { st.decrypted.push(id); return new Uint8Array(32).fill(1); }, // a live key (a lock zeroes it)
   decryptMeta: (_s: unknown, meta: string) => JSON.parse(meta),
   encryptMeta: (_s: unknown, meta: object) => JSON.stringify(meta),
   decryptPreview: () => new Uint8Array(), decryptThumb: () => new Uint8Array(),
@@ -279,7 +279,7 @@ describe("the metadata versions seen on this phone", () => {
   const before = meta({ gps: { lat: 46.5, lon: 7.5 } });
   beforeEach(() => {
     vi.resetModules();
-    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409, pk: new Uint8Array(32).fill(5), foreign: new Set() });
+    Object.assign(st, { master: new Uint8Array(32), files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409, pk: new Uint8Array(32).fill(5), foreign: new Set() });
   });
   const restart = async () => {
     vi.resetModules();
@@ -375,6 +375,32 @@ describe("the metadata versions seen on this phone", () => {
     expect(later.stale).toBe(true);
     await expect(lib.writeMeta(later, later.meta!)).rejects.toThrow(/newest details/);
     st.puts = [];
+    expect(st.puts).toEqual([]);
+  });
+
+  it("never seals metadata with an item key a lock zeroed, also when the library was unlocked again since", async () => {
+    const lib = await import("./library");
+    st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], next: "", cursor: "e.1" };
+    const [it] = await lib.loadLibrary();
+    const { currentUnlock } = await import("./unlock");
+    const before = currentUnlock();
+    // a lock (libraryStore zeroes the item keys in place) and an unlock with a new master key
+    for (const f of st.wipes) f("locked");
+    it.itemKey!.fill(0);
+    st.master = new Uint8Array(32).fill(2);
+    await expect(lib.writeMeta(it, { ...it.meta!, locked: undefined })).rejects.toThrow("Unlock your library first.");
+    await expect(lib.writeMeta(it, { ...it.meta!, locked: undefined }, before)).rejects.toThrow("Unlock your library first.");
+    expect(st.puts).toEqual([]);
+  });
+
+  it("a lock while it waits to learn whether the item is this phone's own: nothing is sealed or sent", async () => {
+    const lib = await import("./library");
+    st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], next: "", cursor: "e.1" };
+    const [it] = await lib.loadLibrary();
+    const write = lib.writeMeta(it, { ...it.meta!, locked: undefined });
+    for (const f of st.wipes) f("locked"); // locks before matchable answers
+    it.itemKey!.fill(0);
+    await expect(write).rejects.toThrow("Unlock your library first.");
     expect(st.puts).toEqual([]);
   });
 

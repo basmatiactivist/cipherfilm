@@ -276,6 +276,7 @@ func cliStatusTo(status string) func(*App, io.Writer, []string) error {
 			// as from the admin area: its devices learn they were signed out on purpose and delete what they keep
 			a.remember(`user_id=?`, u.ID)
 			a.db.Exec(`DELETE FROM sessions WHERE user_id=?`, u.ID)
+			a.moveEpoch(u.ID)
 			a.dropInvitesOf(u.ID, `1`)
 			a.audit(consoleActor, "disabled", u.Email, "")
 			fmt.Fprintf(out, "%s is locked and signed out everywhere; its photos stay. Undo with enable-user.\n", u.Email)
@@ -402,6 +403,7 @@ func cliSignOut(a *App, out io.Writer, args []string) error {
 		return err
 	}
 	n, _ := res.RowsAffected()
+	a.moveEpoch(u.ID) // signed out everywhere: no browser of it is a known one any more
 	a.dropInvitesOf(u.ID, `1`)
 	a.audit(consoleActor, "signed out every device", u.Email, map[bool]string{true: "and wiped", false: ""}[hasFlag(args, "--wipe")])
 	fmt.Fprintf(out, "signed out %d devices of %s\n", n, u.Email)

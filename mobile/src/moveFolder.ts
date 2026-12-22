@@ -4,8 +4,7 @@
 // The server sees only that an item's metadata changed, never which folder it is in.
 import { folderOf, withFolder, type Folder } from "@edit/folders";
 import { forgetPictures, loadLibrary, MetaChanged, writable, writeMeta, type Item } from "./library";
-import { session } from "./session";
-import { t } from "./i18n";
+import { currentUnlock } from "./unlock";
 
 export type { Folder };
 
@@ -23,17 +22,16 @@ export interface Moved { moved: string[]; failed: number }
  * The caller reloads the library afterwards.
  */
 export async function moveTo(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<Moved> {
-  const master = session().masterKey;
-  if (!master) throw new Error(t("Unlock your library first."));
+  const u = currentUnlock(); // the whole move belongs to this unlock
   const moved: string[] = [], changed: Item[] = [];
   let failed = 0, done = 0;
   const queue = [...items];
   const one = async (it: Item, again = false) => {
     if (!movable(it)) { failed++; return; }
     if (folderOf(it.meta) === to) { moved.push(it.id); return; }
-    if (session().masterKey !== master) throw new Error(t("Unlock your library first.")); // locked meanwhile
+    u.check(); // locked meanwhile
     try {
-      await writeMeta(it, withFolder(it.meta!, to));
+      await writeMeta(it, withFolder(it.meta!, to), u);
       moved.push(it.id);
       if (to === "locked") forgetPictures(it.id);
     } catch (e) {

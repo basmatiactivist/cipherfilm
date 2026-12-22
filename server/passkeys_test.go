@@ -368,8 +368,12 @@ func TestPasskeyBelongsToItsName(t *testing.T) {
 	if _, _, err := (&App{hosts: map[string]bool{"a.test": true}}).rpName(&http.Request{Host: "b.test"}); err == nil {
 		t.Fatal("a name outside PUBLIC_HOSTS")
 	}
-	if name, origin, err := (&App{}).rpName(&http.Request{Host: "Photos.Test:8443"}); err != nil || name != "photos.test" || origin != "https://photos.test:8443" {
+	// without PUBLIC_HOSTS, a port in the Host doesn't make another port's page this app's either (only localhost's)
+	if name, origin, err := (&App{}).rpName(&http.Request{Host: "Photos.Test:8443"}); err != nil || name != "photos.test" || origin != "https://photos.test" {
 		t.Fatalf("with a port: %q %q %v", name, origin, err)
+	}
+	if _, origin, err := (&App{}).rpName(&http.Request{Host: "localhost:5173"}); err != nil || origin != "https://localhost:5173" {
+		t.Fatalf("localhost with a port: %q %v", origin, err)
 	}
 	// with PUBLIC_HOSTS, a port only as it gives it: the Host a client sends doesn't make another port's page this app's
 	v := "a.test, b.test:8443"
@@ -382,25 +386,28 @@ func TestPasskeyBelongsToItsName(t *testing.T) {
 	}
 }
 
-// With PUBLIC_HOSTS set, a passkey's answer made for a page on another port of the server's name is refused, also when
-// the request names that port in its Host.
+// A passkey's answer made for a page on another port of the server's name is refused, also when the request names that
+// port in its Host, with PUBLIC_HOSTS set or not.
 func TestPasskeyAnswerFromAnotherPortIsRefused(t *testing.T) {
 	e := newEnv(t)
 	e.pinClock()
 	_, ab, k, _ := e.adminWithPasskey()
-	e.app.hosts = publicHosts(rpHost)
 	h := e.client()
 	h.host = rpHost + ":8443"
-	p := e.passwordStep(h, "admin@x.org", ab)
-	opts := e.passkeyChallenge(h, p)
 	k.origin = "https://" + rpHost + ":8443"
-	if r := h.post("/api/auth/login/2fa", map[string]any{"pending": p, "passkey": k.get(opts)}); r.code != 401 || r.body["code"] != "wrong_passkey" {
-		t.Fatalf("an answer for another port: %d %v", r.code, r.body)
+	for _, hosts := range []string{"", rpHost} {
+		e.app.hosts = publicHosts(hosts)
+		p := e.passwordStep(h, "admin@x.org", ab)
+		opts := e.passkeyChallenge(h, p)
+		if r := h.post("/api/auth/login/2fa", map[string]any{"pending": p, "passkey": k.get(opts)}); r.code != 401 || r.body["code"] != "wrong_passkey" {
+			t.Fatalf("PUBLIC_HOSTS %q: an answer for another port: %d %v", hosts, r.code, r.body)
+		}
 	}
+	e.app.hosts = publicHosts(rpHost)
 	// listed with its port, that origin is this app's
 	e.app.ports = publicPorts(rpHost + ":8443")
-	p = e.passwordStep(h, "admin@x.org", ab)
-	opts = e.passkeyChallenge(h, p)
+	p := e.passwordStep(h, "admin@x.org", ab)
+	opts := e.passkeyChallenge(h, p)
 	if r := h.post("/api/auth/login/2fa", map[string]any{"pending": p, "passkey": k.get(opts)}); r.code != 200 {
 		t.Fatalf("an answer for the port PUBLIC_HOSTS gives: %d %v", r.code, r.body)
 	}

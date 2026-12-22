@@ -135,8 +135,10 @@ async function serve(event: any, url: URL): Promise<Response> {
   await prune();
   let p = params.get(held(owner, id));
   if (!p) {
+    // a lock or sign-out ("clear") while the tab was answering: its answer comes too late to be kept or used
+    const started = generation;
     const got = await askPage(id, owner);
-    if (isParams(got)) params.set(held(owner, id), (p = { key: got.key, size: got.size, count: got.count, mime: got.mime, owner, used: Date.now() }));
+    if (generation === started && isParams(got)) params.set(held(owner, id), (p = { key: got.key, size: got.size, count: got.count, mime: got.mime, owner, used: Date.now() }));
     schedule();
   }
   if (!p) return new Response("not found", { status: 404 });

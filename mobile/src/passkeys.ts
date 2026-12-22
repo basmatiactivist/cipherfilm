@@ -4,7 +4,7 @@
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, server } from "./api";
 import { passkeyFor, passkeyTrouble } from "./twoStep";
-import { hostOf, privateHost, rememberBrowser, viaBrowser, viaBrowserPasskey } from "./passkeyHandoff";
+import { hostOf, privateHost, viaBrowser, viaBrowserPasskey } from "./passkeyHandoff";
 import { t } from "./i18n";
 import { getSodium } from "@crypto/sodium";
 import { prfSalt } from "@crypto/account";
@@ -44,8 +44,10 @@ export function requestOnly(options: J): J {
   return out;
 }
 
-/** Android's Credential Manager, or the browser for a server Android can't vouch for (passkeyHandoff.ts); a server
- *  Android refuses is remembered and tried once more through the browser at once. */
+/** Android's Credential Manager, or the browser for a server on a private network (passkeyHandoff.ts). A server Android
+ *  refuses goes to the browser only after the person said yes, each time, never remembered: the server's own page
+ *  there can turn any passkey prompt for it into a request for a sign-in passkey's secret (which opens the master key),
+ *  and a server can make Android refuse it on purpose. */
 async function passkey(op: "get" | "create", options: J): Promise<J> {
   ownServer(options, op === "create");
   const srv = server();
@@ -59,7 +61,7 @@ async function passkey(op: "get" | "create", options: J): Promise<J> {
     return answer;
   } catch (e) {
     if (passkeyTrouble(e) !== "server") throw passkeyError(e);
-    rememberBrowser(srv);
+    if (!(await askBrowser())) throw passkeyError(e);
     try { return await viaBrowserPasskey(srv, op, options); } catch (e2) { throw passkeyError(e2); }
   }
 }
@@ -125,15 +127,15 @@ export function sameCredId(a: string, b: string): boolean {
 
 const b64uOf = (s: Awaited<ReturnType<typeof getSodium>>, u: Uint8Array) => s.to_base64(u, s.base64_variants.URLSAFE_NO_PADDING);
 
-/** Asks the person whether an unlock may go on in the browser, where the server's own page sees the passkey's secret
- *  (it opens the master key). True only for "Continue in browser". The unit tests pass their own. */
+/** Asks the person whether a passkey prompt may go on in the browser, where the server's own page can see (or ask for)
+ *  a passkey's secret that opens the master key. True only for "Continue in browser". The unit tests pass their own. */
 type AskBrowser = () => Promise<boolean>;
 const askOnPhone: AskBrowser = () => new Promise<boolean>((resolve) => {
   // React Native only here, when it runs: the unit tests (plain Node) load this module
   const { Alert } = require("react-native") as typeof import("react-native");
   Alert.alert(
     t("Continue in the browser?"),
-    t("Android couldn't check this server for passkeys. In the browser, the server's own page sees the key that opens your library. Only continue if you trust this server."),
+    t("Android couldn't check this server for passkeys. In the browser, the server's own page can get the key that opens your library. Only continue if you trust this server."),
     [
       { text: t("Cancel"), style: "cancel", onPress: () => resolve(false) },
       { text: t("Continue in browser"), onPress: () => resolve(true) },

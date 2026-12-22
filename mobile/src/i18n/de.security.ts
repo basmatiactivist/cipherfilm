@@ -101,8 +101,8 @@ export const deSecurity: Record<string, string> = {
   "Android couldn't check this server for passkeys: it must be reachable from the internet by its https name. Use a code instead.":
     "Android konnte diesen Server für Passkeys nicht prüfen: Er muss unter seinem https-Namen aus dem Internet erreichbar sein. Verwenden Sie einen Code.",
   "Continue in the browser?": "Im Browser fortfahren?",
-  "Android couldn't check this server for passkeys. In the browser, the server's own page sees the key that opens your library. Only continue if you trust this server.":
-    "Android konnte diesen Server für Passkeys nicht prüfen. Im Browser sieht die Seite des Servers den Schlüssel, der Ihre Bibliothek öffnet. Fahren Sie nur fort, wenn Sie diesem Server vertrauen.",
+  "Android couldn't check this server for passkeys. In the browser, the server's own page can get the key that opens your library. Only continue if you trust this server.":
+    "Android konnte diesen Server für Passkeys nicht prüfen. Im Browser kann die Seite des Servers den Schlüssel erhalten, der Ihre Bibliothek öffnet. Fahren Sie nur fort, wenn Sie diesem Server vertrauen.",
   "Continue in browser": "Im Browser fortfahren",
   "That passkey wasn't accepted. Try again, or use a code.": "Dieser Passkey wurde nicht angenommen. Versuchen Sie es noch einmal oder verwenden Sie einen Code.",
   // Account › Devices

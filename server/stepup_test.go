@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -192,5 +195,71 @@ func TestStepUpCodesHaveAnAccountCeiling(t *testing.T) {
 	e.app.stepDay.clear("stepup|" + u.ID)
 	if code, out := admin.do("POST", "/api/auth/password", pw, true); code != 200 {
 		t.Fatalf("below it: %d %v", code, out)
+	}
+}
+
+// sendDuring sends a JSON body straight into the handler chain and runs hook while the body is being read, after the
+// session was checked; it returns the status and the answer.
+func (c *client) sendDuring(method, path string, body any, hook func()) (int, map[string]any) {
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(method, path, &hookReader{bytes.NewReader(b), hook})
+	req.ContentLength = int64(len(b))
+	req.Host = "example.org"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", c.csrf)
+	req.Header.Set("Cookie", c.cookieHeader())
+	rec := httptest.NewRecorder()
+	c.e.app.handler().ServeHTTP(rec, req)
+	var out map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+// Two-step sign-in turned on while a password change, a new recovery key or the account's deletion is on its way (its
+// body still being read): the change, let in without a second step, isn't stored, and the app is asked for one.
+func TestCredentialChangesDontSkipTwoStepTurnedOnMeanwhile(t *testing.T) {
+	for _, on := range []string{`UPDATE users SET totp_secret='on now'`,
+		`INSERT INTO passkeys(id,user_id,cred_id,rp_id,cred,name,created_at,last_used_at) SELECT 'p'||id,id,'c'||id,'x.test','','k',0,0 FROM users`} {
+		e := newEnv(t)
+		owner, _ := e.setupAdmin("admin@x.org")
+		admin, ab := e.acceptInvite(e.invite(owner, "bob@x.org")) // not the only administrator, so it may delete itself
+		before, _ := e.app.userByEmail("bob@x.org")
+		nb := bundle()
+		turnOn := func() {
+			if _, err := e.app.db.Exec(on); err != nil {
+				t.Fatal(err)
+			}
+		}
+		undo := func() {
+			e.app.db.Exec(`UPDATE users SET totp_secret=''`)
+			e.app.db.Exec(`DELETE FROM passkeys`)
+		}
+		for name, call := range map[string]func() (int, map[string]any){
+			"password": func() (int, map[string]any) {
+				return admin.sendDuring("POST", "/api/auth/password", map[string]any{"current_auth": ab["auth"], "new_auth": nb["auth"],
+					"new_kdf": nb["kdf"], "new_wrapped_master_pw": nb["wrapped_master_pw"]}, turnOn)
+			},
+			"recovery key": func() (int, map[string]any) {
+				return admin.sendDuring("POST", "/api/auth/recovery-key", map[string]any{"current_auth": ab["auth"],
+					"wrapped_master_recovery": rb(wrappedLen), "recovery_verifier": rb(32)}, turnOn)
+			},
+			"delete": func() (int, map[string]any) {
+				return admin.sendDuring("DELETE", "/api/me", map[string]any{"current_auth": ab["auth"]}, turnOn)
+			},
+		} {
+			if code, out := call(); code != 403 || out["code"] != stepUpRequired {
+				t.Fatalf("%s: %d %v", name, code, out)
+			}
+			undo()
+			cur, err := e.app.userByID(before.ID)
+			if err != nil || cur.AuthHash != before.AuthHash || cur.RecoveryHash != before.RecoveryHash {
+				t.Fatalf("%s: stored without the second step", name)
+			}
+		}
+		// still off: as before, the password alone
+		if code, out := admin.sendDuring("POST", "/api/auth/recovery-key", map[string]any{"current_auth": ab["auth"],
+			"wrapped_master_recovery": rb(wrappedLen), "recovery_verifier": rb(32)}, nil); code != 200 {
+			t.Fatalf("with two-step sign-in off: %d %v", code, out)
+		}
 	}
 }

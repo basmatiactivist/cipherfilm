@@ -9,7 +9,7 @@ import { existingChoice, folderLine, headline, lastLine, liveLine, tooLarge } fr
 import { coalesce } from "../coalesce";
 import { server } from "../api";
 import { libraryItems, lockedItems, refreshLibrary } from "../libraryStore";
-import { session } from "../session";
+import { currentUnlock } from "../unlock";
 import { Icon, type IconName } from "../icons";
 import { Problem, SwitchItem, useAppTheme } from "../ui";
 import { radius, text } from "../tokens";
@@ -113,14 +113,15 @@ export default function Backup() {
     try {
       if (on) { await disableBackup(); return; }
       if (device.media === "none") { await askMedia(); if (N.backupState().media === "none") throw new Error(t("Allow access to photos and videos first.")); }
-      const { me, masterKey } = session();
-      if (!me || !masterKey) throw new Error(t("Unlock your library first."));
+      const u = currentUnlock();
+      const { me, masterKey } = u;
       const list = folders ?? (await N.mediaFolders()).filter((x) => !/^Pictures\/Cipherfilm\/?$/.test(x.path));
       let ids = chosen.size ? chosen : new Set(list.filter((x) => x.path.startsWith("DCIM/")).map((x) => x.id));
       if (!ids.size) throw new Error(t("Choose at least one folder to back up."));
       const byId = new Map(list.map((f) => [f.id, f]));
       const fs: Config["folders"] = {};
       for (const id of ids) fs[id] = { name: byId.get(id)?.name ?? t("Folder"), after: startAfter(prefs.includeExisting, byId.get(id)?.newest ?? 0) };
+      u.check(); // locked while the folders were read: the key is zeroed, nothing is pinned from it
       await enableBackup(me, server(), masterKey, { ...prefs, folders: fs });
       // what the library already has, before the first run: those photos aren't uploaded again
       await refreshLibrary();

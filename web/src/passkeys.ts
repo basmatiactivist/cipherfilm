@@ -199,6 +199,14 @@ export function readHandoff(hash: string): Handoff | null {
   return null;
 }
 
+/** What the /passkey page warns of before it asks for the passkey. Any answer to a "get" can sign the app in: the page
+ *  can't tell a sign-in passkey's challenge from a second step's, and naming a passkey in the link (which its author
+ *  chooses) doesn't make it less, so every "get" is said to sign in; one with the app's one-time key also unlocks. */
+export function handoffWarning(h: Handoff): "unlocks" | "signsIn" | null {
+  if (h.op !== "get") return null;
+  return h.pk ? "unlocks" : "signsIn";
+}
+
 /** Whether the app the hand-off names can be on this device (ua: the browser's user agent): the Android app's answer
  *  goes back only from Android. So a link opened on a computer can't send its answer to an address no Cipherfilm app
  *  there claims (another app could). */

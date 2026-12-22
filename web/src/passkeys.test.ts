@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { creationOptions, handoffFits, handoffReturn, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u } from "./passkeys";
+import { creationOptions, handoffFits, handoffReturn, handoffWarning, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u } from "./passkeys";
 
 // The conversions between the server's WebAuthn JSON and what the browser takes, and the Android app's hand-off.
 const bytes = (b: BufferSource) => Array.from(new Uint8Array(b instanceof ArrayBuffer ? b : b.buffer));
@@ -122,6 +122,15 @@ describe("the hand-off page and links made by someone else", () => {
     expect(readHandoff(frag({ op: "get", options: { challenge: "x", rpId: "photos.test" }, app: "android" }))).toBeNull();
     expect(readHandoff(frag({ op: "get", options: { challenge: "x", rpId: "photos.test", allowCredentials: [] }, app: "android" }))).toBeNull();
     expect(readHandoff(frag({ op: "get", options: { challenge: "x", rpId: "photos.test" }, app: "android", pk }))?.pk).toBe(pk);
+  });
+
+  it("warns on every get that its answer can sign the app in, also when the link names a passkey", () => {
+    const pk = "A".repeat(43);
+    const named = { challenge: "x", rpId: "photos.test", allowCredentials: [{ id: "k", type: "public-key" }] };
+    expect(handoffWarning(readHandoff(frag({ op: "get", options: named, app: "android" }))!)).toBe("signsIn");
+    expect(handoffWarning(readHandoff(frag({ op: "get", options: named, app: "android", state: "s".repeat(16) }))!)).toBe("signsIn");
+    expect(handoffWarning(readHandoff(frag({ op: "get", options: { challenge: "x" }, app: "android", pk }))!)).toBe("unlocks");
+    expect(handoffWarning(readHandoff(frag({ op: "create", options: { challenge: "x" }, app: "android" }))!)).toBeNull();
   });
 
   it("sends an answer back only to an app that can be on this device", () => {

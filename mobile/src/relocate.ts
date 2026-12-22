@@ -9,6 +9,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { placeChanged } from "@edit/edit";
 import N, { type PhoneMedia } from "../modules/cf-native/src/CfNativeModule";
 import { onWipe, session } from "./session";
+import { currentUnlock } from "./unlock";
 import { fingerprint } from "./prints";
 import { provablyOwn } from "./ownUploads";
 import { videoLocationOf } from "./videoGps";
@@ -84,6 +85,7 @@ export function relocate(opts?: { force?: boolean }): Promise<number> {
 async function run(): Promise<number> {
   const me = session().me;
   if (!me || !session().masterKey) return 0;
+  const u = currentUnlock(); // one run, one unlock: Items held across a lock carry zeroed keys
   // without the permission Android hands out copies without the location: nothing to learn, and nothing marked done
   const access = N.backupState().media;
   if (!N.mediaLocationAllowed() || access === "none") return 0;
@@ -98,14 +100,14 @@ async function run(): Promise<number> {
   if (access === "full") for (const it of todo) if (!found.has(it)) done.add(it.id);
   let added = 0;
   for (const [it, m] of found) {
-    if (session().me?.user.id !== userId || !session().masterKey) break; // locked or signed out meanwhile
+    if (!u.live()) break; // locked or signed out meanwhile (an unlock since doesn't count: the keys of these Items are zeroed)
     try {
       const info = await N.mediaInfo(m.uri, it.kind === "video");
       if (it.kind === "video" && info.lat == null) Object.assign(info, (await videoLocationOf(m.uri, m.size)) ?? {});
       const { lat, lon } = info;
       if (typeof lat === "number" && typeof lon === "number" && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0)) {
         const meta: ItemMeta = { ...it.meta!, gps: { lat, lon } };
-        await writeMeta(it, meta); // changed meanwhile on another device: tried again next time
+        await writeMeta(it, meta, u); // changed meanwhile on another device: tried again next time
         added++;
       }
       done.add(it.id);

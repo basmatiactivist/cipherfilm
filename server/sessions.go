@@ -187,9 +187,11 @@ func (a *App) endUnusedSessions(w http.ResponseWriter, r *http.Request, u *user,
 	for _, p := range pubs {
 		a.dropInvitesOf(u.ID, `created_session=?`, p)
 	}
+	// the device cookies go also when no session was left to end: a device whose session already ended on its own
+	// (unused too long) may still hold one
+	a.forgetDevices(w, u.ID)
 	if n > 0 {
 		a.live.recheck(u.ID)
-		a.forgetDevices(w, u.ID)
 		a.audit(u.Email, "signed out unused devices", u.Email, "")
 	}
 	writeJSON(w, 200, map[string]int64{"ended": n})
@@ -258,8 +260,9 @@ func (a *App) endOtherSessions(w http.ResponseWriter, r *http.Request, u *user, 
 	n, _ := res.RowsAffected()
 	a.live.recheck(u.ID)
 	a.dropInvitesOf(u.ID, `created_session<>?`, s.Pub)
+	// the device cookies go also when no session was left to end (see endUnusedSessions)
+	a.forgetDevices(w, u.ID)
 	if n > 0 {
-		a.forgetDevices(w, u.ID)
 		a.audit(u.Email, "signed out other devices", u.Email, "")
 	}
 	writeJSON(w, 200, map[string]int64{"ended": n})

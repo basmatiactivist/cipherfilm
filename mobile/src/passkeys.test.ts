@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 // of the master key).
 const native = vi.hoisted(() => ({ asked: [] as any[], made: [] as any[], prf: { enabled: true } as any, refuse: false }));
 // the browser route (passkeyHandoff.ts): whether it is remembered for the host, and what went through it
-const hand = vi.hoisted(() => ({ remembered: false, viaPage: [] as string[], rememberedNow: [] as string[], server: "https://photos.example.org" }));
+const hand = vi.hoisted(() => ({ viaPage: [] as string[], server: "https://photos.example.org" }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
   default: {
     passkeyCreate: async (json: string) => {
@@ -25,13 +25,12 @@ vi.mock("./passkeyHandoff", async (orig) => {
   const real = await orig<typeof import("./passkeyHandoff")>();
   return {
     hostOf: real.hostOf, privateHost: real.privateHost,
-    viaBrowser: async () => hand.remembered,
-    rememberBrowser: (srv: string) => { hand.rememberedNow.push(srv); },
+    viaBrowser: real.viaBrowser,
     viaBrowserPasskey: async (srv: string) => { hand.viaPage.push(srv); return {}; },
   };
 });
 vi.mock("./twoStep", () => ({ passkeyFor: () => true, passkeyTrouble: (e: { code?: string }) => (e?.code === "ERR_PASSKEY" ? "server" : "other") }));
-vi.mock("expo-secure-store", () => ({ getItemAsync: async () => null, setItemAsync: async () => {} }));
+vi.mock("expo-secure-store", () => ({ getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: { scheme: "cipherfilm" } } }));
 vi.mock("./i18n", () => ({ t: (s: string) => s }));
 vi.mock("@crypto/account", () => ({ prfSalt: () => new Uint8Array(32).fill(7) }));
@@ -107,7 +106,7 @@ describe("sign-in passkeys", () => {
 
 describe("the unlock's way through the browser (its page sees the secret that opens the master key)", () => {
   const options = { challenge: "abc", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }] };
-  const reset = () => Object.assign(hand, { remembered: false, viaPage: [], rememberedNow: [], server: "https://photos.example.org" });
+  const reset = () => Object.assign(hand, { viaPage: [], server: "https://photos.example.org" });
 
   it("a server Android refuses: only after the person said yes, and never remembered", async () => {
     reset();
@@ -120,23 +119,48 @@ describe("the unlock's way through the browser (its page sees the secret that op
     await pk.passkeyWithSecret(options);
     expect(hand.viaPage).toEqual(["https://photos.example.org"]);
     expect(asked).toHaveLength(2);
-    expect(hand.rememberedNow).toEqual([]);
     native.refuse = false;
     pk.setAskBrowser(null);
   });
 
-  it("an ordinary prompt's refusal is remembered for ordinary prompts only: the unlock still asks Android first", async () => {
+  it("an ordinary prompt (a second step) Android refuses: the browser only after a yes, each time, never remembered", async () => {
     reset();
     native.refuse = true;
-    await pk.getPasskey(options);
-    expect(hand.rememberedNow).toEqual(["https://photos.example.org"]);
-    hand.remembered = true; hand.viaPage = [];
-    native.refuse = false;
-    native.asked.length = 0;
-    pk.setAskBrowser(async () => { throw new Error("not to be asked"); });
-    await pk.passkeyWithSecret(options);
-    expect(native.asked).toHaveLength(1);
+    const asked: number[] = [];
+    pk.setAskBrowser(async () => { asked.push(1); return false; });
+    await expect(pk.getPasskey(options)).rejects.toThrow(/couldn't check this server/);
     expect(hand.viaPage).toEqual([]);
+    pk.setAskBrowser(async () => { asked.push(1); return true; });
+    await pk.getPasskey(options);
+    await pk.getPasskey(options);
+    expect(asked).toHaveLength(3); // asked again every time
+    expect(hand.viaPage).toEqual(["https://photos.example.org", "https://photos.example.org"]);
+    // Android works again: its own dialog, nothing remembered from before
+    native.refuse = false;
+    native.asked.length = 0; hand.viaPage = [];
+    pk.setAskBrowser(async () => { throw new Error("not to be asked"); });
+    await pk.getPasskey(options);
+    await pk.passkeyWithSecret(options);
+    expect(native.asked).toHaveLength(2);
+    expect(hand.viaPage).toEqual([]);
+    pk.setAskBrowser(null);
+  });
+
+  it("a *.ts.net server (it may be published to the internet) gets Android's dialog first and the question before the browser", async () => {
+    reset();
+    hand.server = "https://photos.tail1234.ts.net";
+    native.refuse = true;
+    native.asked.length = 0;
+    pk.setAskBrowser(async () => false);
+    await expect(pk.passkeyWithSecret({ ...options, rpId: "photos.tail1234.ts.net" })).rejects.toThrow();
+    await expect(pk.getPasskey({ ...options, rpId: "photos.tail1234.ts.net" })).rejects.toThrow();
+    expect(native.asked).toHaveLength(2);
+    expect(hand.viaPage).toEqual([]);
+    // a server only in the tailnet still works: after a yes
+    pk.setAskBrowser(async () => true);
+    await pk.getPasskey({ ...options, rpId: "photos.tail1234.ts.net" });
+    expect(hand.viaPage).toEqual(["https://photos.tail1234.ts.net"]);
+    native.refuse = false;
     pk.setAskBrowser(null);
   });
 

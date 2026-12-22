@@ -14,6 +14,7 @@ import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, csrfToken, getBytes, postForBytes, server } from "./api";
 import { onOwnSignOut, onWipe, session, type Me } from "./session";
+import { currentUnlock, type Unlock } from "./unlock";
 import { matchable } from "./ownUploads";
 import { t } from "./i18n";
 import { ThumbBatcher } from "./thumbbatch";
@@ -461,14 +462,13 @@ export const NOT_OWNED = () => t("This phone can't confirm that you added this i
  * device changed the item meanwhile, instead of writing over that change. Never for a stale or unreadable item:
  * writing on top of an older copy would undo a change on every device. The caller reloads the library afterwards.
  */
-export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
-  const me = session().me;
-  if (!session().masterKey || !me) throw new Error(t("Unlock your library first."));
+export async function writeMeta(it: Item, meta: ItemMeta, u: Unlock = currentUnlock()): Promise<void> {
+  u.check(it.itemKey); // an Item held across a lock (and an unlock after it) has its key zeroed: never sealed with that
   if (!writable(it)) throw new Error(t("This item's newest details aren't known on this phone. Reload the library and try again."));
   if (!(await ownedHere(it))) throw new Error(NOT_OWNED());
   const s = await getSodium();
-  const { masterKey: master, me: now } = session(); // as it is after the waits (locked meanwhile: nothing written)
-  if (!master || !now) throw new Error(t("Unlock your library first."));
+  u.check(it.itemKey); // as it is after the waits (locked meanwhile: nothing written)
+  const { masterKey: master, me: now } = u;
   let kp: KeyPair | undefined;
   const hw = highWater(s, master, now, () => (kp ??= accountKeyPair(s, unb64(s, now.wrapped_privkey), master, normEmail(now.user.email))));
   if (kp) s.memzero(kp.sk);

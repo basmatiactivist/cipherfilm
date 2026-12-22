@@ -92,6 +92,45 @@ describe("automatic lock", () => {
     expect(t.locks).toEqual([false]);
   });
 
+  it("waits for uploads at most UPLOADS_MAX after it was due, then locks anyway (by the native timer)", async () => {
+    const { UPLOADS_MAX } = await started();
+    app("background");
+    t.uploads = 1;
+    fire(); // due: waits, with the native timer at the latest moment
+    expect(t.locks).toEqual([]);
+    expect(t.timer).toBe(UPLOADS_MAX);
+    t.now += UPLOADS_MAX / 2;
+    fire(); // fired early (another file, say): still waits, for the rest of the time only
+    expect(t.locks).toEqual([]);
+    expect(t.timer).toBe(UPLOADS_MAX / 2);
+    t.now += UPLOADS_MAX / 2;
+    fire();
+    expect(t.locks).toEqual([false]); // the upload still runs: it stops at the lock
+  });
+
+  it("keeps the latest moment across coming back and leaving again, and across files of a share", async () => {
+    const { UPLOADS_MAX } = await started();
+    app("background");
+    t.uploads = 1;
+    fire();
+    t.now += 60_000;
+    app("active"); // in the app: the lock still waits for the uploads, until the same latest moment
+    expect(t.timer).toBe(UPLOADS_MAX - 60_000);
+    t.now += 60_000;
+    app("background"); // one native timer: the sooner of this trip's limit and the latest moment
+    expect(t.timer).toBe(Math.min(5 * 60 * 1000, UPLOADS_MAX - 120_000));
+    // one file ends, the next starts at once: no new wait
+    t.idle.forEach((f) => f());
+    expect(t.timer).toBe(2000);
+    t.now += 2000;
+    fire();
+    expect(t.locks).toEqual([]);
+    expect(t.timer).toBe(UPLOADS_MAX - 122_000);
+    t.now += UPLOADS_MAX;
+    app("active"); // back after the latest moment: locks at once
+    expect(t.locks).toEqual([false]);
+  });
+
   it("does not lock again between two files when nothing was due", async () => {
     await started();
     t.idle.forEach((f) => f());

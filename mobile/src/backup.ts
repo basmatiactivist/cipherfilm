@@ -560,7 +560,9 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     if (status.problem) status.problemAt = Date.now();
     // couldn't reach the server: try again in a few minutes, not only at the next periodic run
     if (status.problem && /reach|connect|erreich|verbind/i.test(status.problem) && current()) N.retryBackupSoon(3);
-    console.log(`backup (${trigger}): ${done} uploaded${status.problem ? `, stopped: ${status.problem}` : ""}`); // no names, no keys
+    // no names, no keys: the problem's text can name a file (and an error's own message anything), so only that
+    // there was one; the Backup screen and the notification say which
+    console.log(`backup (${trigger}): ${done} uploaded${status.problem ? ", stopped by a problem" : ""}`);
     status.running = false; status.current = undefined;
     setLive(null);
     if (!status.attempt) status.stalled = undefined; // got past it (a run that dies never gets here)

@@ -196,9 +196,10 @@ server is reached by, so:
   otherwise passkeys are accepted only from `https://<name>` on 443. The proxy must pass the `Host` header on (it already must, for the CSRF check).
 - The Android app (Android 14 and newer) asks Android, which checks `https://<name>/.well-known/assetlinks.json`
   through Google: the server serves it by itself, but for this the name and that file must be reachable from the
-  internet. For a server Google can't reach (a tailnet `*.ts.net` name with Serve and no Funnel, a private or LAN
-  address, `.local`/`.lan`/`.internal`, or one Android refused before on that phone) the app opens the server's
-  `/passkey` page in the browser instead and takes the answer back; nothing to set up on the server. A self-built
+  internet. For a private or LAN address or a `.local`/`.lan`/`.internal` name the app opens the server's `/passkey`
+  page in the browser instead and takes the answer back; nothing to set up on the server. For any other name (a
+  tailnet `*.ts.net` name included, which Funnel can make public) it tries Android's way first, and when Android
+  refuses, asks each time before it continues in the browser: the page there is the server's own. A self-built
   app needs its signing key in `ANDROID_APP_CERTS` for the direct way.
 
 ## Troubleshooting

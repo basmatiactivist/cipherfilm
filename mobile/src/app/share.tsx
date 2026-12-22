@@ -70,7 +70,8 @@ export default function ShareScreen() {
         else setAsking(true);
       } catch (e) {
         // usually the other app didn't pass on the permission to read the file (or the file is gone)
-        console.log("share: couldn't read", e);
+        // only the kind of error: its text can carry the file's address or name (no names in the system log)
+        console.log("share: couldn't read", e instanceof Error ? e.name : typeof e);
         setProblem(t("Couldn't read what was shared. Share it again, or use Upload in Photos."));
         setFinished(true);
       }

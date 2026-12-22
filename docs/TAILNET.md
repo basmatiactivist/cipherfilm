@@ -134,9 +134,9 @@ Admin › Server. Restoring: [MIGRATION.md](MIGRATION.md).
 
 Two-step sign-in with passkeys works here too. The browser uses the server's name directly. The
 Android app can't use Android's own passkey check for a server that isn't on the internet (Google fetches
-`/.well-known/assetlinks.json` from the internet first), so for a `*.ts.net` name it opens the server's `/passkey` page
-in the browser and takes the answer back; with your own name it tries Android's way once and, when Android refuses,
-uses the browser from then on (docs/SELF-HOSTING.md "Passkeys"). Nothing to set up.
+`/.well-known/assetlinks.json` from the internet first). It tries Android's way first and, when Android refuses, asks
+each time before it opens the server's `/passkey` page in the browser and takes the answer back (docs/SELF-HOSTING.md
+"Passkeys"); a `*.ts.net` name counts as public here, because Funnel can put it on the internet. Nothing to set up.
 
 ## Updating
 

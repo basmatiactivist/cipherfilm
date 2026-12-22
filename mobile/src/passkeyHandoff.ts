@@ -24,8 +24,10 @@ const scheme = (): string => {
 const appName = (): "android" | "android-test" => (scheme() === "cipherfilm-test" ? "android-test" : "android");
 
 // private names, private IPv4 addresses (only as a whole address, never a name like 10.example.org) and private IPv6
-// addresses (only as a literal in brackets: unique local fc00::/7, link-local fe80::/10, loopback)
-const PRIVATE_NAME = /(^|\.)(ts\.net|local|lan|home\.arpa|internal|localhost)$/i;
+// addresses (only as a literal in brackets: unique local fc00::/7, link-local fe80::/10, loopback). Not *.ts.net: such
+// a name can be public too (published from the tailnet to the internet), so it is handled like any other name, and a
+// server only in the tailnet gets there through the question before the browser (passkeys.ts).
+const PRIVATE_NAME = /(^|\.)(local|lan|home\.arpa|internal|localhost)$/i;
 const IPV4 = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const PRIVATE_V4 = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
 const PRIVATE_V6 = /^\[(?:f[cd][0-9a-f]{2}:[0-9a-f:.]*|fe[89ab][0-9a-f]:[0-9a-f:.]*(?:%[^\]]*)?|::1)\]$/i;
@@ -34,8 +36,10 @@ const PRIVATE_V6 = /^\[(?:f[cd][0-9a-f]{2}:[0-9a-f:.]*|fe[89ab][0-9a-f]:[0-9a-f:
 export const privateHost = (host: string): boolean =>
   PRIVATE_NAME.test(host) || (IPV4.test(host) && PRIVATE_V4.test(host)) || PRIVATE_V6.test(host);
 
+// Until this version a server Android refused was remembered here, and its passkeys went to the browser from then on
+// without asking. Never again: that note is deleted where one is left.
 const failedKey = (host: string) => `passkey_browser_${host.replace(/[^a-z0-9.-]/gi, "_")}`;
-const failed = new Set<string>();
+const cleared = new Set<string>();
 
 /** The server's host name ("https://photos.example.org:8443/" is "photos.example.org"). */
 export function hostOf(server: string): string {
@@ -43,23 +47,16 @@ export function hostOf(server: string): string {
   return m ? m[1].toLowerCase() : "";
 }
 
-/** Whether passkeys for this server go through the browser: a private network's name or address, or Android
- *  already refused it once on this phone. */
+/** Whether passkeys for this server go through the browser at once: only a private network's name or address. Any
+ *  other server gets Android's own dialog first, every time (the browser only after a question, passkeys.ts). */
 export async function viaBrowser(server: string): Promise<boolean> {
   const host = hostOf(server);
   if (!host) return false;
-  if (privateHost(host) || failed.has(host)) return true;
-  const v = await (async () => store().getItemAsync(failedKey(host)))().catch(() => null);
-  if (v) failed.add(host);
-  return !!v;
-}
-
-/** Android refused this server's passkeys (assetlinks out of reach): from now on the browser, on this phone. */
-export function rememberBrowser(server: string) {
-  const host = hostOf(server);
-  if (!host) return;
-  failed.add(host);
-  (async () => store().setItemAsync(failedKey(host), "1"))().catch(() => {});
+  if (!cleared.has(host)) {
+    cleared.add(host);
+    await (async () => store().deleteItemAsync(failedKey(host)))().catch(() => {});
+  }
+  return privateHost(host);
 }
 
 const b64u = (s: string) => {

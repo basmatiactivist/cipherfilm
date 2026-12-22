@@ -389,11 +389,10 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 	}
 	s.Created = created
 	// unused for longer than the account allows (sessions.go idleLimit): signed out as if from another device, so the
-	// device deletes what it keeps when it comes back (an unused device may be a lost one)
+	// device deletes what it keeps when it comes back (an unused device may be a lost one), and its device cookie no
+	// longer counts as a known browser's
 	if now-last > idleLimit(idleDays) {
-		a.remember(`id_hash=?`, h)
-		a.db.Exec(`DELETE FROM sessions WHERE id_hash=?`, h)
-		a.dropInvitesOf(s.UserID, `created_session=?`, s.Pub)
+		a.endIdleSessions(s.UserID)
 		return nil, nil, errors.New("expired")
 	}
 	if now > exp {
@@ -433,8 +432,13 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID, authH
 	tok, csrf, pub := randToken(), randToken(), randID()[:24]
 	now := a.now()
 	// ended sessions go; one that ended because its device went unused (not at the year's end) as signed out on
-	// purpose, as lookupSession does when such a device comes back first
-	a.remember(`expires_at < ? AND expires_at < created_at + ?`, now.Unix(), int64(sessionAbs.Seconds()))
+	// purpose, as lookupSession does when such a device comes back first (endIdleSessions), its account's device epoch
+	// moving on with it; and this account's sessions unused for longer than it allows
+	a.endIdleSessions(userID)
+	idleEnded := `expires_at < ? AND expires_at < created_at + ?`
+	a.remember(idleEnded, now.Unix(), int64(sessionAbs.Seconds()))
+	a.db.Exec(`UPDATE users SET device_epoch=device_epoch+1 WHERE id IN (SELECT user_id FROM sessions WHERE `+idleEnded+`)`,
+		now.Unix(), int64(sessionAbs.Seconds()))
 	if _, err = a.deleteSessions(`expires_at < ?`, now.Unix()); err != nil {
 		return
 	}

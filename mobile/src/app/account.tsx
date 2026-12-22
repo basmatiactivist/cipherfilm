@@ -71,12 +71,8 @@ export default function Account() {
   // the storage overview; an older server has only the usage
   useEffect(() => { loadMyStorage().then(setStorage, () => api("GET", "/api/me/usage").then(setUsage, () => {})); }, []);
   const [app] = useState(() => { try { const v = N.appVersion(); return v.name ? `${v.name} (${v.code})` : undefined; } catch { return undefined; } });
-  const [serverVersion, setServerVersion] = useState(me?.server_version);
-  useEffect(() => {
-    if (me?.server_version) { setServerVersion(me.server_version); return; }
-    // older sign-ins (or older servers) have it only here, if at all
-    api<{ server_version?: string }>("GET", "/api/setup/status").then((r) => setServerVersion(typeof r.server_version === "string" ? r.server_version : undefined), () => {});
-  }, [me?.server_version]);
+  // from the session only: since 2.14 the server tells its version only to signed-in devices
+  const serverVersion = typeof me?.server_version === "string" ? me.server_version : undefined;
   // read once per dialog, so the link carries exactly the line the dialog shows
   const phone = report ? thisPhone(serverVersion) : undefined;
 

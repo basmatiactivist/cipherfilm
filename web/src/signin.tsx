@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import * as auth from "./auth";
 import { mem } from "./state";
-import { Card, ErrorLine, Field, Submit, VersionLine, useAction } from "./components";
+import { Card, ErrorLine, Field, Submit, useAction } from "./components";
 import { passkeysSupported } from "./passkeys";
 import { Icon } from "./icons";
 
@@ -22,9 +22,6 @@ export function Login({ nav, onDone, notice }: { nav: Nav; onDone: () => void; n
   if (step) {
     return <CodeForm step={step} onDone={onDone} onRestart={(why) => { step.cancel(); setStep(null); setError(why); }} />;
   }
-  // the server's version comes with its status, which a sign-in screen reached by signing out hasn't asked for
-  const [, shown] = useState(false);
-  useEffect(() => { if (!auth.serverVersion) auth.needsSetup().then(() => shown(true), () => {}); }, []);
   return (
     <Card title="Sign in" sealed>
       {notice && <p class="note" role="status">{notice}</p>}
@@ -37,7 +34,6 @@ export function Login({ nav, onDone, notice }: { nav: Nav; onDone: () => void; n
       </form>
       {passkeysSupported() && <PasskeySignIn busy={busy} run={run} onDone={onDone} />}
       <p class="aside"><a href="/recover" onClick={(e) => { e.preventDefault(); nav("/recover"); }}>Forgot your password? Use your recovery key</a></p>
-      <VersionLine server={auth.serverVersion} />
     </Card>
   );
 }

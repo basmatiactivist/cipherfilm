@@ -29,9 +29,6 @@ function assertSaneKdf(k: KdfParams) {
   }
 }
 
-/** The server's version, for the sign-in screen ("" until the setup status or a session reported it). */
-export let serverVersion = "";
-
 /** Keeping the key for a reload takes a few milliseconds (IndexedDB, WebCrypto); sign-in and unlock wait for it, so a
  *  reload right after them finds it, but never longer than this (a slow or broken IndexedDB only costs the password
  *  on the next reload). */
@@ -39,7 +36,6 @@ const KEEP_WAIT = 1500;
 const kept = (userId: string, key: Uint8Array) => Promise.race([keepKey(userId, key), new Promise<void>((r) => setTimeout(r, KEEP_WAIT))]);
 
 async function adopt(me: Me, masterKey: Uint8Array | null): Promise<void> {
-  if (me.server_version) serverVersion = me.server_version; // the sign-in screen after a sign-out shows it too
   setCsrf(me.csrf);
   mem.me = { ...me, map: httpsMap(me.map) }; // only https styles, from the hosts the map question names
   mem.masterKey = masterKey;
@@ -80,8 +76,7 @@ export async function loadSession(): Promise<Me | null> {
 }
 
 export async function needsSetup(): Promise<boolean> {
-  const r = await api<{ needs_setup: boolean; server_version?: string }>("GET", "/api/setup/status");
-  serverVersion = r.server_version ?? "";
+  const r = await api<{ needs_setup: boolean }>("GET", "/api/setup/status");
   return r.needs_setup;
 }
 

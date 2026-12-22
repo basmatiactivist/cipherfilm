@@ -212,7 +212,8 @@ func TestServerVersion(t *testing.T) {
 	version = "1.2.3"
 	t.Cleanup(func() { version = old })
 	e := newEnv(t)
-	if code, out := e.client().do("GET", "/api/setup/status", nil, false); code != 200 || out["server_version"] != "1.2.3" {
+	// without a session the version stays unknown
+	if code, out := e.client().do("GET", "/api/setup/status", nil, false); code != 200 || out["server_version"] != nil {
 		t.Fatalf("setup status: %d %v", code, out)
 	}
 	admin, _ := e.setupAdmin("a@x.org")

@@ -86,8 +86,9 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 func (a *App) setupStatus(w http.ResponseWriter, r *http.Request) {
 	var n int
 	a.db.QueryRow(`SELECT COUNT(*) FROM setup_state`).Scan(&n)
-	// the version is public anyway (the sign-in screen shows it), so it is no secret worth a login
-	out := map[string]any{"needs_setup": n > 0, "server_version": version}
+	// no version here: before sign-in nobody learns which release runs, so a scan can't pick its targets by
+	// version. Signed-in clients get it with their session (sessionBundle, /api/me).
+	out := map[string]any{"needs_setup": n > 0}
 	writeJSON(w, 200, out)
 }
 

@@ -20,6 +20,7 @@ import { deleteForever, lockedThumbUri } from "./lockedFolder";
 import { radius, text } from "./tokens";
 import { Loading } from "./Loader";
 import { Veil } from "./veil";
+import { GridLayout, keepGridPositions, metricsOf } from "./gridLayout";
 import { locale, t, tn } from "./i18n";
 
 const GAP = 4;
@@ -147,6 +148,15 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
       return { title: dayFmt.format(new Date(day)), data: rows };
     });
   }, [items, cols, flat, split?.at]);
+
+  // where every line is, for the list: added up from the heights, never from what it measured before (gridLayout.ts)
+  const layout = useRef<GridLayout | null>(null);
+  layout.current ??= new GridLayout();
+  layout.current.set(sections, size + GAP);
+  const list = useCallback((l: SectionList<Item[], { title: string; heading?: boolean }> | null) => {
+    const metrics = l && metricsOf(l);
+    if (metrics) keepGridPositions(metrics, layout.current!);
+  }, []);
 
   // The first screen appears only once its pictures are decoded, at most VEIL_MAX later (veil.ts)
   const [veiled, setVeiled] = useState(true);
@@ -288,6 +298,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
         </View>
       ) : header}
       <SectionList
+        ref={list}
         sections={sections}
         keyExtractor={(row) => row[0].id}
         stickySectionHeadersEnabled={false}

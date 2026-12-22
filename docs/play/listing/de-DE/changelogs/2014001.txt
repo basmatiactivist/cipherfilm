@@ -1,0 +1,1 @@
+Behoben: Das Fotoraster springt nach dem Scrollen nicht mehr von selbst hin und her, wenn darüber Karten wie „An diesem Tag“ oder neue Fotos erscheinen.

@@ -1,0 +1,1 @@
+Fixed: the photo grid no longer jumps back and forth by itself after scrolling, when cards such as On this day or new photos appear above it.

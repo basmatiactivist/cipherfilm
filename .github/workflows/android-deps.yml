@@ -45,7 +45,7 @@ jobs:
           grep -qx "distributionUrl=https\\\\://services.gradle.org/distributions/$GRADLE_DIST" "$props" \
             || { echo "the wrapper wants another Gradle: pin its hash here and in android.yml"; grep distributionUrl "$props"; exit 1; }
           echo "distributionSha256Sum=$GRADLE_SHA256" >> "$props"
-      - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           build-root-directory: mobile/android
           # only what goes into the app (every module's release runtime classpath): Gradle's own tools (netty,
@@ -64,6 +64,6 @@ jobs:
     permissions:
       contents: write  # the dependency submission API; nothing is pushed
     steps:
-      - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           dependency-graph: download-and-submit

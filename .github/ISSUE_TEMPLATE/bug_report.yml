@@ -1,6 +1,6 @@
 # The form the apps link to ("Report a problem"). The apps prefill fields by their id in the link
 # (?template=bug_report.yml&app_version=...), so renaming an id breaks that prefill: change the apps' report modules
-# (web/src/report.ts, mobile/src/report.ts, mac/Sources/CipherfilmCore/Report.swift) together with it.
+# (web/src/report.ts, mobile/src/report.ts) together with it.
 name: Report a problem
 description: Something in Cipherfilm doesn't work as it should.
 labels: ["bug"]
@@ -44,7 +44,6 @@ body:
         - Android (Google Play)
         - Android (GitHub APK)
         - Web
-        - Mac
         - Server/self-hosting
         - Other
     validations:
@@ -53,7 +52,7 @@ body:
     id: app_version
     attributes:
       label: App version
-      description: Account (Android, web) or Settings (Mac) shows it.
+      description: Account shows it (Android and web).
       placeholder: 2.3.0
     validations:
       required: false

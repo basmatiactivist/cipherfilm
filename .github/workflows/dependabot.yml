@@ -38,7 +38,7 @@ jobs:
         env: { NAMES: "${{ steps.meta.outputs.dependency-names }}" }
         run: |
           if printf '%s\n' "$NAMES" | tr ',' '\n' | sed 's/^ *//; s/ *$//' \
-            | grep -qiE '^(libsodium(-wrappers(-sumo)?)?|@types/libsodium-wrappers(-sumo)?|golang\.org/x/crypto|github\.com/dchest/blake2b|modernc\.org/sqlite|net\.java\.dev\.jna:jna|(.*/)?swift-sodium|github\.com/go-webauthn/.+|github\.com/fxamacker/cbor(/v[0-9]+)?|github\.com/golang-jwt/jwt(/v[0-9]+)?|github\.com/google/go-tpm|androidx\.credentials:.+)$'; then
+            | grep -qiE '^(libsodium(-wrappers(-sumo)?)?|@types/libsodium-wrappers(-sumo)?|golang\.org/x/crypto|github\.com/dchest/blake2b|modernc\.org/sqlite|net\.java\.dev\.jna:jna|github\.com/go-webauthn/.+|github\.com/fxamacker/cbor(/v[0-9]+)?|github\.com/golang-jwt/jwt(/v[0-9]+)?|github\.com/google/go-tpm|androidx\.credentials:.+)$'; then
             echo "touches=true" >> "$GITHUB_OUTPUT"
           else
             echo "touches=false" >> "$GITHUB_OUTPUT"

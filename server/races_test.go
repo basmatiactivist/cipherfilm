@@ -157,7 +157,7 @@ func TestRecoveryKeyChangeDiesWithTheSessionThatStartedIt(t *testing.T) {
 	}
 }
 
-// Adding to an album while other writes run (a Mac or phone indexing at the same time) must not fail with
+// Adding to an album while other writes run (a phone indexing at the same time) must not fail with
 // "database is locked": transactions begin immediate and wait for the lock.
 func TestAlbumWritesUnderConcurrentWrites(t *testing.T) {
 	e := newEnv(t)

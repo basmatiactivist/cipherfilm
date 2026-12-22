@@ -191,6 +191,10 @@ func main() {
 	if os.Getenv("TRUST_PROXY") == "1" && !app.trustProxy {
 		log.Printf("TRUST_PROXY=1 is ignored until PUBLIC_HOSTS is set: login limits count the proxy's address")
 	}
+	if len(app.hosts) == 0 {
+		log.Printf("PUBLIC_HOSTS is not set: the app answers for any name, and passkeys work only at https://<name> on port 443 " +
+			"(set PUBLIC_HOSTS to the name, with its port when the site is published on another one, e.g. photos.example.com:8443)")
+	}
 	if app.proxySet && app.tsHeaders {
 		log.Printf("TRUST_TAILSCALE_HEADERS=1 is ignored with TRUST_PROXY=1: it is for Tailscale Serve, with TRUST_PROXY=0")
 	}

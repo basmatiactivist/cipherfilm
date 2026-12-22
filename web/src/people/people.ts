@@ -5,7 +5,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import { getSodium, b64, unb64 } from "../crypto/sodium";
-import { accountKeyPair } from "../crypto/item";
+import { accountKeyPair, kemKeyPair, type KemPair } from "../crypto/item";
 import { normEmail } from "../crypto/account";
 import { decryptPeople, encryptPeople, entryText, openIndexEntry } from "../crypto/search";
 import { mem } from "../state";
@@ -77,19 +77,22 @@ interface Page { entries: { item_id: string; data_enc: string; updated_at: numbe
 async function fetchIndex(): Promise<void> {
   const { me, masterKey } = need();
   const s = await getSodium();
+  // each key pair is opened only when an entry of its version turns up: X25519 for version 2, X-Wing for version 3
   let pair: ReturnType<typeof accountKeyPair> | undefined;
+  let kem: KemPair | undefined;
+  const boxPair = () => (pair ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), masterKey, normEmail(me.user.email)));
+  const kemPair = () => (kem ??= kemKeyPair(s, masterKey));
   try {
     for (let after = ""; ;) {
       const page = await api<Page>("GET", `/api/index?${after ? `after=${encodeURIComponent(after)}` : `since=${since}`}`);
       if (mem.masterKey !== masterKey) return; // locked or signed out meanwhile
-      pair ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), masterKey, normEmail(me.user.email));
       const put: { item: string; faces: FaceFound[] }[] = [];
       const vecs: { item: string; m?: string; clip?: Uint8Array; text?: string }[] = [];
       for (const e of page.entries) {
         since = Math.max(since, e.updated_at);
         let faces: FaceFound[] = [];
         try {
-          const entry = openIndexEntry(s, unb64(s, e.data_enc), pair, e.item_id);
+          const entry = openIndexEntry(s, unb64(s, e.data_enc), boxPair, e.item_id, kemPair);
           let clip: Uint8Array | undefined;
           try { clip = entry.clip ? unb64(s, entry.clip) : undefined; } catch { /* unreadable vector: not searchable */ }
           vecs.push({ item: e.item_id, m: entry.m, clip, text: entry.o ? entryText(entry) : undefined });
@@ -113,6 +116,7 @@ async function fetchIndex(): Promise<void> {
     bump();
   } finally {
     if (pair) s.memzero(pair.sk);
+    if (kem) s.memzero(kem.sk);
   }
 }
 

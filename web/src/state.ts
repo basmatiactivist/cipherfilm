@@ -10,6 +10,9 @@ export interface Me {
   wrapped_master_pw: string;
   wrapped_privkey: string;
   pubkey: string;
+  /** the account's X-Wing public key (docs/CRYPTO.md section 3), "" until a client with the master key set it;
+   *  older servers don't send it */
+  kem_pubkey?: string;
   server_version?: string;
   /** the map tab's base map styles (light, dark: tried in order); absent when the server turned the map off (MAP_STYLE) */
   map?: { light: string[]; dark: string[] };

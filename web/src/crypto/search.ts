@@ -2,12 +2,14 @@ import type { Sodium } from "./sodium";
 import { CTX, subkey } from "./kdf";
 import { open, seal } from "./wrap";
 import type { KeyPair } from "./item";
+import { openV3, sealV3, SEALED_LABEL, SEALED_V3, SEALED_V3_OVERHEAD, type Fixed, type KemPair } from "./sealed";
 
 // The search index (docs/SEARCH.md). One entry per item: what the phone found in it (an image vector, the faces with
 // their positions and vectors). Entries are sealed to the account's public key, like the background backup's item
 // keys, so the phone can index in the background without the master key; only the account's private key opens them.
 // The item id is sealed in, so an entry can't be moved to another item.
 //   version(2) || crypto_box_seal(item id as 16 bytes || padded JSON)
+// Version 3 seals the same plaintext to the account's X-Wing key instead (crypto/sealed.ts, label "sealed/index").
 
 const VERSION = 2;
 const PAD = 512;
@@ -52,12 +54,7 @@ export function textSlot(text: string): string {
 export const entryText = (e: IndexEntry): string => (e.t ?? "").trim();
 
 export function sealIndexEntry(s: Sodium, entry: IndexEntry, pubkey: Uint8Array, itemId: string): Uint8Array {
-  const json = s.pad(s.from_string(JSON.stringify(entry)), PAD);
-  const id = s.from_hex(itemId);
-  if (id.length !== 16) throw new Error("bad item id");
-  const pt = new Uint8Array(16 + json.length);
-  pt.set(id);
-  pt.set(json, 16);
+  const pt = indexPlaintext(s, entry, itemId);
   const c = s.crypto_box_seal(pt, pubkey);
   const out = new Uint8Array(1 + c.length);
   out[0] = VERSION;
@@ -65,9 +62,36 @@ export function sealIndexEntry(s: Sodium, entry: IndexEntry, pubkey: Uint8Array,
   return out;
 }
 
-export function openIndexEntry(s: Sodium, blob: Uint8Array, pair: KeyPair, itemId: string): IndexEntry {
-  if (blob.length < 1 + 48 + 16 || blob[0] !== VERSION) throw new Error("bad blob");
-  const pt = s.crypto_box_seal_open(blob.subarray(1), pair.pk, pair.sk);
+function indexPlaintext(s: Sodium, entry: IndexEntry, itemId: string): Uint8Array {
+  const json = s.pad(s.from_string(JSON.stringify(entry)), PAD);
+  const id = s.from_hex(itemId);
+  if (id.length !== 16) throw new Error("bad item id");
+  const pt = new Uint8Array(16 + json.length);
+  pt.set(id);
+  pt.set(json, 16);
+  return pt;
+}
+
+/** Version 3: sealed to the account's X-Wing public key (kem_pubkey). */
+export const sealIndexEntryV3 = (s: Sodium, entry: IndexEntry, kemPk: Uint8Array, itemId: string, fixed?: Fixed): Uint8Array =>
+  sealV3(s, indexPlaintext(s, entry, itemId), kemPk, SEALED_LABEL.index, fixed);
+
+type Lazy<T> = T | (() => T);
+const get = <T>(x: Lazy<T>): T => (typeof x === "function" ? (x as () => T)() : x);
+
+/** Opens a version 2 entry with the X25519 pair, a version 3 one with the X-Wing pair (kem); either may be given as a
+ *  function, asked only when an entry of its version turns up. */
+export function openIndexEntry(s: Sodium, blob: Uint8Array, pair: Lazy<KeyPair>, itemId: string, kem?: Lazy<KemPair>): IndexEntry {
+  let pt: Uint8Array;
+  if (blob[0] === SEALED_V3) {
+    const n = blob.length - SEALED_V3_OVERHEAD - 16;
+    if (!kem || n < PAD || n % PAD !== 0) throw new Error("bad blob");
+    pt = openV3(s, blob, get(kem).sk, SEALED_LABEL.index);
+  } else {
+    if (blob.length < 1 + 48 + 16 || blob[0] !== VERSION) throw new Error("bad blob");
+    const p = get(pair);
+    pt = s.crypto_box_seal_open(blob.subarray(1), p.pk, p.sk);
+  }
   const id = s.from_hex(itemId);
   if (pt.length < 16 || id.length !== 16 || !s.memcmp(pt.subarray(0, 16), id)) throw new Error("index entry belongs to another item");
   const e = JSON.parse(s.to_string(s.unpad(pt.subarray(16), PAD))) as IndexEntry;

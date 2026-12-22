@@ -166,6 +166,22 @@ describe("streams", () => {
     expect((await get(`/sw/stream/${id}`, { clientId: "A" })).status).toBe(404);
   });
 
+  it("don't keep a key the tab handed over after a lock cleared the worker", async () => {
+    const a = tab("A", true);
+    // the lock's "clear" reaches the worker while the tab's answer is still on its way
+    a.postMessage = (m, ports) => {
+      if (m.type !== "need-key") return;
+      a.asked++;
+      handlers.message({ origin: ORIGIN, data: { type: "clear" }, ports: [] });
+      ports![0].postMessage(a.key);
+    };
+    expect((await get(`/sw/stream/${id}`, { clientId: "A" })).status).toBe(404);
+    // nothing was kept: the next request asks the tab again (which, locked, has no key)
+    a.key = null;
+    expect((await get(`/sw/stream/${id}`, { clientId: "A" })).status).toBe(404);
+    expect(a.asked).toBe(2);
+  });
+
   it("are never a page", async () => {
     tab("A", true);
     expect((await get(`/sw/stream/${id}`, { clientId: "A", mode: "navigate", destination: "document" })).status).toBe(404);

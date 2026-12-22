@@ -19,6 +19,9 @@ export interface Me {
   wrapped_master_pw: string;
   wrapped_privkey: string;
   pubkey: string;
+  /** the account's X-Wing public key (docs/CRYPTO.md section 3, version 3); "" or absent until a device with the master
+   *  key set it (postQuantum.ts), and never trusted as it comes: the app computes its own from the master key */
+  kem_pubkey?: string;
   /** this phone in the device list, and the device that computes the search index ("" = none yet; docs/SEARCH.md) */
   session_id?: string;
   indexer?: string;

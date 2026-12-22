@@ -360,6 +360,23 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	// users.recovery_made_by, recovery_made_on: the session (pub) that made the account's current recovery key and the
+	// device's label, '' when it came with the account or a recovery; a password change from another session tells
+	// that device the key is still valid (changePassword)
+	for _, col := range []string{"recovery_made_by", "recovery_made_on"} {
+		if !userCols[col] {
+			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	// users.kem_pubkey: the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3), derived from the master
+	// key by the clients and set by them (PUT /api/me/kem-pubkey); '' until one has
+	if !userCols["kem_pubkey"] {
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN kem_pubkey TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	if _, err := db.Exec(`UPDATE sessions SET pub=lower(hex(randomblob(12))) WHERE pub=''`); err != nil {
 		return err
 	}

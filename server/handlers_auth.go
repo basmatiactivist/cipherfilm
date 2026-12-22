@@ -26,6 +26,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/me", a.auth(false, a.deleteMe))
 	m.HandleFunc("POST /api/auth/recovery-key", a.auth(false, a.newRecoveryKey))
 	m.HandleFunc("GET /api/me/usage", a.auth(false, a.usage))
+	m.HandleFunc("PUT /api/me/kem-pubkey", a.auth(false, a.putKEMPubkey))
 	m.HandleFunc("POST /api/auth/recover/start", a.recoverStart)
 	m.HandleFunc("POST /api/auth/recover/passkey", a.recoverPasskeyBegin)
 	m.HandleFunc("POST /api/auth/recover/finish", a.recoverFinish)
@@ -72,7 +73,8 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 		"wrapped_master_pw": u.WrappedMasterPW,
 		"wrapped_privkey":   u.WrappedPrivkey,
 		"pubkey":            u.Pubkey,
-		"server_version":    version, // shown in the apps' settings
+		"kem_pubkey":        u.KEMPubkey, // X-Wing public key for sealed blobs version 3, "" until a client set it
+		"server_version":    version,     // shown in the apps' settings
 		"two_factor":        u.twoFactor(),
 		"idle_days":         idleDays(u.IdleDays), // devices unused this many days are signed out
 	}
@@ -193,7 +195,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	ip := limiterIP(a.clientIP(r))
 	u, err := a.userByEmail(email)
 	slots := []slot{{a.loginIP, "login|" + ip, false}, {a.loginAcct, "login|" + email + "|" + ip, true}}
-	known := err == nil && a.knownDevice(r, u)
+	known := false
+	if err == nil {
+		u, known = a.knownDeviceNow(r, u)
+	}
 	if known {
 		// a browser that signed in before is limited per account, not per source (see device.go)
 		slots = []slot{{a.loginDev, "login|" + u.ID, true}}
@@ -267,6 +272,27 @@ func (a *App) me(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	writeJSON(w, 200, a.sessionBundle(u, s))
 }
 
+// putKEMPubkey stores the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3). The clients derive the
+// key pair from the master key and set the public key when it is missing or differs from the one they compute, so a
+// stored one may be overwritten; the server cannot check it against the master key it never sees.
+func (a *App) putKEMPubkey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	var req struct {
+		KEMPubkey string `json:"kem_pubkey"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if checkLen(req.KEMPubkey, kemPubkeyLen) != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	if _, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=?`, req.KEMPubkey, u.ID); err != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	noContent(w)
+}
+
 // ---- password change ----
 
 // The password change, the recovery key's rotation and deleting the account take, with two-step sign-in on, a second
@@ -313,15 +339,27 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	defer tx.Rollback()
+	// a recovery key made from another session is not replaced by a password change (the client can't make a new one
+	// without asking the person to keep it): whoever made it could use it to take the account back
+	var keyBy, keyOn string
+	if err := tx.QueryRow(`SELECT recovery_made_by, recovery_made_on FROM users WHERE id=?`, u.ID).Scan(&keyBy, &keyOn); err != nil {
+		fail(w, 500, "server error")
+		return
+	}
 	// only if the password is still the one just checked: when two devices change it at the same moment, the second
 	// would otherwise overwrite the first and leave a password that neither person typed last
-	res, err := tx.Exec(`UPDATE users SET kdf=?, auth_hash=?, wrapped_master_pw=?, totp_pending='' WHERE id=? AND auth_hash=? AND status='active'`, req.NewKDF.json(), ah, req.NewWrappedMasterPW, u.ID, u.AuthHash)
+	// and, if no second step was checked (stepUp), only while two-step sign-in is still off
+	checked := u.twoFactor()
+	res, err := tx.Exec(`UPDATE users SET kdf=?, auth_hash=?, wrapped_master_pw=?, totp_pending='' WHERE id=? AND auth_hash=? AND status='active'
+		AND (? OR `+noSecondStep+`)`, req.NewKDF.json(), ah, req.NewWrappedMasterPW, u.ID, u.AuthHash, checked)
 	if err != nil {
 		fail(w, 500, "server error")
 		return
 	}
 	if rowsAffected(res, err) != 1 {
-		fail(w, 409, "your password was changed on another device; sign in with the new one")
+		if !stepUpLate(w, tx, u.ID, checked) {
+			fail(w, 409, "your password was changed on another device; sign in with the new one")
+		}
 		return
 	}
 	// sign out every other session
@@ -344,7 +382,13 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	if nu, err := a.userByID(u.ID); err == nil {
 		a.setDevice(w, nu) // the old device cookie is bound to the old password hash
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	// so this device, the only one still signed in, is told again (whether or not it saw or dismissed the first notice)
+	// where the recovery key that still works was made, and the person can make a new one if that wasn't them
+	elsewhere := keyBy != "" && keyBy != s.Pub
+	if elsewhere {
+		a.notify(u.ID, noticeRecoveryKey, keyOn, keyBy)
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true, "recovery_key_elsewhere": elsewhere})
 }
 
 // ---- deleting one's own account ----
@@ -408,14 +452,18 @@ func (a *App) deleteMe(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 		fail(w, 500, "server error")
 		return
 	}
-	// only with the password just checked (a change or recovery meanwhile wins), and never the last active admin
-	res, err := tx.Exec(`DELETE FROM users WHERE id=? AND auth_hash=? AND `+keepsAdmin, u.ID, u.AuthHash)
+	// only with the password just checked (a change or recovery meanwhile wins), never the last active admin, and, if
+	// no second step was checked (stepUp), only while two-step sign-in is still off
+	checked := u.twoFactor()
+	res, err := tx.Exec(`DELETE FROM users WHERE id=? AND auth_hash=? AND `+keepsAdmin+` AND (? OR `+noSecondStep+`)`, u.ID, u.AuthHash, checked)
 	if err != nil {
 		fail(w, 500, "server error")
 		return
 	}
 	if rowsAffected(res, err) != 1 {
-		fail(w, 409, "your password or role changed; sign in again and retry")
+		if !stepUpLate(w, tx, u.ID, checked) {
+			fail(w, 409, "your password or role changed; sign in again and retry")
+		}
 		return
 	}
 	if err := forgetEmail(tx, u.Email); err != nil {
@@ -475,21 +523,26 @@ func (a *App) newRecoveryKey(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	// only while the password and the session that authorised this are still current: a recovery, password change or
-	// sign-out that ran meanwhile has ended the session, and must not be undone by a request that was already on its way
-	res, err := a.db.Exec(`UPDATE users SET wrapped_master_recovery=?, recovery_hash=? WHERE id=? AND auth_hash=? AND status='active'
-		AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=?)`, req.WrappedMasterRecovery, rh, u.ID, u.AuthHash, s.IDHash, u.ID)
+	// sign-out that ran meanwhile has ended the session, and must not be undone by a request that was already on its way;
+	// and, if no second step was checked (stepUp), only while two-step sign-in is still off
+	checked := u.twoFactor()
+	res, err := a.db.Exec(`UPDATE users SET wrapped_master_recovery=?, recovery_hash=?, recovery_made_by=?, recovery_made_on=?
+		WHERE id=? AND auth_hash=? AND status='active' AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=?) AND (? OR `+noSecondStep+`)`,
+		req.WrappedMasterRecovery, rh, s.Pub, deviceName(r), u.ID, u.AuthHash, s.IDHash, u.ID, checked)
 	if err != nil {
 		fail(w, 500, "server error")
 		return
 	}
 	if rowsAffected(res, nil) != 1 {
-		fail(w, 401, "your session ended, sign in again")
+		if !stepUpLate(w, a.db, u.ID, checked) {
+			fail(w, 401, "your session ended, sign in again")
+		}
 		return
 	}
 	at.success()
 	a.revokeTickets(u.ID)
 	// the account's other devices are told, and it is in the activity log: the old key no longer works, and a new one
-	// made by someone else would outlast a password change
+	// made by someone else would outlast a password change (which then tells the changing device again)
 	a.audit(u.Email, "made a new recovery key", u.Email, "")
 	a.factorNotice(u, s, r, noticeRecoveryKey)
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -557,7 +610,10 @@ func (a *App) recoverStart(w http.ResponseWriter, r *http.Request) {
 	ip := limiterIP(a.clientIP(r))
 	u, err := a.userByEmail(email)
 	slots := []slot{{a.loginIP, "recover|" + ip, false}, {a.loginAcct, "recover|" + email + "|" + ip, true}}
-	known := err == nil && a.knownDevice(r, u)
+	known := false
+	if err == nil {
+		u, known = a.knownDeviceNow(r, u)
+	}
 	if known {
 		// like login: a browser that signed in before is limited per account, not per source
 		slots = []slot{{a.loginDev, "recover|" + u.ID, true}}
@@ -770,7 +826,8 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	// and only if two-step sign-in wasn't turned on meanwhile when no second step was checked
-	res, err := tx.Exec(`UPDATE users SET kdf=?, auth_hash=?, wrapped_master_pw=?, wrapped_master_recovery=?, recovery_hash=?, totp_pending='' WHERE id=? AND recovery_hash=? AND status='active'
+	res, err := tx.Exec(`UPDATE users SET kdf=?, auth_hash=?, wrapped_master_pw=?, wrapped_master_recovery=?, recovery_hash=?, totp_pending='',
+		recovery_made_by='', recovery_made_on='' WHERE id=? AND recovery_hash=? AND status='active'
 		AND (? OR (totp_secret='' AND NOT EXISTS (SELECT 1 FROM passkeys WHERE user_id=users.id)))`,
 		req.NewKDF.json(), ah, req.NewWrappedMasterPW, req.NewWrappedMasterRec, rh, t.userID, t.recHash, checked)
 	if err != nil {

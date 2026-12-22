@@ -209,3 +209,59 @@ func TestNamesThatFoldTogetherGetTheirOwnFile(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// A hostile backup database can't make the tool run more than plain reads: a view or trigger calling a function that
+// isn't harmless is refused (trusted_schema off), load_extension() isn't available, and nothing is written.
+func TestHostileBackupDatabaseIsOnlyRead(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "blobs"), 0o755)
+	dbPath := filepath.Join(root, "app.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE users (id TEXT, email TEXT, kdf TEXT, wrapped_master_pw TEXT, wrapped_master_recovery TEXT, created_at INTEGER)`,
+		`INSERT INTO users VALUES ('u', 'v@x.org', '{}', '', '', 0)`,
+		`CREATE TABLE marks (v TEXT)`,
+		`CREATE VIEW evil AS SELECT load_extension('/nonexistent/lib') AS x`,
+		`CREATE TRIGGER t AFTER INSERT ON users BEGIN INSERT INTO marks VALUES ('written'); END`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+	b, err := openBackup(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	var x any
+	if err := b.db.QueryRow(`SELECT x FROM evil`).Scan(&x); err == nil || !strings.Contains(err.Error(), "unsafe use") {
+		t.Fatalf("a view called load_extension: %v", err)
+	}
+	if err := b.db.QueryRow(`SELECT load_extension('/nonexistent/lib')`).Scan(&x); err == nil || !strings.Contains(err.Error(), "no such function") && !strings.Contains(err.Error(), "not authorized") {
+		t.Fatalf("load_extension available: %v", err)
+	}
+	var trusted, only int
+	b.db.QueryRow(`PRAGMA trusted_schema`).Scan(&trusted)
+	b.db.QueryRow(`PRAGMA query_only`).Scan(&only)
+	if trusted != 0 || only != 1 {
+		t.Fatalf("trusted_schema %d, query_only %d", trusted, only)
+	}
+	if _, err := b.db.Exec(`INSERT INTO users VALUES ('w', 'w@x.org', '{}', '', '', 0)`); err == nil {
+		t.Fatal("written to")
+	}
+	if _, err := b.db.Exec(`PRAGMA writable_schema=ON`); err == nil {
+		var w int
+		if b.db.QueryRow(`PRAGMA writable_schema`).Scan(&w); w != 0 {
+			t.Fatal("schema writable")
+		}
+	}
+	// the ordinary reads still work
+	var n int
+	if err := b.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("users: %d %v", n, err)
+	}
+}

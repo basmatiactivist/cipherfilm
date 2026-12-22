@@ -1,0 +1,1 @@
+Post-quantum protection: photos from the background backup and the search index are now sealed so that even future quantum computers can't open them. Every passkey prompt that would continue in the browser asks first. Nothing is saved after the app locks, and you're told when a lock stops an upload.

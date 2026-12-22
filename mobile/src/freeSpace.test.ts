@@ -75,4 +75,20 @@ describe("free up space", () => {
     expect((await alreadyIn("u3", [old, forged], phone)).map((m) => m.id)).toEqual([11]); // no own uploads recorded at all
     expect(await alreadyIn(undefined, [old], phone)).toEqual([]);
   });
+
+  it("an item key sealed with version 3 (X-Wing) counts no more than one sealed with version 2", async () => {
+    const s = await getSodium();
+    const { kemKeyPair } = await import("@crypto/sealed");
+    const { sealItemKeyV3 } = await import("@crypto/item");
+    const kem = kemKeyPair(s, s.randombytes_buf(32));
+    const item = (n: number, name: string, size: number, wrapped: string): Item => ({
+      id: id(n), kind: "image", size, segment_count: 1, created_at: 1, has_thumb: true, has_preview: true, wrapped, itemKey: new Uint8Array(32),
+      meta: { name, mime: "image/jpeg", size, lastModified: 1, capture_ts: 1 },
+    });
+    const forged = item(21, "IMG_21.jpg", 210, b64(s, sealItemKeyV3(s, newItemKey(s), kem.pk, id(21)))); // anyone with kemPk
+    const mine = item(22, "IMG_22.jpg", 220, b64(s, sealItemKeyV3(s, newItemKey(s), kem.pk, id(22)))); // this phone's backup
+    await noteOwnUpload("u4", mine.id, mine.wrapped!);
+    const phone = [media(21, "IMG_21.jpg", 210), media(22, "IMG_22.jpg", 220)];
+    expect((await alreadyIn("u4", [forged, mine], phone)).map((m) => m.id)).toEqual([22]);
+  });
 });

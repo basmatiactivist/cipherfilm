@@ -91,6 +91,7 @@ const (
 type user struct {
 	ID, Email, Role, Status                string
 	KDF, AuthHash, Pubkey                  string
+	KEMPubkey                              string // X-Wing public key (sealed blobs version 3), '' until a client set it
 	WrappedMasterPW, WrappedMasterRecovery string
 	WrappedPrivkey, RecoveryHash           string
 	CreatedAt                              int64
@@ -147,8 +148,8 @@ func newApp(dataDir string) (*App, error) {
 		hosts:      publicHosts(os.Getenv("PUBLIC_HOSTS")),
 		ports:      publicPorts(os.Getenv("PUBLIC_HOSTS")),
 		mapConf:    mapConf,
-		loginIP:    newLimiter(15*time.Minute, 30),
-		loginAcct:  newLimiter(15*time.Minute, 10),
+		loginIP:    newSourceLimiter(15*time.Minute, 30),
+		loginAcct:  newSourceLimiter(15*time.Minute, 10),
 		loginDev:   newLimiter(15*time.Minute, 20),
 		proofs:     newLimiter(proofWindow, proofsPerSession),
 		pending:    newPendingStore(),
@@ -161,7 +162,7 @@ func newApp(dataDir string) (*App, error) {
 		waSignin:   newChallengeStore(),
 		waLogin:    newChallengeStore(),
 		waOpen:     newChallengeStore(),
-		pkBegin:    newLimiter(15*time.Minute, 300),
+		pkBegin:    newSourceLimiter(15*time.Minute, 300),
 		now:        time.Now,
 		reserved:   map[string]int64{},
 		lists:      map[string]chan struct{}{},
@@ -388,11 +389,10 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 	}
 	s.Created = created
 	// unused for longer than the account allows (sessions.go idleLimit): signed out as if from another device, so the
-	// device deletes what it keeps when it comes back (an unused device may be a lost one)
+	// device deletes what it keeps when it comes back (an unused device may be a lost one), and its device cookie no
+	// longer counts as a known browser's
 	if now-last > idleLimit(idleDays) {
-		a.remember(`id_hash=?`, h)
-		a.db.Exec(`DELETE FROM sessions WHERE id_hash=?`, h)
-		a.dropInvitesOf(s.UserID, `created_session=?`, s.Pub)
+		a.endIdleSessions(s.UserID)
 		return nil, nil, errors.New("expired")
 	}
 	if now > exp {
@@ -414,9 +414,9 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 
 func (a *App) userBy(where string, arg any) (*user, error) {
 	var u user
-	err := a.db.QueryRow(`SELECT id,email,role,status,kdf,auth_hash,pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,created_at,nsfw,indexer,totp_secret,totp_pending,totp_last,
+	err := a.db.QueryRow(`SELECT id,email,role,status,kdf,auth_hash,pubkey,kem_pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,created_at,nsfw,indexer,totp_secret,totp_pending,totp_last,
 		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days,device_epoch FROM users WHERE `+where, arg).
-		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch)
+		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.KEMPubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -432,8 +432,13 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID, authH
 	tok, csrf, pub := randToken(), randToken(), randID()[:24]
 	now := a.now()
 	// ended sessions go; one that ended because its device went unused (not at the year's end) as signed out on
-	// purpose, as lookupSession does when such a device comes back first
-	a.remember(`expires_at < ? AND expires_at < created_at + ?`, now.Unix(), int64(sessionAbs.Seconds()))
+	// purpose, as lookupSession does when such a device comes back first (endIdleSessions), its account's device epoch
+	// moving on with it; and this account's sessions unused for longer than it allows
+	a.endIdleSessions(userID)
+	idleEnded := `expires_at < ? AND expires_at < created_at + ?`
+	a.remember(idleEnded, now.Unix(), int64(sessionAbs.Seconds()))
+	a.db.Exec(`UPDATE users SET device_epoch=device_epoch+1 WHERE id IN (SELECT user_id FROM sessions WHERE `+idleEnded+`)`,
+		now.Unix(), int64(sessionAbs.Seconds()))
 	if _, err = a.deleteSessions(`expires_at < ?`, now.Unix()); err != nil {
 		return
 	}

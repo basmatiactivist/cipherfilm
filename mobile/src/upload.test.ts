@@ -27,7 +27,7 @@ vi.mock("../modules/cf-native/src/CfNativeModule", async () => {
   } };
 });
 
-const { uploadFile, uploadShared, shareSummary, showUploads, uploadsSummary } = await import("./upload");
+const { uploadFile, uploadShared, shareSummary, showUploads, uploadsSummary, SignedOut } = await import("./upload");
 const { getSodium, unb64 } = await import("@crypto/sodium");
 const { decryptMeta } = await import("@crypto/item");
 const { Sha256 } = await import("@crypto/sha256");
@@ -66,6 +66,20 @@ describe("uploadShared", () => {
     const sent = srv.bodies.get(`POST /api/items/${srv.id}/finalize`).wrapped_item_key;
     expect(own).toEqual([["u1", srv.id, sent]]);
     expect(unb64(s, sent).length).toBeGreaterThan(32);
+  });
+
+  it("stopped by a lock: says so, and that it can be started again after unlocking (a sign-out says otherwise)", async () => {
+    srv.id = "3c".repeat(16);
+    const me = { user: { id: "u1" } };
+    for (const [after, locked] of [[{ me, masterKey: null }, true], [{ me: null, masterKey: null }, false]] as const) {
+      sess.now = { me, masterKey: new Uint8Array(32) };
+      try {
+        const e = await uploadShared(file, () => { sess.now = after; }, { cancelled: false }).catch((x) => x);
+        expect(e).toBeInstanceOf(SignedOut);
+        expect(e.locked).toBe(locked);
+        expect(e.message).toBe(locked ? "Upload stopped because the app locked. Unlock to start it again." : "Stopped: you signed out or locked the app.");
+      } finally { sess.now = {}; }
+    }
   });
 });
 
@@ -125,5 +139,7 @@ describe("the uploads' notification", () => {
     expect(uploadsSummary(0, 0)).toBeNull();
     expect(uploadsSummary(3, 0)).toEqual({ title: "Upload done", text: "3 files uploaded." });
     expect(uploadsSummary(1, 2)).toEqual({ title: "Upload incomplete", text: "1 file uploaded. 2 files didn't upload. Open Cipherfilm to try again." });
+    expect(uploadsSummary(1, 2, true)).toEqual({ title: "Upload stopped", text: "1 file uploaded. Upload stopped because the app locked. Unlock to start it again." });
+    expect(uploadsSummary(0, 1, true)).toEqual({ title: "Upload stopped", text: "Upload stopped because the app locked. Unlock to start it again." });
   });
 });

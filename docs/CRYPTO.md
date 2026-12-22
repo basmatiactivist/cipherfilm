@@ -52,6 +52,44 @@ The recoveryKey is high-entropy, so it is not stretched; its verifier is still h
 
 The item id inside the sealed plaintext binds the key to its item, as the AD does for version 1. The app pins `pk` when backup is turned on, after checking it equals `scalarmult_base(sk)` for the private key it opens with the master key, so a server that later swaps the stored public key cannot redirect new uploads to a key of its own. Readers (web, Android, `cipherfilm-decrypt`, the `cipherfilm` command-line tool) open such keys with the private key from `wrapped_privkey` and compute the public half themselves. Consequence: the backup can add items but read none. The same is true of anyone who holds the public key — including the server — so the server could insert items into a library (it still cannot read any); this is the price of uploading without the master key. Test vector: `tools/decrypt/testdata/vectors.json` (`sealed`).
 
+**Sealed blobs, version 3 (post-quantum).** Version 2 rests on X25519 alone: whoever keeps a copy of the server's data
+today could open those blobs once a large quantum computer can compute the private key from the stored public key
+("harvest now, decrypt later"). Version 3 seals to a second account key pair, **X-Wing** (`crypto_kem_xwing`,
+X25519 combined with ML-KEM-768; a blob stays closed while either of the two holds):
+
+```
+kemSeed            = KDF(masterKey, "KEMSEED1", 1)
+(kemPk, kemSk)     = crypto_kem_xwing_seed_keypair(kemSeed)        kemPk 1216 B, kemSk 32 B
+(ct, ss)           = crypto_kem_xwing_enc(kemPk)                   ct 1120 B, ss 32 B
+key                = KDF(ss, "SEALEDV3", 1)
+wrapped            = 0x03 || ct(1120) || nonce(24) || AEAD(plaintext, ad = label, key)
+```
+
+`label` is `"sealed/item"` for an item key and `"sealed/index"` for an index entry; the plaintexts are the same as in
+version 2 (`itemKey(32) || itemId(16)`, and `itemId(16) || sodium_pad(JSON, 512)`), so an item key is 1209 bytes.
+The key pair is derived, not stored: every client that holds the master key computes it, so a password change or a
+recovery keeps it. The server stores only `kem_pubkey` (account bundle, `PUT /api/me/kem-pubkey`); the clients that
+hold the master key set it when it is missing or differs from the one they compute. The Android background backup
+pins `kemPk` the same way it pins the X25519 key (only after checking it against the one it derives from the master
+key) and seals new item keys and index entries with version 3 from then on; until it has pinned one, it keeps
+writing version 2. Every reader opens versions 2 and 3.
+
+Once a phone has pinned `kemPk` for an account and server it keeps writing version 3: a later account bundle
+without `kem_pubkey` is reported as a backup problem, not answered by falling back to version 2, so a server can't
+quietly downgrade it. Before the first pin, a server whose bundle has no `kem_pubkey` field (an older server) gets
+version 2 as before.
+
+Existing version-2 blobs are moved off X25519 by the phone that made them: an item key that the phone's own-upload
+record proves it uploaded is wrapped again under the master key as version 1 (`POST /api/items/{id}/rewrap`, which
+only replaces a version-2 key with a version-1 key, after the phone has checked that the new one opens to the same
+key), and the indexing phone seals its index entries again as version 3. No other client re-wraps: anyone holding the
+public key, the server included, can make a version-2 key, and version 1 counts as made by the owner's devices
+(docs/THREAT_MODEL.md), so a client that can't prove where a key came from must leave it sealed. Version-2 keys from a
+phone that is gone stay version 2. None of this helps against a copy taken before; it stops new X25519-only blobs from
+piling up. Version 3 needs current readers on every device of the account: an older app or command-line tool shows a
+version-3 item as one it can't open (nothing is deleted). Test vectors: `tools/decrypt/testdata/xwing.json` (made by `xwing-gen.c` with libsodium; the
+command-line tools compute X-Wing from Go's `crypto/mlkem`, `crypto/ecdh` and `crypto/sha3` and must match them).
+
 ### Search index entries and the people list
 
 Index entries (what the phone found in a photo) use the sealed format too, with the item id inside:
@@ -117,14 +155,20 @@ Failure policy: any AEAD failure aborts decryption for that object, nothing is r
 
 `masterKey` lives in the page's memory (`web/src/state.ts`, on the main thread), never in storage in the clear. To
 survive a reload of the same tab (`web/src/keep.ts`), it is encrypted at unlock with AES-256-GCM under a random,
-non-extractable WebCrypto key that the browser keeps in IndexedDB (one per account, the user id as associated data);
-the ciphertext goes into `sessionStorage`, which belongs to that tab only. A reload finds both and checks that the key
-opens the account's private key before using it; a new tab finds no ciphertext and asks for the password. Because a
-browser gives a reopened tab or a restored session its `sessionStorage` back, the ciphertext counts only for a real
-reload: the browser reports the navigation as a reload and the page was left (pagehide) less than 30 seconds before.
-Anything else (a reopened or restored tab, typing the address or a bookmark, going back to the app from another site
-when the browser didn't keep the page, a phone browser reloading a tab it had dropped) asks for the password. Lock deletes the ciphertext; sign-out, an ended session and a sign-out from another device delete the
-IndexedDB keys of every account as well. A key that is still being stored when the tab locks is not written.
+non-extractable WebCrypto key made for that tab and unlock and kept in IndexedDB under a random id (the user id as
+associated data). The ciphertext stays in the page's memory and is written to that tab's `sessionStorage` only on
+pagehide; the next page takes it out at once, deletes that AES key, and checks that the key opens the account's private
+key before using it. A page that goes away before it kept anything leaves the slot alone, so a page reloaded again
+while still starting doesn't lose what the page before kept. Because a browser gives a reopened tab or a restored session its `sessionStorage` back, the
+ciphertext counts only for a real reload: the browser reports the navigation as a reload and the page was left less
+than 30 seconds before. Anything else (a reopened or restored tab, typing the address or a bookmark, going back to the
+app from another site when the browser didn't keep the page, a phone browser reloading a tab it had dropped) asks for
+the password. Lock deletes the tab's AES key; sign-out, an ended session and a sign-out from another device delete every
+one. Each page holds a Web Lock named after its key, and each page start or unlock notes the keys that no open page
+holds (tabs closed while unlocked) and deletes those still unheld 30 seconds later, so a reload under way in another
+tab can take its own first. A key that is still being stored when the tab locks is deleted. Limit: a tab closed
+or a browser quit while unlocked leaves its key and ciphertext on disk until 30 seconds after the next page of the app starts
+(docs/THREAT_MODEL.md).
 
 ## 7. Randomness and memory hygiene
 

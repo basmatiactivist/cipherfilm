@@ -8,6 +8,7 @@ const t = vi.hoisted(() => ({
   listeners: {} as Record<string, (e: { why: string }) => void>,
   appState: [] as ((s: string) => void)[], idle: [] as (() => void)[], file: "", afterUnlock: 0,
   ownPrompt: null as null | (<T>(show: () => Promise<T>) => Promise<T>),
+  wipes: [] as (() => void)[],
 }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
   default: {
@@ -29,6 +30,7 @@ vi.mock("./session", () => ({
   lockAfterUnlock: () => { t.afterUnlock++; },
   setOwnPrompt: (f: <T>(show: () => Promise<T>) => Promise<T>) => { t.ownPrompt = f; },
   onSignOut: () => {},
+  onWipe: (f: () => void) => { t.wipes.push(f); },
 }));
 vi.mock("./upload", () => ({ uploadsRunning: () => t.uploads, onUploadsIdle: (f: () => void) => { t.idle.push(f); return () => {}; } }));
 
@@ -37,7 +39,7 @@ const fire = (why = "timer") => t.listeners.onLockDue({ why });
 
 async function started(file = "") {
   vi.resetModules();
-  Object.assign(t, { now: 1_000_000, phase: "unlocked", uploads: 0, locks: [], timer: -1, screen: false, listeners: {}, appState: [], idle: [], file, afterUnlock: 0 });
+  Object.assign(t, { now: 1_000_000, phase: "unlocked", uploads: 0, locks: [], timer: -1, screen: false, listeners: {}, appState: [], idle: [], file, afterUnlock: 0, wipes: [] });
   const m = await import("./autolock");
   m.startAutoLock();
   return m;
@@ -90,6 +92,64 @@ describe("automatic lock", () => {
     expect(t.timer).toBe(2000);
     fire();
     expect(t.locks).toEqual([false]);
+  });
+
+  it("waits for uploads at most UPLOADS_MAX after it was due, then locks anyway (by the native timer)", async () => {
+    const { UPLOADS_MAX } = await started();
+    app("background");
+    t.uploads = 1;
+    fire(); // due: waits, with the native timer at the latest moment
+    expect(t.locks).toEqual([]);
+    expect(t.timer).toBe(UPLOADS_MAX);
+    t.now += UPLOADS_MAX / 2;
+    fire(); // fired early (another file, say): still waits, for the rest of the time only
+    expect(t.locks).toEqual([]);
+    expect(t.timer).toBe(UPLOADS_MAX / 2);
+    t.now += UPLOADS_MAX / 2;
+    fire();
+    expect(t.locks).toEqual([false]); // the upload still runs: it stops at the lock
+  });
+
+  it("keeps the latest moment across coming back and leaving again, and across files of a share", async () => {
+    const { UPLOADS_MAX } = await started();
+    app("background");
+    t.uploads = 1;
+    fire();
+    t.now += 60_000;
+    app("active"); // in the app: the lock still waits for the uploads, until the same latest moment
+    expect(t.timer).toBe(UPLOADS_MAX - 60_000);
+    t.now += 60_000;
+    app("background"); // one native timer: the sooner of this trip's limit and the latest moment
+    expect(t.timer).toBe(Math.min(5 * 60 * 1000, UPLOADS_MAX - 120_000));
+    // one file ends, the next starts at once: no new wait
+    t.idle.forEach((f) => f());
+    expect(t.timer).toBe(2000);
+    t.now += 2000;
+    fire();
+    expect(t.locks).toEqual([]);
+    expect(t.timer).toBe(UPLOADS_MAX - 122_000);
+    t.now += UPLOADS_MAX;
+    app("active"); // back after the latest moment: locks at once
+    expect(t.locks).toEqual([false]);
+  });
+
+  it("a lock by another way while one waits for uploads leaves no deadline behind for the next unlock", async () => {
+    await started();
+    app("background");
+    t.uploads = 1;
+    fire(); // due: waits for the upload
+    t.now += 60_000;
+    app("active");
+    // Lock now (or shaking, or a sign-out): session.ts runs every wipe handler
+    t.wipes.forEach((f) => f()); t.phase = "locked";
+    // unlocked again much later, and off to the photo picker: no lock at once from the old deadline
+    t.phase = "unlocked"; t.uploads = 0;
+    t.now += 60 * 60 * 1000;
+    app("active");
+    expect(t.timer).toBe(-1);
+    app("background");
+    expect(t.timer).toBe(5 * 60 * 1000);
+    expect(t.locks).toEqual([]);
   });
 
   it("does not lock again between two files when nothing was due", async () => {

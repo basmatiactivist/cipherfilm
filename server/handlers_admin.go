@@ -161,6 +161,7 @@ func (a *App) adminPatchUser(w http.ResponseWriter, r *http.Request, u *user, s 
 			// its devices learn they were signed out on purpose and delete what they keep
 			a.remember(`user_id=?`, id)
 			a.db.Exec(`DELETE FROM sessions WHERE user_id=?`, id)
+			a.moveEpoch(id) // nor are its browsers known ones any more, should it be enabled again
 			// and its open invites go: enabling the account again must not bring them back
 			a.dropInvitesOf(id, `1`)
 			a.revokeTickets(id)

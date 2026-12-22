@@ -13,7 +13,7 @@ import N from "../modules/cf-native/src/CfNativeModule";
 import { ApiError, putBytes } from "./api";
 import { forgetPictures, NOT_OWNED, ownedHere, writable, writeMeta, type Item, type ItemMeta } from "./library";
 import { decryptTo, OUT, safeName, sweepLater } from "./outbox";
-import { session } from "./session";
+import { currentUnlock, type Unlock } from "./unlock";
 import { t } from "./i18n";
 import { PREVIEW_PX, THUMB_PX } from "./upload";
 
@@ -132,13 +132,16 @@ export async function render(src: Upright, e: Edit | undefined, maxPx: number, q
 const tooOld = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 405)
   ? new Error(t("Couldn't save the edited photo: this server can't store edits yet. Ask whoever runs it to update it.")) : e;
 
-/** New thumbnail and preview drawn with the edit, stored with the item; resolves with the version name they go by. */
-async function storePictures(it: Item, src: Upright, e: Edit | undefined): Promise<string> {
+/** New thumbnail and preview drawn with the edit, stored with the item; resolves with the version name they go by.
+ *  Each is encrypted only while the unlock the save began in still holds (a lock meanwhile zeroed the item key). */
+async function storePictures(it: Item, src: Upright, e: Edit | undefined, u: Unlock): Promise<string> {
   const s = await getSodium();
   const thumb = await render(src, e, THUMB_PX, 0.82);
   const preview = await render(src, e, PREVIEW_PX, 0.85);
   try {
+    u.check(it.itemKey);
     await putBytes(`/api/items/${it.id}/replace/thumb`, encryptThumb(s, thumb, it.itemKey!, it.id));
+    u.check(it.itemKey);
     await putBytes(`/api/items/${it.id}/replace/preview`, encryptPreview(s, preview, it.itemKey!, it.id));
   } catch (x) { throw tooOld(x); } finally { thumb.fill(0); preview.fill(0); }
   return versionName(s.randombytes_buf(8));
@@ -150,7 +153,8 @@ async function storePictures(it: Item, src: Upright, e: Edit | undefined): Promi
  * happens (for the progress).
  */
 export async function saveEdit(it: Item, next: ItemMeta, onStep?: (label: string, progress: number) => void, opened?: Opened | null): Promise<void> {
-  if (!session().masterKey || !it.itemKey) throw new Error(t("Unlock your library first."));
+  const u = currentUnlock(); // the whole save belongs to this unlock: after a lock nothing more is encrypted or sent
+  u.check(it.itemKey);
   if (!writable(it)) throw new Error(t("This item's newest details aren't known on this phone. Reload the library and try again."));
   // before anything is made with the item key (the new pictures too)
   if (!(await ownedHere(it))) throw new Error(NOT_OWNED());
@@ -165,7 +169,7 @@ export async function saveEdit(it: Item, next: ItemMeta, onStep?: (label: string
     try {
       onStep?.(t("Making the new pictures"), 0);
       src = await upright(o, sourcePx(e, PREVIEW_PX));
-      meta = withPicture(next, e, await storePictures(it, src, e));
+      meta = withPicture(next, e, await storePictures(it, src, e, u));
     } finally {
       if (src) dropFile(src.uri);
       if (!opened) closeOriginal(o);
@@ -173,7 +177,7 @@ export async function saveEdit(it: Item, next: ItemMeta, onStep?: (label: string
   }
   onStep?.(t("Saving"), 0);
   // the next version, made from the copy decrypted here; refused (MetaChanged) when another device changed it meanwhile
-  await writeMeta(it, meta);
+  await writeMeta(it, meta, u);
   if (newPictures) forgetPictures(it.id);
 }
 

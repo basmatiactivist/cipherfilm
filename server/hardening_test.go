@@ -241,6 +241,77 @@ func TestLimiterSweepsAtMostOnceAMinute(t *testing.T) {
 	}
 }
 
+// A source-keyed limiter keeps at most its number of keys: when full, expired ones go first, then the oldest, so a new
+// key is always counted (a flood of keys can't turn everyone else away) and the newest counts stay. A refunded
+// attempt leaves no key behind. Limiters keyed by account or session have no such bound and never drop a count.
+func TestLimiterKeysAreBounded(t *testing.T) {
+	now := time.Now()
+	l := newSourceLimiter(time.Minute, 3)
+	l.now = func() time.Time { return now }
+	l.keys = 100
+	for i := 0; i < 100; i++ {
+		now = now.Add(time.Millisecond)
+		if !l.take(fmt.Sprint(i)) {
+			t.Fatalf("key %d refused", i)
+		}
+	}
+	l.take("99")
+	l.take("99")
+	now = now.Add(time.Millisecond)
+	if !l.take("new") {
+		t.Fatal("a new key was refused when the limiter was full")
+	}
+	if len(l.m) > 100 || l.m["0"] != nil || l.m["new"] == nil {
+		t.Fatalf("not the oldest dropped: %d keys", len(l.m))
+	}
+	if l.take("99") {
+		t.Fatal("a newer key's count was dropped")
+	}
+	// the same with every window ending at the same moment
+	same := newSourceLimiter(time.Minute, 3)
+	same.now = func() time.Time { return now }
+	same.keys = 100
+	for i := 0; i < 1000; i++ {
+		if !same.take(fmt.Sprint(i)) || len(same.m) > 100 {
+			t.Fatalf("key %d: %d keys", i, len(same.m))
+		}
+	}
+	// refunds leave nothing behind
+	at, ok := reserve(slot{l, "r", false})
+	if !ok {
+		t.Fatal("reserve")
+	}
+	at.refund()
+	if l.m["r"] != nil {
+		t.Fatal("a refunded reservation stayed")
+	}
+	// keyed by account: no bound, nothing dropped
+	acct := newLimiter(time.Minute, 3)
+	for i := 0; i < limiterKeys+10; i++ {
+		acct.take(fmt.Sprint(i))
+	}
+	if len(acct.m) != limiterKeys+10 {
+		t.Fatalf("an account-keyed limiter dropped counts: %d", len(acct.m))
+	}
+}
+
+// A flood of sign-in attempts from many sources, each with another e-mail address, fills the source-keyed limiters,
+// but a person signing in from a new browser afterwards is still let in.
+func TestALimiterFloodDoesntBlockAFreshSignIn(t *testing.T) {
+	e := newEnv(t)
+	_, ab := e.setupAdmin("admin@x.org")
+	e.app.loginIP.keys, e.app.loginAcct.keys = 1000, 1000
+	for i := 0; i < 1000; i++ {
+		src := fmt.Sprintf("2001:db8:%x::/64", i)
+		e.app.loginIP.take("login|" + src)
+		e.app.loginAcct.take(fmt.Sprintf("login|nobody%d@x.org|%s", i, src))
+	}
+	e.login("admin@x.org", ab)
+	if len(e.app.loginIP.m) > 1000 || len(e.app.loginAcct.m) > 1000 {
+		t.Fatalf("over the bound: %d %d", len(e.app.loginIP.m), len(e.app.loginAcct.m))
+	}
+}
+
 // The HEIC policy (which allows eval) goes only to files under /heic/ after the path is resolved; frames are refused.
 func TestHeicPolicyOnlyForHeicFiles(t *testing.T) {
 	e := newEnv(t)

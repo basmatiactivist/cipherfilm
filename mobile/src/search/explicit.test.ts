@@ -22,6 +22,9 @@ const st = vi.hoisted(() => ({
   text: new Uint8Array(0) as Uint8Array,
   files: new Map<string, string>(),
   master: new Uint8Array(32).fill(7),
+  kem: true, // the server knows version 3 (its bundle has kem_pubkey)
+  pinned: "", // the X-Wing key pinned in the search settings
+  sealed: [] as number[], // the version of each entry sent: 2, or 3
   vision: { clip: null as string | null, dir: null as string | null, text: false, image: false, faces: false },
 }));
 vi.mock("expo-file-system", () => {
@@ -70,9 +73,18 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
 }));
 vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32), sk: new Uint8Array(32) }) }));
 vi.mock("@crypto/search", () => ({
-  openIndexEntry: (_s: unknown, blob: Uint8Array) => dec(blob),
+  openIndexEntry: (_s: unknown, blob: Uint8Array) => dec(blob[0] === 2 ? blob.subarray(1) : blob), // 2: a version 2 entry
   sealIndexEntry: (_s: unknown, e: unknown) => new TextEncoder().encode(JSON.stringify(e)),
   decryptPeople: () => (st.explicit ? { explicit: true } : {}),
+  entryText: (e: { t?: string }) => (e.t ?? "").trim(),
+}));
+// the seal (crypto/sealed3.ts) is a stand-in too: version 3 as plain JSON, version 2 with a 2 in front
+vi.mock("../crypto/sealed3", async (orig) => ({
+  ...(await orig<typeof import("../crypto/sealed3")>()),
+  sealIndexEntryTo: (_s: unknown, e: unknown, to: { kemPk?: Uint8Array | null }) => {
+    const json = new TextEncoder().encode(JSON.stringify(e));
+    return to.kemPk ? json : new Uint8Array([2, ...json]);
+  },
 }));
 vi.mock("../api", () => ({
   api: async (method: string, path: string, body?: { data_enc: string; model: string }) => {
@@ -88,7 +100,9 @@ vi.mock("../api", () => ({
     if (method === "PUT" && body) {
       const id = path.split("/")[3], fam = body.model.split(/[+/]/)[0] as "mcs2" | "laionb32";
       if (fam !== "laionb32") throw Object.assign(new Error("update the app"), { status: 409, code: "not_indexer" });
-      st.puts.push({ id, model: body.model, faces: dec(unb64u(body.data_enc)).faces });
+      const sent = unb64u(body.data_enc);
+      st.sealed.push(sent[0] === 2 ? 2 : 3);
+      st.puts.push({ id, model: body.model, faces: dec(sent[0] === 2 ? sent.subarray(1) : sent).faces });
       st.server[fam] = [...st.server[fam].filter((e) => e.item_id !== id), { item_id: id, data_enc: body.data_enc, updated_at: ++st.clock }];
       st.server.mcs2 = st.server.mcs2.filter((e) => e.item_id !== id); // as the server does: the new entry replaces it
       return {};
@@ -102,14 +116,14 @@ vi.mock("../ownUploads", () => ({ matchable: async () => [] }));
 vi.mock("../session", () => ({
   onWipe: () => {},
   refreshMe: async () => null,
-  session: () => ({ me: { user: { id: "alice", email: "alice@x.test", nsfw: true }, wrapped_privkey: "", pubkey: b64u(new Uint8Array(32)), session_id: "s", indexer: "s" }, masterKey: st.master }),
+  session: () => ({ me: { user: { id: "alice", email: "alice@x.test", nsfw: true }, wrapped_privkey: "", pubkey: b64u(new Uint8Array(32)), session_id: "s", indexer: "s", ...(st.kem ? { kem_pubkey: "" } : {}) }, masterKey: st.master }),
 }));
 vi.mock("../store", () => ({ explicitSearchOffered: () => st.offered }));
 vi.mock("../library", () => ({ imageBytes: async () => new Uint8Array(4) }));
 vi.mock("../prints", () => ({ fingerprint: async () => "" }));
 vi.mock("../keepAlive", () => ({ keepRunning: () => true, letGo: () => {}, onlyHolder: () => true }));
 vi.mock("./settings", () => ({
-  loadSettings: async () => ({ enabled: true, faces: st.faces, background: false, wifiOnly: false, chargingOnly: false, asked: true }),
+  loadSettings: async () => ({ enabled: true, faces: st.faces, background: false, wifiOnly: false, chargingOnly: false, asked: true, userId: "alice", ...(st.pinned ? { kemPubkey: st.pinned } : {}) }),
   saveSettings: async () => {}, settingsDir: () => ({}),
 }));
 vi.mock("./models", async (orig) => ({ ...(await orig<typeof import("./models")>()), haveModels: async () => true, downloadModels: async () => {}, dropOtherModels: () => [] }));
@@ -126,7 +140,7 @@ const textOf = (k: number) => new Uint8Array(halfs(conceptData().vecs.slice(k * 
 
 beforeEach(() => {
   engine.forgetSearch(false); // a fresh start: nothing in memory or the cache here
-  Object.assign(st, { explicit: false, offered: true, faces: true, server: { mcs2: [], laionb32: [] }, clock: 1, puts: [], gets: [], deletes: [], analyzed: [], opens: [], searches: [] });
+  Object.assign(st, { explicit: false, offered: true, faces: true, server: { mcs2: [], laionb32: [] }, clock: 1, puts: [], gets: [], deletes: [], analyzed: [], opens: [], searches: [], kem: true, sealed: [], pinned: "" });
   st.files.clear();
   st.vision = { clip: null, dir: null, text: false, image: false, faces: false };
 });
@@ -178,6 +192,50 @@ describe("moving to one model", () => {
     await engine.startSearch([item, ...other] as never[]); // a can't be indexed (no picture); b can
     expect(st.puts.map((p) => p.id)).toEqual([B]);
     expect(st.deletes).toEqual(["/api/index?model=mcs2"]); // everything that can be indexed has the new entry
+  });
+});
+
+describe("index entries of version 2", () => {
+  const v2 = (e: unknown) => b64u(new Uint8Array([2, ...new TextEncoder().encode(JSON.stringify(e))]));
+
+  it("the indexing phone seals them again with version 3, as they are, under the same model; once", async () => {
+    st.server.laionb32 = [
+      { item_id: A, data_enc: v2({ v: 1, m: L, clip: "AQ", faces: [FACE] }), updated_at: 1 },
+      { item_id: B, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [] }), updated_at: 2 }, // version 3 already
+    ];
+    st.clock = 5;
+    await engine.startSearch(lib([A, B]));
+    expect(st.analyzed).toEqual([]); // nothing computed again
+    expect(st.puts).toEqual([{ id: A, model: L, faces: [FACE] }]);
+    expect(st.sealed).toEqual([3]);
+    st.puts = [];
+    await engine.startSearch(lib([A, B]));
+    expect(st.puts).toEqual([]);
+  });
+
+  it("with a server from before version 3: new entries with version 2, nothing sealed again", async () => {
+    st.kem = false; // its bundle has no kem_pubkey
+    st.server.laionb32 = [{ item_id: A, data_enc: v2({ v: 1, m: L, clip: "AQ", faces: [FACE] }), updated_at: 1 }];
+    st.clock = 5;
+    await engine.startSearch(lib([A, B])); // b has no entry yet
+    expect(st.puts.map((p) => p.id)).toEqual([B]);
+    expect(st.sealed).toEqual([2]);
+  });
+
+  it("with a key pinned, a bundle without kem_pubkey writes nothing (no version 2 again); search still works", async () => {
+    st.pinned = b64u(new Uint8Array(1216).fill(1));
+    st.kem = false;
+    st.server.laionb32 = [{ item_id: A, data_enc: v2({ v: 1, m: L, clip: "AQ", faces: [FACE] }), updated_at: 1 }];
+    st.clock = 5;
+    await engine.startSearch(lib([A, B]));
+    expect(st.puts).toEqual([]);
+    expect(st.analyzed).toEqual([]);
+    expect(engine.searchProgress()).toMatchObject({ phase: "ready" });
+  });
+
+  it("with a server that knows version 3, new entries are sealed with version 3", async () => {
+    await engine.startSearch(lib([C]));
+    expect(st.sealed).toEqual([3]);
   });
 });
 

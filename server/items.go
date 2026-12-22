@@ -82,6 +82,7 @@ func (a *App) itemRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/items/{id}/replace/preview", a.auth(false, a.replaceAux("preview", maxPreviewBytes, "has_preview")))
 	m.HandleFunc("POST /api/items/{id}/finalize", a.auth(false, a.finalizeItem))
 	m.HandleFunc("PUT /api/items/{id}/meta", a.auth(false, a.putMeta))
+	m.HandleFunc("POST /api/items/{id}/rewrap", a.auth(false, a.rewrapItemKey))
 	m.HandleFunc("GET /api/items/{id}/segments/{n}", a.auth(false, a.getBlob("seg")))
 	m.HandleFunc("GET /api/items/{id}/thumb", a.auth(false, a.getBlob("thumb")))
 	m.HandleFunc("GET /api/items/{id}/preview", a.auth(false, a.getBlob("preview")))
@@ -640,7 +641,7 @@ func (a *App) finalizeItem(w http.ResponseWriter, r *http.Request, u *user, s *s
 		return
 	}
 	meta, err := b64.DecodeString(req.MetaEnc)
-	badKey := checkLen(req.WrappedItemKey, wrappedLen) != nil && checkLen(req.WrappedItemKey, sealedItemKeyLen) != nil
+	badKey := !itemKeyOK(req.WrappedItemKey)
 	if badKey || err != nil || len(meta) < 1+24+16 || len(meta) > maxMetaBytes {
 		fail(w, 400, "invalid request")
 		return
@@ -742,6 +743,55 @@ func (a *App) putMeta(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 	}
 	a.changed(u.ID, tItems)
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// rewrapRead runs between reading the stored key and replacing it: the tests change the key there.
+var rewrapRead = func() {}
+
+// rewrapItemKey replaces an item key sealed with version 2 (X25519 alone) by the same key wrapped again under the
+// master key (version 1), so the item no longer rests on X25519 (docs/CRYPTO.md, sealed blobs version 3). The client
+// checked that the new key opens to the same item key; the server can't, and so only ever lets a version-2 key be
+// replaced, never another kind, and only by a version-1 key. The change is made only if the key is still the one read
+// here (a concurrent change answers 409), and reaches the other devices like any other (items_rev_upd).
+func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	it, ok := a.owned(w, r, u)
+	if !ok {
+		return
+	}
+	var req struct {
+		WrappedItemKey string `json:"wrapped_item_key"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if nk, err := b64.DecodeString(req.WrappedItemKey); err != nil || len(nk) != wrappedLen || nk[0] != 0x01 {
+		fail(w, 400, "invalid request")
+		return
+	}
+	if it.State != "ready" {
+		fail(w, 409, "this upload isn't finished")
+		return
+	}
+	var old string
+	if err := a.db.QueryRow(`SELECT COALESCE(wrapped_item_key,'') FROM items WHERE id=? AND user_id=?`, it.ID, u.ID).Scan(&old); err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	rewrapRead()
+	if cur, err := b64.DecodeString(old); err != nil || len(cur) == 0 || cur[0] != 0x02 {
+		writeJSON(w, 409, map[string]string{"error": "not_sealed", "code": "not_sealed"})
+		return
+	}
+	// the key counts toward the storage limit as at finalize; the new one is smaller, so nothing is reserved
+	grow := int64(len(req.WrappedItemKey) - len(old))
+	res, err := a.db.Exec(`UPDATE items SET wrapped_item_key=?, stored_bytes=MAX(0, stored_bytes+?) WHERE id=? AND user_id=? AND state='ready' AND wrapped_item_key=?`,
+		req.WrappedItemKey, grow, it.ID, u.ID, old)
+	if rowsAffected(res, err) != 1 {
+		fail(w, 409, "the item changed meanwhile")
+		return
+	}
+	a.changed(u.ID, tItems)
+	noContent(w)
 }
 
 // sha256Hex is a SHA-256 in lowercase hex, as apps send the base of a metadata change.

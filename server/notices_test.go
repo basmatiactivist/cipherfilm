@@ -217,6 +217,56 @@ func TestNewRecoveryKeyIsNoticedElsewhere(t *testing.T) {
 	}
 }
 
+// A recovery key made from another session isn't replaced by a password change: the device that changes the password
+// (after it, the only one signed in) is told again where that key was made, also when it had dismissed the first
+// notice, and the answer says so. A key made by the changing session itself tells nothing.
+func TestPasswordChangeTellsOfARecoveryKeyMadeElsewhere(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	owner, ab := e.setupAdmin("admin@x.org")
+	thief := e.login("admin@x.org", ab)
+	clk.tick(time.Second)
+	newKey := func(c *client) {
+		t.Helper()
+		if code, out := c.do("POST", "/api/auth/recovery-key", map[string]any{"current_auth": ab["auth"],
+			"wrapped_master_recovery": rb(wrappedLen), "recovery_verifier": rb(32)}, true); code != 200 {
+			t.Fatalf("new recovery key: %d %v", code, out)
+		}
+	}
+	dismissAll := func(c *client) {
+		_, out := c.do("GET", "/api/me/notices", nil, false)
+		for _, n := range out["notices"].([]any) {
+			c.do("POST", "/api/me/notices/"+itoa(int64(n.(map[string]any)["id"].(float64)))+"/dismiss", nil, true)
+		}
+	}
+	newKey(thief)
+	dismissAll(owner)
+	clk.tick(time.Second)
+	nb := bundle()
+	code, out := owner.do("POST", "/api/auth/password", map[string]any{"current_auth": ab["auth"], "new_auth": nb["auth"],
+		"new_kdf": nb["kdf"], "new_wrapped_master_pw": nb["wrapped_master_pw"]}, true)
+	if code != 200 || out["recovery_key_elsewhere"] != true {
+		t.Fatalf("password change: %d %v", code, out)
+	}
+	if k := shownKinds(t, owner); len(k) != 1 || k[0] != noticeRecoveryKey {
+		t.Fatalf("not told again: %v", k)
+	}
+	// once the person made a new key themselves, a later password change has nothing to tell
+	dismissAll(owner)
+	ab = with(ab, "auth", nb["auth"])
+	newKey(owner)
+	clk.tick(time.Second)
+	nb = bundle()
+	code, out = owner.do("POST", "/api/auth/password", map[string]any{"current_auth": ab["auth"], "new_auth": nb["auth"],
+		"new_kdf": nb["kdf"], "new_wrapped_master_pw": nb["wrapped_master_pw"]}, true)
+	if code != 200 || out["recovery_key_elsewhere"] != false {
+		t.Fatalf("password change after making a key here: %d %v", code, out)
+	}
+	if k := shownKinds(t, owner); len(k) != 0 {
+		t.Fatalf("told of its own key: %v", k)
+	}
+}
+
 // A change to two-step sign-in is dismissed per device: another session held by whoever made the change (older than
 // the one that made it, so it is shown the notice too) takes it down only for itself, not on the person's devices.
 func TestTwoFactorChangeNoticeIsDismissedPerDevice(t *testing.T) {

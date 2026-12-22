@@ -64,6 +64,9 @@ func findBackup(root string) (dbPath, blobs string, err error) {
 	return "", "", fmt.Errorf("no Cipherfilm data found in %s: expected app.db (or backup/app.db) next to a blobs/ folder. If you have a .tar file, extract it first", root)
 }
 
+// backupDSN are the connection settings for a backup's database (see openBackup).
+const backupDSN = "?_defensive=1&_pragma=busy_timeout(5000)&_pragma=trusted_schema(0)&_query_only=1"
+
 // openBackup copies the database aside (so a live volume copy with a -wal file replays cleanly and the original is never touched).
 func openBackup(root string) (*backupDir, error) {
 	dbPath, blobs, err := findBackup(root)
@@ -84,7 +87,11 @@ func openBackup(root string) (*backupDir, error) {
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(tmp, "app.db")+"?_pragma=busy_timeout(5000)")
+	// the database comes from wherever the backup was kept, so it is treated as hostile: its schema (views, triggers,
+	// defaults) may call no function that isn't harmless (trusted_schema off), nothing is written to it (query_only),
+	// and defensive mode keeps statements from editing the schema or the file underneath SQLite. The driver never
+	// enables extension loading, so load_extension() isn't there at all.
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(tmp, "app.db")+backupDSN)
 	if err != nil {
 		os.RemoveAll(tmp)
 		return nil, err

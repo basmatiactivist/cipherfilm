@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(async () => null), setItemAsync: vi.fn(async () => {}) }));
+vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(async () => null), setItemAsync: vi.fn(async () => {}), deleteItemAsync: vi.fn(async () => {}) }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: { scheme: "cipherfilm" } } }));
 
 const h = await import("./passkeyHandoff");
@@ -15,7 +15,7 @@ const answer = (origin: string, type: string, challenge: string, extra: object =
 
 describe("passkeys through the browser", () => {
   it("takes the browser for a server on a private network, Android's own way for any other", async () => {
-    for (const s of ["https://photos.example-tailnet.ts.net", "https://192.168.1.20:8443", "https://10.0.0.5", "https://nas.local", "https://100.64.0.5", "https://localhost:8443"]) {
+    for (const s of ["https://192.168.1.20:8443", "https://10.0.0.5", "https://nas.local", "https://100.64.0.5", "https://localhost:8443"]) {
       expect(await h.viaBrowser(s), s).toBe(true);
     }
     for (const s of ["https://[fd00::1]:8443", "https://[fc12:3456::9]", "https://[fe80::1%25wlan0]", "https://[::1]", "https://127.0.0.1"]) {
@@ -30,10 +30,17 @@ describe("passkeys through the browser", () => {
     }
   });
 
-  it("remembers a server Android refused", async () => {
+  it("counts no *.ts.net name as private: one can be published to the internet (its page could read the passkey's secret)", async () => {
+    for (const s of ["https://photos.example-tailnet.ts.net", "https://box.tail1234.ts.net:8443", "https://ts.net"]) {
+      expect(h.privateHost(h.hostOf(s)), s).toBe(false);
+      expect(await h.viaBrowser(s), s).toBe(false);
+    }
+  });
+
+  it("never remembers a server Android refused: a public server always gets Android's own dialog first", async () => {
+    expect("rememberBrowser" in h).toBe(false);
     expect(await h.viaBrowser("https://photos.example.net")).toBe(false);
-    h.rememberBrowser("https://photos.example.net/");
-    expect(await h.viaBrowser("https://photos.example.net")).toBe(true);
+    expect(await h.viaBrowser("https://photos.example.net")).toBe(false);
   });
 
   it("puts what to do in the fragment, never in what the server is sent", () => {

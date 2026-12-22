@@ -15,12 +15,14 @@ const st = vi.hoisted(() => ({
   facts: [] as unknown[],
   seen: [] as Record<string, unknown>[],
   found: [] as unknown[],
-  wipe: null as (() => void) | null,
+  wipes: [] as (() => void)[], // every module's handler (reviews.ts, unlock.ts): a lock runs them all
+  master: new Uint8Array(32).fill(1),
+  keys: [] as number[][],
 }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: {} }));
 vi.mock("@crypto/search", () => ({
   decryptReviews: () => JSON.parse(JSON.stringify(st.server!.doc)),
-  encryptReviews: (_s: unknown, d: unknown) => { st.sealed = JSON.parse(JSON.stringify(d)); return new Uint8Array(8); },
+  encryptReviews: (_s: unknown, d: unknown, key: Uint8Array) => { st.keys.push([...key]); st.sealed = JSON.parse(JSON.stringify(d)); return new Uint8Array(8); },
 }));
 vi.mock("./api", () => {
   class ApiError extends Error { constructor(public status: number, m = "") { super(m); } }
@@ -41,7 +43,7 @@ vi.mock("./api", () => {
     },
   };
 });
-vi.mock("./session", () => ({ onWipe: (f: () => void) => { st.wipe = f; }, session: () => ({ me: { user: { id: "alice" } }, masterKey: new Uint8Array(32) }) }));
+vi.mock("./session", () => ({ onWipe: (f: () => void) => { st.wipes.push(f); }, session: () => ({ me: { user: { id: "alice" } }, masterKey: st.master }) }));
 vi.mock("./search/query", () => ({ search: async () => ({ items: st.found }) }));
 vi.mock("./search/engine", () => ({
   indexVersion: () => 0, searchReady: () => true, useSearchProgress: () => ({ phase: "ready" }),
@@ -65,7 +67,7 @@ const serverDoc = () => st.server!.doc as ReviewDoc;
 
 describe("the reviews document", () => {
   beforeEach(() => {
-    Object.assign(st, { server: null, sealed: null, puts: 0, beforePut: null, putStatus: 0, play: false, blocked: {}, facts: [], seen: [], found: [] });
+    Object.assign(st, { master: new Uint8Array(32).fill(1), keys: [], server: null, sealed: null, puts: 0, beforePut: null, putStatus: 0, play: false, blocked: {}, facts: [], seen: [], found: [] });
     R.reviewsChanged(); // read again
   });
 
@@ -106,10 +108,26 @@ describe("the reviews document", () => {
   it("a lock while the save is on its way: the decrypted document is not put back afterwards", async () => {
     st.server = { doc: { ...emptyDoc(), reviews: [review("a", "beach")] }, version: 1 };
     await R.loadReviews();
-    st.beforePut = () => { st.beforePut = null; st.wipe!(); };
+    st.beforePut = () => { st.beforePut = null; st.wipes.forEach((f) => f()); };
     await expect(R.saveReview({ name: "Dogs", query: "dog", every: "day", count: 12, notify: false })).rejects.toThrow("Unlock your library first.");
     expect(R.reviewDoc().reviews).toEqual([]);
     expect(R.reviewsLoaded()).toBe(false);
+  });
+
+  it("a conflict answered after a lock and an unlock: never sealed again with the old, zeroed master key", async () => {
+    st.server = { doc: { ...emptyDoc(), reviews: [review("a", "beach")] }, version: 1 };
+    await R.loadReviews();
+    // the server holds the PUT while the library locks (the key is zeroed in place) and is unlocked again, then says 409
+    st.beforePut = () => {
+      st.beforePut = null;
+      st.wipes.forEach((f) => f());
+      st.master.fill(0);
+      st.master = new Uint8Array(32).fill(2);
+      st.server = { doc: st.server!.doc, version: st.server!.version + 1 };
+    };
+    await expect(R.saveReview({ name: "Dogs", query: "dog", every: "day", count: 12, notify: false })).rejects.toThrow("Unlock your library first.");
+    expect(st.puts).toBe(1);
+    expect(st.keys.some((k) => k.every((b) => b === 0))).toBe(false);
   });
 
   it("gives up after four conflicts", async () => {

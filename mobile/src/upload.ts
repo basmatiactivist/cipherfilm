@@ -60,17 +60,21 @@ export function showUploads(n: number, total: number, name: string, progress: nu
 }
 
 /** The one notification after the uploads: how many went, how many didn't. */
-export function uploadsSummary(ok: number, failed: number): { title: string; text: string } | null {
+export function uploadsSummary(ok: number, failed: number, locked = false): { title: string; text: string } | null {
   if (!ok && !failed) return null;
   const went = tn(ok, "{n} file uploaded.", "{n} files uploaded.");
   if (!failed) return { title: t("Upload done"), text: went };
+  if (locked) return { title: t("Upload stopped"), text: `${ok ? `${went} ` : ""}${LOCKED()}` };
   const lost = tn(failed, "{n} file didn't upload.", "{n} files didn't upload.");
   return { title: t("Upload incomplete"), text: `${ok ? `${went} ` : ""}${lost} ${t("Open Cipherfilm to try again.")}` };
 }
 
+/** Stopped by a sign-out or a lock; `locked`: the app locked (also when a lock waited for the upload as long as it
+ *  may, autolock.ts), and the upload can be started again after unlocking. */
 export class SignedOut extends Error {
-  constructor() { super(t("Stopped: you signed out or locked the app.")); }
+  constructor(readonly locked = false) { super(locked ? LOCKED() : t("Stopped: you signed out or locked the app.")); }
 }
+const LOCKED = () => t("Upload stopped because the app locked. Unlock to start it again.");
 
 /** Uploads one file. onProgress gets plaintext bytes done. Resolves with the new item's id once the server has it. */
 export async function uploadShared(f: Shared, onProgress: (done: number, total: number) => void, signal: { cancelled: boolean }): Promise<string> {
@@ -82,7 +86,10 @@ export async function uploadShared(f: Shared, onProgress: (done: number, total: 
   if (!me || !masterKey) throw new SignedOut();
   const owner = me.user.id;
   // bound to the session that started it: after a sign-out or lock it stops before sending anything more
-  const mine = () => { const now = session(); if (signal.cancelled || now.me?.user.id !== owner || now.masterKey !== masterKey) throw new SignedOut(); };
+  const mine = () => {
+    const now = session();
+    if (signal.cancelled || now.me?.user.id !== owner || now.masterKey !== masterKey) throw new SignedOut(!signal.cancelled && now.me?.user.id === owner && !now.masterKey);
+  };
 
   mine();
   running++;

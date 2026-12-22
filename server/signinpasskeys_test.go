@@ -327,6 +327,48 @@ func TestSigninPasskeyBegunBeforeTwoStepEndsWithIt(t *testing.T) {
 	}
 }
 
+// Begun with a second step, it can't be finished once that second step is gone, also when two-step sign-in is on again
+// with another one (turned off and set up anew, or reset by the console in a process of its own).
+func TestSigninPasskeyEndsWithTheSecondStepItWasCheckedWith(t *testing.T) {
+	for name, meanwhile := range map[string]func(e *env, admin *client, ab map[string]any, secret string, clk *clock){
+		"turned off and on again here": func(e *env, admin *client, ab map[string]any, secret string, clk *clock) {
+			if code, out := admin.do("POST", "/api/me/2fa/disable", map[string]any{"current_auth": ab["auth"], "code": codeAt(e.t, secret, clk.at)}, true); code != 200 {
+				e.t.Fatalf("disable: %d %v", code, out)
+			}
+			clk.tick(30 * time.Second)
+			e.enable2FA(admin, ab)
+		},
+		"replaced by another process": func(e *env, admin *client, ab map[string]any, secret string, clk *clock) {
+			e.app.db.Exec(`UPDATE users SET totp_secret='another'`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			clk := e.pinClock()
+			admin, ab := e.plainAdmin()
+			secret, _ := e.enable2FA(admin, ab)
+			clk.tick(30 * time.Second)
+			k := newSoftKey(t)
+			chk := e.signinCheck(admin, k, e.signinBegin(admin, ab["auth"], "code", codeAt(t, secret, clk.at)))
+			clk.tick(30 * time.Second)
+			meanwhile(e, admin, ab, secret, clk)
+			if code, out := admin.do("PUT", "/api/me/signin-passkeys", map[string]any{"credential": k.get(chk["options"].(map[string]any)), "wrapped_master_prf": wrappedPRF()}, true); code != 409 || out["code"] != "passkey_expired" {
+				t.Fatalf("finished past the second step it was checked with: %d %v", code, out)
+			}
+			if len(signinIDs(t, admin)) != 0 {
+				t.Fatal("stored")
+			}
+		})
+	}
+	// with the second step it was checked with still there, it is stored
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab := e.plainAdmin()
+	secret, _ := e.enable2FA(admin, ab)
+	clk.tick(30 * time.Second)
+	e.addSignin(admin, ab["auth"], newSoftKey(t), "code", codeAt(t, secret, clk.at))
+}
+
 // The owner's choice: a password change or a recovery keeps the sign-in passkeys (the master key stays the same).
 func TestSigninPasskeysStayAfterPasswordChangeAndRecovery(t *testing.T) {
 	e := newEnv(t)
@@ -540,5 +582,37 @@ func TestPasswordlessChallengesAreCappedPerSource(t *testing.T) {
 	}
 	if r := c.post("/api/auth/passkey/begin", map[string]any{}); r.code != 503 {
 		t.Fatalf("over the server's cap: %d", r.code)
+	}
+}
+
+// Wrong answers to a sign-in with a passkey alone, from clients sharing one source address with the person (one proxy
+// in front), never turn the person's right answer away: a passkey's signature can't be guessed. The wrong ones are
+// still counted and, past the limit, told so.
+func TestWrongPasskeyAnswersDontBlockARightOneFromTheSameSource(t *testing.T) {
+	e := newEnv(t)
+	e.pinClock()
+	admin, ab := e.plainAdmin()
+	k := newSoftKey(t)
+	e.addSignin(admin, ab["auth"], k)
+	stranger := e.hostClient()
+	bogus := newSoftKey(t)
+	bogus.user = k.user // names the account, with a credential it doesn't have
+	codes := map[int]int{}
+	for i := 0; i < 40; i++ {
+		r := stranger.post("/api/auth/passkey/begin", map[string]any{})
+		if r.code != 200 {
+			t.Fatalf("begin %d: %d", i, r.code)
+		}
+		var cred any = map[string]any{"id": "x"} // malformed
+		if i%2 == 0 {
+			cred = bogus.get(r.body["options"].(map[string]any))
+		}
+		codes[stranger.post("/api/auth/passkey", map[string]any{"token": r.body["token"], "credential": cred}).code]++
+	}
+	if codes[401] != 30 || codes[429] != 10 {
+		t.Fatalf("wrong answers: %v", codes)
+	}
+	if r := e.passkeySignIn(e.hostClient(), k); r.code != 200 {
+		t.Fatalf("the right passkey from the same source: %d %v", r.code, r.body)
 	}
 }

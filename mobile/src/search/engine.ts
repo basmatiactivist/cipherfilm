@@ -13,7 +13,9 @@ import { Directory, File, Paths } from "expo-file-system";
 import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, type KeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
-import { decryptPeople, entryText, OCR_TAG, openIndexEntry, sealIndexEntry, textSlot, type IndexEntry } from "@crypto/search";
+import { decryptPeople, entryText, OCR_TAG, openIndexEntry, textSlot, type IndexEntry } from "@crypto/search";
+import { kemKeyPair, type KemPair } from "@crypto/sealed";
+import { pinnedKem, sealIndexEntryTo, SEALED_V2, serverHasKem, type SealTo } from "../crypto/sealed3";
 import N, { type Analysis, type Hit } from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError } from "../api";
 import { onWipe, refreshMe, session, type Me } from "../session";
@@ -77,6 +79,11 @@ export const useTextProgress = () => useSyncExternalStore((f) => { textSubs.add(
 export const textProgressNow = () => textProgress;
 let wipes = 0; // counts locks: a copy still loading when the library locks is dropped
 let pair: KeyPair | null = null;
+/** the account's X-Wing pair (docs/CRYPTO.md section 3), computed from the master key: entries made here are sealed
+ *  with version 3, and version 3 entries are opened with it */
+let kem: KemPair | null = null;
+const pairNow = () => pair!;
+const kemNow = () => kem!;
 let run: { cancelled: boolean } | null = null;
 /** The run still going (run stays set after it ended), and a newer library that came while it went (see libraryChanged). */
 let active: { cancelled: boolean } | null = null;
@@ -212,6 +219,7 @@ function saveCopy(master: Uint8Array): Promise<void> {
     if (session().masterKey !== master || !ready) return;
     const at = await copyPlace(master);
     if (!at) return;
+    if (session().masterKey !== master || !ready) { at.key.fill(0); return; } // locked meanwhile: its key was zeroed
     // per item: the entry's tag and stamp, then (v 2) the text reader's tag and the text, where there are any; an
     // older app reads the first two and ignores the rest
     const items: Record<string, string[]> = {};
@@ -380,7 +388,9 @@ export async function startSearch(library: Item[]) {
     // models below if the server's entries leave something to do.
     const opening = openVision(st, indexes && library.some((i) => eligible(i) && missing(i.id, st.faces).length > 0));
     opening.catch(() => {}); // (awaited below)
+    if (!live()) return; // the X-Wing pair below is computed from the master key: never from one a lock zeroed
     pair ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
+    kem ??= kemKeyPair(s, master);
     if (!live()) return;
     if (!ready) set({ phase: "loading", done: 0, total: 0, message: t("Getting the index from the server") });
 
@@ -396,7 +406,7 @@ export async function startSearch(library: Item[]) {
     const open = Object.entries(cache.entries).filter(([id, enc]) => ids.has(id) && !(seen.get(id) === stamp(enc) && good(tags.get(id), st.faces)));
     for (const [id, enc] of open) {
       if (!live()) return;
-      try { await put(s, id, openIndexEntry(s, unb64(s, enc), pair!, id), st.faces, enc); touched = true; } catch { delete cache.entries[id]; /* damaged or not for this item: made again */ }
+      try { await put(s, id, openIndexEntry(s, unb64(s, enc), pairNow, id, kemNow), st.faces, enc); touched = true; } catch { delete cache.entries[id]; /* damaged or not for this item: made again */ }
       if (++n % BATCH === 0) { await pause(); if (!ready) set({ phase: "loading", done: n, total: open.length, message: undefined }); }
     }
     for (const id of [...tags.keys()]) if (!ids.has(id)) { tags.delete(id); seen.delete(id); N.indexRemove(id); touched = true; }
@@ -441,8 +451,16 @@ export async function startSearch(library: Item[]) {
     };
     const pk = unb64(s, me.pubkey);
     if (!s.memcmp(pk, pair!.pk)) throw new Error(t("Your account's keys don't match."));
+    // the unlocked app seals with version 3 where the server knows it (its bundle has kem_pubkey), with its X-Wing key
+    // from the master key, not from the server; with an older server version 2 as before, and nothing sealed again.
+    // Once a key is pinned for this account (search settings), never version 2 again: a bundle without kem_pubkey then
+    // means nothing is written (only searched)
+    const v3 = serverHasKem(me);
+    const refuse = !v3 && st.userId === me.user.id && !!pinnedKem(s, st.kemPubkey);
+    const sealTo: SealTo = { pk, kemPk: v3 ? kem!.pk : null };
+    if (refuse) { console.log("search index: the server no longer offers version 3 entries; not indexing"); todo.length = 0; }
     const work = async () => {
-      while (todo.length && live()) {
+      while (!refuse && todo.length && live()) {
         await pause(); // between photos: the app stays responsive (see pause)
         absorb();
         if (!todo.length || !live()) return;
@@ -452,7 +470,7 @@ export async function startSearch(library: Item[]) {
           const entries = await analyzeItem(s, it, st.faces, want, legacy, ocrOk);
           for (const entry of entries) {
             if (!live()) return;
-            const enc = b64(s, sealIndexEntry(s, entry, pk, it.id));
+            const enc = b64(s, sealIndexEntryTo(s, entry, sealTo, it.id));
             await api("PUT", `/api/items/${it.id}/index`, { data_enc: enc, model: entry.m }); // the tag, see docs/SEARCH.md
             if (!live()) return; // locked or signed out while it was sent: the index was emptied and stays so
             cache.entries[it.id] = enc;
@@ -487,8 +505,15 @@ export async function startSearch(library: Item[]) {
     }
     if (live()) set({ phase: "ready", done, total });
     // last and least: the text of photos indexed before text in photos (or before its files were here)
-    if (live() && (await ocrReady) && !queued) {
-      const r = await rereadText(s, needsText(lib, st.faces, cache.entries), cache, pk, st.faces, live, master);
+    if (live() && !refuse && (await ocrReady) && !queued) {
+      const r = await rereadText(s, needsText(lib, st.faces, cache.entries), cache, sealTo, st.faces, live, master);
+      if (r === "notIndexer") {
+        indexes = false; stopOcr(); await saveSettings({ indexes: false }); dropOtherModels(clip, false); N.visionOpen(modelPath(), st.faces, clip, false).catch(() => {});
+      }
+    }
+    // after everything else: this phone's version 2 entries sealed again with version 3 (docs/CRYPTO.md section 3)
+    if (live() && indexes && !queued) {
+      const r = await resealV2(s, lib, cache, sealTo, st.faces, live, master);
       if (r === "notIndexer") {
         indexes = false; stopOcr(); await saveSettings({ indexes: false }); dropOtherModels(clip, false); N.visionOpen(modelPath(), st.faces, clip, false).catch(() => {});
       }
@@ -558,7 +583,7 @@ async function analyzeItem(s: Sodium, it: Item, faces: boolean, want: Clip[], le
   const old = faces ? legacy?.entries[it.id] : undefined;
   let known: IndexEntry["faces"];
   try {
-    if (old) { const e = openIndexEntry(s, unb64(s, old), pair!, it.id); if (legacyFaces(e.m)) known = e.faces ?? []; }
+    if (old) { const e = openIndexEntry(s, unb64(s, old), pairNow, it.id, kemNow); if (legacyFaces(e.m)) known = e.faces ?? []; }
   } catch { /* found again */ }
   if (ocr && !N.ocrState()) await N.ocrOpen(modelPath()).catch(() => {}); // the background closes the models when done
   return analyzeBytes(await imageBytes(it), faces, want, known, ocr);
@@ -636,7 +661,7 @@ let textFull = false;
  *  and is sealed and stored again. Stops at once when the library changed (new photos are indexed first), on a lock,
  *  offline, or when another device became the indexer. Only while the app is open: the background can't open the old
  *  entries (it has the public key only). */
-async function rereadText(s: Sodium, list: Item[], cache: Cache, pk: Uint8Array, faces: boolean, live: () => boolean, master: Uint8Array): Promise<"done" | "stopped" | "notIndexer"> {
+async function rereadText(s: Sodium, list: Item[], cache: Cache, sealTo: SealTo, faces: boolean, live: () => boolean, master: Uint8Array): Promise<"done" | "stopped" | "notIndexer"> {
   const todo = textFull ? [] : list.filter((i) => !textFailed.has(i.id));
   if (!todo.length) return "done";
   let n = 0, result: "done" | "stopped" | "notIndexer" = "done";
@@ -647,14 +672,14 @@ async function rereadText(s: Sodium, list: Item[], cache: Cache, pk: Uint8Array,
     const enc = cache.entries[it.id];
     if (!enc) continue;
     try {
-      const old = openIndexEntry(s, unb64(s, enc), pair!, it.id);
+      const old = openIndexEntry(s, unb64(s, enc), pairNow, it.id, kemNow);
       if (old.o !== OCR_TAG) {
         if (!N.ocrState()) await N.ocrOpen(modelPath());
         const bytes = await imageBytes(it);
         let text = "";
         try { text = (await N.ocrRead(bytes)).text; } catch (e) { if ((e as { code?: string } | null)?.code !== "ERR_UNUSABLE_IMAGE") throw e; } finally { bytes.fill(0); }
         const entry: IndexEntry = { ...old, ...textFields(text) };
-        const sealed = b64(s, sealIndexEntry(s, entry, pk, it.id));
+        const sealed = b64(s, sealIndexEntryTo(s, entry, sealTo, it.id));
         if (!live()) { result = "stopped"; break; }
         await api("PUT", `/api/items/${it.id}/index`, { data_enc: sealed, model: entry.m }); // the same tag: nothing new for the server
         if (!live()) { result = "stopped"; break; }
@@ -679,6 +704,61 @@ async function rereadText(s: Sodium, list: Item[], cache: Cache, pk: Uint8Array,
   }
   if (n) { await writeCache(cache); await saveCopy(master); }
   setText(result === "done" ? { phase: "ready", done: n, total: todo.length } : { done: n });
+  return result;
+}
+
+/** The items whose index entry is still sealed with version 2 (X25519 only), to be sealed again with version 3. */
+export function v2Entries(items: Item[], entries: Record<string, string>, failed: Set<string> = resealFailed): Item[] {
+  return items.filter((i) => {
+    const enc = entries[i.id];
+    if (!enc || failed.has(i.id)) return false;
+    try { return unb64Plain(enc)[0] === SEALED_V2; } catch { return false; }
+  });
+}
+/** The first byte of a base64url string without padding, without a sodium instance. */
+function unb64Plain(t: string): Uint8Array {
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const a = abc.indexOf(t[0] ?? ""), b = abc.indexOf(t[1] ?? "");
+  if (a < 0 || b < 0) throw new Error("not base64");
+  return new Uint8Array([(a << 2) | (b >> 4)]);
+}
+
+/** Entries that couldn't be sealed again in this unlock: tried again next time. */
+const resealFailed = new Set<string>();
+/** How many entries one search run seals again at most, and how many between the waits. */
+const RESEAL_RUN = 300;
+const RESEAL_BATCH = 20;
+
+/** Seals this phone's version 2 index entries again with version 3 (docs/CRYPTO.md section 3), on the phone that
+ *  indexes, a few at a time well behind everything else: the entry stays as it is, under the same model tag, only its
+ *  seal changes (the server learns nothing new). Stops at once when the library changed, on a lock, offline, or when
+ *  another device became the indexer; what is left is done at the next run. */
+export async function resealV2(s: Sodium, items: Item[], cache: Cache, sealTo: SealTo, faces: boolean, live: () => boolean, master: Uint8Array): Promise<"done" | "stopped" | "notIndexer"> {
+  if (!sealTo.kemPk) return "done";
+  const todo = v2Entries(items, cache.entries).slice(0, RESEAL_RUN);
+  let n = 0, result: "done" | "stopped" | "notIndexer" = "done";
+  for (const it of todo) {
+    await new Promise((r) => setTimeout(r, n % RESEAL_BATCH === 0 ? 1000 : 25)); // lowest priority, in small batches
+    if (!live() || queued) { result = "stopped"; break; }
+    const enc = cache.entries[it.id];
+    if (!enc) continue;
+    try {
+      const entry = openIndexEntry(s, unb64(s, enc), pairNow, it.id, kemNow);
+      const sealed = b64(s, sealIndexEntryTo(s, entry, sealTo, it.id));
+      if (!live()) { result = "stopped"; break; }
+      await api("PUT", `/api/items/${it.id}/index`, { data_enc: sealed, model: entry.m }); // the same tag
+      if (!live()) { result = "stopped"; break; }
+      cache.entries[it.id] = sealed;
+      await put(s, it.id, entry, faces, sealed);
+      n++;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "not_indexer") { result = "notIndexer"; break; }
+      if ((e as { status?: number }).status === 0) { result = "stopped"; break; } // offline: next time
+      resealFailed.add(it.id); // not again in this unlock
+    }
+    if (n && n % 50 === 0) await writeCache(cache);
+  }
+  if (n) { await writeCache(cache); await saveCopy(master); changed++; }
   return result;
 }
 
@@ -792,6 +872,8 @@ onWipe((how) => {
   N.indexClear?.();
   forgetTags();
   if (pair) { pair.sk.fill(0); pair = null; }
+  if (kem) { kem.sk.fill(0); kem = null; }
+  resealFailed.clear();
   ready = false; changed++;
   set({ phase: "off", done: 0, total: 0, message: undefined });
 });

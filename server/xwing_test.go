@@ -1,0 +1,298 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+)
+
+// The version-3 blobs of docs/CRYPTO.md (sealed blobs, version 3), made with libsodium.
+func xwingVectors(t *testing.T) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "tools", "decrypt", "testdata", "xwing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]string
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// keyOf is a wrapped key of n bytes with the version byte v (the rest random).
+func keyOf(v byte, n int) string {
+	b := randBytes(n)
+	b[0] = v
+	return b64.EncodeToString(b)
+}
+
+func (e *env) readyItemWithKey(c *client, key string) string {
+	e.t.Helper()
+	id := e.newItem(c, 10)
+	c.put("/api/items/"+id+"/segments/0", randBytes(int(cipherLen(10))))
+	if code, out := c.do("POST", "/api/items/"+id+"/finalize", map[string]any{"wrapped_item_key": key, "meta_enc": rb(80)}, true); code != 200 {
+		e.t.Fatalf("finalize %d %v", code, out)
+	}
+	return id
+}
+
+func storedKey(e *env, id string) (key string) {
+	e.app.db.QueryRow(`SELECT wrapped_item_key FROM items WHERE id=?`, id).Scan(&key)
+	return
+}
+
+func TestKEMPubkeyMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT)`,
+		`CREATE TABLE items (id TEXT PRIMARY KEY)`,
+		`CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, csrf TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
+		`CREATE TABLE item_index (item_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data_enc TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+		`CREATE TABLE invites (id TEXT)`,
+		`INSERT INTO users VALUES ('u1','a@x.org')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	for range 2 { // runs at every start
+		if err := migrate(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var k string
+	if err := db.QueryRow(`SELECT kem_pubkey FROM users WHERE id='u1'`).Scan(&k); err != nil || k != "" {
+		t.Fatalf("kem_pubkey of an existing account: %q %v", k, err)
+	}
+}
+
+func TestKEMPubkeyIsSetAndInTheBundle(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != "" {
+		t.Fatalf("new account: kem_pubkey %v", out["kem_pubkey"])
+	}
+	v := xwingVectors(t)
+	pk := v["kem_pubkey"]
+	for _, bad := range []string{rb(kemPubkeyLen - 1), rb(kemPubkeyLen + 1), rb(32), "", "!!", pk + "="} {
+		if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": bad}, true); code != 400 {
+			t.Fatalf("key of %d chars: %d", len(bad), code)
+		}
+	}
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk, "other": 1}, true); code != 400 {
+		t.Fatalf("unknown field: %d", code)
+	}
+	// signed out, and without the CSRF token, as every other change of the account
+	if code, _ := e.client().do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk}, true); code != 401 {
+		t.Fatalf("signed out: %d", code)
+	}
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk}, false); code != 403 {
+		t.Fatalf("without CSRF: %d", code)
+	}
+	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != "" {
+		t.Fatalf("refused changes stored a key: %v", out["kem_pubkey"])
+	}
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk}, true); code != 204 {
+		t.Fatalf("set: %d", code)
+	}
+	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != pk || out["pubkey"] != ab["pubkey"] {
+		t.Fatalf("/api/me after setting: %v", out["kem_pubkey"])
+	}
+	// and with a new sign-in
+	if code, out := e.client().do("POST", "/api/auth/login", map[string]any{"email": "admin@x.org", "auth": ab["auth"]}, false); code != 200 || out["kem_pubkey"] != pk {
+		t.Fatalf("login bundle: %d %v", code, out["kem_pubkey"])
+	}
+	// overwriting is allowed: a client corrects a wrong one
+	other := rb(kemPubkeyLen)
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": other}, true); code != 204 {
+		t.Fatalf("overwrite: %d", code)
+	}
+	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != other {
+		t.Fatal("not overwritten")
+	}
+	// one account's key is its own
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	if _, out := bob.do("GET", "/api/me", nil, false); out["kem_pubkey"] != "" {
+		t.Fatalf("bob sees %v", out["kem_pubkey"])
+	}
+}
+
+func TestFinalizeAndIndexTakeVersion3Blobs(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	v := xwingVectors(t)
+	if raw, _ := b64.DecodeString(v["wrapped_item_key"]); len(raw) != sealedV3ItemKeyLen || raw[0] != 0x03 {
+		t.Fatalf("vector item key: %d bytes", len(raw))
+	}
+	id := e.readyItemWithKey(admin, v["wrapped_item_key"])
+	if storedKey(e, id) != v["wrapped_item_key"] {
+		t.Fatal("v3 key not stored")
+	}
+	for _, n := range []int{sealedV3ItemKeyLen - 1, sealedV3ItemKeyLen + 1} {
+		bad := e.newItem(admin, 10)
+		admin.put("/api/items/"+bad+"/segments/0", randBytes(int(cipherLen(10))))
+		if code, _ := admin.do("POST", "/api/items/"+bad+"/finalize", map[string]any{"wrapped_item_key": keyOf(3, n), "meta_enc": rb(80)}, true); code != 400 {
+			t.Fatalf("key of %d bytes: %d", n, code)
+		}
+	}
+	entry := v["index_entry"]
+	if raw, _ := b64.DecodeString(entry); raw[0] != 0x03 || len(raw) <= 1+1120+24+16+16 {
+		t.Fatalf("vector index entry: %d bytes", len(raw))
+	}
+	if code, out := admin.do("PUT", "/api/items/"+id+"/index", map[string]any{"data_enc": entry, "model": "laionb32/1"}, true); code != 200 {
+		t.Fatalf("v3 index entry: %d %v", code, out)
+	}
+	_, out := admin.do("GET", "/api/index?since=0", nil, false)
+	if es, _ := out["entries"].([]any); len(es) != 1 || es[0].(map[string]any)["data_enc"] != entry {
+		t.Fatalf("index after v3 entry: %v", out)
+	}
+}
+
+func TestRewrapReplacesASealedKey(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	sealed := keyOf(2, sealedItemKeyLen)
+	id := e.readyItemWithKey(admin, sealed)
+	newKey := keyOf(1, wrappedLen)
+	rewrap := func(c *client, id, key string, csrf bool) (int, map[string]any) {
+		return c.do("POST", "/api/items/"+id+"/rewrap", map[string]any{"wrapped_item_key": key}, csrf)
+	}
+
+	// what the new key must be: version 1, 73 bytes
+	for _, bad := range []string{keyOf(1, wrappedLen-1), keyOf(1, wrappedLen+1), keyOf(2, wrappedLen), keyOf(3, wrappedLen),
+		keyOf(2, sealedItemKeyLen), keyOf(3, sealedV3ItemKeyLen), "", "!!"} {
+		if code, _ := rewrap(admin, id, bad, true); code != 400 {
+			t.Fatalf("new key %q...: %d", bad[:min(len(bad), 8)], code)
+		}
+	}
+	// foreign and missing items look the same
+	code1, out1 := rewrap(bob, id, newKey, true)
+	code2, out2 := rewrap(admin, randID(), newKey, true)
+	if code1 != 404 || code2 != 404 || out1["error"] != out2["error"] {
+		t.Fatalf("foreign %d %v, missing %d %v", code1, out1, code2, out2)
+	}
+	if code, _ := rewrap(admin, "../x", newKey, true); code != 404 {
+		t.Fatalf("bad id: %d", code)
+	}
+	// signed out or without the CSRF token
+	if code, _ := rewrap(e.client(), id, newKey, true); code != 401 {
+		t.Fatalf("signed out: %d", code)
+	}
+	if code, _ := rewrap(admin, id, newKey, false); code != 403 {
+		t.Fatalf("without CSRF: %d", code)
+	}
+	if storedKey(e, id) != sealed {
+		t.Fatal("a refused rewrap changed the key")
+	}
+
+	// the other devices learn the new key from their change list
+	cur := admin.cursorOf("/api/items")
+	var before int64
+	e.app.db.QueryRow(`SELECT stored_bytes FROM items WHERE id=?`, id).Scan(&before)
+	if code, out := rewrap(admin, id, newKey, true); code != 204 {
+		t.Fatalf("rewrap: %d %v", code, out)
+	}
+	if storedKey(e, id) != newKey {
+		t.Fatal("key not replaced")
+	}
+	var after int64
+	e.app.db.QueryRow(`SELECT stored_bytes FROM items WHERE id=?`, id).Scan(&after)
+	if after != before-int64(len(sealed)-len(newKey)) {
+		t.Fatalf("stored bytes %d -> %d", before, after)
+	}
+	r := admin.since("/api/items", cur)
+	if !same(r.items, id) || r.raw["items"].([]any)[0].(map[string]any)["wrapped_item_key"] != newKey {
+		t.Fatalf("change list after rewrap: %v", r.raw)
+	}
+
+	// only a version-2 key is replaced: not a version-1 key (again), nor a version-3 one
+	if code, out := rewrap(admin, id, keyOf(1, wrappedLen), true); code != 409 || out["error"] != "not_sealed" {
+		t.Fatalf("second rewrap: %d %v", code, out)
+	}
+	v3 := e.readyItemWithKey(admin, xwingVectors(t)["wrapped_item_key"])
+	if code, out := rewrap(admin, v3, newKey, true); code != 409 || out["code"] != "not_sealed" {
+		t.Fatalf("rewrap of a v3 key: %d %v", code, out)
+	}
+	// nor an unfinished upload's
+	up := e.newItem(admin, 10)
+	if code, _ := rewrap(admin, up, newKey, true); code != 409 {
+		t.Fatalf("unfinished upload: %d", code)
+	}
+}
+
+// The key is replaced only if it is still the one read: a change in between answers 409 and is kept.
+func TestRewrapIsACompareAndSwap(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	id := e.readyItemWithKey(admin, keyOf(2, sealedItemKeyLen))
+	between := keyOf(2, sealedItemKeyLen)
+	defer func() { rewrapRead = func() {} }()
+	rewrapRead = func() { e.app.db.Exec(`UPDATE items SET wrapped_item_key=? WHERE id=?`, between, id) }
+	if code, out := admin.do("POST", "/api/items/"+id+"/rewrap", map[string]any{"wrapped_item_key": keyOf(1, wrappedLen)}, true); code != 409 || out["error"] == "not_sealed" {
+		t.Fatalf("changed meanwhile: %d %v", code, out)
+	}
+	if storedKey(e, id) != between {
+		t.Fatal("the change in between was overwritten")
+	}
+	rewrapRead = func() {}
+
+	// many at once: exactly one wins
+	id2 := e.readyItemWithKey(admin, keyOf(2, sealedItemKeyLen))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := map[int]int{}
+	keys := map[string]bool{}
+	for range 8 {
+		k := keyOf(1, wrappedLen)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, _ := admin.do("POST", "/api/items/"+id2+"/rewrap", map[string]any{"wrapped_item_key": k}, true)
+			mu.Lock()
+			codes[code]++
+			if code == 204 {
+				keys[k] = true
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if codes[204] != 1 || codes[409] != 7 || !keys[storedKey(e, id2)] {
+		t.Fatalf("concurrent rewraps: %v", codes)
+	}
+}
+
+// A key set after the backup stays after a restore; one from the backup is kept when the replaced data has none.
+func TestRestoreKeepsTheKEMPubkey(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	kb := rb(kemPubkeyLen)
+	if code, _ := bob.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": kb}, true); code != 204 {
+		t.Fatal(code)
+	}
+	if err := runBackup(e.app.dataDir); err != nil {
+		t.Fatal(err)
+	}
+	ka := rb(kemPubkeyLen)
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": ka}, true); code != 204 {
+		t.Fatal(code)
+	}
+	app2 := restoredApp(t, e)
+	for email, want := range map[string]string{"admin@x.org": ka, "bob@x.org": kb} {
+		u, err := app2.userByEmail(email)
+		if err != nil || u.KEMPubkey != want {
+			t.Fatalf("%s after the restore: %v", email, err)
+		}
+	}
+}

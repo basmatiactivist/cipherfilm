@@ -15,6 +15,7 @@ import "../screenshots"; // its sign-out reset, whether or not Account was opene
 import "../lastUploadSend"; // sends this phone's newest upload time once per session, after the library loaded
 import { startAutoLock } from "../autolock";
 import { liveUnlocked } from "../live";
+import { afterUnlock } from "../postQuantum";
 import { startLiveSync } from "../liveSync";
 import { refreshLang, useLang } from "../i18n";
 import { onNoticeOpen, takeNoticeOpen } from "../noticeOpen";
@@ -46,6 +47,8 @@ export default function Root() {
   const { phase } = useSession();
   // what other devices change shows here while the app is on screen and unlocked (live.ts)
   useEffect(() => { liveUnlocked(phase === "unlocked"); }, [phase]);
+  // the X-Wing key: pinned for the background, set on the server if missing (postQuantum.ts)
+  useEffect(() => { if (phase === "unlocked") afterUnlock().catch(() => {}); }, [phase]);
   const segments = useSegments();
   const nav = useRootNavigationState();
   // A new language renders every screen again: they read their words with t() while rendering, and the navigator

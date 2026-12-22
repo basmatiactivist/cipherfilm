@@ -6,6 +6,7 @@ import { decryptPeople, encryptPeople } from "@crypto/search";
 import N, { type FaceGroup } from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError } from "../api";
 import { onWipe, session } from "../session";
+import { currentUnlock, type Unlock } from "../unlock";
 import { libraryItems } from "../libraryStore";
 import { thumbBytes } from "../library";
 import { indexVersion, searchReady } from "./engine";
@@ -26,38 +27,38 @@ let doc: Doc = { v: 1, people: [] };
 let version = 0;
 let loaded = false;
 
-const need = () => {
-  const { me, masterKey } = session();
-  if (!me || !masterKey) throw new Error(t("Unlock your library first."));
-  return { me, masterKey };
-};
-
-export async function loadPeople(): Promise<Doc> {
-  const { me, masterKey } = need();
+export async function loadPeople(u: Unlock = currentUnlock()): Promise<Doc> {
+  const { me, masterKey } = u;
   const s = await getSodium();
+  let next: Doc = { v: 1, people: [] }, at = 0;
   try {
     const r = await api<{ data_enc: string; version: number }>("GET", "/api/me/blobs/people");
-    doc = decryptPeople<Doc>(s, unb64(s, r.data_enc), masterKey, me.user.id);
-    version = r.version;
+    u.check();
+    next = decryptPeople<Doc>(s, unb64(s, r.data_enc), masterKey, me.user.id);
+    at = r.version;
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) throw e;
-    doc = { v: 1, people: [] }; version = 0;
   }
-  loaded = true;
+  u.check(); // locked while it was read: nothing kept
+  doc = next; version = at; loaded = true;
   return doc;
 }
 
 /** Applies a change and saves it; if another device saved in between, the change is applied to theirs. after: runs on
  *  the saved list before anyone is told, so what is shown can follow at once (a rename, see relabel). */
 async function change(f: (d: Doc) => void, after?: (d: Doc) => void) {
-  const { me, masterKey } = need();
+  // bound to this unlock: a lock zeroes the master key in place, and a document sealed with zeros anyone can open
+  const u = currentUnlock();
+  const { me, masterKey } = u;
   const s = await getSodium();
   for (let i = 0; i < 4; i++) {
-    if (!loaded || i > 0) await loadPeople();
+    if (!loaded || i > 0) await loadPeople(u);
     const next: Doc = JSON.parse(JSON.stringify(doc));
     f(next);
     try {
+      u.check();
       const r = await api<{ version: number }>("PUT", "/api/me/blobs/people", { data_enc: b64(s, encryptPeople(s, next, masterKey, me.user.id)), version });
+      u.check(); // locked while it was saved: the decrypted document stays dropped
       doc = next; version = r.version; after?.(next); bump();
       return;
     } catch (e) {

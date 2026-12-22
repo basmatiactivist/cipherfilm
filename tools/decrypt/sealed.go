@@ -13,8 +13,13 @@ import (
 // the master key (web/src/crypto/item.ts): version(2) || crypto_box_seal(item key || item id as 16 bytes).
 const sealedItemKeyLen = 1 + 48 + 48
 
-// keyRing opens either kind of item key. The key pair comes from wrapped_privkey, opened with the master key; the
-// public half is computed from the private one.
+// isSealed reports whether an item key is sealed to one of the account's public keys (version 2 or 3) rather than
+// wrapped under the master key.
+func isSealed(wrapped []byte) bool { return len(wrapped) > 0 && (wrapped[0] == 2 || wrapped[0] == 3) }
+
+// keyRing opens every kind of item key (versions 1, 2 and 3). The X25519 key pair (version 2) comes from
+// wrapped_privkey, opened with the master key; the public half is computed from the private one. The X-Wing key pair
+// (version 3) is derived from the master key.
 type keyRing struct {
 	master, pk, sk []byte
 }
@@ -32,6 +37,9 @@ func newKeyRing(master []byte, wrappedPrivkey, email string) *keyRing {
 }
 
 func (k *keyRing) itemKey(wrapped []byte, itemID string) ([]byte, error) {
+	if len(wrapped) > 0 && wrapped[0] == 3 { // sealed to the X-Wing key pair, derived from the master key (xwing.go)
+		return openSealedV3ItemKey(wrapped, k.master, itemID)
+	}
 	if len(wrapped) > 0 && wrapped[0] == 2 {
 		if k.sk == nil {
 			return nil, errors.New("the account key pair could not be opened")

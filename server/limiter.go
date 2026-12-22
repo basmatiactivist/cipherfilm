@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -14,15 +15,35 @@ type limiter struct {
 	m      map[string]*entry
 	now    func() time.Time
 	swept  time.Time // last sweep of expired entries
+	keys   int       // most entries kept at once; 0: no bound (keys of accounts or sessions, see newSourceLimiter)
 }
+
+// limiterKeys bounds the keys a limiter keyed by the client's source keeps within a window (newSourceLimiter), so a
+// flood of new keys (a new e-mail address with every request, from many sources) can't grow the server's memory
+// without end. When that many are counted, expired ones go first, then the oldest (those whose window ends soonest)
+// make room: refusing new keys instead would let such a flood turn away every sign-in from a new browser. Dropping
+// an entry gives its count back, so these limiters only hold counts that someone with many sources could multiply
+// anyway; the limits that matter against guessing from many sources are kept by account or session (the second-step
+// codes, the known browsers, the password proofs) in limiters without that bound, which can't be flooded: their keys
+// are as many as the accounts and their sessions.
+const limiterKeys = 100000
 
 type entry struct {
 	count int
 	reset time.Time
 }
 
+// newLimiter is a limiter whose keys name an account or a session: as many as those, so no bound.
 func newLimiter(window time.Duration, max int) *limiter {
 	return &limiter{window: window, max: max, m: map[string]*entry{}, now: time.Now}
+}
+
+// newSourceLimiter is a limiter whose keys include the client's source (or an e-mail address it sends): bounded at
+// limiterKeys, the oldest going first.
+func newSourceLimiter(window time.Duration, max int) *limiter {
+	l := newLimiter(window, max)
+	l.keys = limiterKeys
+	return l
 }
 
 func (l *limiter) allowed(key string) bool {
@@ -40,12 +61,51 @@ func (l *limiter) fail(key string) {
 	defer l.mu.Unlock()
 	t := l.now()
 	l.sweep(t)
+	l.entry(key, t).count++
+}
+
+// entry is key's entry in the current window, made if needed (making room first when the limiter is full).
+func (l *limiter) entry(key string, t time.Time) *entry {
 	e := l.m[key]
-	if e == nil || t.After(e.reset) {
-		e = &entry{reset: t.Add(l.window)}
-		l.m[key] = e
+	if e != nil && !t.After(e.reset) {
+		return e
 	}
-	e.count++
+	if e == nil && l.keys > 0 && len(l.m) >= l.keys {
+		l.makeRoom(t)
+	}
+	e = &entry{reset: t.Add(l.window)}
+	l.m[key] = e
+	return e
+}
+
+// makeRoom drops the expired entries of a full limiter and, if that isn't enough to bring it below 7/8 of its bound,
+// the oldest ones as well (those whose window ends soonest), in one pass: each pass walks the map under the lock, so it
+// frees room for many new keys at once rather than for one.
+func (l *limiter) makeRoom(t time.Time) {
+	l.drop(t)
+	target := l.keys - l.keys/8
+	if len(l.m) < target {
+		return
+	}
+	resets := make([]int64, 0, len(l.m))
+	for _, e := range l.m {
+		resets = append(resets, e.reset.UnixNano())
+	}
+	slices.Sort(resets)
+	cut := resets[len(resets)-target] // keep the newest target entries
+	for k, e := range l.m {
+		if e.reset.UnixNano() < cut {
+			delete(l.m, k)
+		}
+	}
+	for k, e := range l.m { // ties with the cut, as far as needed
+		if len(l.m) < target {
+			break
+		}
+		if e.reset.UnixNano() == cut {
+			delete(l.m, k)
+		}
+	}
 }
 
 // sweep drops expired entries once the map is large, at most once a minute: a sweep walks the whole map under the
@@ -54,6 +114,10 @@ func (l *limiter) sweep(t time.Time) {
 	if len(l.m) <= 10000 || t.Sub(l.swept) < time.Minute {
 		return
 	}
+	l.drop(t)
+}
+
+func (l *limiter) drop(t time.Time) {
 	l.swept = t
 	for k, e := range l.m {
 		if t.After(e.reset) {
@@ -75,11 +139,7 @@ func (l *limiter) take(key string) bool {
 	defer l.mu.Unlock()
 	t := l.now()
 	l.sweep(t)
-	e := l.m[key]
-	if e == nil || t.After(e.reset) {
-		e = &entry{reset: t.Add(l.window)}
-		l.m[key] = e
-	}
+	e := l.entry(key, t)
 	if e.count >= l.max {
 		return false
 	}
@@ -87,12 +147,15 @@ func (l *limiter) take(key string) bool {
 	return true
 }
 
-// give returns one counted attempt (used to refund a successful or rejected request).
+// give returns one counted attempt (used to refund a successful or rejected request). An entry whose count is back
+// at 0 goes: it counts nothing, and refunded attempts must not leave keys behind.
 func (l *limiter) give(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if e := l.m[key]; e != nil && e.count > 0 {
-		e.count--
+		if e.count--; e.count == 0 {
+			delete(l.m, key)
+		}
 	}
 }
 

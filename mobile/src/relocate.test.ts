@@ -28,12 +28,14 @@ vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: {
   phoneMedia: async () => phone.media, mediaInfo: async () => ({ lat: 47.1, lon: 8.2 }),
 } }));
 const puts = vi.hoisted(() => [] as { path: string; body: { meta_enc: string } }[]);
+// what happens while the server holds a PUT (a lock, say)
+const held = vi.hoisted(() => ({ onPut: null as (() => void) | null }));
 vi.mock("./api", () => ({
-  newSignIn: () => {}, api: async (method: string, path: string, body: { meta_enc: string }) => { if (method === "PUT") puts.push({ path, body }); return {}; } }));
+  newSignIn: () => {}, api: async (method: string, path: string, body: { meta_enc: string }) => { if (method === "PUT") { puts.push({ path, body }); held.onPut?.(); } return {}; } }));
 const lib = vi.hoisted(() => ({ items: [] as unknown[] }));
 // the account: its private key sealed with the master key (writing a change opens it for the record of versions seen)
-const acct = vi.hoisted(() => ({ me: { user: { id: "u1", email: "a@x.org" }, wrapped_privkey: "" }, master: new Uint8Array(32) }));
-vi.mock("./session", () => ({ session: () => ({ me: acct.me, masterKey: acct.master }), onOwnSignOut: () => {}, onWipe: () => {}, onSignOut: () => {} }));
+const acct = vi.hoisted(() => ({ me: { user: { id: "u1", email: "a@x.org" }, wrapped_privkey: "" }, master: new Uint8Array(32), wipes: [] as ((how: string) => void)[] }));
+vi.mock("./session", () => ({ session: () => ({ me: acct.me, masterKey: acct.master }), onOwnSignOut: () => {}, onWipe: (f: (how: string) => void) => { acct.wipes.push(f); }, onSignOut: () => {} }));
 vi.mock("./libraryStore", () => ({ libraryItems: () => lib.items, refreshLibrary: async () => {} }));
 
 const { lacking, matchOnPhone, relocate } = await import("./relocate");
@@ -102,5 +104,34 @@ describe("adding where photos were taken afterwards", () => {
     expect(puts.map((p) => p.path)).toEqual([`/api/items/${id(1)}/meta`]);
     const meta = decryptMeta<{ gps?: unknown }>(s, s.from_base64(puts[0].body.meta_enc, s.base64_variants.URLSAFE_NO_PADDING), mine.key, id(1));
     expect(meta.gps).toEqual({ lat: 47.1, lon: 8.2 });
+  });
+
+  it("stops at a lock, also when the library is unlocked again before the next photo: their keys are zeroed", async () => {
+    const s = await getSodium();
+    const pair = s.crypto_box_keypair();
+    const kp = { pk: pair.publicKey, sk: pair.privateKey };
+    const master = acct.master;
+    acct.me.wrapped_privkey = b64(s, seal(s, kp.sk, master, LABEL.privkey, "a@x.org"));
+    const id = (n: number) => (0x100 + n).toString(16).padStart(32, "0");
+    const own = async (n: number, name: string, size: number) => {
+      const wrapped = b64(s, sealItemKey(s, newItemKey(s), kp.pk, id(n)));
+      await noteOwnUpload("u1", id(n), wrapped);
+      return item(id(n), name, size, { itemKey: unwrapAnyItemKey(s, s.from_base64(wrapped, s.base64_variants.URLSAFE_NO_PADDING), master, () => kp, id(n)), wrapped });
+    };
+    const a = await own(1, "IMG_11.jpg", 110), b = await own(2, "IMG_12.jpg", 120);
+    lib.items = [a, b];
+    phone.media = [media(11, "IMG_11.jpg", 110), media(12, "IMG_12.jpg", 120)];
+    puts.length = 0;
+    // the first PUT is held while the library locks (the keys are zeroed in place) and is unlocked again
+    held.onPut = () => {
+      held.onPut = null;
+      acct.wipes.forEach((f) => { try { f("locked"); } catch { /* as session.ts: the others still run */ } });
+      a.itemKey!.fill(0); b.itemKey!.fill(0);
+      acct.master = new Uint8Array(32).fill(3);
+    };
+    try {
+      expect(await relocate({ force: true })).toBe(1);
+      expect(puts).toHaveLength(1);
+    } finally { acct.master = master; held.onPut = null; }
   });
 });

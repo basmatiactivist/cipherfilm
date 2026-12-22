@@ -113,6 +113,10 @@ const (
 	wrappedLen     = 1 + 24 + 32 + 16
 	// an item key sealed to the account's public key by the phone's background backup (web/src/crypto/item.ts)
 	sealedItemKeyLen = 1 + 48 + 48
+	// the same, sealed with version 3 (X-Wing, docs/CRYPTO.md): 0x03 || ct(1120) || nonce(24) || AEAD(key(32) || id(16))
+	sealedV3ItemKeyLen = 1 + 1120 + 24 + 48 + 16
+	// the account's X-Wing public key (users.kem_pubkey)
+	kemPubkeyLen = 1216
 )
 
 func (k kdfParams) validate() error {
@@ -123,6 +127,20 @@ func (k kdfParams) validate() error {
 		return errors.New("kdf parameters out of range")
 	}
 	return checkLen(k.Salt, 16)
+}
+
+// itemKeyOK: a wrapped item key as an upload may finish with: under the master key (version 1), or sealed to the
+// account's public keys by the phone's background backup (version 2, X25519; version 3, X-Wing).
+func itemKeyOK(s string) bool {
+	b, err := b64.DecodeString(s)
+	if err != nil {
+		return false
+	}
+	switch len(b) {
+	case wrappedLen, sealedItemKeyLen, sealedV3ItemKeyLen:
+		return true
+	}
+	return false
 }
 
 func checkLen(s string, n int) error {

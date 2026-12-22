@@ -19,6 +19,7 @@ import { forgetBrowserAlerts } from "./noticeAlerts";
 import { createPasskeyPRF, getPasskey, getPasskeyWithSecret, NO_SECRET, signinAdd, signinCheck } from "./passkeys";
 import { httpsMap } from "./places/mapHosts";
 import { type SecondStep, stepFields } from "./twofactor";
+import { forgetKemSync, syncKemPubkey } from "./kem";
 
 /** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
 export const paint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -36,11 +37,18 @@ function assertSaneKdf(k: KdfParams) {
 const KEEP_WAIT = 1500;
 const kept = (userId: string, key: Uint8Array) => Promise.race([keepKey(userId, key), new Promise<void>((r) => setTimeout(r, KEEP_WAIT))]);
 
+/** The master key is open (a sign-in, an unlock, a reload that kept it): kept for a reload, and the account's X-Wing
+ *  public key set on the server if it isn't the one computed from it (kem.ts; in the background, never waited for). */
+async function unlocked(me: Me, key: Uint8Array): Promise<void> {
+  void syncKemPubkey(mem.me ?? me, key);
+  await kept(me.user.id, key);
+}
+
 async function adopt(me: Me, masterKey: Uint8Array | null): Promise<void> {
   setCsrf(me.csrf);
   mem.me = { ...me, map: httpsMap(me.map) }; // only https styles, from the hosts the map question names
   mem.masterKey = masterKey;
-  if (masterKey) await kept(me.user.id, masterKey); // for a reload of this tab (keep.ts)
+  if (masterKey) await unlocked(me, masterKey); // kept for a reload of this tab (keep.ts)
 }
 
 /** A sign-in: the cookie is new, so the other tabs of this browser let go of the session they had (tabs.ts). */
@@ -304,7 +312,7 @@ export async function unlock(password: string): Promise<void> {
   } catch {
     throw new Error("That password isn't right.");
   }
-  await kept(me.user.id, mem.masterKey);
+  await unlocked(me, mem.masterKey);
 }
 
 /** Sign-out never waits for the network: everything this tab holds is forgotten before this returns. The server is
@@ -333,6 +341,7 @@ export function forgetLocal(): void {
   clearPlayer();
   clearUploadMemory();
   forgetBrowserAlerts();
+  forgetKemSync();
   // what was read and whether the map was agreed to, per account: their keys name the account
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith("cf-notices-read:") || k.startsWith("cf-map-on:")) localStorage.removeItem(k);
@@ -575,7 +584,7 @@ export async function unlockWithPasskey(prepared?: Promise<{ options: Options }>
   } finally {
     s.memzero(secret);
   }
-  await kept(me.user.id, mem.masterKey);
+  await unlocked(me, mem.masterKey);
 }
 
 /** Adding a sign-in passkey, after the password (signinBegin): the browser makes the passkey, the server checks it and

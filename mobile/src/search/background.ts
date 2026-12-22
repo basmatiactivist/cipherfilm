@@ -1,10 +1,10 @@
 // Search in the background (the same WorkManager task as the backup, about every 15 minutes when Android allows):
 // photos on this phone that are in the library but have no index entry yet are indexed from the phone's own file, and
-// the entry is sealed to the account's public key. No master key is needed, and none of the index can be read here.
+// the entry is sealed to the account's public key (version 3, X-Wing, once that key is pinned: docs/CRYPTO.md section 3). No master key is needed, and none of the index can be read here.
 // Photos that exist only on the server are indexed while the app is open (engine.ts).
 import { AppState } from "react-native";
 import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
-import { sealIndexEntry } from "@crypto/search";
+import { backgroundSealTo, sealIndexEntryTo, type SealTo } from "../crypto/sealed3";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError, remote, type Remote } from "../api";
 import { savedServer } from "../session";
@@ -38,17 +38,18 @@ export function backgroundBlocker(st: SearchSettings): string | undefined {
 }
 
 /** Indexes one file just uploaded by the backup (to its server), while it is still at hand. Errors are ignored: the app redoes it. */
-export async function indexUploaded(s: Sodium, id: string, uri: string, video: boolean, pubkey: Uint8Array, to: Remote) {
+export async function indexUploaded(s: Sodium, id: string, uri: string, video: boolean, sealTo: SealTo, to: Remote) {
   try {
     const st = await loadSettings();
     const clip = CLIP;
     const why = backgroundBlocker(st) ?? (!(await haveModels(st.faces, clip)) ? "models missing" : undefined);
     if (why) { if (why !== "off") console.log(`search index (upload): later, ${why}`); return; }
     await open(st, clip);
-    await indexFile(s, id, uri, video, st.faces, pubkey, clip, to, await openOcr(st));
+    await indexFile(s, id, uri, video, st.faces, sealTo, clip, to, await openOcr(st));
   } catch (e) {
     if (e instanceof ApiError && e.code === "not_indexer") await saveSettings({ indexes: false }).catch(() => {});
-    console.log(`search index (upload): skipped, ${e instanceof Error ? e.message : e}`); // the app indexes it later
+    // the app indexes it later; only the kind of error, never its text (it can carry the file's path or name)
+    console.log(`search index (upload): skipped, ${e instanceof ApiError ? `server ${e.status}` : e instanceof Error ? e.name : typeof e}`);
   }
 }
 
@@ -68,13 +69,13 @@ export async function rememberUploaded(userId: string, print: string, id: string
   } catch { /* the app indexes it from the server's preview */ }
 }
 
-async function indexFile(s: Sodium, id: string, uri: string, video: boolean, faces: boolean, pubkey: Uint8Array, clip: Clip, to: Remote, ocr = false) {
+async function indexFile(s: Sodium, id: string, uri: string, video: boolean, faces: boolean, sealTo: SealTo, clip: Clip, to: Remote, ocr = false) {
   const img = await N.jpeg(uri, video, 2048, 90);
   if (!img) return;
   // wipes the bytes; an unusable picture gets an empty entry
   for (const entry of await analyzeBytes(img.bytes, faces, [clip], undefined, ocr)) {
     // the tag in the clear too: the server takes only the current model's entries (docs/SEARCH.md)
-    await api("PUT", `/api/items/${id}/index`, { data_enc: b64(s, sealIndexEntry(s, entry, pubkey, id)), model: entry.m }, to);
+    await api("PUT", `/api/items/${id}/index`, { data_enc: b64(s, sealIndexEntryTo(s, entry, sealTo, id)), model: entry.m }, to);
   }
 }
 
@@ -103,11 +104,13 @@ export async function runBackgroundIndex(): Promise<number> {
     if (st.server !== (await savedServer())) return 0; // settings of a server the app no longer uses
     // its own server and token: the app's are left alone
     const to = remote(st.server);
-    const me = await api<{ user: { id: string }; csrf: string }>("GET", "/api/me", undefined, to);
+    const me = await api<{ user: { id: string }; csrf: string; kem_pubkey?: string }>("GET", "/api/me", undefined, to);
     if (me.user.id !== st.userId) return 0;
     to.csrf = me.csrf;
     const s = await getSodium();
-    const pk = unb64(s, st.pubkey);
+    // version 3 once the X-Wing key is pinned, never version 2 again after that: nothing is indexed then
+    const sealTo = backgroundSealTo(s, unb64(s, st.pubkey), st.kemPubkey, me);
+    if (!sealTo) { console.log("search index (background): the server no longer offers version 3 entries"); return 0; }
     const media = await N.phoneMedia();
     const todo: { id: string; uri: string; video: boolean }[] = [];
     for (const m of media.reverse()) { // newest first
@@ -122,7 +125,7 @@ export async function runBackgroundIndex(): Promise<number> {
       local.attempt = t.id;
       await f.write(JSON.stringify(local));
       try {
-        await indexFile(s, t.id, t.uri, t.video, st.faces, pk, clip, to, ocr);
+        await indexFile(s, t.id, t.uri, t.video, st.faces, sealTo, clip, to, ocr);
         local.done.push(t.id);
         n++;
       } catch (e) {

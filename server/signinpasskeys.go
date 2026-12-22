@@ -173,6 +173,16 @@ func (a *App) signinAddBegin(w http.ResponseWriter, r *http.Request, u *user, s 
 		failNoRP(w)
 		return
 	}
+	// the second steps it is checked against, so that one removed before the passkey is stored ends this (signinAdd)
+	steps, err := a.passkeysOf(u.ID, "")
+	if err != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	var keys []string
+	for _, p := range steps {
+		keys = append(keys, p.ID)
+	}
 	all, err := a.signinKeysOf(u.ID, "")
 	if err != nil {
 		fail(w, 500, "server error")
@@ -199,7 +209,7 @@ func (a *App) signinAddBegin(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	a.waSignin.put(s.IDHash, &waChallenge{sd: *sd, rpID: rp.Config.RPID, userID: u.ID, authHash: u.AuthHash, twoFactorAtBegin: u.twoFactor(),
-		expires: a.now().Add(waTTL)}, a.now())
+		totpAtBegin: u.TOTPSecret, keysAtBegin: keys, expires: a.now().Add(waTTL)}, a.now())
 	writeJSON(w, 200, map[string]any{"options": opts.Response})
 }
 
@@ -263,7 +273,7 @@ func (a *App) signinAddCheck(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	a.waSignin.put(s.IDHash, &waChallenge{sd: *sd, rpID: ch.rpID, userID: u.ID, authHash: u.AuthHash, twoFactorAtBegin: ch.twoFactorAtBegin,
-		pending: cred, name: name, expires: a.now().Add(waTTL)}, a.now())
+		totpAtBegin: ch.totpAtBegin, keysAtBegin: ch.keysAtBegin, pending: cred, name: name, expires: a.now().Add(waTTL)}, a.now())
 	writeJSON(w, 200, map[string]any{"options": opts.Response, "cred_id": credID, "salt_v": prfSaltV})
 }
 
@@ -323,16 +333,17 @@ func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 		return
 	}
 	defer tx.Rollback()
-	// still the password it was begun under, still room, and two-step sign-in not turned on since it began without a
-	// second step (such a passkey would skip one that was never checked); decided from what is stored, as for
-	// passkeyRegisterFinish
-	var count, on int
-	if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM signin_passkeys WHERE user_id=users.id), (totp_secret<>'') + (SELECT COUNT(*) FROM passkeys WHERE user_id=users.id)
-		FROM users WHERE id=? AND auth_hash=? AND status='active'`, u.ID, u.AuthHash).Scan(&count, &on); err != nil {
+	// still the password it was begun under, still room, and two-step sign-in as it was when this began: not turned on
+	// since it began without a second step (such a passkey would skip one that was never checked), and, begun with one,
+	// still with a second step it was checked against (one removed meanwhile, e.g. turned off and on again with a new
+	// authenticator, may have been someone else's); decided from what is stored, as for passkeyRegisterFinish
+	var count int
+	if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM signin_passkeys WHERE user_id=users.id)
+		FROM users WHERE id=? AND auth_hash=? AND status='active'`, u.ID, u.AuthHash).Scan(&count); err != nil {
 		again()
 		return
 	}
-	if on > 0 && !ch.twoFactorAtBegin {
+	if same, err := checkedStepsStand(tx, u.ID, ch); err != nil || !same {
 		again()
 		return
 	}
@@ -444,23 +455,26 @@ type unlockLoginReq struct {
 // unlockLogin checks the passkey's answer; a right one from a sign-in passkey starts a session and returns the usual
 // bundle with that passkey's wrapped copy of the master key and its credential id (the client binds the copy to it).
 // Each challenge is answered once.
+//
+// Wrong answers are counted per source, but the count never turns a right answer away: a passkey's signature can't be
+// guessed, so there is nothing to slow down, and everyone behind one shared source address (a proxy, Tailscale Serve)
+// would otherwise lose passkey sign-in to whoever sends wrong answers from there. How many answers a source can send
+// at all is bounded by the challenges it gets (unlockLoginBegin, pkBegin); over the count, wrong ones are told so.
 func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 	var req unlockLoginReq
 	if !readJSON(w, r, &req) {
 		return
 	}
 	ip := limiterIP(a.clientIP(r))
-	at, ok := reserve(slot{a.loginIP, "pk|" + ip, false})
-	if !ok {
-		fail(w, 429, "too many attempts, try later")
-		return
-	}
 	refused := func(code, msg string) {
+		if code == "wrong_passkey" && !a.loginIP.take("pk|"+ip) {
+			fail(w, 429, "too many attempts, try later")
+			return
+		}
 		writeJSON(w, 401, map[string]string{"error": msg, "code": code})
 	}
 	ch := a.waLogin.take(sha256hex(req.Token), a.now())
 	if ch == nil {
-		at.refund()
 		refused("passkey_expired", "this sign-in expired; try again")
 		return
 	}
@@ -492,7 +506,6 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil || cred == nil || u == nil {
 		if a.secondStepOnly(rp, ch, parsed) {
 			// a right passkey, but one of two-step sign-in: no session, and the client says to use the password
-			at.refund()
 			writeJSON(w, 403, map[string]string{"error": errNoUnlockMsg, "code": "passkey_no_unlock"})
 			return
 		}
@@ -508,7 +521,6 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 		refused("wrong_passkey", "that passkey wasn't accepted")
 		return
 	}
-	at.success()
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
 	if errors.Is(err, errCredentialsChanged) {
 		refused("passkey_expired", "this sign-in expired; try again")

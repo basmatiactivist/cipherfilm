@@ -18,7 +18,9 @@ const deviceCookie = "__Host-dev"
 // address (every client behind one proxy, e.g. Tailscale Serve) cannot lock the real user out. The cookie is an HMAC
 // over the user id, the current password hash and the account's device epoch, so changing the password invalidates
 // it, and so does signing a device out from another one (endSession, endOtherSessions, endUnusedSessions move the
-// epoch on): a browser signed out that way must not keep using, and filling, the known lane. The account's devices
+// epoch on), a device's session ending because it went unused (endIdleSessions), and an account disabled or signed out
+// everywhere by an administrator or the console: a browser signed out that way must not keep using, and filling, the
+// known lane. The account's devices
 // that are still signed in get a fresh cookie with their next request (refreshDevice). It grants nothing except a
 // different rate-limit bucket: the password is still required.
 func (a *App) deviceMAC(userID, authHash string, epoch int64) string {
@@ -59,10 +61,55 @@ func (a *App) refreshDevice(w http.ResponseWriter, r *http.Request, u *user) {
 // forgetDevices moves the account's device epoch on, after devices were signed out from another one: their device
 // cookies no longer count. The calling browser, still signed in, gets a current cookie.
 func (a *App) forgetDevices(w http.ResponseWriter, userID string) {
-	a.db.Exec(`UPDATE users SET device_epoch=device_epoch+1 WHERE id=?`, userID)
+	a.moveEpoch(userID)
 	if u, err := a.userByID(userID); err == nil {
 		a.setDevice(w, u)
 	}
+}
+
+// moveEpoch moves the account's device epoch on (forgetDevices without a browser to give a current cookie): for
+// devices signed out on purpose, also when it isn't the person who does it (the idle limit, an administrator).
+func (a *App) moveEpoch(userID string) {
+	a.db.Exec(`UPDATE users SET device_epoch=device_epoch+1 WHERE id=?`, userID)
+}
+
+// endIdleSessions signs out the account's sessions unused for longer than it allows (sessions.go idleLimit), as if
+// from another device: they are remembered as such, so the device deletes what it keeps when it comes back (an unused
+// device may be a lost one), and the device epoch moves on, so its device cookie no longer counts as a known browser.
+// A session ends this way however its device is next heard of, with its session cookie or only its device cookie
+// (login, recoverStart). It says whether any ended.
+func (a *App) endIdleSessions(userID string) bool {
+	var idle int
+	a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle)
+	cut := a.now().Unix() - idleLimit(idle)
+	const where = `user_id=? AND last_seen < ?`
+	var n int64
+	if a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE `+where, userID, cut).Scan(&n) != nil || n == 0 {
+		return false // nothing to end: no writes
+	}
+	a.remember(where, userID, cut)
+	if n, _ = a.deleteSessions(where, userID, cut); n == 0 {
+		return false
+	}
+	a.moveEpoch(userID)
+	a.live.recheck(userID)
+	return true
+}
+
+// knownDeviceNow is knownDevice after the account's sessions that went unused for too long have ended: a browser whose
+// session ended that way is no longer a known one, even when it only sends its device cookie. u is reloaded when the
+// device epoch moved.
+func (a *App) knownDeviceNow(r *http.Request, u *user) (*user, bool) {
+	// only a cookie that is right as it stands leads to any write; a made-up one is no known browser anyway
+	if !a.knownDevice(r, u) {
+		return u, false
+	}
+	if a.endIdleSessions(u.ID) {
+		if nu, err := a.userByID(u.ID); err == nil {
+			u = nu
+		}
+	}
+	return u, a.knownDevice(r, u)
 }
 
 // knownInFlight is how many credential checks from known browsers one account may have running or waiting at once.

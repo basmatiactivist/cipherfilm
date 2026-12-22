@@ -124,9 +124,10 @@ func (a *App) assetLinks(w http.ResponseWriter, r *http.Request) {
 
 // rpName is the relying party id for a request: the name it reached the server by, without port; never an address,
 // and only one of PUBLIC_HOSTS when that is set (hostGuard refuses the others before they get here). The origin is
-// https://name; with PUBLIC_HOSTS set, another port only if PUBLIC_HOSTS gives it for that name (name:port), never just
-// because the request's Host names it: the client chooses its Host, and an answer made for a page on another port of
-// the same name (another service on that machine) must not be taken as made for this app.
+// https://name; another port only if PUBLIC_HOSTS gives it for that name (name:port), never just because the request's
+// Host names it, also when PUBLIC_HOSTS is not set: the client chooses its Host, and an answer made for a page on
+// another port of the same name (another service on that machine) must not be taken as made for this app. Only
+// localhost names (local development) take the port from the Host.
 func (a *App) rpName(r *http.Request) (name, origin string, err error) {
 	host := strings.ToLower(r.Host)
 	name = host
@@ -144,10 +145,14 @@ func (a *App) rpName(r *http.Request) (name, origin string, err error) {
 		return "", "", errNoRelyingParty
 	}
 	origin = "https://" + name
-	if port != "" && port != "443" && (len(a.hosts) == 0 || a.ports[name][port]) {
+	if port != "" && port != "443" && (a.ports[name][port] || (len(a.hosts) == 0 && isLocalhost(name))) {
 		origin += ":" + port
 	}
 	return name, origin, nil
+}
+
+func isLocalhost(name string) bool {
+	return name == "localhost" || strings.HasSuffix(name, ".localhost")
 }
 
 // relyingParty is the WebAuthn configuration for the name the request reached the server by.
@@ -158,7 +163,7 @@ func (a *App) relyingParty(r *http.Request) (*webauthn.WebAuthn, error) {
 	}
 	origins := []string{origin}
 	// browsers allow WebAuthn on plain http only for localhost (local development)
-	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+	if isLocalhost(name) {
 		origins = append(origins, "http"+strings.TrimPrefix(origin, "https"))
 	}
 	return webauthn.New(&webauthn.Config{
@@ -288,6 +293,27 @@ type waChallenge struct {
 	name             string               // and the name it gets
 	source           string               // who asked for it (limiterIP), for a sign-in with a passkey alone
 	expires          time.Time
+}
+
+// checkedStepsStand says, inside tx, whether two-step sign-in is as it was when ch began: off then and off now, or on
+// then and on now with at least one of the second steps it was checked against (totpAtBegin, keysAtBegin) still there.
+func checkedStepsStand(tx *sql.Tx, userID string, ch *waChallenge) (bool, error) {
+	var totp string
+	var count, kept int
+	if err := tx.QueryRow(`SELECT totp_secret, (SELECT COUNT(*) FROM passkeys WHERE user_id=users.id) FROM users WHERE id=?`, userID).
+		Scan(&totp, &count); err != nil {
+		return false, err
+	}
+	for _, k := range ch.keysAtBegin {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE id=? AND user_id=?`, k, userID).Scan(&n); err != nil {
+			return false, err
+		}
+		kept += n
+	}
+	on := totp != "" || count > 0
+	same := (ch.totpAtBegin != "" && totp == ch.totpAtBegin) || kept > 0
+	return ch.twoFactorAtBegin == on && (!on || same), nil
 }
 
 // challengeStore keeps one open ceremony per signed-in session (keyed by the session's hash); taking it uses it up.

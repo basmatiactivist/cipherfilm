@@ -314,3 +314,132 @@ func TestSignedOutDeviceIsNoLongerKnown(t *testing.T) {
 		t.Fatal("signing out itself made the browser unknown")
 	}
 }
+
+// knows says whether the server takes c's device cookie for a known browser of the account (its own bucket at sign-in).
+func (e *env) knows(c *client, email string) bool {
+	e.t.Helper()
+	u, err := e.app.userByEmail(email)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/auth/login", nil)
+	for _, ck := range c.c.Jar.Cookies(mustURL(e.srv.URL)) {
+		if ck.Name == deviceCookie {
+			req.AddCookie(ck)
+		}
+	}
+	return e.app.knownDevice(req, u)
+}
+
+// A device signed out because it went unused is signed out on purpose: its device cookie no longer counts as a known
+// browser's, whether it comes back with its session cookie or only with its device cookie (a sign-in or recovery
+// attempt). The account's devices that are still signed in stay known.
+func TestDevicesSignedOutByTheIdleLimitAreNoLongerKnown(t *testing.T) {
+	for _, how := range []string{"session cookie", "device cookie only, sign-in", "device cookie only, recovery"} {
+		t.Run(how, func(t *testing.T) {
+			e := newEnv(t)
+			admin, ab := e.setupAdmin("admin@x.org")
+			admin.do("PUT", "/api/me/device-idle", map[string]any{"days": 7}, true)
+			phone := e.login("admin@x.org", ab)
+			if !e.knows(phone, "admin@x.org") {
+				t.Fatal("not known after signing in")
+			}
+			e.at(5)
+			admin.do("GET", "/api/me", nil, false)
+			e.at(8)
+			switch how {
+			case "session cookie":
+				if h := revokedHeader(t, e, phone); h != "revoked" {
+					t.Fatalf("not told it was signed out: %q", h)
+				}
+			default:
+				// only the device cookie: whoever holds the phone tries the password or a recovery key
+				bare := e.client()
+				for _, ck := range phone.c.Jar.Cookies(mustURL(e.srv.URL)) {
+					if ck.Name == deviceCookie {
+						bare.c.Jar.SetCookies(mustURL(e.srv.URL), []*http.Cookie{{Name: ck.Name, Value: ck.Value, Path: "/", Secure: true}})
+					}
+				}
+				path, body := "/api/auth/login", map[string]string{"email": "admin@x.org", "auth": rb(32)}
+				if how == "device cookie only, recovery" {
+					path, body = "/api/auth/recover/start", map[string]string{"email": "admin@x.org", "recovery_auth": rb(32)}
+				}
+				if code, _ := bare.do("POST", path, body, false); code != 401 {
+					t.Fatalf("wrong secret: %d", code)
+				}
+				if h := revokedHeader(t, e, phone); h != "revoked" {
+					t.Fatalf("its session not ended as signed out on purpose: %q", h)
+				}
+			}
+			if e.knows(phone, "admin@x.org") {
+				t.Fatal("a device signed out by the idle limit is still a known browser")
+			}
+			if code, _ := admin.do("GET", "/api/me", nil, false); code != 200 || !e.knows(admin, "admin@x.org") {
+				t.Fatalf("the device still signed in is no longer known: %d", code)
+			}
+		})
+	}
+}
+
+// Signing out the other or the unused devices voids the device cookies also when no session was left to end: a device
+// signed out some other way (by itself, or because it went unused) may still hold one.
+func TestSigningOutDevicesForgetsThemEvenWithNoSessionLeft(t *testing.T) {
+	for _, path := range []string{"/api/me/sessions/end-others", "/api/me/sessions/end-unused"} {
+		e := newEnv(t)
+		admin, ab := e.setupAdmin("admin@x.org")
+		phone := e.login("admin@x.org", ab)
+		if code, _ := phone.do("POST", "/api/auth/logout", nil, true); code != 200 {
+			t.Fatalf("logout: %d", code)
+		}
+		if !e.knows(phone, "admin@x.org") {
+			t.Fatal("signing out on the device itself keeps it known")
+		}
+		if code, out := admin.do("POST", path, nil, true); code != 200 || out["ended"].(float64) != 0 {
+			t.Fatalf("%s: %d %v", path, code, out)
+		}
+		if e.knows(phone, "admin@x.org") {
+			t.Fatalf("%s: the signed-out device is still a known browser", path)
+		}
+		if !e.knows(admin, "admin@x.org") {
+			t.Fatalf("%s: this device is no longer known", path)
+		}
+	}
+}
+
+// An administrator disabling an account, or the console signing it out everywhere, ends its browsers' known status too.
+func TestDisablingAnAccountForgetsItsDevices(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	if !e.knows(bob, "bob@x.org") {
+		t.Fatal("not known")
+	}
+	id := e.userID("bob@x.org")
+	if code, out := admin.do("PATCH", "/api/admin/users/"+id, map[string]any{"status": "disabled"}, true); code != 200 {
+		t.Fatalf("disable: %d %v", code, out)
+	}
+	admin.do("PATCH", "/api/admin/users/"+id, map[string]any{"status": "active"}, true)
+	if e.knows(bob, "bob@x.org") {
+		t.Fatal("a browser of a disabled account is still known after it was enabled again")
+	}
+}
+
+// A made-up device cookie (the account's id and anything) leads to no write: the idle sessions are ended only for a
+// cookie that is right as it stands.
+func TestAMadeUpDeviceCookieEndsNothing(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	admin.do("PUT", "/api/me/device-idle", map[string]any{"days": 7}, true)
+	e.login("admin@x.org", ab)
+	e.at(5)
+	admin.do("GET", "/api/me", nil, false)
+	e.at(8)
+	forged := e.client()
+	forged.c.Jar.SetCookies(mustURL(e.srv.URL), []*http.Cookie{{Name: deviceCookie, Value: e.userID("admin@x.org") + ".x", Path: "/", Secure: true}})
+	forged.do("POST", "/api/auth/login", map[string]string{"email": "admin@x.org", "auth": rb(32)}, false)
+	var n int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n)
+	if n != 2 {
+		t.Fatalf("a made-up cookie ended sessions: %d left", n)
+	}
+}

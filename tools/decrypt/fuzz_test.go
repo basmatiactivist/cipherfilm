@@ -79,6 +79,18 @@ func FuzzOpenSealedItemKey(f *testing.F) {
 	f.Add(sealed, "ffffffffffffffffffffffffffffffff")
 	f.Add(make([]byte, sealedItemKeyLen), fuzzID)
 	f.Add([]byte{2}, "zz")
+	if raw, err := os.ReadFile("testdata/xwing.json"); err == nil { // a version-3 key (another master key: must not open)
+		var v struct {
+			Wrapped string `json:"wrapped_item_key"`
+			ID      string `json:"item_id"`
+		}
+		if json.Unmarshal(raw, &v) == nil {
+			if b, err := b64.DecodeString(v.Wrapped); err == nil {
+				f.Add(b, v.ID)
+			}
+		}
+	}
+	f.Add([]byte{3}, fuzzID)
 	ring := &keyRing{master: fuzzKey, pk: pk, sk: priv[:]}
 	f.Fuzz(func(t *testing.T, blob []byte, itemID string) {
 		k, err := openSealedItemKey(blob, pk, priv[:], itemID)

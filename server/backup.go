@@ -269,12 +269,31 @@ func carryAccounts(tx *sql.Tx) error {
 			return err
 		}
 	}
+	// which session made the recovery key carried over above (changePassword)
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name='recovery_made_by'`).Scan(&cols); err != nil {
+		return err
+	}
+	if cols == 1 {
+		if _, err := tx.Exec(`UPDATE main.users SET recovery_made_by=p.recovery_made_by, recovery_made_on=p.recovery_made_on FROM prev.users p WHERE p.id=users.id`); err != nil {
+			return err
+		}
+	}
 	// the device cookies of browsers signed out since stay void (device.go)
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name='device_epoch'`).Scan(&cols); err != nil {
 		return err
 	}
 	if cols == 1 {
 		if _, err := tx.Exec(`UPDATE main.users SET device_epoch=MAX(users.device_epoch, p.device_epoch) FROM prev.users p WHERE p.id=users.id`); err != nil {
+			return err
+		}
+	}
+	// the X-Wing public key a client set since (sealed blobs version 3): the same master key derives the same one, so a
+	// key set later is kept rather than going back to none (the snapshot itself carries the column like any other)
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name='kem_pubkey'`).Scan(&cols); err != nil {
+		return err
+	}
+	if cols == 1 {
+		if _, err := tx.Exec(`UPDATE main.users SET kem_pubkey=p.kem_pubkey FROM prev.users p WHERE p.id=users.id AND p.kem_pubkey<>''`); err != nil {
 			return err
 		}
 	}

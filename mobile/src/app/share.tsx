@@ -70,7 +70,8 @@ export default function ShareScreen() {
         else setAsking(true);
       } catch (e) {
         // usually the other app didn't pass on the permission to read the file (or the file is gone)
-        console.log("share: couldn't read", e);
+        // only the kind of error: its text can carry the file's address or name (no names in the system log)
+        console.log("share: couldn't read", e instanceof Error ? e.name : typeof e);
         setProblem(t("Couldn't read what was shared. Share it again, or use Upload in Photos."));
         setFinished(true);
       }
@@ -82,6 +83,7 @@ export default function ShareScreen() {
   async function run(list: Job[]) {
     const queue = [...list];
     const results = new Map<string, boolean>();
+    let stoppedByLock = false; // the app locked meanwhile (also after waiting as long as a lock may for the uploads)
     // one notification for all of them, held from the first file to the last (not started again for each file), and
     // updated with the file, n of m and the bytes of all together
     const totalBytes = list.reduce((a, j) => a + Math.max(1, j.file.size), 0);
@@ -107,7 +109,7 @@ export default function ShareScreen() {
           patch(job.file.uri, { state: "error", error: e instanceof Error ? e.message : t("Upload failed."), stopped: e instanceof SignedOut });
           doneBytes.set(job.file.uri, Math.max(1, job.file.size));
           results.set(job.file.uri, false);
-          if (e instanceof SignedOut) return;
+          if (e instanceof SignedOut) { if (e.locked) stoppedByLock = true; return; }
         }
       }
     };
@@ -119,7 +121,7 @@ export default function ShareScreen() {
       if (!anyHolder()) N.backupNotifyCancel();
     }
     const ok = [...results.values()].filter(Boolean).length;
-    const summary = signal.current.cancelled ? null : uploadsSummary(ok, results.size - ok);
+    const summary = signal.current.cancelled ? null : uploadsSummary(ok, results.size - ok, stoppedByLock);
     if (summary) N.backupNotify(summary.title, summary.text, 0, false);
     forgetShare(); // handled: a lock now doesn't bring the same files up again after the unlock
     refreshLibrary();

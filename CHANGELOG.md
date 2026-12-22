@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Fixed
+- Android: the photo grid no longer jumps back and forth between two places by itself. It happened after scrolling, when
+  the cards above the photos ("On this day", "Your reviews", "Your years") appeared or new photos came in, and went on
+  until the grid was scrolled away.
+
 ## [2.14.0] - 2026-12-22
 
 ### Added

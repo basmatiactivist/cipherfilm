@@ -158,14 +158,16 @@ survive a reload of the same tab (`web/src/keep.ts`), it is encrypted at unlock 
 non-extractable WebCrypto key made for that tab and unlock and kept in IndexedDB under a random id (the user id as
 associated data). The ciphertext stays in the page's memory and is written to that tab's `sessionStorage` only on
 pagehide; the next page takes it out at once, deletes that AES key, and checks that the key opens the account's private
-key before using it. Because a browser gives a reopened tab or a restored session its `sessionStorage` back, the
+key before using it. A page that goes away before it kept anything leaves the slot alone, so a page reloaded again
+while still starting doesn't lose what the page before kept. Because a browser gives a reopened tab or a restored session its `sessionStorage` back, the
 ciphertext counts only for a real reload: the browser reports the navigation as a reload and the page was left less
 than 30 seconds before. Anything else (a reopened or restored tab, typing the address or a bookmark, going back to the
 app from another site when the browser didn't keep the page, a phone browser reloading a tab it had dropped) asks for
 the password. Lock deletes the tab's AES key; sign-out, an ended session and a sign-out from another device delete every
-one. Each page holds a Web Lock named after its key, and each page start or unlock deletes the keys that no open page
-holds (tabs closed while unlocked). A key that is still being stored when the tab locks is deleted. Limit: a tab closed
-or a browser quit while unlocked leaves its key and ciphertext on disk until the next page of the app starts
+one. Each page holds a Web Lock named after its key, and each page start or unlock notes the keys that no open page
+holds (tabs closed while unlocked) and deletes those still unheld 30 seconds later, so a reload under way in another
+tab can take its own first. A key that is still being stored when the tab locks is deleted. Limit: a tab closed
+or a browser quit while unlocked leaves its key and ciphertext on disk until 30 seconds after the next page of the app starts
 (docs/THREAT_MODEL.md).
 
 ## 7. Randomness and memory hygiene

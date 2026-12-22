@@ -423,3 +423,23 @@ func TestDisablingAnAccountForgetsItsDevices(t *testing.T) {
 		t.Fatal("a browser of a disabled account is still known after it was enabled again")
 	}
 }
+
+// A made-up device cookie (the account's id and anything) leads to no write: the idle sessions are ended only for a
+// cookie that is right as it stands.
+func TestAMadeUpDeviceCookieEndsNothing(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	admin.do("PUT", "/api/me/device-idle", map[string]any{"days": 7}, true)
+	e.login("admin@x.org", ab)
+	e.at(5)
+	admin.do("GET", "/api/me", nil, false)
+	e.at(8)
+	forged := e.client()
+	forged.c.Jar.SetCookies(mustURL(e.srv.URL), []*http.Cookie{{Name: deviceCookie, Value: e.userID("admin@x.org") + ".x", Path: "/", Secure: true}})
+	forged.do("POST", "/api/auth/login", map[string]string{"email": "admin@x.org", "auth": rb(32)}, false)
+	var n int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n)
+	if n != 2 {
+		t.Fatalf("a made-up cookie ended sessions: %d left", n)
+	}
+}

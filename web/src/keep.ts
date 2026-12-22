@@ -9,12 +9,13 @@
 // page until the next page of this app takes it out, also the ciphertext. Each AES key is used for one page only and
 // deleted when it was used, when the tab locks, and at sign-out (all of them). A tab closed without locking can't
 // delete its own: the next page of this app in this browser does (a tab's key is in use while the tab holds a Web Lock
-// named after it, which the browser lets go when the page goes away). Non-extractable stops this origin's scripts from
+// named after it, which the browser lets go when the page goes away; a key found without its lock is deleted only
+// when it is still without one RELOAD_MS later, so the page a reload is bringing up can take it first). Non-extractable stops this origin's scripts from
 // reading the AES key out; it doesn't stop the browser from writing it into the profile on disk.
 const DB = "cf-keep", STORE = "k", SLOT = "cf.mk", LOCK = "cf-keep:";
 
-/** One tab's AES key and the account whose master key it encrypts. */
-export interface KeptRecord { k: CryptoKey; u: string }
+/** One tab's AES key, the account whose master key it encrypts, and since when no open page has held it (sweep). */
+export interface KeptRecord { k: CryptoKey; u: string; gone?: number }
 /** Where the AES keys are kept, by a random id per tab and unlock (IndexedDB; the tests use their own). */
 export interface KeyStore {
   get(id: string): Promise<KeptRecord | undefined>;
@@ -91,15 +92,27 @@ async function hold(id: string): Promise<() => void> {
 }
 
 /** Deletes the keys no open page holds: those of tabs closed without locking (and of older versions, kept by account).
+ *  A key between the page that made it and the reload that takes it holds no lock either, so the first sweep that finds
+ *  a key without its lock only notes the time, and the key goes at a sweep RELOAD_MS later (this page runs one then).
  *  Without Web Locks nothing is known about the other tabs, so their keys stay until sign-out. */
-export async function sweep(): Promise<void> {
+export async function sweep(now = Date.now()): Promise<void> {
   const l = locks();
   if (!l) return;
   try {
     const live = new Set(((await l.query()).held ?? []).map((h) => h.name));
-    for (const id of await store.ids()) if (!live.has(LOCK + id)) await store.del(id);
+    let noted = false;
+    for (const id of await store.ids()) {
+      if (live.has(LOCK + id)) continue;
+      const r = await store.get(id);
+      if (!r) await store.del(id); // not a key of this version
+      else if (typeof r.gone !== "number" || r.gone > now) { await store.put(id, { ...r, gone: now }); noted = true; }
+      else if (now - r.gone >= RELOAD_MS) await store.del(id);
+      else noted = true;
+    }
+    if (noted && !later) later = setTimeout(() => { later = undefined; void sweep(); }, RELOAD_MS + 1_000);
   } catch { /* tried again at the next page */ }
 }
+let later: ReturnType<typeof setTimeout> | undefined;
 
 // ---- this page's kept key ----
 
@@ -113,11 +126,13 @@ function drop(k: Kept): void {
   void store.del(k.id).catch(() => {});
 }
 
-/** The page goes away: only now does the ciphertext go into sessionStorage, with the time, for a reload right after. */
+/** The page goes away: only now does the ciphertext go into sessionStorage, with the time, for a reload right after.
+ *  A page that keeps nothing (yet) leaves the slot alone: it may be the one the page before wrote, not yet taken by a
+ *  page still starting (keptKey waits for the server), and lock and keptKey remove it themselves. */
 export function onPageHide(): void {
+  if (!kept) return;
   try {
-    if (kept) sessionStorage.setItem(SLOT, JSON.stringify({ u: kept.u, id: kept.id, iv: kept.iv, ct: kept.ct, t: Date.now() }));
-    else sessionStorage.removeItem(SLOT);
+    sessionStorage.setItem(SLOT, JSON.stringify({ u: kept.u, id: kept.id, iv: kept.iv, ct: kept.ct, t: Date.now() }));
   } catch { /* nothing kept */ }
 }
 /** The page came back from the back-forward cache with its memory: what pagehide wrote isn't needed. */

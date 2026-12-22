@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -14,13 +15,17 @@ type limiter struct {
 	m      map[string]*entry
 	now    func() time.Time
 	swept  time.Time // last sweep of expired entries
-	keys   int       // most entries kept at once (limiterKeys)
+	keys   int       // most entries kept at once; 0: no bound (keys of accounts or sessions, see newSourceLimiter)
 }
 
-// limiterKeys bounds the keys one limiter keeps within a window, so a flood of new keys (a new e-mail address with
-// every request, from many sources) can't grow the server's memory without end. Once that many are counted and none
-// has expired, a new key is refused (as over its limit) rather than an old one dropped: dropping one would hand its
-// count back, and with it more guesses. Keys already counted go on as before.
+// limiterKeys bounds the keys a limiter keyed by the client's source keeps within a window (newSourceLimiter), so a
+// flood of new keys (a new e-mail address with every request, from many sources) can't grow the server's memory
+// without end. When that many are counted, expired ones go first, then the oldest (those whose window ends soonest)
+// make room: refusing new keys instead would let such a flood turn away every sign-in from a new browser. Dropping
+// an entry gives its count back, so these limiters only hold counts that someone with many sources could multiply
+// anyway; the limits that matter against guessing from many sources are kept by account or session (the second-step
+// codes, the known browsers, the password proofs) in limiters without that bound, which can't be flooded: their keys
+// are as many as the accounts and their sessions.
 const limiterKeys = 100000
 
 type entry struct {
@@ -28,18 +33,25 @@ type entry struct {
 	reset time.Time
 }
 
+// newLimiter is a limiter whose keys name an account or a session: as many as those, so no bound.
 func newLimiter(window time.Duration, max int) *limiter {
-	return &limiter{window: window, max: max, m: map[string]*entry{}, now: time.Now, keys: limiterKeys}
+	return &limiter{window: window, max: max, m: map[string]*entry{}, now: time.Now}
+}
+
+// newSourceLimiter is a limiter whose keys include the client's source (or an e-mail address it sends): bounded at
+// limiterKeys, the oldest going first.
+func newSourceLimiter(window time.Duration, max int) *limiter {
+	l := newLimiter(window, max)
+	l.keys = limiterKeys
+	return l
 }
 
 func (l *limiter) allowed(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	t := l.now()
 	e := l.m[key]
-	if e == nil || t.After(e.reset) {
-		// a key that couldn't be counted after this check isn't allowed either
-		return e != nil || l.room(t)
+	if e == nil || l.now().After(e.reset) {
+		return true
 	}
 	return e.count < l.max
 }
@@ -49,37 +61,51 @@ func (l *limiter) fail(key string) {
 	defer l.mu.Unlock()
 	t := l.now()
 	l.sweep(t)
-	e := l.entry(key, t)
-	if e == nil {
-		return
-	}
-	e.count++
+	l.entry(key, t).count++
 }
 
-// entry is key's entry in the current window, made if needed; nil when there is no room for another key.
+// entry is key's entry in the current window, made if needed (making room first when the limiter is full).
 func (l *limiter) entry(key string, t time.Time) *entry {
 	e := l.m[key]
 	if e != nil && !t.After(e.reset) {
 		return e
 	}
-	if e == nil && !l.room(t) {
-		return nil
+	if e == nil && l.keys > 0 && len(l.m) >= l.keys {
+		l.makeRoom(t)
 	}
 	e = &entry{reset: t.Add(l.window)}
 	l.m[key] = e
 	return e
 }
 
-// room says whether one more key may be kept; when the map is full, expired entries are dropped first (at most once a
-// second, as such a sweep walks the whole map under the lock).
-func (l *limiter) room(t time.Time) bool {
-	if len(l.m) < l.keys {
-		return true
+// makeRoom drops the expired entries of a full limiter and, if that isn't enough to bring it below 7/8 of its bound,
+// the oldest ones as well (those whose window ends soonest), in one pass: each pass walks the map under the lock, so it
+// frees room for many new keys at once rather than for one.
+func (l *limiter) makeRoom(t time.Time) {
+	l.drop(t)
+	target := l.keys - l.keys/8
+	if len(l.m) < target {
+		return
 	}
-	if t.Sub(l.swept) >= time.Second {
-		l.drop(t)
+	resets := make([]int64, 0, len(l.m))
+	for _, e := range l.m {
+		resets = append(resets, e.reset.UnixNano())
 	}
-	return len(l.m) < l.keys
+	slices.Sort(resets)
+	cut := resets[len(resets)-target] // keep the newest target entries
+	for k, e := range l.m {
+		if e.reset.UnixNano() < cut {
+			delete(l.m, k)
+		}
+	}
+	for k, e := range l.m { // ties with the cut, as far as needed
+		if len(l.m) < target {
+			break
+		}
+		if e.reset.UnixNano() == cut {
+			delete(l.m, k)
+		}
+	}
 }
 
 // sweep drops expired entries once the map is large, at most once a minute: a sweep walks the whole map under the
@@ -114,7 +140,7 @@ func (l *limiter) take(key string) bool {
 	t := l.now()
 	l.sweep(t)
 	e := l.entry(key, t)
-	if e == nil || e.count >= l.max {
+	if e.count >= l.max {
 		return false
 	}
 	e.count++

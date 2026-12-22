@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { File, Paths } from "expo-file-system";
 import N from "../modules/cf-native/src/CfNativeModule";
-import { lock, lockAfterUnlock, onSignOut, session, setOwnPrompt } from "./session";
+import { lock, lockAfterUnlock, onSignOut, onWipe, session, setOwnPrompt } from "./session";
 import { onUploadsIdle, uploadsRunning } from "./upload";
 import { t } from "./i18n";
 
@@ -83,6 +83,9 @@ function ownLeave() {
 // due while an upload ran: it locks once the uploads are over, or at UPLOADS_MAX after it was first due (monotonic clock)
 let overdue = false;
 let dueSince = -1;
+// a lock or sign-out by any way (Lock now, shaking, a lock right after the unlock, the session ending): nothing is due
+// any more, and the next unlock starts with no deadline left over (it would lock again at once)
+onWipe(() => { overdue = false; dueSince = -1; });
 
 /** The native timer for the latest moment an overdue lock may wait until (it fires due() again, which then locks). */
 function armCeiling() {

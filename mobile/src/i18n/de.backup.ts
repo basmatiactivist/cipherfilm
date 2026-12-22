@@ -152,6 +152,8 @@ export const deBackup: Record<string, string> = {
   "Upload done": "Upload fertig",
   "Upload incomplete": "Upload unvollständig",
   "Stopped: you signed out or locked the app.": "Angehalten: Sie haben sich abgemeldet oder die App gesperrt.",
+  "Upload stopped": "Upload angehalten",
+  "Upload stopped because the app locked. Unlock to start it again.": "Der Upload wurde angehalten, weil die App gesperrt wurde. Entsperren Sie sie, um ihn erneut zu starten.",
   "Can't upload: Android didn't report the file size.": "Hochladen nicht möglich: Android hat die Dateigröße nicht gemeldet.",
   "Files over 8 GB can't be uploaded.": "Dateien über 8 GB können nicht hochgeladen werden.",
   "The server sent an invalid item id.": "Der Server hat eine ungültige Element-ID gesendet.",

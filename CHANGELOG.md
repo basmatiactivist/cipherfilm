@@ -15,6 +15,26 @@ version into the GitHub release notes, so a release cannot be published without 
   the master key, and the indexing phone seals its earlier index entries again (docs/CRYPTO.md, docs/THREAT_MODEL.md).
   Update the server first: the app writes the new format only to a server that knows it, and every device and
   command-line tool of an account needs this version to open such photos.
+- Android: when Android can't check a server and a passkey prompt would continue in the browser, the app now asks
+  every time and never remembers the answer; tailnet `*.ts.net` names count as public for this, because Funnel can
+  put them on the internet.
+- Android: nothing is encrypted any more with a key that locking the app has already cleared (edits, metadata, the
+  people list, custom reviews). Before, a change still on its way when the app locked could be saved under an empty
+  key.
+- Android: auto-lock waits at most 10 minutes for an upload started in the app. Logs no longer name photo files.
+- Web: the key that lets a tab reload without the password is now kept per tab, written only when the tab is left,
+  and cleaned up after tabs that were closed while unlocked. A video key handed back after a lock is dropped.
+- Web: the passkey page warns on every sign-in confirmation from the app that it can sign the app in.
+- Server: devices signed out for being unused are no longer remembered as known browsers; signing out devices,
+  disabling an account and the console's sign-out forget them too.
+- Server: a password change, a new recovery key and deleting the account check two-step sign-in again when they
+  are stored, so turning it on meanwhile can't be skipped. A new sign-in passkey must be finished with the second step
+  it began with. A password change from another device than the one that made the recovery key shows the
+  recovery-key notice again.
+- Server: wrong passkey answers no longer block a right one from the same address; the rate limiters have a size
+  bound; the passkey origin takes a port only from `PUBLIC_HOSTS`.
+- `cipherfilm-decrypt` opens a backup's database read-only and without trusting anything in it.
+- Release builds use the newest Go 1.27 patch release.
 
 ## [2.14.1] - 2026-12-22
 

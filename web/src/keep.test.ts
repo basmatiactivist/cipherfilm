@@ -116,9 +116,39 @@ describe("what a reload keeps on disk", () => {
     expect(records.size).toBe(2);
     session = new Map(); // a new tab
     nav = "navigate";
-    expect(await (await page()).keptKey(user)).toBeNull();
+    const c = await page();
+    expect(await c.keptKey(user)).toBeNull();
     await settle();
+    expect(records.size).toBe(2); // only noted: it might be a reload's
+    await c.sweep(Date.now() + RELOAD_MS); // that page sweeps again RELOAD_MS later
     expect([...records.keys()]).toEqual([otherId]);
+  });
+
+  it("a page reloaded again before it took what was kept leaves it for the next one", async () => {
+    const a = await page();
+    await a.keepKey(user, master);
+    a.onPageHide();
+    closeAllBut();
+    const b = await page(); // still waiting for the server: keptKey not called yet
+    b.onPageHide(); // reloaded again
+    expect(session.size).toBe(1);
+    expect(await (await page()).keptKey(user)).toEqual(master);
+  });
+
+  it("another tab's sweep during a reload doesn't take the reloading tab's key", async () => {
+    const other = await page();
+    await other.keepKey(user, master);
+    const otherId = [...records.keys()][0];
+    const otherSession = session;
+    session = new Map(); // tab A
+    const a = await page();
+    await a.keepKey(user, master);
+    a.onPageHide(); // A reloads: its lock is gone before its next page reads the key
+    closeAllBut(otherId);
+    await other.sweep(); // the other tab starts or unlocks in that moment
+    expect(records.size).toBe(2);
+    expect(await (await page()).keptKey(user)).toEqual(master);
+    expect(otherSession.size).toBe(0);
   });
 
   it("a restored tab asks for the password and deletes what it had kept", async () => {

@@ -83,8 +83,12 @@ func (a *App) endIdleSessions(userID string) bool {
 	a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle)
 	cut := a.now().Unix() - idleLimit(idle)
 	const where = `user_id=? AND last_seen < ?`
+	var n int64
+	if a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE `+where, userID, cut).Scan(&n) != nil || n == 0 {
+		return false // nothing to end: no writes
+	}
 	a.remember(where, userID, cut)
-	if n, _ := a.deleteSessions(where, userID, cut); n == 0 {
+	if n, _ = a.deleteSessions(where, userID, cut); n == 0 {
 		return false
 	}
 	a.moveEpoch(userID)
@@ -96,7 +100,8 @@ func (a *App) endIdleSessions(userID string) bool {
 // session ended that way is no longer a known one, even when it only sends its device cookie. u is reloaded when the
 // device epoch moved.
 func (a *App) knownDeviceNow(r *http.Request, u *user) (*user, bool) {
-	if c, err := r.Cookie(deviceCookie); err != nil || !strings.HasPrefix(c.Value, u.ID+".") {
+	// only a cookie that is right as it stands leads to any write; a made-up one is no known browser anyway
+	if !a.knownDevice(r, u) {
 		return u, false
 	}
 	if a.endIdleSessions(u.ID) {

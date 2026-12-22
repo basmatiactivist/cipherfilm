@@ -38,6 +38,8 @@ type fakeServer struct {
 	failAfter  int // after this many segment PUTs, every further one answers 400 (0: never)
 	expireOnce bool
 	badID      string // POST /api/items answers with this id instead of a proper one
+	logouts    int
+	devices    map[string]bool
 }
 
 type fakeItem struct {
@@ -71,6 +73,10 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(code int, msg string) { reply(code, map[string]string{"error": msg}) }
 	p := r.URL.Path
+	if f.devices == nil {
+		f.devices = map[string]bool{}
+	}
+	f.devices[r.Header.Get("X-CF-Device")] = true
 	switch {
 	case p == "/api/auth/params":
 		reply(200, f.kdf)
@@ -97,6 +103,9 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(p, "/"), "/")
 	body, _ := io.ReadAll(r.Body)
 	switch {
+	case r.Method == "POST" && p == "/api/auth/logout":
+		f.logouts++
+		reply(200, map[string]bool{"ok": true})
 	case r.Method == "GET" && p == "/api/items":
 		out := []map[string]any{}
 		for id, it := range f.items {
@@ -314,6 +323,10 @@ func TestUploadRetriesResumesAndSkipsDuplicates(t *testing.T) {
 	if fake.segPuts != 0 || len(fake.items) != before {
 		t.Fatalf("duplicates were uploaded again (%d parts, %d → %d items)", fake.segPuts, before, len(fake.items))
 	}
+	// every run signed out at its end, under the device name the session list shows
+	if fake.logouts != 3 || !fake.devices[deviceName] || len(fake.devices) != 1 {
+		t.Fatalf("%d sign-outs (want 3), device names %v", fake.logouts, fake.devices)
+	}
 }
 
 func TestWrongPasswordIsReported(t *testing.T) {
@@ -362,7 +375,7 @@ func TestPasswordLeavesTheEnvironmentWithAPasswordFile(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "pw")
 	os.WriteFile(f, []byte("from-file\n"), 0o600)
 	t.Setenv("CIPHERFILM_PASSWORD", "from-env")
-	pw, err := readPassword(f)
+	pw, err := readPassword(f, true)
 	if err != nil || pw != "from-file" {
 		t.Fatalf("got %q, %v", pw, err)
 	}

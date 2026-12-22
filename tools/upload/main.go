@@ -1,9 +1,9 @@
-// cipherfilm-upload encrypts the photos and videos in a folder on this Mac and uploads them to a Cipherfilm server,
-// in exactly the format of the web app. It continues where it stopped when it is run again.
+// cipherfilm is the command-line client of Cipherfilm: `import` encrypts the photos and videos in a folder and uploads
+// them in exactly the web app's format, `export` downloads, verifies and decrypts a library into a folder. Both continue
+// where they stopped when run again. (Offline restore from a server's data folder is the separate cipherfilm-decrypt.)
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -23,10 +23,22 @@ var version = "dev" // set at build time
 
 var testClient func(*client) // lets tests trust their own server
 
-const usage = `cipherfilm-upload: encrypt the photos and videos in a folder and upload them to your Cipherfilm.
+const mainUsage = `cipherfilm: your Cipherfilm library from the command line.
 
 Usage:
-  cipherfilm-upload --server https://photos.example.com --email you@example.org [options] FOLDER
+  cipherfilm import --server URL --email ADDRESS [options] FOLDER   encrypt and upload a folder
+  cipherfilm export --server URL --email ADDRESS [options] --out FOLDER
+                                                                   download and decrypt your library
+  cipherfilm version
+
+"cipherfilm import -h" and "cipherfilm export -h" list the options. Without a server (a copy of its data folder only),
+use cipherfilm-decrypt. Every release has both.
+`
+
+const usage = `cipherfilm import: encrypt the photos and videos in a folder and upload them to your Cipherfilm.
+
+Usage:
+  cipherfilm import --server https://photos.example.com --email you@example.org [options] FOLDER
 
 Everything in FOLDER and its subfolders that is a photo or a video (JPEG, PNG, WebP, HEIC, GIF, DNG, MP4, MOV, M4V) is
 encrypted on this computer and uploaded; hidden files are skipped. Files already in your library (same name, size and
@@ -51,8 +63,44 @@ type options struct {
 }
 
 func main() {
+	args := os.Args[1:]
+	// renamed or old copies called cipherfilm-upload behave as before: the import without a subcommand
+	prog := strings.ToLower(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"))
+	if strings.HasPrefix(prog, "cipherfilm-upload") {
+		os.Exit(mainImport(args))
+	}
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, mainUsage)
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "import", "upload":
+		os.Exit(mainImport(args[1:]))
+	case "export":
+		os.Exit(mainExport(args[1:]))
+	case "version", "--version", "-version":
+		fmt.Println("cipherfilm", version)
+	case "help", "-h", "--help", "-help":
+		fmt.Print(mainUsage)
+	default:
+		fmt.Fprint(os.Stderr, mainUsage)
+		os.Exit(2)
+	}
+}
+
+// interruptible ends ctx on Ctrl-C or SIGTERM; a second Ctrl-C ends the program at once.
+func interruptible() (context.Context, func()) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return ctx, stop
+}
+
+func mainImport(args []string) int {
 	var o options
-	fs := flag.NewFlagSet("cipherfilm-upload", flag.ContinueOnError)
+	fs := flag.NewFlagSet("cipherfilm import", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.server, "server", "", "")
 	fs.StringVar(&o.email, "email", "", "")
@@ -62,50 +110,30 @@ func main() {
 	fs.IntVar(&o.segments, "segments", 3, "")
 	fs.BoolVar(&o.allowDup, "allow-duplicates", false, "")
 	fs.BoolVar(&o.showVersion, "version", false, "")
-	err := fs.Parse(os.Args[1:])
+	err := fs.Parse(args)
 	if o.showVersion {
-		fmt.Println("cipherfilm-upload", version)
-		return
+		fmt.Println("cipherfilm", version)
+		return 0
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Print(usage)
+		return 0
 	}
 	if err != nil || fs.NArg() != 1 || o.server == "" || o.email == "" {
 		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+		return 2
 	}
 	if o.parallel < 1 || o.parallel > 10 || o.segments < 1 || o.segments > 8 {
 		fmt.Fprintln(os.Stderr, "error: --parallel must be 1-10 and --segments 1-8")
-		os.Exit(2)
+		return 2
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-ctx.Done()
-		stop() // a second Ctrl-C ends the program at once
-	}()
+	ctx, stop := interruptible()
+	defer stop()
 	code, err := run(ctx, o, fs.Arg(0), os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "\nerror:", clean(err.Error()))
 	}
-	os.Exit(code)
-}
-
-func readPassword(file string) (string, error) {
-	// out of the environment whichever source is used, so sips, qlmanage and ffmpeg never inherit it
-	v := os.Getenv("CIPHERFILM_PASSWORD")
-	os.Unsetenv("CIPHERFILM_PASSWORD")
-	if file != "" {
-		b, err := os.ReadFile(file)
-		return strings.TrimRight(string(b), "\r\n"), err
-	}
-	if v != "" {
-		return v, nil
-	}
-	fmt.Fprint(os.Stderr, "Password: ")
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		b, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(os.Stderr)
-		return string(b), err
-	}
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	return strings.TrimRight(line, "\r\n"), err
+	return code
 }
 
 // run returns the exit code: 0 all done, 1 some files failed or the run stopped, 130 interrupted.
@@ -126,6 +154,7 @@ func run(ctx context.Context, o options, folder string, w io.Writer) (int, error
 	if err != nil {
 		return 2, err
 	}
+	c.askCode = askCode
 	if testClient != nil {
 		testClient(c)
 	}
@@ -144,13 +173,14 @@ func run(ctx context.Context, o options, folder string, w io.Writer) (int, error
 	}
 	defer st.close()
 
-	pw, err := readPassword(o.pwFile)
+	pw, err := readPassword(o.pwFile, true)
 	if err != nil {
 		return 1, err
 	}
 	fmt.Fprintln(log, "Signing in…")
 	master, _, err := c.login(ctx, pw)
 	pw = ""
+	defer signOut(c, log)
 	if err != nil {
 		return 1, err
 	}
@@ -261,20 +291,11 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// lockFile keeps two runs for the same server and account from working on the same resume file at once.
-func lockFile(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
+// signOut ends the session at the end of a run (also after Ctrl-C), so it does not linger in the device list.
+func signOut(c *client, log io.Writer) {
+	if err := c.logout(); err != nil {
+		fmt.Fprintf(log, "Note: signing out failed (%s); end the session \"%s\" under Settings › Devices.\n", clean(err.Error()), deviceName)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, errors.New("another cipherfilm-upload for this server and account is already running")
-	}
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
 // clean keeps terminal control characters (from file names or server messages) out of the output.

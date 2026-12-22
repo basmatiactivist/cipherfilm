@@ -29,7 +29,23 @@ var errSignIn = errors.New("the session ended and signing in again failed")
 type httpError struct {
 	Status int
 	Msg    string
+	Code   string // the server's machine-readable "code", e.g. two_factor_required
+	body   []byte // the whole answer (bounded), for the two-step sign-in
 }
+
+// permanentError is not retried: the server answered, but with something this tool refuses.
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { return e.error }
+
+// capped receives a binary answer of at most max bytes; a longer one is refused without being read further.
+type capped struct {
+	max int64
+	b   []byte
+}
+
+// deviceName is what the server's device list shows for this tool's sessions.
+const deviceName = "cipherfilm CLI"
 
 func (e *httpError) Error() string {
 	if e.Msg != "" {
@@ -47,7 +63,10 @@ type client struct {
 	// without asking again (the password itself is dropped once it has been stretched)
 	authProof      string
 	wrappedPrivkey string // to open item keys sealed by the phone's background backup (duplicate check)
-	mu             sync.Mutex
+	userID         string
+	// askCode asks for the second step of a two-step sign-in (kind "totp" or "recovery"); nil: there is nobody to ask
+	askCode func(kind string) (string, error)
+	mu      sync.Mutex
 	csrf           string
 	gen            int64 // bumped on every sign-in
 
@@ -150,16 +169,19 @@ func (c *client) do(ctx context.Context, method, path string, body any, out any)
 		c.mu.Lock()
 		csrf, gen := c.csrf, c.gen
 		c.mu.Unlock()
-		status, msg, err := c.once(ctx, method, path, raw, ctype, csrf, out)
+		status, he, err := c.once(ctx, method, path, raw, ctype, csrf, out)
+		var perm permanentError
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
+		case errors.As(err, &perm):
+			return err
 		case err != nil:
 			last = err // network: try again
 			continue
 		case status < 300:
 			return nil
-		case status == 401 && !signedInAgain && path != "/api/auth/login":
+		case status == 401 && !signedInAgain && !strings.HasPrefix(path, "/api/auth/"):
 			signedInAgain = true
 			if err := c.relogin(ctx, gen); err != nil {
 				return err
@@ -168,17 +190,17 @@ func (c *client) do(ctx context.Context, method, path string, body any, out any)
 			continue
 		case status == 413:
 			return errQuota
-		case status >= 500 || status == 408 || status == 429:
-			last = &httpError{status, msg}
+		case status >= 500 || status == 408 || (status == 429 && !strings.HasPrefix(path, "/api/auth/")):
+			last = he
 			continue
 		default:
-			return &httpError{status, msg}
+			return he
 		}
 	}
 	return last
 }
 
-func (c *client) once(ctx context.Context, method, path string, raw []byte, ctype, csrf string, out any) (int, string, error) {
+func (c *client) once(ctx context.Context, method, path string, raw []byte, ctype, csrf string, out any) (int, *httpError, error) {
 	// one part may take a while on a slow line, but a connection that stopped moving must not hang the run
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
@@ -190,7 +212,7 @@ func (c *client) once(ctx context.Context, method, path string, raw []byte, ctyp
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, rd)
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	if raw != nil {
 		req.ContentLength = int64(len(raw))
@@ -198,7 +220,8 @@ func (c *client) once(ctx context.Context, method, path string, raw []byte, ctyp
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "cipherfilm-upload/"+version)
+	req.Header.Set("User-Agent", "cipherfilm/"+version)
+	req.Header.Set("X-CF-Device", deviceName)
 	if csrf != "" && method != http.MethodGet {
 		req.Header.Set("X-CSRF-Token", csrf)
 	}
@@ -207,15 +230,26 @@ func (c *client) once(ctx context.Context, method, path string, raw []byte, ctyp
 		if cr != nil {
 			c.sent.Add(-cr.n) // it will be sent again
 		}
-		return 0, "", err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	limit := int64(64 << 20)
+	cp, isCapped := out.(*capped)
+	if isCapped && resp.StatusCode < 300 {
+		limit = cp.max
+		if resp.ContentLength > limit {
+			return 0, nil, permanentError{fmt.Errorf("the server sent %d bytes where at most %d belong", resp.ContentLength, limit)}
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		if cr != nil {
 			c.sent.Add(-cr.n)
 		}
-		return 0, "", err
+		return 0, nil, err
+	}
+	if int64(len(data)) > limit {
+		return 0, nil, permanentError{errors.New("the server sent a larger answer than expected")}
 	}
 	if resp.StatusCode >= 300 {
 		if cr != nil {
@@ -223,18 +257,23 @@ func (c *client) once(ctx context.Context, method, path string, raw []byte, ctyp
 		}
 		var e struct {
 			Error string `json:"error"`
+			Code  string `json:"code"`
 		}
 		json.Unmarshal(data, &e)
-		return resp.StatusCode, clean(e.Error), nil
+		return resp.StatusCode, &httpError{Status: resp.StatusCode, Msg: clean(e.Error), Code: e.Code, body: data[:min(len(data), 64<<10)]}, nil
 	}
-	if b, ok := out.(*[]byte); ok {
-		*b = data
-	} else if out != nil {
+	switch o := out.(type) {
+	case nil:
+	case *capped:
+		o.b = data
+	case *[]byte:
+		*o = data
+	default:
 		if err := json.Unmarshal(data, out); err != nil {
-			return 0, "", fmt.Errorf("unexpected answer from the server: %v", err)
+			return 0, nil, permanentError{fmt.Errorf("unexpected answer from the server: %v", err)}
 		}
 	}
-	return resp.StatusCode, "", nil
+	return resp.StatusCode, nil, nil
 }
 
 type sessionBundle struct {
@@ -273,13 +312,16 @@ func (c *client) login(ctx context.Context, password string) (master []byte, use
 		return nil, "", errors.New("could not unlock your library with this password")
 	}
 	c.wrappedPrivkey = s.WrappedPrivkey
+	c.userID = s.User.ID
 	return master, s.User.ID, nil
 }
 
 func (c *client) signIn(ctx context.Context, s *sessionBundle) error {
 	err := c.do(ctx, "POST", "/api/auth/login", map[string]string{"email": normEmail(c.email), "auth": c.authProof}, s)
 	var he *httpError
-	if errors.As(err, &he) && he.Status == 401 {
+	if errors.As(err, &he) && he.Status == 401 && he.Code == "two_factor_required" {
+		err = c.secondStep(ctx, he.body, s)
+	} else if errors.As(err, &he) && he.Status == 401 {
 		return errors.New("wrong e-mail or password")
 	}
 	if err != nil {
@@ -288,6 +330,84 @@ func (c *client) signIn(ctx context.Context, s *sessionBundle) error {
 	c.mu.Lock()
 	c.csrf = s.CSRF
 	c.gen++
+	c.mu.Unlock()
+	return nil
+}
+
+// errPasskeyOnly: the account's only second step is a passkey, which a command line can't answer.
+var errPasskeyOnly = errors.New("this account's two-step sign-in uses a passkey, which the command line can't use. " +
+	"Add an authenticator app in the web app (Settings › Two-step sign-in), or run this again in a terminal and type one of your recovery codes")
+
+// secondStep finishes a two-step sign-in (docs/CRYPTO.md §5) with a code from an authenticator app or a recovery code.
+// Passkeys need a browser or the phone's own dialog: an account that has only those can still use a recovery code.
+func (c *client) secondStep(ctx context.Context, pendingAnswer []byte, s *sessionBundle) error {
+	var p struct {
+		Pending string `json:"pending"`
+		TOTP    bool   `json:"totp"`
+		Passkey bool   `json:"passkey"`
+	}
+	if json.Unmarshal(pendingAnswer, &p) != nil || p.Pending == "" || len(p.Pending) > 200 {
+		return errors.New("the server asked for a second sign-in step but sent no usable token")
+	}
+	kind := "totp"
+	if !p.TOTP {
+		kind = "recovery"
+	}
+	if c.askCode == nil {
+		if kind == "recovery" {
+			return errPasskeyOnly
+		}
+		return errors.New("this account uses two-step sign-in, and there is no terminal to ask for the code")
+	}
+	for try := 0; try < 3; try++ {
+		code, err := c.askCode(kind)
+		if err != nil {
+			return err
+		}
+		code = strings.TrimSpace(code)
+		if code == "" {
+			if kind == "recovery" {
+				return errPasskeyOnly
+			}
+			return errors.New("no code given")
+		}
+		err = c.do(ctx, "POST", "/api/auth/login/2fa", map[string]string{"pending": p.Pending, "code": code}, s)
+		var he *httpError
+		switch {
+		case err == nil:
+			return nil
+		case errors.As(err, &he) && he.Code == "wrong_code":
+			fmt.Fprintln(os.Stderr, "That code isn't right.")
+			continue
+		case errors.As(err, &he) && he.Code == "two_factor_expired":
+			return errors.New("the sign-in expired (codes must be typed within 5 minutes); run this again")
+		default:
+			return err
+		}
+	}
+	return errors.New("three wrong codes; run this again")
+}
+
+// logout ends this tool's session on the server (it no longer shows in the device list). It has its own short
+// deadline, so it also runs after Ctrl-C.
+func (c *client) logout() error {
+	c.mu.Lock()
+	csrf := c.csrf
+	c.mu.Unlock()
+	if csrf == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	status, he, err := c.once(ctx, "POST", "/api/auth/logout", nil, "", csrf, nil)
+	if err != nil {
+		return err
+	}
+	if status >= 300 && status != 401 { // 401: already gone
+		return he
+	}
+	c.mu.Lock()
+	c.csrf = ""
 	c.mu.Unlock()
 	return nil
 }

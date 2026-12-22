@@ -8,7 +8,7 @@ import { mem } from "./state";
 import { ListSync, type Page } from "./sync";
 import { normEdit, normOrig } from "./edit/edit";
 import { Sha256, SHA256_HEX } from "./crypto/sha256";
-import { HighWater, metaDigest, metaVersion } from "./crypto/metaVersion";
+import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "./crypto/metaVersion";
 import { normFolders, withFolder, type Folder } from "./edit/folders";
 
 export interface Item {
@@ -45,17 +45,31 @@ let known = new Map<string, { wrapped: string; meta: string; master: Uint8Array;
 
 // the highest metadata version seen of each item (crypto/metaVersion.ts), per account, kept in this browser's storage
 // (item ids, numbers and digests only) over locks and sessions the server ended, until the person signs out or deletes
-// the account here (forgetVersions)
+// the account here (forgetVersions). Named by the account's public key as computed from the private key the master key
+// opens (versionStoreId), not by the user id the server reports: a server can't point this browser at an empty record.
 const MV = "cf-mv:";
-let versions: { owner: string; hw: HighWater } | null = null;
-function highWater(): HighWater {
-  const owner = mem.me!.user.id;
-  if (versions?.owner !== owner) {
-    let loaded: unknown = null;
-    try { loaded = JSON.parse(localStorage.getItem(MV + owner) ?? "null"); } catch { /* storage off: this session only */ }
-    versions = { owner, hw: new HighWater((e) => { try { localStorage.setItem(MV + owner, JSON.stringify(e)); } catch { /* storage off */ } }, loaded) };
+let versions: { owner: string; master: Uint8Array; hw: HighWater } | null = null;
+const readStored = (name: string): unknown => {
+  try { return JSON.parse(localStorage.getItem(name) ?? "null"); } catch { return null; } // storage off: this session only
+};
+function highWater(s: Sodium, master: Uint8Array): HighWater {
+  if (versions?.master === master) return versions.hw;
+  const me = mem.me!;
+  const pair = accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
+  s.memzero(pair.sk);
+  const owner = versionStoreId(pair.pk);
+  if (versions?.owner === owner) {
+    versions = { ...versions, master };
+    return versions.hw;
   }
-  return versions.hw;
+  const name = MV + owner;
+  const hw = new HighWater((e) => { try { localStorage.setItem(name, JSON.stringify(e)); } catch { /* storage off */ } }, readStored(name), KEEP_VERSIONS, () => readStored(name));
+  // the record from before it was named this way, under the user id: taken in (it can only add versions); it stays
+  // until sign-out removes every record (forgetVersions)
+  const old = MV + me.user.id;
+  if (old !== name && hw.merge(readStored(old))) hw.flush();
+  versions = { owner, master, hw };
+  return hw;
 }
 export function forgetDecrypted() {
   for (const k of known.values()) k.item.itemKey?.fill(0);
@@ -88,7 +102,7 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
   // items from the phone's background backup carry keys sealed to the account key pair, opened only if there are any
   let pair: KeyPair | undefined;
   const keyPair = () => (pair ??= accountKeyPair(s, unb64(s, mem.me!.wrapped_privkey), master, normEmail(mem.me!.user.email)));
-  const hw = highWater();
+  const hw = highWater(s, master);
   const items = raw.map((x): Item => {
     const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite };
     const k = known.get(x.id);
@@ -174,7 +188,7 @@ export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!
 export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
   if (!writable(it)) throw new Error("This item's newest details aren't known on this device. Reload the page and try again.");
   const s = await getSodium();
-  const hw = highWater();
+  const hw = highWater(s, need());
   // a higher version than any seen here: no device goes back to an older copy the server kept
   const next = { ...meta, mv: Math.max(metaVersion(meta), metaVersion(it.meta), hw.highest(it.id)) + 1 };
   const enc = b64(s, encryptMeta(s, next, it.itemKey!, it.id));

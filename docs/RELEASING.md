@@ -164,9 +164,10 @@ Insights › Dependency graph › Dependabot: a rejected file stops every update
 - **Helper images** in the `Makefile` and `scripts/` (`alpine`, `golang`, `node`) are invisible to Dependabot.
   Check them by hand before each release; Go and Node must match the `Dockerfile`. The `alpine` of `scripts/` is pinned by digest, the same as the `Dockerfile`'s: move them together.
 - **The image build's own images** in `release.yml` are invisible to Dependabot too: the BuildKit daemon
-  (`driver-opts` of `setup-buildx-action`, `moby/buildkit` by digest) and QEMU (`image` of `setup-qemu-action`,
-  `tonistiigi/binfmt`, taken without the Actions cache). Move them by hand: `docker buildx imagetools inspect
-  moby/buildkit:buildx-stable-1` shows the current digest. The `Dockerfile` has no `# syntax=` line, so BuildKit's
+  (`driver-opts` of `setup-buildx-action`, `moby/buildkit` by digest), QEMU (`image` of `setup-qemu-action`,
+  `tonistiigi/binfmt` by digest, taken without the Actions cache) and the SBOM generator (`attests` of
+  `build-push-action`, `docker/buildkit-syft-scanner` by digest). Move them by hand: `docker buildx imagetools inspect
+  <image>:<tag>` shows the current digest. The `Dockerfile` has no `# syntax=` line, so BuildKit's
   built-in frontend reads it and no frontend image is fetched.
 
 ## Weekly canary

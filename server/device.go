@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,11 +16,18 @@ const deviceCookie = "__Host-dev"
 // A device cookie marks a browser that has signed in to an account before. A request carrying a valid one is
 // counted in a separate per-account bucket instead of the per-source ones, so strangers who share the same source
 // address (every client behind one proxy, e.g. Tailscale Serve) cannot lock the real user out. The cookie is an HMAC
-// over the user id and the current password hash, so changing the password invalidates it. It grants nothing
-// except a different rate-limit bucket: the password is still required.
-func (a *App) deviceMAC(userID, authHash string) string {
+// over the user id, the current password hash and the account's device epoch, so changing the password invalidates
+// it, and so does signing a device out from another one (endSession, endOtherSessions, endUnusedSessions move the
+// epoch on): a browser signed out that way must not keep using, and filling, the known lane. The account's devices
+// that are still signed in get a fresh cookie with their next request (refreshDevice). It grants nothing except a
+// different rate-limit bucket: the password is still required.
+func (a *App) deviceMAC(userID, authHash string, epoch int64) string {
 	m := hmac.New(sha256.New, a.secret)
-	m.Write([]byte("device|" + userID + "|" + authHash))
+	in := "device|" + userID + "|" + authHash
+	if epoch != 0 { // epoch 0 keeps the cookies made before there was one
+		in += "|" + strconv.FormatInt(epoch, 10)
+	}
+	m.Write([]byte(in))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
@@ -32,12 +40,29 @@ func (a *App) knownDevice(r *http.Request, u *user) bool {
 	if !ok || id != u.ID {
 		return false
 	}
-	return hmac.Equal([]byte(mac), []byte(a.deviceMAC(u.ID, u.AuthHash)))
+	return hmac.Equal([]byte(mac), []byte(a.deviceMAC(u.ID, u.AuthHash, u.DeviceEpoch)))
 }
 
 func (a *App) setDevice(w http.ResponseWriter, u *user) {
-	http.SetCookie(w, &http.Cookie{Name: deviceCookie, Value: u.ID + "." + a.deviceMAC(u.ID, u.AuthHash), Path: "/",
+	http.SetCookie(w, &http.Cookie{Name: deviceCookie, Value: u.ID + "." + a.deviceMAC(u.ID, u.AuthHash, u.DeviceEpoch), Path: "/",
 		MaxAge: 180 * 24 * 3600, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+}
+
+// refreshDevice gives a signed-in browser whose device cookie of this account is out of date (the epoch moved on when
+// another device was signed out) a current one: it is still signed in, so it is still a known browser.
+func (a *App) refreshDevice(w http.ResponseWriter, r *http.Request, u *user) {
+	if c, err := r.Cookie(deviceCookie); err == nil && strings.HasPrefix(c.Value, u.ID+".") && !a.knownDevice(r, u) {
+		a.setDevice(w, u)
+	}
+}
+
+// forgetDevices moves the account's device epoch on, after devices were signed out from another one: their device
+// cookies no longer count. The calling browser, still signed in, gets a current cookie.
+func (a *App) forgetDevices(w http.ResponseWriter, userID string) {
+	a.db.Exec(`UPDATE users SET device_epoch=device_epoch+1 WHERE id=?`, userID)
+	if u, err := a.userByID(userID); err == nil {
+		a.setDevice(w, u)
+	}
 }
 
 // knownInFlight is how many credential checks from known browsers one account may have running or waiting at once.

@@ -6,7 +6,7 @@ import { Gallery } from "../../Gallery";
 import { Icon } from "../../icons";
 import { refreshLibrary, useLibrary } from "../../libraryStore";
 import { refreshAlbums, useAlbums } from "../../albumsStore";
-import { deleteAlbum, removeFromAlbum, renameAlbum } from "../../albums";
+import { deleteAlbum, isAlbumId, removeFromAlbum, renameAlbum } from "../../albums";
 import { NameDialog } from "../albums";
 import { Problem, useAppTheme } from "../../ui";
 import { text } from "../../tokens";
@@ -16,7 +16,9 @@ import { t, tn } from "../../i18n";
 /** One album: the same timeline, only its photos; Remove from album, rename and delete (the photos stay). */
 export default function AlbumScreen() {
   const th = useAppTheme();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id: param } = useLocalSearchParams<{ id: string }>();
+  // from a link, the id can be anything: only a well-formed one is looked up (else: not found)
+  const id = isAlbumId(param) ? param : "";
   const { albums, error: albumsError, loading: albumsLoading } = useAlbums();
   const { items, error, loading } = useLibrary();
   const [menu, setMenu] = useState(false);
@@ -38,9 +40,9 @@ export default function AlbumScreen() {
     }
   };
   useEffect(() => { if (!albums) refreshAlbums(); if (!items) refreshLibrary(); }, []);
-  const album = albums?.find((a) => a.id === id);
-  // deleted meanwhile (on another device): said so, instead of the loading badge for ever
-  const gone = !!albums && !album;
+  const album = id ? albums?.find((a) => a.id === id) : undefined;
+  // deleted meanwhile (on another device), or not an album id at all: said so, instead of the loading badge for ever
+  const gone = !id || (!!albums && !album);
   const shown = useMemo(() => {
     if (gone && items) return [];
     if (!album || !items) return null;
@@ -51,16 +53,18 @@ export default function AlbumScreen() {
   return (
     <View style={{ flex: 1 }}>
       <Gallery
-        items={shown} error={error ?? albumsError} loading={loading || albumsLoading} album={id}
+        items={shown} error={error ?? albumsError} loading={loading || albumsLoading} album={id || undefined}
         onRefresh={() => { refreshAlbums(); refreshLibrary(); }}
         header={
           <Appbar.Header style={{ backgroundColor: th.colors.background }}>
             <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
             <Appbar.Content title={album?.name ?? ""} titleStyle={text.page} />
-            <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={<Appbar.Action icon="more" accessibilityLabel={t("Album options")} onPress={() => setMenu(true)} />}>
-              <Menu.Item leadingIcon="edit" title={t("Rename")} onPress={() => { setMenu(false); setRenaming(true); }} />
-              <Menu.Item leadingIcon="trash" title={t("Delete album")} onPress={() => { setMenu(false); setDeleteError(undefined); setDeleting(true); }} />
-            </Menu>
+            {album && (
+              <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={<Appbar.Action icon="more" accessibilityLabel={t("Album options")} onPress={() => setMenu(true)} />}>
+                <Menu.Item leadingIcon="edit" title={t("Rename")} onPress={() => { setMenu(false); setRenaming(true); }} />
+                <Menu.Item leadingIcon="trash" title={t("Delete album")} onPress={() => { setMenu(false); setDeleteError(undefined); setDeleting(true); }} />
+              </Menu>
+            )}
           </Appbar.Header>
         }
         empty={

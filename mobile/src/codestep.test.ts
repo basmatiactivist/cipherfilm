@@ -120,4 +120,38 @@ describe("sign-in with a code", () => {
     expect(step.totp).toBe(true);
     expect(step.passkey).toBe(false);
   });
+
+  it("a lock that falls due while the sign-in runs (screen off) locks as soon as the key is there", async () => {
+    const s = await import("./session");
+    s.lockAfterUnlock(); // nothing running: no effect on the next one
+    srv.answers.push(() => { s.lockAfterUnlock(); return bundle; });
+    await s.login("a@x.org", "pw");
+    expect(s.session().phase).toBe("locked");
+    expect(s.session().masterKey).toBeNull();
+    srv.answers.push(() => bundle); // the next unlock is not locked again
+    await s.login("a@x.org", "pw");
+    expect(s.session().phase).toBe("unlocked");
+  });
+
+  it("a lock due during a sign-in that failed is not kept for the next one", async () => {
+    const s = await import("./session");
+    srv.answers.push(() => { s.lockAfterUnlock(); throw new ApiError(401, "wrong", "", "bad_credentials"); });
+    await expect(s.login("a@x.org", "pw")).rejects.toThrow();
+    srv.answers.push(() => bundle);
+    await s.login("a@x.org", "pw");
+    expect(s.session().phase).toBe("unlocked");
+  });
+
+  it("the fingerprint prompt of an unlock goes through the app's own-prompt guard and the library opens", async () => {
+    const s = await import("./session");
+    srv.answers.push(() => bundle);
+    await s.login("a@x.org", "pw");
+    s.lock();
+    store.set("cf.mk.u1", "a2V5");
+    let prompts = 0;
+    s.setOwnPrompt(async (show) => { prompts++; return show(); });
+    expect(await s.unlockWithBiometric()).toBe(true);
+    expect(prompts).toBe(1);
+    expect(s.session().phase).toBe("unlocked");
+  });
 });

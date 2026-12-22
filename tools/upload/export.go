@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -90,9 +91,11 @@ func mainExport(args []string) int {
 }
 
 // Bounds on what the server may send: far above any real library, low enough that a hostile server can't make the
-// tool run out of memory or loop for ever.
+// tool run out of memory or loop for ever. The item lists are held whole: at most maxListBytes of them (one page of up to
+// the client's answer limit is read on top), each entry cut to the lengths checkRecord allows before it is kept.
 const (
 	maxListItems   = 1_000_000
+	maxListBytes   = 2 << 30
 	maxListPages   = 100_000
 	maxWrappedLen  = 512
 	maxMetaEncLen  = 64 << 10
@@ -116,8 +119,8 @@ type itemList struct {
 }
 
 // listAll reads every page of /api/items or /api/trash. A list that does not end, repeats a cursor or grows past any
-// real library is refused.
-func listAll(ctx context.Context, c *client, path string) ([]remoteItem, error) {
+// real library is refused. kept counts the bytes held, across the lists of one run.
+func listAll(ctx context.Context, c *client, path string, kept *int64) ([]remoteItem, error) {
 	var out []remoteItem
 	seen := map[string]bool{}
 	next := ""
@@ -133,7 +136,13 @@ func listAll(ctx context.Context, c *client, path string) ([]remoteItem, error) 
 		if err := c.do(ctx, "GET", p, nil, &l); err != nil {
 			return nil, err
 		}
-		out = append(out, l.Items...)
+		for _, it := range l.Items {
+			it = trimRecord(it)
+			if *kept += int64(len(it.ID)+len(it.WrappedItemKey)+len(it.MetaEnc)) + recordOverhead; *kept > maxListBytes {
+				return nil, errors.New("the server's item list is larger than any library's")
+			}
+			out = append(out, it)
+		}
 		if len(out) > maxListItems {
 			return nil, errors.New("the server lists more items than any library holds")
 		}
@@ -148,6 +157,24 @@ func listAll(ctx context.Context, c *client, path string) ([]remoteItem, error) 
 	}
 }
 
+// recordOverhead is what a kept entry costs besides its strings.
+const recordOverhead = 128
+
+// trimRecord empties the fields of a list entry that are longer than checkRecord allows, so a page's oversized entries
+// are not kept: such an entry still fails checkRecord later, with the same message, and is reported as not exported.
+func trimRecord(it remoteItem) remoteItem {
+	if len(it.ID) > 32 {
+		it.ID = "-"
+	}
+	if len(it.WrappedItemKey) > maxWrappedLen {
+		it.WrappedItemKey = ""
+	}
+	if len(it.MetaEnc) > maxMetaEncLen {
+		it.MetaEnc = ""
+	}
+	return it
+}
+
 // exportItem is a list entry whose key and metadata authenticated.
 type exportItem struct {
 	remoteItem
@@ -157,6 +184,7 @@ type exportItem struct {
 	when    time.Time
 	locked  bool
 	sha     string // the original's SHA-256 from the metadata, "" if it has none
+	sealed  bool   // its key is sealed to the account's public key, not wrapped under the master key
 	rel     string // where it goes, relative to --out
 }
 
@@ -223,7 +251,7 @@ func openRecord(keys *keyRing, it remoteItem, trashed bool) (*exportItem, error)
 	if s, ok := m.Size.(float64); !ok || s != float64(it.Size) {
 		return nil, errors.New("the size in its metadata does not match the server's")
 	}
-	e := &exportItem{remoteItem: it, trashed: trashed, key: ik}
+	e := &exportItem{remoteItem: it, trashed: trashed, key: ik, sealed: wk[0] == 2}
 	e.name, _ = m.Name.(string)
 	// as cipherfilm-decrypt: the capture date, else (none, or not after 1970) the upload date
 	var ok bool
@@ -243,7 +271,11 @@ func placeFor(e *exportItem) string {
 	if e.trashed {
 		base = "Trash"
 	}
-	return filepath.Join(base, e.when.Format("2006"), e.when.Format("2006-01"), safeName(e.name, e.ID))
+	name := safeName(e.name, e.ID)
+	if e.sealed { // possibly not made by the person's own devices
+		name = sealedName(name)
+	}
+	return filepath.Join(base, e.when.Format("2006"), e.when.Format("2006-01"), name)
 }
 
 type exporter struct {
@@ -314,13 +346,14 @@ func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 	keys := newKeyRing(master, c.wrappedPrivkey, c.email)
 
 	fmt.Fprintln(log, "Reading your library…")
-	lib, err := listAll(ctx, c, "/api/items")
+	var listed int64
+	lib, err := listAll(ctx, c, "/api/items", &listed)
 	if err != nil {
 		return 1, err
 	}
 	var trash []remoteItem
 	if o.includeTrash {
-		if trash, err = listAll(ctx, c, "/api/trash"); err != nil {
+		if trash, err = listAll(ctx, c, "/api/trash", &listed); err != nil {
 			return 1, err
 		}
 	}
@@ -388,7 +421,8 @@ func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 				done[e.ID] = d.Path
 				continue
 			}
-			if !exists(filepath.Join(out, d.Path)) && d.Size == e.Size { // deleted here: written again, at the same place
+			// deleted here: written again, at the same place (for a sealed item only if that place passes sealedName)
+			if !exists(filepath.Join(out, d.Path)) && d.Size == e.Size && (!e.sealed || mediaExt[strings.ToLower(filepath.Ext(d.Path))]) {
 				e.rel = d.Path
 			}
 		}

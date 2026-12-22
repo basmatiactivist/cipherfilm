@@ -11,14 +11,15 @@ import { accountKeyPair, decryptMeta, decryptPreview, decryptThumb, encryptMeta,
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, csrfToken, getBytes, postForBytes, server } from "./api";
-import { onOwnSignOut, onWipe, session } from "./session";
+import { onOwnSignOut, onWipe, session, type Me } from "./session";
+import { matchable } from "./ownUploads";
 import { t } from "./i18n";
 import { ThumbBatcher } from "./thumbbatch";
 import { kindOf } from "./kind";
 import { ListSync, type Page } from "./sync";
 import { normEdit, normOrig, pictureKey, type Edit, type Orig } from "@edit/edit";
 import { SHA256_HEX } from "@crypto/sha256";
-import { HighWater, metaDigest, metaVersion } from "@crypto/metaVersion";
+import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "@crypto/metaVersion";
 import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
 
 export interface ItemMeta {
@@ -81,25 +82,38 @@ let known = new Map<string, { w: string; m: string; d: string; master: Uint8Arra
 
 // the highest metadata version seen of each item (@crypto/metaVersion), per account, in the app's private files (item
 // ids, numbers and digests only); kept across locks and sessions the server ended, deleted only when the person signs
-// out, deletes the account or leaves the server here (onOwnSignOut)
+// out, deletes the account or leaves the server here (onOwnSignOut). Named by the account's public key as computed from
+// the private key the master key opens (versionStoreId, as the web app does), not by the user id the server reports:
+// a server can't point the phone at an empty record and have it accept older metadata again.
 const VERSIONS = () => new Directory(Paths.document, "cf-mv");
 /** An account id as a file name: the server sends it, so only the same safe form as the cache folder's (userDir). */
 export const SAFE_ID = /^[0-9A-Za-z_-]{1,64}$/;
-let versions: { owner: string; hw: HighWater } | null = null;
-function highWater(owner: string): HighWater {
-  if (versions?.owner !== owner) {
-    // an id that isn't a safe file name is checked in memory only, never names a file
-    const f = SAFE_ID.test(owner) ? new File(VERSIONS(), `${owner}.json`) : null;
-    let loaded: unknown = null;
-    try { if (f?.exists) loaded = JSON.parse(f.textSync()); } catch { /* unreadable: started anew */ }
-    versions = {
-      owner,
-      hw: new HighWater((e) => {
-        if (f) try { VERSIONS().create({ intermediates: true, idempotent: true }); f.write(JSON.stringify(e)); } catch { /* this run only */ }
-      }, loaded),
-    };
+let versions: { owner: string; master: Uint8Array; hw: HighWater } | null = null;
+const readVersions = (f: File): unknown => {
+  try { return f.exists ? JSON.parse(f.textSync()) : null; } catch { return null; } // unreadable: started anew
+};
+function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): HighWater {
+  if (versions?.master === master) return versions.hw;
+  const owner = versionStoreId(pair().pk);
+  if (versions?.owner === owner) {
+    versions = { ...versions, master };
+    return versions.hw;
   }
-  return versions.hw;
+  const f = new File(VERSIONS(), `${owner}.json`);
+  const hw = new HighWater((e) => {
+    try { VERSIONS().create({ intermediates: true, idempotent: true }); f.write(JSON.stringify(e)); } catch { /* this run only */ }
+  }, readVersions(f), KEEP_VERSIONS);
+  // the record from before it was named this way, under the user id: taken in (it can only add versions) and left as
+  // it is (the person's own sign-out deletes the whole folder)
+  const id = me.user.id;
+  if (SAFE_ID.test(id) && id !== owner) {
+    try {
+      const old = new File(VERSIONS(), `${id}.json`);
+      if (old.exists && hw.merge(readVersions(old))) hw.flush();
+    } catch { /* tried again at the next unlock */ }
+  }
+  versions = { owner, master, hw };
+  return hw;
 }
 
 function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, x: any, hw?: HighWater): Item {
@@ -162,7 +176,7 @@ function decryptSome(raw: any[]): Item[] {
   // photos from the background backup carry keys sealed to the account's key pair; it is opened only if needed
   let kp: KeyPair | undefined;
   const pair = () => (kp ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email)));
-  const hw = highWater(me.user.id);
+  const hw = highWater(s, master, me, pair);
   const out = raw.map((x) => decrypt(s, master, pair, x, hw)).sort(newest);
   hw.flush();
   if (kp) s.memzero(kp.sk);
@@ -419,6 +433,16 @@ export class MetaChanged extends Error {
 /** Whether an item's metadata may be changed here: readable, and its newest metadata known (not stale). */
 export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!it.itemKey;
 
+/** Who could have made the item's key: only for this phone's own uploads (ownUploads.ts) and items whose key is wrapped
+ *  with the master key is a change written. One whose key is only sealed to the public key may have been added by the
+ *  server itself (or anyone with the public key), with a key it knows: what the person chose (a date, a place, a crop,
+ *  the archive or the locked folder) would reach it. */
+export async function ownedHere(it: Item): Promise<boolean> {
+  const id = session().me?.user.id;
+  return (await matchable(id, [it])).length === 1;
+}
+export const NOT_OWNED = () => t("This phone can't confirm that you added this item, so it doesn't change it here. Change it on the device that uploaded it.");
+
 /**
  * Writes `meta` as the next version of an item's metadata (@crypto/metaVersion), sealed with the item key, made from
  * the copy decrypted here: the request names that copy (`base`), and the server refuses it (MetaChanged) when another
@@ -429,8 +453,13 @@ export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
   const me = session().me;
   if (!session().masterKey || !me) throw new Error(t("Unlock your library first."));
   if (!writable(it)) throw new Error(t("This item's newest details aren't known on this phone. Reload the library and try again."));
+  if (!(await ownedHere(it))) throw new Error(NOT_OWNED());
   const s = await getSodium();
-  const hw = highWater(me.user.id);
+  const { masterKey: master, me: now } = session(); // as it is after the waits (locked meanwhile: nothing written)
+  if (!master || !now) throw new Error(t("Unlock your library first."));
+  let kp: KeyPair | undefined;
+  const hw = highWater(s, master, now, () => (kp ??= accountKeyPair(s, unb64(s, now.wrapped_privkey), master, normEmail(now.user.email))));
+  if (kp) s.memzero(kp.sk);
   // a higher version than any seen here: no device goes back to an older copy the server kept
   const next: ItemMeta = { ...meta, mv: Math.max(metaVersion(meta), metaVersion(it.meta), hw.highest(it.id)) + 1 };
   const enc = b64(s, encryptMeta(s, next, it.itemKey!, it.id));

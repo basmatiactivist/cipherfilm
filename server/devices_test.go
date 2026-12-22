@@ -246,3 +246,71 @@ func TestBackfillLastUpload(t *testing.T) {
 		}
 	}
 }
+
+// devCookie is the device cookie a client holds.
+func devCookie(e *env, c *client) string {
+	for _, x := range c.c.Jar.Cookies(mustURL(e.srv.URL)) {
+		if x.Name == deviceCookie {
+			return x.Value
+		}
+	}
+	return ""
+}
+
+func knownWith(e *env, value string) bool {
+	u, _ := e.app.userByEmail("admin@x.org")
+	r, _ := http.NewRequest("POST", e.srv.URL+"/api/auth/login", nil)
+	r.AddCookie(&http.Cookie{Name: deviceCookie, Value: value})
+	return e.app.knownDevice(r, u)
+}
+
+// A browser signed out from another device is no longer a known browser: its device cookie can't use (and fill) the
+// account's known lane at sign-in and recovery. The account's devices that are still signed in stay known.
+func TestSignedOutDeviceIsNoLongerKnown(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	phone := e.login("admin@x.org", ab)
+	tablet := e.login("admin@x.org", ab)
+	stolen := devCookie(e, phone)
+	if stolen == "" || !knownWith(e, stolen) || !knownWith(e, devCookie(e, tablet)) {
+		t.Fatal("not known after sign-in")
+	}
+	var pub string
+	for _, s := range sessionList(t, phone) {
+		if s["current"] == true {
+			pub = s["id"].(string)
+		}
+	}
+	if code, out := admin.do("DELETE", "/api/me/sessions/"+pub, nil, true); code != 200 {
+		t.Fatalf("sign out: %d %v", code, out)
+	}
+	if knownWith(e, stolen) {
+		t.Fatal("the signed-out browser is still known")
+	}
+	if !knownWith(e, devCookie(e, admin)) {
+		t.Fatal("the browser that signed it out isn't known")
+	}
+	// the tablet, still signed in, gets a current cookie with its next request
+	if knownWith(e, devCookie(e, tablet)) {
+		t.Fatal("expected the tablet's cookie to be out of date")
+	}
+	if code, _ := tablet.do("GET", "/api/me", nil, false); code != 200 {
+		t.Fatal("tablet signed out")
+	}
+	if !knownWith(e, devCookie(e, tablet)) {
+		t.Fatal("the signed-in tablet isn't known again")
+	}
+	// signing out all other devices does the same
+	if code, _ := admin.do("POST", "/api/me/sessions/end-others", nil, true); code != 200 {
+		t.Fatal("end others")
+	}
+	if knownWith(e, devCookie(e, tablet)) || !knownWith(e, devCookie(e, admin)) {
+		t.Fatal("after signing out the others")
+	}
+	// a known browser that signs out itself stays known (it may sign in again)
+	own := devCookie(e, admin)
+	admin.do("POST", "/api/auth/logout", nil, true)
+	if !knownWith(e, own) {
+		t.Fatal("signing out itself made the browser unknown")
+	}
+}

@@ -179,6 +179,10 @@ type meta struct {
 
 var unsafeName = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}/\\:*?"<>|]`)
 
+// invisible is what web/src/names.ts removes outright: bidirectional marks, embeddings, overrides and isolates (they
+// can make "IMG_\u202Egpj.exe" read as "IMG_exe.jpg") and zero-width characters.
+var invisible = regexp.MustCompile(`[\x{061c}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}\x{feff}]`)
+
 var winDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)`)
 
 // idRe is the id format the server issues for items and albums. Ids come from the (untrusted) database and end up in
@@ -192,7 +196,7 @@ func within(dir, p string) bool {
 }
 
 func safeName(n, fallback string) string {
-	n = strings.TrimSpace(unsafeName.ReplaceAllString(n, "_"))
+	n = strings.TrimSpace(unsafeName.ReplaceAllString(invisible.ReplaceAllString(n, ""), "_"))
 	n = strings.Trim(n, ". ")
 	if n == "" {
 		return fallback
@@ -212,6 +216,31 @@ func safeName(n, fallback string) string {
 		n = n[:cut] + ext
 	}
 	return n
+}
+
+// mediaExt are the photo and video types the apps take in: those `cipherfilm upload` reads (tools/upload media.go),
+// and the other formats a phone camera writes into the media library the background backup sends.
+var mediaExt = map[string]bool{
+	".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".heic": true, ".heif": true, ".gif": true, ".dng": true,
+	".avif": true, ".mp4": true, ".mov": true, ".m4v": true, ".3gp": true, ".webm": true,
+}
+
+// sealedName is the file name for an item whose key is sealed to the account's public key (sealed.go). Anyone who
+// knows that public key, the server included, can make such an item, so its name is not known to be the person's own:
+// it keeps its extension only if that is a photo or video type, otherwise ".bin" is added, so it is never written as
+// a program, script or shortcut. n is a name from safeName.
+func sealedName(n string) string {
+	if mediaExt[strings.ToLower(filepath.Ext(n))] {
+		return n
+	}
+	if len(n) > 196 { // stay within safeName's 200 bytes
+		cut := 196
+		for cut > 0 && !utf8.RuneStart(n[cut]) {
+			cut--
+		}
+		n = n[:cut]
+	}
+	return n + ".bin"
 }
 
 // nameKey is a name as a case-insensitive file system (APFS on macOS, NTFS on Windows) compares it: full Unicode case
@@ -285,7 +314,7 @@ func export(b *backupDir, a *account, master []byte, o options) error {
 				failures = append(failures, "album "+al.ID+": unexpected folder name")
 				continue
 			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return err
 			}
 			for _, id := range al.ItemIDs {
@@ -410,7 +439,11 @@ func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[st
 	if it.Trashed.Valid {
 		base = "Trash"
 	}
-	rel := filepath.Join(base, when.Format("2006"), when.Format("2006-01"), safeName(m.Name, it.ID))
+	name := safeName(m.Name, it.ID)
+	if wrapped[0] == 2 { // sealed to the public key: possibly not made by the person's own devices
+		name = sealedName(name)
+	}
+	rel := filepath.Join(base, when.Format("2006"), when.Format("2006-01"), name)
 	rel = freeName(rel, it.ID, used)
 	dst := filepath.Join(o.out, rel)
 	if !within(o.out, dst) {
@@ -419,12 +452,12 @@ func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[st
 	var f *os.File
 	var tmp string
 	if !o.verify {
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return "", 0, err
 		}
 		tmp = dst + ".partial"
 		os.Remove(tmp) // left by an interrupted run; O_EXCL then never writes through a link placed there
-		if f, err = os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err != nil {
+		if f, err = os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
 			return "", 0, err
 		}
 	}

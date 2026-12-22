@@ -18,6 +18,13 @@ describe("passkeys through the browser", () => {
     for (const s of ["https://photos.example-tailnet.ts.net", "https://192.168.1.20:8443", "https://10.0.0.5", "https://nas.local", "https://100.64.0.5", "https://localhost:8443"]) {
       expect(await h.viaBrowser(s), s).toBe(true);
     }
+    for (const s of ["https://[fd00::1]:8443", "https://[fc12:3456::9]", "https://[fe80::1%25wlan0]", "https://[::1]", "https://127.0.0.1"]) {
+      expect(await h.viaBrowser(s), s).toBe(true);
+    }
+    // names that only start like a private address are public names
+    for (const s of ["https://fd.example.org", "https://fc.example.org", "https://fe80.example.org", "https://fdroid.example.org", "https://10.example.org", "https://127.example.org", "https://[2001:db8::1]", "https://[fd::1]"]) {
+      expect(await h.viaBrowser(s), s).toBe(false);
+    }
     for (const s of ["https://photos.example.org", "https://cipherfilm.app", "https://100.200.1.1"]) {
       expect(await h.viaBrowser(s), s).toBe(false);
     }

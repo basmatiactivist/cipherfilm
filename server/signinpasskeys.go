@@ -38,9 +38,10 @@ const prfSaltV = 1
 var prfSalt = sha256.Sum256([]byte("cipherfilm prf unlock v1"))
 
 const (
-	wrappedPRFLen  = 1 + 24 + 32 + 16 // the version-1 wrap of a 32-byte key
-	unlockPending  = 2000             // open passwordless sign-ins kept at once
-	errNoUnlockMsg = "that passkey is a second step only: sign in with your password, or add a passkey under Sign in with passkey"
+	wrappedPRFLen   = 1 + 24 + 32 + 16 // the version-1 wrap of a 32-byte key
+	unlockPending   = 2000             // open passwordless sign-ins kept at once
+	unlockPerSource = 20               // of them from one source (limiterIP)
+	errNoUnlockMsg  = "that passkey is a second step only: sign in with your password, or add a passkey under Sign in with passkey"
 )
 
 func (a *App) signinPasskeyRoutes(m *http.ServeMux) {
@@ -377,9 +378,11 @@ func (a *App) signinRename(w http.ResponseWriter, r *http.Request, u *user, s *s
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// signinDelete removes a sign-in passkey. Taking access away needs no proof.
+// signinDelete removes a sign-in passkey. Taking access away needs no proof. The sessions the passkey started end too
+// (except this one), as signed out from another device: they delete what they keep when they come back.
 func (a *App) signinDelete(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	res, err := a.db.Exec(`DELETE FROM signin_passkeys WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID)
+	id := r.PathValue("id")
+	res, err := a.db.Exec(`DELETE FROM signin_passkeys WHERE id=? AND user_id=?`, id, u.ID)
 	if err != nil {
 		fail(w, 500, "server error")
 		return
@@ -387,6 +390,12 @@ func (a *App) signinDelete(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if rowsAffected(res, nil) != 1 {
 		fail(w, 404, "not found")
 		return
+	}
+	const started = `user_id=? AND signin_key=? AND id_hash<>?`
+	a.remember(started, u.ID, id, s.IDHash)
+	if n, _ := a.deleteSessions(started, u.ID, id, s.IDHash); n > 0 {
+		a.live.recheck(u.ID)
+		a.forgetDevices(w, u.ID)
 	}
 	a.audit(u.Email, "removed a sign-in passkey", u.Email, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -417,8 +426,13 @@ func (a *App) unlockLoginBegin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "server error")
 		return
 	}
+	// at most unlockPerSource open ones per source (a newer one replaces its oldest), so a few sources can't fill the
+	// server's store and keep everyone else from signing in with a passkey
 	tok := randToken()
-	a.waLogin.put(sha256hex(tok), &waChallenge{sd: *sd, rpID: rp.Config.RPID, expires: a.now().Add(waTTL)}, a.now())
+	if !a.waLogin.putFrom(sha256hex(tok), &waChallenge{sd: *sd, rpID: rp.Config.RPID, source: ip, expires: a.now().Add(waTTL)}, a.now(), unlockPending, unlockPerSource) {
+		failBusy(w)
+		return
+	}
 	writeJSON(w, 200, map[string]any{"options": opts.Response, "token": tok, "salt_v": prfSaltV})
 }
 
@@ -502,6 +516,16 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		fail(w, 500, "server error")
+		return
+	}
+	// the session remembers the passkey that started it, so removing the passkey ends it (signinDelete); a passkey
+	// removed meanwhile starts none
+	res, err := a.db.Exec(`UPDATE sessions SET signin_key=? WHERE id_hash=? AND EXISTS (SELECT 1 FROM signin_passkeys WHERE id=? AND user_id=?)`,
+		keys[i].ID, ss.IDHash, keys[i].ID, u.ID)
+	if rowsAffected(res, err) != 1 {
+		a.deleteSessions(`id_hash=?`, ss.IDHash)
+		clearCookie(w)
+		refused("passkey_expired", "this sign-in expired; try again")
 		return
 	}
 	a.noticeSignIn(u, ss, r)

@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const t = vi.hoisted(() => ({
   now: 0, phase: "unlocked", uploads: 0, locks: [] as boolean[], timer: -1, screen: false,
   listeners: {} as Record<string, (e: { why: string }) => void>,
-  appState: [] as ((s: string) => void)[], idle: [] as (() => void)[], file: "",
+  appState: [] as ((s: string) => void)[], idle: [] as (() => void)[], file: "", afterUnlock: 0,
+  ownPrompt: null as null | (<T>(show: () => Promise<T>) => Promise<T>),
 }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
   default: {
@@ -25,6 +26,8 @@ vi.mock("expo-file-system", () => ({
 vi.mock("./session", () => ({
   session: () => ({ phase: t.phase }),
   lock: (byHand = false) => { t.locks.push(byHand); t.phase = "locked"; },
+  lockAfterUnlock: () => { t.afterUnlock++; },
+  setOwnPrompt: (f: <T>(show: () => Promise<T>) => Promise<T>) => { t.ownPrompt = f; },
   onSignOut: () => {},
 }));
 vi.mock("./upload", () => ({ uploadsRunning: () => t.uploads, onUploadsIdle: (f: () => void) => { t.idle.push(f); return () => {}; } }));
@@ -34,7 +37,7 @@ const fire = (why = "timer") => t.listeners.onLockDue({ why });
 
 async function started(file = "") {
   vi.resetModules();
-  Object.assign(t, { now: 1_000_000, phase: "unlocked", uploads: 0, locks: [], timer: -1, screen: false, listeners: {}, appState: [], idle: [], file });
+  Object.assign(t, { now: 1_000_000, phase: "unlocked", uploads: 0, locks: [], timer: -1, screen: false, listeners: {}, appState: [], idle: [], file, afterUnlock: 0 });
   const m = await import("./autolock");
   m.startAutoLock();
   return m;
@@ -199,5 +202,39 @@ describe("automatic lock", () => {
     t.phase = "locked";
     fire();
     expect(t.locks).toEqual([]);
+  });
+
+  it("the screen turning off while locked (an unlock may be running) is handed to the unlock, not dropped", async () => {
+    const m = await started();
+    m.setAutoLock({ screenOff: true });
+    t.phase = "locked";
+    fire("screen");
+    expect(t.locks).toEqual([]);
+    expect(t.afterUnlock).toBe(1);
+  });
+
+  it("a timer that runs out while locked is not handed on (the unlock's own prompt may have started it)", async () => {
+    await started();
+    t.phase = "locked";
+    app("background");
+    fire("timer");
+    app("active");
+    expect(t.locks).toEqual([]);
+    expect(t.afterUnlock).toBe(0);
+  });
+
+  it("'Immediately': the fingerprint prompt of an unlock is the app's own, and the unlock stays open", async () => {
+    const m = await started();
+    m.setAutoLock({ after: 0 });
+    t.phase = "locked";
+    expect(t.ownPrompt).toBe(m.away); // session.ts runs its prompts through away()
+    await t.ownPrompt!(async () => {
+      app("background"); // Android's prompt in front
+      expect(t.timer).toBe(10 * 60 * 1000); // not 0: an own screen
+      app("active");
+      t.phase = "unlocked"; // the key came
+    });
+    expect(t.locks).toEqual([]);
+    expect(t.afterUnlock).toBe(0);
   });
 });

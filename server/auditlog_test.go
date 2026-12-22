@@ -42,7 +42,8 @@ func TestOwnSignInChangesAreKeptApart(t *testing.T) {
 	e := newEnv(t)
 	for _, action := range []string{"signed out a device", "signed out other devices", "signed out unused devices",
 		"turned on two-step sign-in", "turned off two-step sign-in", "made new recovery codes", "made a new recovery key",
-		"added a passkey", "removed a passkey", "added an authenticator app", "removed the authenticator app"} {
+		"added a passkey", "removed a passkey", "added an authenticator app", "removed the authenticator app",
+		"added a sign-in passkey", "removed a sign-in passkey", "recovered the account"} {
 		e.app.db.Exec(`DELETE FROM audit_log`)
 		e.app.audit("bob@x.org", action, "bob@x.org", "")
 		var n int

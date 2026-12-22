@@ -6,6 +6,14 @@ import { onWipe, session } from "./session";
 import { ListSync, type Page } from "./sync";
 import { t } from "./i18n";
 
+/** Album and item ids as the server makes and accepts them; nothing else goes into a request path. */
+export const ALBUM_ID = /^[0-9a-f]{32}$/;
+export const isAlbumId = (id: unknown): id is string => typeof id === "string" && ALBUM_ID.test(id);
+function albumPath(id: string, item?: string): string {
+  if (!isAlbumId(id) || (item !== undefined && !isAlbumId(item))) throw new Error(t("This album couldn't be found."));
+  return item === undefined ? `/api/albums/${id}` : `/api/albums/${id}/items/${item}`;
+}
+
 export interface Album { id: string; name: string; itemIds: string[]; created_at?: number; broken?: boolean }
 
 const need = () => {
@@ -61,19 +69,22 @@ export async function createAlbum(name: string): Promise<Album> {
 
 /** The server takes at most 500 items per request. */
 export async function addToAlbum(id: string, itemIds: string[]) {
-  for (let i = 0; i < itemIds.length; i += 500) await api("PUT", `/api/albums/${id}/items`, { item_ids: itemIds.slice(i, i + 500) });
+  const path = `${albumPath(id)}/items`;
+  for (let i = 0; i < itemIds.length; i += 500) await api("PUT", path, { item_ids: itemIds.slice(i, i + 500) });
 }
 
 export async function renameAlbum(id: string, name: string): Promise<string> {
+  const path = albumPath(id);
   const s = await getSodium();
   const clean = name.trim().slice(0, 100);
-  await api("PATCH", `/api/albums/${id}`, { name_enc: b64(s, encryptAlbumName(s, clean, need(), id)) });
+  await api("PATCH", path, { name_enc: b64(s, encryptAlbumName(s, clean, need(), id)) });
   return clean;
 }
 
 /** Removes the album only; its photos stay in the library. */
-export const deleteAlbum = (id: string) => api("DELETE", `/api/albums/${id}`);
+export const deleteAlbum = async (id: string) => api("DELETE", albumPath(id));
 
 export async function removeFromAlbum(id: string, itemIds: string[]) {
-  for (const item of itemIds) await api("DELETE", `/api/albums/${id}/items/${item}`);
+  const paths = itemIds.map((item) => albumPath(id, item));
+  for (const p of paths) await api("DELETE", p);
 }

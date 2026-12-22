@@ -52,12 +52,12 @@ vi.mock("./api", () => ({
 }));
 vi.mock("./session", () => ({
   session: () => ({ me: { user: { id: "alice", email: "a@x.org" }, wrapped_privkey: "" }, masterKey: st.master }),
-  onOwnSignOut: () => {}, onWipe: () => {},
+  onOwnSignOut: () => {}, onWipe: () => {}, onSignOut: () => {},
 }));
 vi.mock("@crypto/sodium", () => ({ getSodium: async () => ({ memzero: () => {} }), unb64: (_s: unknown, v: string) => v }));
 vi.mock("@crypto/account", () => ({ normEmail: (e: string) => e }));
 vi.mock("@crypto/item", () => ({
-  accountKeyPair: () => ({ sk: new Uint8Array(32) }),
+  accountKeyPair: () => ({ sk: new Uint8Array(32), pk: new Uint8Array(32).fill(5) }),
   unwrapAnyItemKey: () => new Uint8Array(32),
   decryptMeta: (_s: unknown, meta: string) => JSON.parse(meta),
   decryptPreview: () => new Uint8Array([9]), decryptThumb: () => new Uint8Array([9]),

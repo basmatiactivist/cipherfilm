@@ -286,6 +286,7 @@ type waChallenge struct {
 	keysAtBegin      []string
 	pending          *webauthn.Credential // a sign-in passkey just made, waiting for its copy of the master key (signinpasskeys.go)
 	name             string               // and the name it gets
+	source           string               // who asked for it (limiterIP), for a sign-in with a passkey alone
 	expires          time.Time
 }
 
@@ -317,6 +318,36 @@ func (c *challengeStore) take(key string, now time.Time) *waChallenge {
 		return nil
 	}
 	return x
+}
+
+// putFrom stores a challenge unless the store holds max open ones already. A source (ch.source) that has perSource
+// open ones has its oldest replaced, so one source can hold only a small share of the store.
+func (c *challengeStore) putFrom(key string, ch *waChallenge, now time.Time, max, perSource int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var mine []string
+	for k, x := range c.m {
+		if now.After(x.expires) {
+			delete(c.m, k)
+		} else if x.source == ch.source {
+			mine = append(mine, k)
+		}
+	}
+	for len(mine) >= perSource {
+		old := 0
+		for i, k := range mine {
+			if c.m[k].expires.Before(c.m[mine[old]].expires) {
+				old = i
+			}
+		}
+		delete(c.m, mine[old])
+		mine = append(mine[:old], mine[old+1:]...)
+	}
+	if len(c.m) >= max {
+		return false
+	}
+	c.m[key] = ch
+	return true
 }
 
 // live drops expired challenges and returns how many are still open, so a full store frees itself after waTTL.
@@ -764,19 +795,21 @@ func (a *App) removePasskey(r *http.Request, userID, id string) (off bool, err e
 		if _, err := tx.Exec(`DELETE FROM recovery_codes WHERE user_id=?`, userID); err != nil {
 			return false, err
 		}
-		// an authenticator setup begun under two-step sign-in goes with it, as when it is turned off (turnOff)
-		if _, err := tx.Exec(`UPDATE users SET totp_pending='' WHERE id=?`, userID); err != nil {
-			return false, err
-		}
+	}
+	// an authenticator setup goes with it, also when another second step stays: it may have been checked with this one
+	if _, err := tx.Exec(`UPDATE users SET totp_pending='' WHERE id=?`, userID); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
+	// and so do the passkey registrations begun meanwhile, for the same reason
+	a.waReg.dropUser(userID)
+	a.waSignin.dropUser(userID)
 	if on == 0 {
 		// two-step sign-in is off now: pending sign-ins and the session challenges begun under it go
 		a.pending.dropUser(userID, a.now())
 		a.waProof.dropUser(userID)
-		a.waReg.dropUser(userID)
 	}
 	return on == 0, nil
 }

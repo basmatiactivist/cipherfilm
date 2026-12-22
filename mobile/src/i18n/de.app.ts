@@ -142,6 +142,7 @@ export const deApp: Record<string, string> = {
   "Rename": "Umbenennen",
   "Delete album": "Album löschen",
   "This album isn't there anymore. It may have been deleted on another device.": "Dieses Album gibt es nicht mehr. Es wurde vielleicht auf einem anderen Gerät gelöscht.",
+  "This album couldn't be found.": "Dieses Album wurde nicht gefunden.",
   "This album is empty. In Photos, long-press photos and tap Add to album.": "Dieses Album ist leer. Halten Sie in „Fotos“ Fotos gedrückt und tippen Sie auf „Zu Album“.",
   "Remove": "Entfernen",
   "Removed {n} item from {album}. Still in Photos.": "{n} Element aus „{album}“ entfernt. Weiterhin in „Fotos“.",

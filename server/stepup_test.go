@@ -90,3 +90,107 @@ func TestCredentialChangesWithoutTwoStepNeedOnlyThePassword(t *testing.T) {
 		t.Fatalf("recovery key: %d %v", code, out)
 	}
 }
+
+// The step-up codes are counted per session: another session of the account that has the password and fills its own
+// buckets with wrong codes doesn't keep the person's session from changing the password.
+func TestStepUpCodesAreCountedPerSession(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab := e.setupAdmin("admin@x.org")
+	secret, _ := e.enable2FA(admin, ab)
+	clk.tick(30 * time.Second)
+	other := e.client()
+	p := e.passwordStep(other, "admin@x.org", ab)
+	if r := other.post("/api/auth/login/2fa", map[string]any{"pending": p, "code": codeAt(t, secret, clk.at)}); r.code != 200 {
+		t.Fatalf("second session: %d %v", r.code, r.body)
+	}
+	clk.tick(30 * time.Second)
+	for i := 0; i < totpAcctMax; i++ {
+		if code, _ := other.do("POST", "/api/me/2fa/disable", map[string]any{"current_auth": ab["auth"], "code": "000000"}, true); code != 403 {
+			t.Fatalf("wrong code %d: %d", i, code)
+		}
+	}
+	if code, _ := other.do("POST", "/api/me/2fa/disable", map[string]any{"current_auth": ab["auth"], "code": codeAt(t, secret, clk.at)}, true); code != 429 {
+		t.Fatalf("that session over its limit: %d", code)
+	}
+	nb := bundle()
+	if code, out := admin.do("POST", "/api/auth/password", map[string]any{"current_auth": ab["auth"], "new_auth": nb["auth"], "new_kdf": nb["kdf"],
+		"new_wrapped_master_pw": nb["wrapped_master_pw"], "code": codeAt(t, secret, clk.at)}, true); code != 200 {
+		t.Fatalf("the person's own session: %d %v", code, out)
+	}
+}
+
+// Finishing an authenticator setup asks no password, so wrong codes there are counted for that session only: a
+// session without the password can't use up the person's step-up codes while their setup is open.
+func TestAuthenticatorEnableIsCountedPerSession(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab, k, _ := e.adminWithPasskey()
+	other := e.hostClient()
+	p := e.passwordStep(other, "admin@x.org", ab)
+	if r := other.post("/api/auth/login/2fa", map[string]any{"pending": p, "passkey": k.get(e.passkeyChallenge(other, p))}); r.code != 200 {
+		t.Fatalf("second session: %d %v", r.code, r.body)
+	}
+	code, setup := admin.do("POST", "/api/me/2fa/setup", map[string]any{"current_auth": ab["auth"], "passkey": e.proofPasskey(admin, k)}, true)
+	if code != 200 {
+		t.Fatalf("setup: %d %v", code, setup)
+	}
+	for i := 0; i < totpAcctMax; i++ {
+		if code, _ := other.do("POST", "/api/me/2fa/enable", map[string]any{"code": "000000"}, true); code != 403 {
+			t.Fatalf("wrong code %d: %d", i, code)
+		}
+	}
+	if code, _ := other.do("POST", "/api/me/2fa/enable", map[string]any{"code": "000000"}, true); code != 429 {
+		t.Fatalf("that session over its limit: %d", code)
+	}
+	if code, out := admin.do("POST", "/api/me/2fa/enable", map[string]any{"code": codeAt(t, setup["secret"].(string), clk.at)}, true); code != 200 {
+		t.Fatalf("the person's own session: %d %v", code, out)
+	}
+}
+
+// sessionHashOf is the server's key of a client's session (the hash of its cookie).
+func sessionHashOf(t *testing.T, c *client) string {
+	t.Helper()
+	u := mustURL(c.e.srv.URL)
+	if c.host != "" {
+		u = mustURL("https://" + c.host)
+	}
+	for _, x := range c.c.Jar.Cookies(u) {
+		if x.Name == cookieName {
+			return sha256hex(x.Value)
+		}
+	}
+	t.Fatal("no session cookie")
+	return ""
+}
+
+// Besides each session's own buckets, the account has a daily ceiling of step-up codes across its sessions
+// (stepDayMax): sessions from before two-step sign-in was turned on can't each guess a day's worth.
+func TestStepUpCodesHaveAnAccountCeiling(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab := e.setupAdmin("admin@x.org")
+	old := e.login("admin@x.org", ab) // signed in before two-step sign-in was on
+	secret, _ := e.enable2FA(admin, ab)
+	clk.tick(30 * time.Second)
+	u, _ := e.app.userByEmail("admin@x.org")
+	if code, _ := old.do("POST", "/api/me/2fa/disable", map[string]any{"current_auth": ab["auth"], "code": "000000"}, true); code != 403 {
+		t.Fatalf("wrong code: %d", code)
+	}
+	if e.app.stepDay.m["stepup|"+u.ID] == nil || e.app.stepDay.m["stepup|"+u.ID].count != 1 {
+		t.Fatal("a session's wrong code isn't counted for the account")
+	}
+	for i := 1; i < stepDayMax; i++ {
+		e.app.stepDay.take("stepup|" + u.ID)
+	}
+	nb := bundle()
+	pw := map[string]any{"current_auth": ab["auth"], "new_auth": nb["auth"], "new_kdf": nb["kdf"], "new_wrapped_master_pw": nb["wrapped_master_pw"],
+		"code": codeAt(t, secret, clk.at)}
+	if code, _ := admin.do("POST", "/api/auth/password", pw, true); code != 429 {
+		t.Fatalf("over the account's ceiling: %d", code)
+	}
+	e.app.stepDay.clear("stepup|" + u.ID)
+	if code, out := admin.do("POST", "/api/auth/password", pw, true); code != 200 {
+		t.Fatalf("below it: %d %v", code, out)
+	}
+}

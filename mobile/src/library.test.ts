@@ -17,6 +17,8 @@ const st = vi.hoisted(() => ({
   refuse: 0,
   user: "alice",
   status: 409,
+  pk: new Uint8Array(32).fill(5),
+  foreign: new Set<string>(),
 }));
 vi.mock("expo-file-system", () => {
   const pathOf = (p: unknown) => (typeof p === "string" ? p : (p as { uri: string }).uri);
@@ -63,10 +65,12 @@ vi.mock("./session", () => ({
   onWipe: (f: (how: string) => void) => { st.wipes.push(f); },
   onOwnSignOut: (f: () => void) => { st.own.push(f); },
 }));
+// items whose key only the public key sealed, not uploaded here: what matchable leaves out
+vi.mock("./ownUploads", () => ({ matchable: async (_u: string, items: { id: string }[]) => items.filter((it) => !st.foreign.has(it.id)) }));
 vi.mock("@crypto/sodium", () => ({ getSodium: async () => ({ memzero: () => {} }), unb64: (_s: unknown, v: string) => v, b64: (_s: unknown, v: string) => v }));
 vi.mock("@crypto/account", () => ({ normEmail: (e: string) => e }));
 vi.mock("@crypto/item", () => ({
-  accountKeyPair: () => ({ sk: new Uint8Array(32) }),
+  accountKeyPair: () => ({ sk: new Uint8Array(32), pk: st.pk }),
   unwrapAnyItemKey: (_s: unknown, _w: unknown, _m: unknown, _p: unknown, id: string) => { st.decrypted.push(id); return new Uint8Array(32); },
   decryptMeta: (_s: unknown, meta: string) => JSON.parse(meta),
   encryptMeta: (_s: unknown, meta: object) => JSON.stringify(meta),
@@ -86,7 +90,7 @@ describe("the library on the phone", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.useRealTimers();
-    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409 });
+    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409, pk: new Uint8Array(32).fill(5), foreign: new Set() });
   });
 
   it("after the whole list, a live update fetches and decrypts only what changed", async () => {
@@ -138,7 +142,7 @@ describe("the library on the phone", () => {
     const uploaded = meta({ gps: { lat: 46.5, lon: 7.5 } });
     st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: placeRemoved })], next: "", cursor: "e.1" };
     expect((await lib.loadLibrary())[0].meta!.gps).toBeUndefined();
-    expect(JSON.parse(st.files.get(`/doc/cf-mv/alice.json`)!)).toEqual([[A, 1, expect.stringMatching(/^[0-9a-f]{16}$/)]]); // ids, numbers, digests only
+    expect(JSON.parse(st.files.get(`/doc/cf-mv/${(await import("@crypto/metaVersion")).versionStoreId(st.pk)}.json`)!)).toEqual([[A, 1, expect.stringMatching(/^[0-9a-f]{16}$/)]]); // ids, numbers, digests only
     // the server replays the upload's metadata: the newer one stays
     st.answers["/api/items?since=e.1"] = { items: [rec(A, 1, { meta_enc: uploaded })], removed: [], cursor: "e.2", more: false };
     const kept = (await lib.loadLibrary())[0];
@@ -257,7 +261,7 @@ describe("the metadata versions seen on this phone", () => {
   const before = meta({ gps: { lat: 46.5, lon: 7.5 } });
   beforeEach(() => {
     vi.resetModules();
-    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409 });
+    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409, pk: new Uint8Array(32).fill(5), foreign: new Set() });
   });
   const restart = async () => {
     vi.resetModules();
@@ -271,7 +275,8 @@ describe("the metadata versions seen on this phone", () => {
     st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], next: "", cursor: "e.1" };
     await lib.loadLibrary();
     for (const f of st.wipes) f("ended"); // what session.ts runs when the server ends the session
-    expect(st.files.has("/doc/cf-mv/alice.json")).toBe(true);
+    const { versionStoreId } = await import("@crypto/metaVersion");
+    expect(st.files.has(`/doc/cf-mv/${versionStoreId(st.pk)}.json`)).toBe(true);
     // signed in again: the server hands out the copy from before the lock
     st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: before })], next: "", cursor: "e.2" };
     const [it] = await lib.loadLibrary();
@@ -284,15 +289,38 @@ describe("the metadata versions seen on this phone", () => {
     expect((await lib.loadLibrary())[0].stale).toBeFalsy();
   });
 
-  it("never name a file after an account id that isn't a safe file name", async () => {
-    st.user = "../autolock";
-    const lib = await import("./library");
+  it("are named by the account's public key, not the user id the server reports: another id doesn't empty them", async () => {
+    const { versionStoreId } = await import("@crypto/metaVersion");
+    let lib = await import("./library");
     st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], next: "", cursor: "e.1" };
     await lib.loadLibrary();
-    expect([...st.files.keys()].filter((k) => k.startsWith("/doc"))).toEqual([]);
-    // still checked in memory
-    st.answers["/api/items?since=e.1"] = { items: [rec(A, 1, { meta_enc: before })], removed: [], cursor: "e.2", more: false };
-    expect((await lib.loadLibrary())[0].meta!.locked).toBe(true);
+    expect([...st.files.keys()].filter((k) => k.startsWith("/doc/cf-mv/"))).toEqual([`/doc/cf-mv/${versionStoreId(st.pk)}.json`]);
+    // after a restart the server reports another id (or one that is no safe file name) and the copy from before
+    for (const user of ["mallory", "../autolock"]) {
+      lib = await restart();
+      st.user = user;
+      st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: before })], next: "", cursor: "e.2" };
+      expect((await lib.loadLibrary())[0].stale).toBe(true);
+    }
+    // another account (another key pair) has its own record
+    lib = await restart();
+    st.pk = new Uint8Array(32).fill(6);
+    expect((await lib.loadLibrary())[0].stale).toBeFalsy();
+  });
+
+  it("the record kept under the user id before is taken in (the higher version of each item) and left as it is", async () => {
+    const { versionStoreId } = await import("@crypto/metaVersion");
+    const B = "b".repeat(32);
+    const name = `/doc/cf-mv/${versionStoreId(st.pk)}.json`;
+    st.files.set(name, JSON.stringify([[A, 1, "1111111111111111"]]));
+    st.files.set("/doc/cf-mv/alice.json", JSON.stringify([[A, 3, "2222222222222222"], [B, 2, "3333333333333333"]]));
+    const lib = await import("./library");
+    st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 }), rec(B, 1, { meta_enc: meta({ mv: 2 }) })], next: "", cursor: "e.1" };
+    const items = await lib.loadLibrary();
+    expect(st.files.has("/doc/cf-mv/alice.json")).toBe(true); // deleted with the folder at the person's own sign-out
+    const kept = JSON.parse(st.files.get(name)!) as [string, number, string?][];
+    expect(Object.fromEntries(kept.map((e) => [e[0], e[1]]))).toEqual({ [A]: 3, [B]: 2 });
+    expect(items.find((i) => i.id === A)!.stale).toBe(true); // version 1 after 3 was seen
   });
 
   it("another copy at the version seen (made from an older copy) is stale after a restart", async () => {
@@ -330,5 +358,18 @@ describe("the metadata versions seen on this phone", () => {
     await expect(lib.writeMeta(later, later.meta!)).rejects.toThrow(/newest details/);
     st.puts = [];
     expect(st.puts).toEqual([]);
+  });
+
+  it("a change is written only into items this phone uploaded or whose key the master key wraps", async () => {
+    const lib = await import("./library");
+    st.foreign = new Set([A]);
+    st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], next: "", cursor: "e.1" };
+    const [it] = await lib.loadLibrary();
+    expect(lib.writable(it)).toBe(true);
+    await expect(lib.writeMeta(it, { ...it.meta!, locked: undefined })).rejects.toThrow(/can't confirm that you added this item/);
+    expect(st.puts).toEqual([]);
+    st.foreign = new Set();
+    await lib.writeMeta(it, { ...it.meta!, locked: undefined });
+    expect(st.puts).toHaveLength(1);
   });
 });

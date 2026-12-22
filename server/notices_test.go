@@ -267,3 +267,73 @@ func TestTwoFactorChangeNoticeIsDismissedPerDevice(t *testing.T) {
 		t.Fatalf("the person's own dismissal: %d", code)
 	}
 }
+
+// A restart forgets the unfinished sign-ins: the notice made for one before it can't be known to be unneeded, so the
+// person's right code after the restart (whose sign-in shares it) doesn't delete it.
+func TestUnfinishedStepNoticeSurvivesARestart(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab := e.setupAdmin("admin@x.org")
+	secret, _ := e.enable2FA(admin, ab)
+	clk.tick(30 * time.Second)
+	u, _ := e.app.userByEmail("admin@x.org")
+	e.passwordStep(e.client(), "admin@x.org", ab) // someone else's, never finished
+	e.app.pending = newPendingStore()             // the server restarts
+	clk.tick(time.Minute)
+	c := e.client()
+	p := e.passwordStep(c, "admin@x.org", ab)
+	if r := c.post("/api/auth/login/2fa", map[string]any{"pending": p, "code": codeAt(t, secret, clk.at)}); r.code != 200 {
+		t.Fatalf("sign in: %d %v", r.code, r.body)
+	}
+	var n int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE user_id=? AND kind=?`, u.ID, noticePasswordUsed).Scan(&n)
+	if n != 1 {
+		t.Fatal("the notice of the sign-in from before the restart was deleted")
+	}
+	// without a restart, a sign-in that finishes deletes the notice it made
+	e.app.db.Exec(`DELETE FROM notices`)
+	clk.tick(30 * time.Second)
+	p = e.passwordStep(c, "admin@x.org", ab)
+	if r := c.post("/api/auth/login/2fa", map[string]any{"pending": p, "code": codeAt(t, secret, clk.at)}); r.code != 200 {
+		t.Fatalf("sign in: %d %v", r.code, r.body)
+	}
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE user_id=? AND kind=?`, u.ID, noticePasswordUsed).Scan(&n)
+	if n != 0 {
+		t.Fatal("the notice of a finished sign-in stays")
+	}
+}
+
+// A password step at the same moment as a right code may be about to share the finishing sign-in's notice: while its
+// pending sign-in has none yet, the notice stays; once it has it, the notice is its own and stays when it ends.
+func TestNoticeBeingSharedIsNotDropped(t *testing.T) {
+	p := newPendingStore()
+	now := time.Now()
+	p.add("a", &pendingSignIn{userID: "u", created: now, expires: now.Add(pendingTTL)}, now)
+	p.setNotice("a", 7, true, now)
+	p.add("b", &pendingSignIn{userID: "u", created: now, expires: now.Add(pendingTTL)}, now) // its notice not looked up yet
+	dropped := false
+	p.claim("a", now)
+	p.done("a", true, false, now, func(int64) { dropped = true })
+	if dropped {
+		t.Fatal("dropped while another sign-in of the account was being given its notice")
+	}
+	p.setNotice("b", 7, false, now)
+	p.drop("b", now)
+	if _, ok := p.kept[7]; !ok {
+		t.Fatal("the unfinished sign-in's notice isn't kept")
+	}
+	// a sign-in that ended before it was given its notice keeps it too
+	p.setNotice("gone", 8, true, now)
+	if _, ok := p.kept[8]; !ok {
+		t.Fatal("the notice of a sign-in that ended meanwhile isn't kept")
+	}
+	// and one alone drops the notice it made
+	p.add("c", &pendingSignIn{userID: "v", created: now, expires: now.Add(pendingTTL)}, now)
+	p.setNotice("c", 9, true, now)
+	p.claim("c", now)
+	var got int64
+	p.done("c", true, false, now, func(n int64) { got = n })
+	if got != 9 {
+		t.Fatalf("dropped %d", got)
+	}
+}

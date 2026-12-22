@@ -40,7 +40,10 @@ export class FaceIndex {
   put(item: string, fs: FaceFound[]) {
     this.remove(item);
     const keys: string[] = [];
+    if (!Array.isArray(fs)) return;
     fs.forEach((f, k) => {
+      // what an index file holds is checked, not trusted: a malformed face is left out
+      if (!f || !(f.emb instanceof Uint8Array) || !Array.isArray(f.box)) return;
       if (f.emb.length < FACE_DIM * 2 || f.box.length !== 4) return;
       const emb = unhalf(f.emb.subarray(0, FACE_DIM * 2));
       if (!allFinite(emb) || !f.box.every(Number.isFinite) || !Number.isFinite(f.score)) return;

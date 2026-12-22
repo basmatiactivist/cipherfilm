@@ -23,7 +23,17 @@ const scheme = (): string => {
 /** What the /passkey page is told to return to (a fixed list there, never an address from here). */
 const appName = (): "android" | "android-test" => (scheme() === "cipherfilm-test" ? "android-test" : "android");
 
-const PRIVATE_HOST = /(^|\.)(ts\.net|local|lan|home\.arpa|internal|localhost)$|^localhost$|^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|^\[?(fc|fd|fe80)/i;
+// private names, private IPv4 addresses (only as a whole address, never a name like 10.example.org) and private IPv6
+// addresses (only as a literal in brackets: unique local fc00::/7, link-local fe80::/10, loopback)
+const PRIVATE_NAME = /(^|\.)(ts\.net|local|lan|home\.arpa|internal|localhost)$/i;
+const IPV4 = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const PRIVATE_V4 = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+const PRIVATE_V6 = /^\[(?:f[cd][0-9a-f]{2}:[0-9a-f:.]*|fe[89ab][0-9a-f]:[0-9a-f:.]*(?:%[^\]]*)?|::1)\]$/i;
+
+/** Whether the host (as hostOf gives it) is on a private network: Android can't check it for passkeys. */
+export const privateHost = (host: string): boolean =>
+  PRIVATE_NAME.test(host) || (IPV4.test(host) && PRIVATE_V4.test(host)) || PRIVATE_V6.test(host);
+
 const failedKey = (host: string) => `passkey_browser_${host.replace(/[^a-z0-9.-]/gi, "_")}`;
 const failed = new Set<string>();
 
@@ -38,7 +48,7 @@ export function hostOf(server: string): string {
 export async function viaBrowser(server: string): Promise<boolean> {
   const host = hostOf(server);
   if (!host) return false;
-  if (PRIVATE_HOST.test(host) || failed.has(host)) return true;
+  if (privateHost(host) || failed.has(host)) return true;
   const v = await (async () => store().getItemAsync(failedKey(host)))().catch(() => null);
   if (v) failed.add(host);
   return !!v;

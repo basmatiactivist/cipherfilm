@@ -4,7 +4,7 @@
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, server } from "./api";
 import { passkeyFor, passkeyTrouble } from "./twoStep";
-import { rememberBrowser, viaBrowser, viaBrowserPasskey } from "./passkeyHandoff";
+import { hostOf, privateHost, rememberBrowser, viaBrowser, viaBrowserPasskey } from "./passkeyHandoff";
 import { t } from "./i18n";
 import { getSodium } from "@crypto/sodium";
 import { prfSalt } from "@crypto/account";
@@ -125,6 +125,26 @@ export function sameCredId(a: string, b: string): boolean {
 
 const b64uOf = (s: Awaited<ReturnType<typeof getSodium>>, u: Uint8Array) => s.to_base64(u, s.base64_variants.URLSAFE_NO_PADDING);
 
+/** Asks the person whether an unlock may go on in the browser, where the server's own page sees the passkey's secret
+ *  (it opens the master key). True only for "Continue in browser". The unit tests pass their own. */
+type AskBrowser = () => Promise<boolean>;
+const askOnPhone: AskBrowser = () => new Promise<boolean>((resolve) => {
+  // React Native only here, when it runs: the unit tests (plain Node) load this module
+  const { Alert } = require("react-native") as typeof import("react-native");
+  Alert.alert(
+    t("Continue in the browser?"),
+    t("Android couldn't check this server for passkeys. In the browser, the server's own page sees the key that opens your library. Only continue if you trust this server."),
+    [
+      { text: t("Cancel"), style: "cancel", onPress: () => resolve(false) },
+      { text: t("Continue in browser"), onPress: () => resolve(true) },
+    ],
+    { cancelable: true, onDismiss: () => resolve(false) },
+  );
+});
+let askBrowser: AskBrowser = askOnPhone;
+/** For the unit tests: what the question answers. */
+export function setAskBrowser(f: AskBrowser | null) { askBrowser = f ?? askOnPhone; }
+
 /** A passkey's answer and the secret its provider derived for this app's PRF salt (null: the provider has none). The
  *  salt is always this app's own, never the server's. The secret never goes to the server: Android's answer carries it
  *  in its extension results, which are taken off here; through the browser it comes back sealed to a one-time key of
@@ -157,14 +177,17 @@ export async function passkeyWithSecret(options: J): Promise<{ answer: J; secret
     }
     return { answer, secret: secret && secret.length === 32 ? secret : null };
   };
-  if (await viaBrowser(srv)) {
+  // a server on a private network: always the browser (Android can't reach it to check it). Any other server: Android's
+  // own dialog, whatever an ordinary passkey prompt remembered; a server can make Android refuse it on purpose, so the
+  // browser (where the server's page sees the secret) only after the person said yes, each time, never remembered.
+  if (privateHost(hostOf(srv))) {
     try { return await viaPage(); } catch (e) { throw passkeyError(e); }
   }
   try {
     return await native();
   } catch (e) {
     if (passkeyTrouble(e) !== "server") throw passkeyError(e);
-    rememberBrowser(srv);
+    if (!(await askBrowser())) throw passkeyError(e);
     try { return await viaPage(); } catch (e2) { throw passkeyError(e2); }
   }
 }

@@ -21,12 +21,16 @@ import (
 
 var unsafeName = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}/\\:*?"<>|]`)
 
+// invisible is what web/src/names.ts removes outright: bidirectional marks, embeddings, overrides and isolates (they
+// can make "IMG_\u202Egpj.exe" read as "IMG_exe.jpg") and zero-width characters.
+var invisible = regexp.MustCompile(`[\x{061c}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}\x{feff}]`)
+
 var winDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)`)
 
 // safeName turns a name from the (decrypted, but uploaded by any of the account's devices) metadata into one file name:
 // no separators, no control characters, nothing Windows refuses, never "." or "..", at most 200 bytes.
 func safeName(n, fallback string) string {
-	n = strings.TrimSpace(unsafeName.ReplaceAllString(n, "_"))
+	n = strings.TrimSpace(unsafeName.ReplaceAllString(invisible.ReplaceAllString(n, ""), "_"))
 	n = strings.Trim(n, ". ")
 	if n == "" {
 		return fallback
@@ -46,6 +50,35 @@ func safeName(n, fallback string) string {
 		n = n[:cut] + ext
 	}
 	return n
+}
+
+// mediaExt are the photo and video types the apps take in: those `cipherfilm upload` reads (mimeByExt), and the other
+// formats a phone camera writes into the media library the background backup sends. The list in tools/decrypt is
+// the same.
+var mediaExt = func() map[string]bool {
+	m := map[string]bool{".avif": true, ".3gp": true, ".webm": true}
+	for ext := range mimeByExt {
+		m[ext] = true
+	}
+	return m
+}()
+
+// sealedName is the file name for an item whose key is sealed to the account's public key (sealed.go). Anyone who
+// knows that public key, the server included, can make such an item, so its name is not known to be the person's own:
+// it keeps its extension only if that is a photo or video type, otherwise ".bin" is added, so it is never written as
+// a program, script or shortcut. n is a name from safeName.
+func sealedName(n string) string {
+	if mediaExt[strings.ToLower(filepath.Ext(n))] {
+		return n
+	}
+	if len(n) > 196 { // stay within safeName's 200 bytes
+		cut := 196
+		for cut > 0 && !utf8.RuneStart(n[cut]) {
+			cut--
+		}
+		n = n[:cut]
+	}
+	return n + ".bin"
 }
 
 // nameKey is a name as a case-insensitive file system (APFS on macOS, NTFS on Windows) compares it.
@@ -94,7 +127,7 @@ func mkdirUnder(root, rel string) error {
 		p = filepath.Join(p, part)
 		fi, err := os.Lstat(p)
 		if errors.Is(err, os.ErrNotExist) {
-			if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			if err := os.Mkdir(p, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 				return err
 			}
 			if fi, err = os.Lstat(p); err != nil {

@@ -56,6 +56,30 @@ func TestOpenUploadsAreCapped(t *testing.T) {
 	}
 }
 
+// A burst of creates at once can't pass the count of unfinished uploads before any of them is stored.
+func TestOpenUploadsCapHoldsUnderABurst(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	for i := 0; i < maxOpenUploads-3; i++ {
+		e.newItem(bob, 0)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bob.do("POST", "/api/items", map[string]any{"kind": "image", "size": 0, "segment_count": 1}, true)
+		}()
+	}
+	wg.Wait()
+	var open int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM items WHERE user_id=(SELECT id FROM users WHERE email='bob@x.org') AND state='uploading'`).Scan(&open)
+	if open != maxOpenUploads {
+		t.Fatalf("%d unfinished uploads, the cap is %d", open, maxOpenUploads)
+	}
+}
+
 // Held-body concurrent uploads must not all pass the quota check before any is counted.
 func TestConcurrentUploadsCannotExceedTheQuota(t *testing.T) {
 	e := newEnv(t)

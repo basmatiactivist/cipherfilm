@@ -89,6 +89,43 @@
    "in": "lpt10.jpg",
    "fallback": "id",
    "want": "lpt10.jpg"
+  },
+  {
+   "in": "IMG_\u202egpj.exe",
+   "fallback": "id",
+   "want": "IMG_gpj.exe"
+  },
+  {
+   "in": "\ufeffa\u200b\u200c\u200d\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u2066\u2067\u2068\u2069b.jpg",
+   "fallback": "id",
+   "want": "ab.jpg"
+  },
+  {
+   "in": "\u200b.\u202e",
+   "fallback": "id",
+   "want": "id"
+  }
+ ],
+ "sealed": [
+  {
+   "in": "IMG_0001.JPG",
+   "want": "IMG_0001.JPG"
+  },
+  {
+   "in": "clip.mov",
+   "want": "clip.mov"
+  },
+  {
+   "in": "setup.exe",
+   "want": "setup.exe.bin"
+  },
+  {
+   "in": "IMG_1.jpg.lnk",
+   "want": "IMG_1.jpg.lnk.bin"
+  },
+  {
+   "in": "noextension",
+   "want": "noextension.bin"
   }
  ],
  "free": [

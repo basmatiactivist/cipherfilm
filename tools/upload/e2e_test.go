@@ -234,7 +234,7 @@ type e2eItem struct {
 }
 
 func e2eLibrary(t *testing.T, c *client, master []byte, path string) []e2eItem {
-	items, err := listAll(context.Background(), c, path)
+	items, err := listAll(context.Background(), c, path, new(int64))
 	if err != nil {
 		t.Fatal(err)
 	}

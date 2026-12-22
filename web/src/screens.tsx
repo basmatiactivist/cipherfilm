@@ -86,8 +86,10 @@ export function RecoveryKey({ pending, onDone, title = "Save your recovery key",
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const { busy, error, run } = useAction();
-  // a replaced key is stored on Continue: with two-step sign-in on, the second step goes with it (a code is used up)
-  const step = useSecondStep(replacing ? {} : { on: false });
+  // a replaced key is stored on Continue: with two-step sign-in on, the second step goes with it (a code is used up).
+  // A recovery has no session: what the step can be comes with the pending key, as the server told it
+  const need = pending.step;
+  const step = useSecondStep(need ? { on: need.on, passkey: need.passkey && pk.passkeysSupported(), challenge: need.challenge } : replacing ? {} : { on: false });
   useEffect(() => { if (saved) step.warm(); }, [saved, step.passkey]);
   const go = (withPasskey = false) => run(() => step.send(async (sec) => { await pending.commit(sec); onDone(); }, withPasskey));
   const text = words.join(" ");
@@ -106,10 +108,14 @@ export function RecoveryKey({ pending, onDone, title = "Save your recovery key",
       <p class="warning"><strong>If you lose both your password and your recovery key, your photos are lost.</strong> Not even the administrator can recover them.</p>
       {replacing && <p class="small">Server backups made before today still need your old password or old recovery key. Keep the old key until those backups are gone.</p>}
       <label class="check no-print"><input type="checkbox" checked={saved} onChange={(e) => setSaved((e.target as HTMLInputElement).checked)} /> I've saved my recovery key somewhere safe</label>
-      {step.on && <div class="no-print"><p class="small">Your account uses two-step sign-in: confirm the new key with a code from your app or a recovery code{step.passkey ? ", or a passkey" : ""}.</p>{step.field}</div>}
-      {error && <ErrorLine text={`The new key isn't saved yet. ${error} Press Continue to try again.`} />}
+      {step.on && <div class="no-print"><p class="small">Your account uses two-step sign-in: confirm the new key with {need && !need.totp ? "a recovery code" : "a code from your app or a recovery code"}{step.passkey ? ", or a passkey" : ""}.</p>{step.field}
+        {need && <p class="hint small">Lost your phone, your passkeys and your recovery codes? Ask your administrator to turn off two-step sign-in for your account.</p>}</div>}
+      {error === auth.RECOVERY_ENDED ? <><ErrorLine text={error} /><a class="btn no-print" href="/recover">Start again</a></>
+        : error && <ErrorLine text={`The new key isn't saved yet. ${error} Press Continue to try again.`} />}
+      {error !== auth.RECOVERY_ENDED && <>
       <button class="btn no-print" disabled={!saved || busy || (step.on && !step.code.trim())} onClick={() => go()}>{busy ? <><Loader />Saving…</> : "Continue"}</button>
       {step.passkey && <button class="btn secondary no-print" disabled={!saved || busy} onClick={() => go(true)}>Continue with a passkey</button>}
+      </>}
     </Card>
   );
 }
@@ -146,6 +152,7 @@ export function Recover({ nav, onKeys }: { nav: Nav; onKeys: (k: auth.PendingKey
   return (
     <Card title="Choose a new password" sealed>
       <p>Recovery key accepted. Choose a new password. You'll get a <strong>new</strong> recovery key, and the old one stops working.</p>
+      {handle.twoFactor && <p class="small">Your account uses two-step sign-in: after saving the new recovery key, you confirm the reset with {handle.totp ? "a code from your app or a recovery code" : "a recovery code"}{handle.passkey && pk.passkeysSupported() ? ", or a passkey" : ""}.</p>}
       <form onSubmit={(e) => {
         e.preventDefault();
         const p = passwordProblem(pw, pw2);
@@ -421,13 +428,15 @@ function TwoFactorPanel({ open }: { open?: boolean }) {
  *  key and deleting the account): a code from the app or a recovery code, or a passkey where this address has one.
  *  on, passkey: what the caller knows; left out, they follow the account (mem.me, the passkeys listed here), and a
  *  "second step required" answer turns the step on (two-step sign-in was turned on elsewhere). */
-function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id?: string } = {}) {
+function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id?: string; challenge?: () => Promise<Record<string, any>> } = {}) {
   const [known, setKnown] = useState(() => !!mem.me?.two_factor);
   const [asked, setAsked] = useState(false);
+  // the server asked for the step and said a passkey of this address would do (a change without a session: recovery)
+  const [askedKey, setAskedKey] = useState(false);
   const [hereKeys, setHereKeys] = useState(false);
   const [code, setCode] = useState("");
   const [changed, setChanged] = useState(0);
-  const on = o.on ?? (known || asked);
+  const on = (o.on ?? known) || asked;
   useEffect(() => {
     if (o.on !== undefined) return;
     const f = () => { setKnown(!!mem.me?.two_factor); setAsked(false); setChanged((n) => n + 1); };
@@ -437,23 +446,27 @@ function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id
   useEffect(() => {
     if (o.passkey === undefined && on && pk.passkeysSupported()) pk.list().then((l) => setHereKeys(l.passkeys.some((k) => k.here)), () => setHereKeys(false));
   }, [on, changed]);
-  const passkey = on && (o.passkey ?? (pk.passkeysSupported() && hereKeys));
+  const passkey = on && ((o.passkey ?? (pk.passkeysSupported() && hereKeys)) || (askedKey && !!o.challenge && pk.passkeysSupported()));
   // the passkey's challenge is fetched ahead, so the browser's dialog opens right on the tap (some allow it only then)
   const challenge = useRef<Promise<Record<string, any>> | null>(null);
-  const fetchChallenge = () => api<{ options: Record<string, any> }>("POST", "/api/me/2fa/passkey", {}).then((r) => r.options);
+  const fetchChallenge = o.challenge ?? (() => api<{ options: Record<string, any> }>("POST", "/api/me/2fa/passkey", {}).then((r) => r.options));
   const warm = () => { if (passkey && !challenge.current) { challenge.current = fetchChallenge(); challenge.current.catch(() => {}); } };
   useEffect(() => { if (o.eager) warm(); }, [passkey]);
   /** Runs act with the second step: the code typed (nothing while the step is off), or a passkey's answer. */
   const send = async (act: (second: tf.SecondStep) => Promise<void>, withPasskey = false) => {
     try {
-      if (!withPasskey) return await act(on ? { code } : {});
+      if (!withPasskey) {
+        // a code check uses up a challenge fetched ahead (a recovery's does): the passkey gets a new one
+        if (on) challenge.current = null;
+        try { return await act(on ? { code } : {}); } catch (e) { warm(); throw e; }
+      }
       const ready = challenge.current ?? fetchChallenge();
       challenge.current = null; // a challenge is answered once
       try {
         await act({ passkey: await pk.getPasskey(await ready) });
       } catch (e) { warm(); throw e; }
     } catch (e) {
-      if (tf.needsStep(e)) setAsked(true);
+      if (tf.needsStep(e)) { setAsked(true); if ((e as { body?: { passkey?: unknown } }).body?.passkey === true) setAskedKey(true); }
       throw tf.stepError(e);
     }
   };

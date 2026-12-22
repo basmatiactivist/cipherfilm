@@ -17,8 +17,9 @@ func TestNamesSharedWithTheExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases struct {
-		Safe []struct{ In, Fallback, Want string }
-		Free []struct {
+		Safe   []struct{ In, Fallback, Want string }
+		Sealed []struct{ In, Want string }
+		Free   []struct {
 			Rels []string
 			IDs  []string
 			Want []string
@@ -30,6 +31,14 @@ func TestNamesSharedWithTheExport(t *testing.T) {
 	for _, c := range cases.Safe {
 		if got := safeName(c.In, c.Fallback); got != c.Want {
 			t.Errorf("safeName(%q) = %q, want %q", c.In, got, c.Want)
+		}
+	}
+	if len(cases.Sealed) == 0 {
+		t.Fatal("no sealed-name cases")
+	}
+	for _, c := range cases.Sealed {
+		if got := sealedName(c.In); got != c.Want {
+			t.Errorf("sealedName(%q) = %q, want %q", c.In, got, c.Want)
 		}
 	}
 	for _, c := range cases.Free {

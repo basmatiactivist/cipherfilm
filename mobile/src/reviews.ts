@@ -77,6 +77,7 @@ export function loadReviews(): Promise<ReviewDoc> {
  */
 async function change(f: (d: ReviewDoc) => ReviewDoc | null): Promise<void> {
   const { me, masterKey } = need();
+  const w = wipes;
   const s = await getSodium();
   for (let i = 0; i < 4; i++) {
     if (!loaded || i > 0) { loaded = false; await loadReviews(); }
@@ -85,6 +86,8 @@ async function change(f: (d: ReviewDoc) => ReviewDoc | null): Promise<void> {
     const next = tidy(changed, Date.now());
     try {
       const r = await api<{ version: number }>("PUT", PATH, { data_enc: b64(s, encryptReviews(s, next, masterKey, me.user.id)), version });
+      // Locked or signed out while the change was on its way: the decrypted document stays dropped.
+      if (w !== wipes) throw new Error(t("Unlock your library first."));
       doc = next; version = r.version; bump();
       void syncSchedule();
       return;

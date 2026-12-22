@@ -27,6 +27,18 @@ export function metaDigest(metaEnc: string): string {
   return new Sha256().update(b).hex();
 }
 
+/**
+ * The name the versions seen are kept under for one account: the first 16 bytes of the SHA-256 of the account's public
+ * key (X25519, 32 bytes), as lowercase hex (32 characters). The public key is the one computed from the private key the
+ * master key opened (crypto/item.ts accountKeyPair), never the server's copy of it or its user id: a server that
+ * changes what it reports can't point this device at an empty record and have it accept older metadata again. The
+ * Android app names its record the same way.
+ */
+export function versionStoreId(publicKey: Uint8Array): string {
+  if (publicKey.length !== 32) throw new Error("not an account public key");
+  return new Sha256().update(publicKey).hex().slice(0, 32);
+}
+
 /** How many items' versions are kept (those with a version above 0 only). Nothing is ever dropped to make room: when
  *  it is full, a further item's metadata can't be checked and is handled as stale. */
 export const KEEP_VERSIONS = 50_000;
@@ -45,18 +57,33 @@ export class HighWater {
   private dirty = false;
   private save?: (entries: [string, number, string?][]) => void;
   private max: number;
+  private reload?: () => unknown;
 
-  constructor(save?: (entries: [string, number, string?][]) => void, loaded?: unknown, max = KEEP_VERSIONS) {
+  /** reload: what is stored now (written by another tab or process meanwhile), merged in before each save, so a save
+   *  never drops a version noted elsewhere. */
+  constructor(save?: (entries: [string, number, string?][]) => void, loaded?: unknown, max = KEEP_VERSIONS, reload?: () => unknown) {
     this.save = save;
     this.max = max;
+    this.reload = reload;
     this.seen = new Map();
-    if (Array.isArray(loaded)) {
-      for (const e of loaded) {
-        if (Array.isArray(e) && typeof e[0] === "string" && /^[0-9a-f]{32}$/.test(e[0]) && Number.isSafeInteger(e[1]) && e[1] > 0) {
-          this.seen.set(e[0], { v: e[1], d: typeof e[2] === "string" ? short(e[2]) : undefined });
-        }
-      }
+    this.merge(loaded);
+    this.dirty = false;
+  }
+
+  /** Takes in stored entries (as save writes them), keeping the higher version of each item, and at the same version
+   *  the digest already known here (or theirs, when none is). Malformed entries are skipped. Whether anything changed. */
+  merge(loaded: unknown): boolean {
+    if (!Array.isArray(loaded)) return false;
+    let changed = false;
+    for (const e of loaded) {
+      if (!(Array.isArray(e) && typeof e[0] === "string" && /^[0-9a-f]{32}$/.test(e[0]) && Number.isSafeInteger(e[1]) && e[1] > 0)) continue;
+      const was = this.seen.get(e[0]), d = typeof e[2] === "string" ? short(e[2]) : undefined;
+      if (was && (was.v > e[1] || (was.v === e[1] && (was.d || !d)))) continue;
+      this.seen.set(e[0], { v: e[1], d });
+      changed = true;
     }
+    if (changed) this.dirty = true;
+    return changed;
   }
 
   /** The highest version seen of an item; 0 when none above 0. */
@@ -93,9 +120,10 @@ export class HighWater {
     this.dirty = true;
   }
 
-  /** Writes what changed since the last flush (after a list was decrypted). */
+  /** Writes what changed since the last flush (after a list was decrypted), merged with what is stored now. */
   flush() {
     if (!this.dirty) return;
+    if (this.reload) { try { this.merge(this.reload()); } catch { /* unreadable: what this one holds is written */ } }
     this.dirty = false;
     this.save?.([...this.seen].map(([id, { v, d }]): [string, number, string?] => (d ? [id, v, d] : [id, v])));
   }

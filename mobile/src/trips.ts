@@ -67,6 +67,6 @@ export function tripTitle(tr: Trip<Item>): string {
   return where ? `${where}, ${when}` : t("Trip, {when}", { when });
 }
 
-/** Forget what was worked out (sign-out, lock). */
-export function forgetTrips() { cached = null; }
+/** Forget what was worked out (sign-out, lock), with the places already looked up (they hold photo coordinates). */
+export function forgetTrips() { cached = null; lookup = null; }
 onWipe(forgetTrips);

@@ -378,13 +378,14 @@ func TestTwoFactorCodesAreRateLimited(t *testing.T) {
 	// the code checks behind Account count in buckets of their own, as large: wrong codes at sign-in (all someone with
 	// only the password can enter) don't keep a signed-in device from them
 	e.app.loginIP.clear("2fa|127.0.0.1|" + u.ID)
+	adminStep := "stepup|" + u.ID + "|" + sessionHashOf(t, admin)
 	for i := 0; i < totpAcctMax; i++ {
-		e.app.totpAcct.take("stepup|" + u.ID)
+		e.app.totpAcct.take(adminStep)
 	}
 	if code, _ := admin.do("POST", "/api/me/2fa/disable", map[string]any{"current_auth": ab["auth"], "code": codeAt(t, secret, clk.at)}, true); code != 429 {
 		t.Fatalf("disable over the limit: %d", code)
 	}
-	e.app.totpAcct.clear("stepup|" + u.ID)
+	e.app.totpAcct.clear(adminStep)
 	for i := 0; i < totpDayMax; i++ {
 		e.app.totpDay.take("2fa|" + u.ID)
 	}
@@ -670,7 +671,7 @@ func TestRecoveryKeepsTheCodeCount(t *testing.T) {
 	e := newEnv(t)
 	clk := e.pinClock()
 	admin, ab := e.setupAdmin("admin@x.org")
-	secret, _ := e.enable2FA(admin, ab)
+	secret, codes := e.enable2FA(admin, ab)
 	clk.tick(30 * time.Second)
 	u, _ := e.app.userByEmail("admin@x.org")
 	for i := 0; i < totpAcctMax; i++ {
@@ -679,10 +680,11 @@ func TestRecoveryKeepsTheCodeCount(t *testing.T) {
 	c := e.client()
 	p := e.passwordStep(c, "admin@x.org", ab)
 
+	// the recovery's own second step (here a recovery code) counts apart from the sign-in's
 	_, out := c.do("POST", "/api/auth/recover/start", map[string]string{"email": "admin@x.org", "recovery_auth": ab["recovery_verifier"].(string)}, false)
 	nb := bundle()
 	fin := map[string]any{"ticket": out["ticket"], "new_auth": nb["auth"], "new_kdf": nb["kdf"], "new_wrapped_master_pw": nb["wrapped_master_pw"],
-		"new_wrapped_master_recovery": nb["wrapped_master_recovery"], "new_recovery_verifier": nb["recovery_verifier"]}
+		"new_wrapped_master_recovery": nb["wrapped_master_recovery"], "new_recovery_verifier": nb["recovery_verifier"], "code": codes[0]}
 	if code, out := c.do("POST", "/api/auth/recover/finish", fin, false); code != 200 {
 		t.Fatalf("recover: %d %v", code, out)
 	}

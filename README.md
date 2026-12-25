@@ -54,6 +54,10 @@ too.
 - **Automatic backup from Android.** New photos in the folders you choose are encrypted and uploaded in the background.
   The backup never holds your master key: it seals each new photo to your account's public key, so it can add photos
   but never read any.
+- **Post-quantum.** What is sealed to that public key (the background backup and the search index) uses X-Wing,
+  X25519 together with ML-KEM-768, so a copy of the server's data kept until quantum computers exist can't open it.
+  Everything else is symmetric encryption (XChaCha20-Poly1305, Argon2id), which quantum computers don't break
+  ([docs/CRYPTO.md](docs/CRYPTO.md) §3, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
 - **Search and people, on your device.** Find photos by content, by the text in them and with filters in the same
   query ("dog beach May 2025 Anna Rome"), and group faces into people, with one open CLIP model (LAION's ViT-B/32,
   MIT), open face models and a small open text model (PP-OCR, Apache 2.0) that run locally. A search by content lists
@@ -172,6 +176,8 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   in the browser.
 - No server-side thumbnails or transcoding (the server can't see the content). iPhone HEVC videos don't play in every
   browser.
+- Not everything is post-quantum yet: items an earlier version's backup sealed on a phone that is no longer used, the
+  one-time key of the Android passkey hand-off to the browser, and TLS, which is up to your reverse proxy.
 - Not tested at large scale (tens of thousands of photos).
 
 Don't rely on it where losing or leaking the data would be catastrophic, and keep your own backups.

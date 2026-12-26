@@ -147,12 +147,15 @@ in Google Cloud (Keys) or remove the user in Play Console.
 
 ## Dependencies
 
-Dependabot opens one grouped pull request per area each week (Go server, decrypt tool, uploader, web, Android app
-and its native module's Gradle files, Dockerfile, GitHub Actions, and the e2e stack with its compose images; Playwright's
+Dependabot opens one grouped pull request per area each week (Go server, decrypt tool, command-line tool, web, Android app
+and its native module's Gradle files, Dockerfile, GitHub Actions, the e2e stack with its compose images, and the
+tailnet deployment's compose file and Caddy image; Playwright's
 browser image in `compose.e2e.yaml` takes its version from `@playwright/test` in `e2e/package.json`, through the
 `Makefile`, so only the npm package is bumped) and merges it itself once the
-full CI is green; major versions wait for a person (and a grouped pull request that a refresh turns into a major update
-has its auto-merge turned off again). GitHub shows whether it accepted `.github/dependabot.yml` only on
+full CI is green (`.github/workflows/dependabot.yml`); major versions wait for a person (and a grouped pull request
+that a refresh turns into a major update has its auto-merge turned off again), and so does any update of a crypto,
+storage or sign-in library (libsodium and its bindings, x/crypto, BLAKE2b, JNA, SQLite, go-webauthn and its parsers,
+androidx.credentials), however small the version step. GitHub shows whether it accepted `.github/dependabot.yml` only on
 Insights › Dependency graph › Dependabot: a rejected file stops every update without any other sign. What it doesn't do:
 
 - **Security alerts for the Android app's Gradle libraries** come from `.github/workflows/android-deps.yml`, which

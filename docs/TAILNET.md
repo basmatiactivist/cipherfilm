@@ -1,7 +1,7 @@
 # Private server in your tailnet
 
 A Cipherfilm server that is reachable **only from your own devices**, through [Tailscale](https://tailscale.com), with
-no open web ports. This is the setup the project's own server runs; the files are in [deploy/tailnet](../deploy/tailnet).
+no open web ports. The files are in [deploy/tailnet](../deploy/tailnet).
 The plain [compose.yaml](../compose.yaml) stays the base; each overlay adds one piece:
 
 | Overlay | Adds | Needs in `.env` |

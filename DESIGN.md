@@ -180,11 +180,11 @@ What the JSON holds:
 ### Changing a token
 
 1. Edit `design/tokens/tokens.json` (for a color, change both `light` and `dark`).
-2. Run `make tokens` (or `node design/tokens/build.mjs`). It rewrites the three generated files and refuses if a listed
+2. Run `make tokens` (or `node design/tokens/build.mjs`). It rewrites the two generated files and refuses if a listed
    contrast pair falls below its minimum.
-3. Commit the JSON together with the three generated files. `make tokens-check`, part of `make test`, fails when they
+3. Commit the JSON together with the two generated files. `make tokens-check`, part of `make test`, fails when they
    are out of step.
-4. Look at the change on all three clients, in light and dark.
+4. Look at the change on both clients, in light and dark.
 
 Never edit the generated files by hand, and don't add literal colors, radii or type sizes in the clients: add a token
 or use an existing role. A new role is added to the JSON once and appears on every platform at the next build.
@@ -256,7 +256,7 @@ Spacing rhythm is 4/8/12/16/20/24 with 44px as the minimum touch target.
 
 Responsive (max 860px): the sidebar becomes a fixed bottom tab bar (62px plus safe area) with stacked icon and 0.75rem label; storage card, sidebar head and separators hide; top bar brand name and Upload label hide; drop tray and scrubber hide; lightbox info panel becomes an overlay. At 600px, button labels collapse to icons and admin rows stack.
 
-Admin is a separate area: the same sidebar slot holds its own navigation (Users, Storage, Defaults, Server, Activity).
+Admin is a separate area: the same sidebar slot holds its own navigation (Users, Reports, Storage, Defaults, Server, Activity).
 
 ## Elevation & Depth
 
@@ -294,9 +294,9 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 
 ### Navigation
 - **Sidebar item:** 44px, 6px radius, muted semibold text and 22px icon; hover deep paper; current page uses Teal Wash fill with teal-ink text. Items: Timeline, Favorites, Albums, People (only when the Android app has indexed faces), Map (unless the server turned the map off), Archive, Locked folder, Trash. Storage card at the bottom: bordered 8px card, lock icon with "Private to you", and a 5px teal meter.
-- **Top bar:** brand (mark plus serif name), search (names, dates, places, cameras, albums, people, the text in photos and what is in a photo once the Android app has indexed it; filters show as removable chips above the results), Upload, the notices bell (security notices, with a count of unread ones), avatar button (40px circle, teal ring on hover or open) opening a 280px menu with Account, Duplicates and similar, Admin (admins), Lock, Keyboard shortcuts, Report a problem, Sign out.
+- **Top bar:** brand (mark plus serif name), search (names, dates, places, cameras, albums, people, the text in photos and what is in a photo once the Android app has indexed it; filters show as removable chips above the results), Upload, the notices bell (security and sharing notices, with a count of unread ones), avatar button (40px circle, teal ring on hover or open) opening a 280px menu with Account, Duplicates and similar, Admin (admins), Lock, Keyboard shortcuts, Report a problem, Sign out.
 - **Phones:** the sidebar becomes a bottom tab bar with the same current-state treatment.
-- **Admin:** own sidebar items Users, Storage, Defaults, Server, Activity.
+- **Admin:** own sidebar items Users, Reports, Storage, Defaults, Server, Activity.
 
 ### Timeline Tiles
 - 3px radius, deep paper placeholder, 12% ink hover veil. Selected tile gets a 4px inset teal outline and a 26px check dot (teal when on). Video tiles carry a 26px dark disc badge (lower left); favorites a filled heart in the same disc (lower right). Unverifiable items show a brick-wash "Couldn't be verified" tile and are never rendered.
@@ -307,8 +307,8 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 ### Accordion Cards (Account)
 - Native details: 8px radius, sand border (strong when open), 64px summary with teal icon, teal-ink bold title, muted subtitle and a chevron that rotates 180deg over 0.15s. Body padding 4px/16px/16px, forms capped at 420px.
 - Grouped under quiet labels (label size, 600, muted; more room above than below), in the same order as the Android
-  app's Account: the profile and Storage first; Photos; Security (two-step sign-in, sign-in passkeys, recovery key,
-  password, devices); About; Delete account last. Each device and its last upload is listed once, under Devices.
+  app's Account: the profile and Storage first; Photos (search, memories, map, shared links); Security (two-step
+  sign-in, sign-in passkeys, recovery key, password, reload, devices, sharing); About; Delete account last. Each device and its last upload is listed once, under Devices.
 
 ### Lightbox
 - Full-screen black dialog. Top row of 44px icon-only buttons (back, favorite, info, download, trash or restore) with the file name and "n of m" beside them; 44px translucent circular prev/next; filmstrip of 52px thumbnails (4px radius, white border on current); info panel 340px in paper and ink (overlay on phones) showing date, file, size, camera, location and the people in the photo.
@@ -335,7 +335,7 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 ## Do's and Don'ts
 
 ### Do:
-- **Do** take every color, size, radius and duration from the tokens (`design/tokens/tokens.json`), on all three platforms.
+- **Do** take every color, size, radius and duration from the tokens (`design/tokens/tokens.json`), on both platforms.
 - **Do** use teal (#1f6f6b) as the only accent and Pressed Teal (#17524f) for hover and current text.
 - **Do** keep controls at 44px minimum and radii at 6px (controls) and 8px (cards).
 - **Do** use the serif only for brand, day headings, page titles, auth titles and album names.
@@ -350,4 +350,4 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 - **Don't** use the serif for buttons, labels, menus or body copy.
 - **Don't** use external fonts, CDNs or icon fonts.
 - **Don't** draw the padlock mark anywhere beyond the logo, the app icon, the favicon and the loading badge.
-- **Don't** use the platform's own spinner (`ActivityIndicator`, `ProgressView()`) for a wait; use the loading badge.
+- **Don't** use the platform's own spinner (`ActivityIndicator`) for a wait; use the loading badge.

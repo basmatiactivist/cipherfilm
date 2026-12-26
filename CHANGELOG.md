@@ -7,6 +7,12 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Security
+- Changing your password in the browser now also gives you a new recovery key, shown before the change is saved; the
+  old recovery key stops working, also one someone else made (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Accounts whose password is stored with weaker settings than new accounts get have them raised at the next sign-in
+  with the password, on the web and on Android; nothing changes for the person (docs/CRYPTO.md).
+
 ## [2.15.0] - 2026-12-22
 
 ### Security

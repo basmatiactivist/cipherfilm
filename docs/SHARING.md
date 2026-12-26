@@ -435,7 +435,8 @@ How opening works:
    password, else `{salt, ops, mem}`), or 404 for a link that doesn't exist, expired or was revoked (one answer for
    all three).
 2. With a password, the page asks for it and runs Argon2id in the kdf worker (the sumo build, as at sign-in).
-3. `POST /api/link/open {lookup, access}` → a link session token and the share (epoch, name, wrapped key, counts).
+3. `POST /api/link/open {lookup, access}` → a link session token and the share (id, epoch, name, wrapped key, counts;
+   the id because the name's and every item key's wrap bind it).
    A wrong `access` is 403 and counts toward the limits (§4.4).
 4. The page unwraps `K_S` with `K_L`, then works like a member's view, read-only.
 
@@ -455,6 +456,13 @@ at a new epoch. It is under the master key: only the owner can read it.
   link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`. A selection link's share is
   deleted with its last link.
 - Stopping sharing, deleting the album, or deleting the account deletes all its links.
+- **A new epoch and links with a password** (found in WP5, open for the owner): the owner's device re-wraps `K_S'`
+  for a link from its owner copy, which holds only `f`. With a password, `K_L` also needs the password's Argon2id
+  output, which no device keeps, so such a link can't get the new key. As built, the rotation driver
+  (`web/src/share/rotate.ts`) revokes the album's password links first and says so ("2 links with a password had to
+  go too; make them again"). A fix that keeps them: let the owner copy hold `f ‖ pw` (105 bytes, server accepts 73
+  or 105) so the owner's device can make `K_L` again; that changes WP2's format and vectors, so it waits for the
+  owner's decision.
 
 ### 4.4 Server rules for link endpoints
 
@@ -482,8 +490,9 @@ at a new epoch. It is under the master key: only the owner can read it.
 ### 4.5 The link page
 
 The same web app, route `/s` (served like `/passkey`: the static handler already answers unknown paths with
-`index.html`). `route()` in web/src/main.tsx branches on `/s` **before** `auth.loadSession()` and never calls it: the
-page loads a lazy chunk `web/src/share/linkview.tsx` and never touches the account:
+`index.html`). The page's entry, `web/src/boot.ts`, picks `/s` before any of the account's code is loaded (as built:
+`main.tsx`'s own imports run start-up code that reads and clears storage, `keep.ts` for one, so a branch inside
+`route()` would come too late); it loads the chunk `web/src/share/linkview.tsx` and never touches the account:
 
 - no `/api/me`, no session lookup, no live updates; every request with `credentials: "omit"`;
 - no IndexedDB, `localStorage`, `sessionStorage` or encrypted caches; everything in memory, dropped at close;
@@ -649,7 +658,7 @@ else 404.
 | Route | Body → answer |
 |---|---|
 | `POST /api/link/params` | `{lookup}` → `{link_id, kdf}` or 404 |
-| `POST /api/link/open` | `{lookup, access}` → `{token, expires_in, share: {kind, epoch, name_enc, wrapped_key, item_count, expires_at}}`; 403 wrong, 429 limited |
+| `POST /api/link/open` | `{lookup, access}` → `{token, expires_in, share: {id, kind, epoch, name_enc, wrapped_key, item_count, expires_at}}`; 403 wrong, 429 limited |
 | `GET /api/link/items` | `?after=` → `{items: [...§4.4 fields], next}` |
 | `POST /api/link/thumbs` | as `/api/items/thumbs` |
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
@@ -1052,6 +1061,17 @@ Done: flows 2 and 3; shared metadata updated after an edit; repair of photos add
 Files: `web/src/crypto/link.ts` (from WP2), `web/src/share/linkview.tsx`, `web/src/main.tsx` (`/s` route before
 session), `web/src/sw.ts` (link token, base path), link management UI, i18n.
 Done: flow 6; the storage-spy test; CSP unchanged (server static test).
+
+**Done (2026-12-26).** The link page (`web/src/boot.ts`, `web/src/share/linkview.tsx`, `linkclient.ts`,
+`linkmedia.ts`), the owner's links (`web/src/share/linkowner.ts`, `links.tsx`: album and selection links with
+expiry and password, copy, list under Account › Shared links, revoke), a rotation driver for the new epoch after a
+revoke (`web/src/share/rotate.ts`; members' grants to the X-Wing key of an identity statement that verifies under
+the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/link/` segments, `credentials:
+"omit"`, a per-tab `forget`). Server: `POST /api/link/open` also answers the share's id (needed for the ADs); a static
+test that `/s` gets the app's headers unchanged. Open: links with a password at a new epoch (§4.3); photos in the
+trash at a rotation can't be re-wrapped from the owner's device (the list hides them, the commit names them missing);
+an album made a share for its link doesn't pick up photos added to the album later until WP4's add path and repair
+(§9) run. e2e flow 6: `e2e/zzzzzzzzzzzsharelinks.spec.ts` (written, run centrally).
 
 **WP6 — Docs and e2e**
 Files: `docs/THREAT_MODEL.md` (§10), `docs/CRYPTO.md` (if not done in WP2), `docs/TOOLS.md`, README (Features,

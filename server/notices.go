@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -40,7 +41,9 @@ const (
 	noticePasskeyUnlock  = "passkey_unlock" // a passkey may now sign in and unlock the library on its own
 	noticeRecoveryCodes  = "recovery_codes"
 	noticeTwoFactorOff   = "2fa_off"
-	noticesKept          = 50
+	noticesKept          = 50 // per account and group (security notices; sharing notices, shareKinds)
+	noticesListed        = 20 // per group in one answer of GET /api/me/notices
+	actorNoticesPerHour  = 10 // sharing notices one other account causes an account, per hour
 	noticesAge           = 90 * 24 * time.Hour
 	passwordUsedEvery    = time.Hour // at most one such notice an hour per account
 
@@ -61,6 +64,16 @@ var noticeKinds = map[string]bool{noticeSignIn: true, noticeTwoFactorReset: true
 	noticeTOTPAdded: true, noticeTOTPRemoved: true, noticePasskeyAdded: true, noticePasskeyRemoved: true, noticePasskeyUnlock: true,
 	noticeRecoveryCodes: true, noticeTwoFactorOff: true, noticeRecoveryKey: true,
 	noticeShareInvited: true, noticeShareJoined: true, noticeShareLeft: true, noticeShareRemoved: true}
+
+// shareKinds are the sharing notices (SQL list). They name another account (actor) and come from what that account
+// does, so they are kept, pruned and listed apart from the others: however many another account causes, they never
+// push out or hide a sign-in, password-used or two-step notice (noticesKept and noticesListed per group).
+const shareKinds = `'share_invited','share_joined','share_left','share_removed'`
+
+// isShareKind: kind is one of shareKinds.
+func isShareKind(kind string) bool {
+	return kind == noticeShareInvited || kind == noticeShareJoined || kind == noticeShareLeft || kind == noticeShareRemoved
+}
 
 // factorKinds are the notices about the person's own changes to two-step sign-in and the recovery key (SQL list for
 // shownTo).
@@ -94,15 +107,27 @@ func (a *App) addNoticeBy(userID, kind, device, pub, actor string) int64 {
 		return 0
 	}
 	now := a.now()
+	group := `kind NOT IN (` + shareKinds + `)`
+	if isShareKind(kind) {
+		group = `kind IN (` + shareKinds + `)`
+		// one other account causes at most actorNoticesPerHour an hour (inviting, removing, inviting again): the
+		// sharing itself still happens, the person just isn't told again and again
+		var n int
+		if a.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE user_id=? AND actor=? AND `+group+` AND at>=?`,
+			userID, actor, now.Add(-time.Hour).Unix()).Scan(&n) != nil || n >= actorNoticesPerHour {
+			return 0
+		}
+	}
 	res, err := a.db.Exec(`INSERT INTO notices(user_id,kind,device,session_pub,at,actor) VALUES (?,?,?,?,?,?)`, userID, kind, device, pub, now.Unix(), actor)
 	if err != nil {
 		return 0
 	}
 	id, _ := res.LastInsertId()
-	// per account the newest noticesKept (ids are shared by all accounts), dismissed ones first to go: they are
-	// never shown again
-	a.db.Exec(`DELETE FROM notices WHERE user_id=? AND (at < ? OR id NOT IN
-		(SELECT id FROM notices WHERE user_id=? ORDER BY dismissed, id DESC LIMIT ?))`,
+	// per account the newest noticesKept of the new notice's group (ids are shared by all accounts), dismissed ones
+	// first to go: they are never shown again. The other group is untouched, so sharing notices never prune a
+	// security notice.
+	a.db.Exec(`DELETE FROM notices WHERE user_id=? AND `+group+` AND (at < ? OR id NOT IN
+		(SELECT id FROM notices WHERE user_id=? AND `+group+` ORDER BY dismissed, id DESC LIMIT ?))`,
 		userID, now.Add(-noticesAge).Unix(), userID, noticesKept)
 	return id
 }
@@ -175,8 +200,12 @@ func (a *App) listNotices(w http.ResponseWriter, r *http.Request, u *user, s *se
 	out := []map[string]any{}
 	// a sign-in is news only to devices that were signed in before it; an admin's reset to every device
 	cond, args := a.shownTo(u, s)
-	rows, err := a.db.Query(`SELECT id,kind,device,at,actor FROM notices WHERE user_id=? AND `+cond+` ORDER BY id DESC LIMIT 20`,
-		append([]any{u.ID}, args...)...)
+	// the newest noticesListed of each group: sharing notices never hide a security notice from the list
+	sel := `SELECT * FROM (SELECT id,kind,device,at,actor FROM notices WHERE user_id=? AND kind %s (` + shareKinds + `) AND ` +
+		cond + ` ORDER BY id DESC LIMIT ` + strconv.Itoa(noticesListed) + `)`
+	q := append([]any{u.ID}, args...)
+	rows, err := a.db.Query(fmt.Sprintf(sel, "NOT IN")+` UNION ALL `+fmt.Sprintf(sel, "IN")+` ORDER BY id DESC`,
+		append(q, q...)...)
 	if err != nil {
 		fail(w, 500, "server error")
 		return

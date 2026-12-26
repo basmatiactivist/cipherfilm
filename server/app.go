@@ -80,6 +80,7 @@ type App struct {
 	adminMu    sync.Mutex               // serialises admin changes to accounts (see adminGuard)
 	live       *hub                     // the open live-update streams (events.go)
 	lookups    *limiter                 // account lookups for sharing, per session (sharekeys.go)
+	invites    *limiter                 // share invitations sent, per account, per hour (shares.go inviteMember)
 	linkOpens  *limiter                 // share-link params and opens, per source (links.go)
 	linkWrong  *limiter                 // wrong share-link access proofs, per link, 15 minutes
 	linkWrongD *limiter                 // the same, per day
@@ -179,6 +180,7 @@ func newApp(dataDir string) (*App, error) {
 		lists:      map[string]chan struct{}{},
 		live:       newHub(time.Now()),
 		lookups:    newLimiter(15*time.Minute, lookupsPerWindow),
+		invites:    newLimiter(time.Hour, invitesPerHour),
 		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
 		linkWrong:  newLimiter(linkOpenWindow, linkWrongShort),
 		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),

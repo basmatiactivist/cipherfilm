@@ -634,7 +634,8 @@ photos can be added.
 grants and links are small and bounded by the limits below; they cost no quota, like album rows today.
 
 **Limits:** 200 shares owned per account (albums and selections together), 50 members per share, 200 memberships
-per account, 50,000 photos per share, 200,000 share rows per account (as photos it owns), 20 links per share, 2,000
+per account (joined ones; accepting beyond that is refused), 100 open invitations per account from everyone and 20
+from one owner, 100 invitations sent per account per hour, 50,000 photos per share, 200,000 share rows per account (as photos it owns), 20 links per share, 2,000
 removals per `?since` answer (more: `reset`), roster at most 64 KiB.
 
 ### 6.2 Routes
@@ -704,6 +705,11 @@ account-wide:
 
 The album's name isn't in a notice (the server can't read it); the app shows it after decrypting. Older apps drop
 notice kinds they don't know (docs/CRYPTO.md §2 already relies on this; WP1 adds a test on both apps' decoders).
+
+These notices are kept apart from the security notices (sign-in, unfinished password step, two-step changes): the
+newest 50 of each group are kept and the newest 20 of each listed, so invitations from another account never push out
+or hide a security notice. One other account causes at most 10 sharing notices an hour per person; the sharing itself
+still happens.
 
 ### 6.4 Live updates
 

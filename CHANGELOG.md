@@ -41,6 +41,10 @@ version into the GitHub release notes, so a release cannot be published without 
   people's sign-in changes; "password stored more strongly" now counts with people's own changes.
 - Restoring a backup no longer brings back sharing that was taken away since: stopped shares, removed members,
   revoked or expired links and photos taken out of an album stay gone, and the sharing switches stay as they are now.
+- Restoring a backup onto the same server keeps each shared album as it is now: who is in it, invited or joined, with
+  which role, its links and its signed member list, so no one comes back joined or with a role taken back, and the
+  devices don't refuse the album as an older copy. An album that changed since gets a new key at the owner's next
+  unlock (docs/SHARING.md).
 - Choosing a longer time before unused devices are signed out no longer lets back in a device that was already signed
   out. An expired album link now makes the album's new key due at once.
 - Sign-in: the address check before sign-in is limited per source, passkey sign-in can no longer be blocked by

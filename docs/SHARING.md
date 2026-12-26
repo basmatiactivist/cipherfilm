@@ -268,9 +268,11 @@ roster_sig = sign("cipherfilm/roster/v1", P)
 
 Decoders (web, server, Go tools) are strict: exact length, kind 1 or 2, role 1 or 2, `has_password` 0 or 1, ids
 strictly ascending (so unique), the owner never among the members, `seq` and `epoch` at least 1, at most 64 KiB.
-`seq` goes up by one at every change (invite, removal, rename, role change, link made or revoked, new epoch). The server stores the
-latest `P` and `roster_sig` and refuses one whose `seq` isn't exactly one higher than the stored one, or whose ids,
-kind or epoch don't match the share (it parses `P`; it can't check the signature's meaning, only that it verifies
+`seq` goes up at every change (invite, removal, rename, role change, link made or revoked, new epoch): the owner's
+device signs one above the higher of the roster's `seq` and the highest it or the account saw for the share (its own
+mark and the contacts document's, §2.6), so a new roster is never below a mark any device of the account keeps. That
+is usually the stored one plus one. The server stores the latest `P` and `roster_sig` and refuses one whose `seq`
+isn't above the stored one (or is above 2^53 − 1), or whose ids, kind or epoch don't match the share (it parses `P`; it can't check the signature's meaning, only that it verifies
 against the owner's published `sig_pubkey`, which it does).
 
 What a member's device checks, every time it loads the share:
@@ -293,6 +295,26 @@ What a member's device checks, every time it loads the share:
 
 So the server can't invent a share "from" someone, can't give a member a key the owner didn't send them, can't hide a
 member or a link from the members, and can't roll the roster back on a device that saw a newer one.
+
+**Restoring a backup.** A backup holds each share as it was then: an older roster, under an older epoch maybe, with
+memberships, roles and links of then. Its roster is below the marks every device of the account and of the members
+keeps, so all of them would refuse the share as a rollback, and it may name a member removed since or a role taken
+back. The server can't sign a newer roster, and a roster fits only the state it was signed over (the epoch, every
+member's grant and role, every link's key). So after a restore onto the same server (`after-restore` with the replaced
+data in `.previous/`, server/backup.go `carrySharing`) every share both databases have is the replaced database's,
+whole: its epoch and key copies (`owner_wrap`, the grants, the links' keys, the rows' wraps), its name, its signed
+roster with `seq` and `rev`, its memberships with their state and role, its links and its rows. A membership is so
+never stronger than the replaced database's (invited there stays invited, not joined; ended stays ended) and a role
+never higher, and the roster the devices load is the newest they saw. Left out are only the rows of photos the
+restored library doesn't have and the memberships of accounts it doesn't have. A share whose roster or epoch changed
+after the backup, that left anything of the replaced database's out, or that waited for a new key there, is marked
+for a new key (`needs_rotation`): the owner's next unlock makes it, with a roster above every mark. Shares stopped
+since stay gone; shares made since are not brought back (the restored library may lack their album). We chose this
+over keeping the backup's memberships and carrying only the replaced roster, `seq` and `rev`: that roster would name
+grants, links and maybe an epoch the restored rows don't have, and the owner's device, which checks the roster
+against the share before it signs anything, would refuse it as well, so no new key could ever be made. A restore
+without the replaced data (onto another machine, or another server's data) keeps the backup's rosters: devices that
+saw newer ones refuse those shares until the owner shares the album again.
 
 **What is not signed: added photos.** The server records who added each photo (from the session) and shows it; that
 claim is not signed. Signing every photo costs 2.5 KB per photo (25 MB for a 10,000-photo album) and buys little: the
@@ -755,7 +777,7 @@ else 404.
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
 
 Every signed field the server stores (`roster`) it also parses: share id, owner id, kind, epoch must match; `seq` must
-be stored `seq + 1`; the member list must equal the members after the change; the link list must equal the links
+be above the stored `seq` (§2.7); the member list must equal the members after the change; the link list must equal the links
 after the change; `H(grant)` of the changed member must match; the signature must verify against the owner's
 `sig_pubkey`. That keeps an honest server's data consistent; members' devices check the meaning themselves (§2.7).
 

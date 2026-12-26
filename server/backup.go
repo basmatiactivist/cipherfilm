@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -385,15 +386,20 @@ func carryAccounts(tx *sql.Tx) error {
 	return nil
 }
 
-// carrySharing takes over from the replaced database the sharing access taken away since the backup, as carryAccounts
-// does for sign-in: a restore brings photos back, not access. Shares stopped or deleted since, memberships that ended
-// (removed, left, declined), links revoked or expired, and photos taken out of a share (also those a departing member
-// took along) stay gone; each such removal makes a new key due, as it did when it happened (the delete triggers, and
-// needs_rotation from the replaced database). A share whose key was replaced since gets a new one again: the
-// restored rows are under the older key. Where a share row's photo still has the same item key, its shared metadata
-// and its "original included" are the replaced database's (the original only if both had it), so a place or date
-// removed since doesn't come back. The administrator's sharing switches, for the server and for each account, and
-// the sharing keys people set since are the replaced database's too. Only from a replaced database that had sharing.
+// carrySharing takes over from the replaced database the sharing as it is there, as carryAccounts does for sign-in:
+// a restore brings photos back, not access. Shares stopped or deleted since stay gone. Every share both databases
+// have is the replaced database's, whole: its epoch, key copies, name, signed roster with its seq, change number,
+// memberships (state, role, grant), links and rows; only rows of photos the restored library doesn't have, and
+// memberships of accounts it doesn't have, are left out. The roster is a statement the owner signed over the share's
+// epoch, members with their roles and grants, and links: the server can't sign one, so the only roster that fits a
+// share is the one signed with that very state, and the replaced database's is also the newest one every device saw
+// (the backup's would be a rollback to them, and could name a member removed since, or a role taken back). So a
+// membership is never stronger than the replaced database's (joined there stays joined, invited stays invited, ended
+// stays ended) and a role never higher. A share whose roster or epoch changed since the backup, that left something
+// of the replaced database's out, or that waited for a new key there, gets a new key (needs_rotation): the owner's
+// next unlock signs a roster above every one seen. The administrator's sharing switches, for the server and for each
+// account, and the sharing keys people set since are the replaced database's too. Only from a replaced database that
+// had sharing (docs/SHARING.md, "Restoring a backup").
 func carrySharing(tx *sql.Tx) error {
 	var tables, cols int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('shares','share_members','share_links','share_items')`).Scan(&tables); err != nil {
@@ -413,24 +419,68 @@ func carrySharing(tx *sql.Tx) error {
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 		// a sharing key replaced since (a lost or exposed one) must not come back
 		`UPDATE main.users SET sig_pubkey=p.sig_pubkey, identity_sig=p.identity_sig FROM prev.users p WHERE p.id=users.id AND p.sig_pubkey<>''`,
-		// access taken away since: shares (their members, links and rows go by the cascade), memberships, links, rows
+		// shares stopped or deleted since (their members, links and rows go by the cascade)
 		`DELETE FROM main.shares WHERE id NOT IN (SELECT id FROM prev.shares)`,
-		`DELETE FROM main.share_members WHERE NOT EXISTS (SELECT 1 FROM prev.share_members p
-			WHERE p.share_id=share_members.share_id AND p.user_id=share_members.user_id)`,
-		`DELETE FROM main.share_links WHERE id NOT IN (SELECT id FROM prev.share_links)`,
-		`DELETE FROM main.share_items WHERE NOT EXISTS (SELECT 1 FROM prev.share_items p
-			WHERE p.share_id=share_items.share_id AND p.item_id=share_items.item_id)`,
-		// a new key due then, or made since (the restored rows are under the older one), is due now
-		`UPDATE main.shares SET needs_rotation=1 FROM prev.shares p WHERE p.id=shares.id AND (p.needs_rotation<>0 OR p.epoch>shares.epoch)`,
-		// the shared copy of a photo's metadata as it is now, where it is still under the same item key
-		`UPDATE main.share_items SET meta_enc=p.meta_enc, orig=MIN(share_items.orig, p.orig) FROM prev.share_items p
-			WHERE p.share_id=share_items.share_id AND p.item_id=share_items.item_id
-			AND EXISTS (SELECT 1 FROM main.items mi JOIN prev.items pi ON pi.id=mi.id
-				WHERE mi.id=share_items.item_id AND mi.wrapped_item_key IS pi.wrapped_item_key)`,
-		`UPDATE main.share_items SET orig=0 WHERE orig<>0 AND EXISTS (SELECT 1 FROM prev.share_items p
-			WHERE p.share_id=share_items.share_id AND p.item_id=share_items.item_id AND p.orig=0)`,
 	} {
 		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	// the shares that get a new key: changed since the backup, waiting for one there, or not carried whole
+	due, err := queryIDs(tx, `SELECT m.id FROM main.shares m JOIN prev.shares p ON p.id=m.id
+		WHERE p.needs_rotation<>0 OR p.seq<>m.seq OR p.epoch<>m.epoch
+		OR EXISTS (SELECT 1 FROM prev.share_members pm WHERE pm.share_id=m.id AND pm.user_id NOT IN (SELECT id FROM main.users))`)
+	if err != nil {
+		return err
+	}
+	// every share left is in both: the replaced database's state of it, whole
+	shareCols, err := commonCols(tx, "shares", "epoch", "next_epoch", "rotation_id", "name_enc", "owner_wrap", "roster", "roster_sig", "seq")
+	if err != nil {
+		return err
+	}
+	set := make([]string, len(shareCols))
+	for i, c := range shareCols {
+		set[i] = c + "=p." + c
+	}
+	if _, err := tx.Exec(`UPDATE main.shares SET ` + strings.Join(set, ",") + ` FROM prev.shares p WHERE p.id=shares.id`); err != nil {
+		return err
+	}
+	for _, t := range []struct{ table, where string }{
+		{"share_members", `share_id IN (SELECT id FROM main.shares) AND user_id IN (SELECT id FROM main.users)`},
+		{"share_links", `share_id IN (SELECT id FROM main.shares)`},
+		{"share_items", `share_id IN (SELECT id FROM main.shares) AND item_id IN (SELECT id FROM main.items)`},
+	} {
+		cs, err := commonCols(tx, t.table)
+		if err != nil {
+			return err
+		}
+		var keep []string
+		for _, c := range cs {
+			if c != "rev" { // a row's change number is the share's, given by the trigger as it goes in
+				keep = append(keep, c)
+			}
+		}
+		list := strings.Join(keep, ",")
+		if _, err := tx.Exec(`DELETE FROM main.` + t.table); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO main.` + t.table + `(` + list + `) SELECT ` + list + ` FROM prev.` + t.table + ` WHERE ` + t.where); err != nil {
+			return err
+		}
+	}
+	// the change numbers: never below the replaced database's (the cursors start a new sync epoch anyway, so the
+	// tombstones of the swap above are of no use); the new keys due, and only those (the swap's deletes set it on all)
+	for _, q := range []string{
+		`UPDATE main.shares SET rev=MAX(shares.rev, p.rev) FROM prev.shares p WHERE p.id=shares.id`,
+		`DELETE FROM main.share_tombstones`,
+		`UPDATE main.shares SET tomb_floor=rev, needs_rotation=0`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	for _, id := range due {
+		if _, err := tx.Exec(`UPDATE main.shares SET needs_rotation=1 WHERE id=?`, id); err != nil {
 			return err
 		}
 	}
@@ -444,6 +494,45 @@ func carrySharing(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// commonCols lists the columns of a table that both the restored database and the replaced one have (a replaced
+// database of an older version may lack some: those keep the restored schema's default), in the restored one's order;
+// only of `only`, if given.
+func commonCols(tx *sql.Tx, table string, only ...string) ([]string, error) {
+	rows, err := tx.Query(`SELECT m.name FROM pragma_table_info(?,'main') m WHERE m.name IN (SELECT name FROM pragma_table_info(?,'prev')) ORDER BY m.cid`, table, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		if len(only) == 0 || slices.Contains(only, c) {
+			out = append(out, c)
+		}
+	}
+	return out, rows.Err()
+}
+
+func queryIDs(tx *sql.Tx, q string) ([]string, error) {
+	rows, err := tx.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // checkSnapshot opens a freshly written snapshot on its own and runs SQLite's integrity check on it. Read-only and

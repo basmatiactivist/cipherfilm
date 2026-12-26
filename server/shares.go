@@ -368,8 +368,11 @@ type rosterWant struct {
 
 var errRosterSeq = errors.New("roster seq")
 
+// maxRosterSeq: the highest roster seq taken, 2^53-1, the largest whole number the apps count exactly
+const maxRosterSeq = 1<<53 - 1
+
 // checkRoster parses the roster a change brings and checks that it says what the change does, and that the owner
-// signed it: share id, owner, kind, epoch, seq one above the stored one, the name, exactly the members after the
+// signed it: share id, owner, kind, epoch, seq above the stored one (want.seq is the lowest taken), the name, exactly the members after the
 // change (a member added now with their current key's fingerprint, the others with the one they had, every grant's
 // hash), exactly the links after the change. Returns the parsed roster, whose roles the caller stores.
 func (a *App) checkRoster(q queryRower, want rosterWant, rosterB64, sigB64 string) (*roster, error) {
@@ -382,7 +385,9 @@ func (a *App) checkRoster(q queryRower, want rosterWant, rosterB64, sigB64 strin
 	if err != nil {
 		return nil, err
 	}
-	if int64(r.Seq) != want.seq {
+	// at least one above the stored one, more allowed: the owner's devices sign one above the highest they saw, which
+	// after a restore can be above the stored one (§2.7); never beyond what every app counts exactly
+	if int64(r.Seq) < want.seq || r.Seq > maxRosterSeq {
 		return nil, errRosterSeq
 	}
 	name, err := b64.DecodeString(want.nameEnc)

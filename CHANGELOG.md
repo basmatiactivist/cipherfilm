@@ -12,6 +12,11 @@ version into the GitHub release notes, so a release cannot be published without 
   quiet card, because photos left in the phone's gallery aren't protected by Cipherfilm. Not now hides it for a
   week; it can be turned off for good (docs/SEARCH.md).
 - Android: the auto-lock choice says that "Immediately" or locking when the screen turns off protects best.
+- Web: shared albums (docs/SHARING.md). Share an album with people on the same server by e-mail; they can view, or
+  view and add photos. Invitations wait under Albums until accepted. Places are left out unless you include them, and
+  then photos with a place go without their original file. Compare a safety code to be sure a key is the person's;
+  a key that changes stops sharing with them until you compare again. Removing someone gives the album a new key.
+  Administrators can turn sharing off for the server or for one account. Links come later.
 
 ### Changed
 - libsodium 1.0.23 on the web (libsodium.js 0.9.0) and in the Android app, with its post-quantum signatures

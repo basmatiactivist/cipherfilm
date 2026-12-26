@@ -1048,6 +1048,33 @@ Files: `web/src/shares.ts`, upload path (`upqueue.ts`), edit hooks (`web/src/edi
 thumbnails and previews carry no EXIF.
 Done: flows 2 and 3; shared metadata updated after an edit; repair of photos added by an old app.
 
+**WP3 and WP4 done on the web (2026-12-26).** `web/src/sigkey.ts` (signing key at unlock, after the X-Wing key;
+a different key on the server is never taken: Account › Sharing and the Albums page warn and "Put my key back" sends
+it with the password proof), `web/src/contacts.ts` (the pins: server blob plus this browser's sealed copy, named by
+the account's own fingerprint, merged; an older server copy is refused), `web/src/shares.ts` (the store: every check
+of §2.7 before anything shows, the device's seq high-water, per-share ListSync, invite, roles, rename, remove with the
+new epoch at once, rotation with the `missing` retry, pending rotations at unlock, accept, decline, leave, adding with
+the `epoch_changed` retry, the shared metadata rewritten after an edit and at unlock when `mv` is behind, the §9
+repair), `web/src/source.ts` (item sources for grid, lightbox, player, downloads, Service Worker; `swbase.ts` is the
+worker's allow-list of base paths), `web/src/share/ui.tsx` (invitations, "Shared with you", the shared album page,
+people panel, safety code, the add question), Account › Sharing and the administrator's switches in
+`web/src/screens.tsx`, `web/src/jpegmeta.ts` (thumbnails and previews drawn by the app keep no APPn or comment
+segment). Tests: `web/src/share/*.test.ts` against a server held in memory (`share/fakeserver.ts`), `jpegmeta.test.ts`,
+the worker's base path in `sw.test.ts`. E2E flows 1 to 5: `e2e/zzzzzzzzzzzsharing.spec.ts` (written, not run yet).
+Deviations and limits:
+- The web has no translations, so no `t()` strings; English only.
+- An owner's shared album opens as the shared album (all members' photos); its private `album_items` keep the
+  owner's photos only, as §9 says. A video left out of the share (place, "Leave it out") stays out of the album too.
+- A photo shared without its original downloads as its preview (a JPEG); a video without its file shows its still.
+- Upload into a shared album asks the places question before the file picker opens, for all files of that pick.
+- Flow 5 of the e2e changes the server's answer in the browser (a statement that doesn't verify: "Key not verified");
+  a valid statement with another key ("changed") is covered by the unit tests, as the e2e can't sign one.
+- Rotation can't carry over a link **with a password** from the owner's copy alone (`owner_copy` holds `f`, not the
+  password's Argon2id output): `shares.ts` refuses such a rotation with a message, and WP5 can replace
+  `linkKeyForEpoch` (`setLinkKeyForEpoch`), e.g. by keeping `K_L` itself in the owner's copy. Needs a spec decision.
+- Links in the owner's people panel: an empty slot (`setLinksPanel` in `share/ui.tsx`) for WP5; `nextRoster`,
+  `signedRoster`, `shareKeyOf` in `shares.ts` are exported for it.
+
 **WP5 — Web: links and the link page**
 Files: `web/src/crypto/link.ts` (from WP2), `web/src/share/linkview.tsx`, `web/src/main.tsx` (`/s` route before
 session), `web/src/sw.ts` (link token, base path), link management UI, i18n.

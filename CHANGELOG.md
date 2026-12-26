@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Security
+- More automatic checks of the code: CodeQL now also reads the Android app's native Kotlin code, the Go tests run
+  with the race detector, every change is checked for known vulnerabilities in the Go code's dependencies
+  (govulncheck), and the parsers of the server and the command-line tools are fuzzed every week.
+
 ## [2.15.0] - 2026-12-22
 
 ### Security

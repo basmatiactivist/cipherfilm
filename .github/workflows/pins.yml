@@ -1,8 +1,8 @@
 name: Pinned versions
 # Once a week, the versions Dependabot can't see (scripts/check-pins.py, docs/RELEASING.md "Dependencies"): libsodium of
 # the Android app, the NDK, Caddy's Cloudflare module, the images the release and the image scan run, the backup
-# scripts' alpine, the Go and Node versions of the workflows, and the Expo SDK. Each pin that should move gets an issue
-# "Pinned version: <name>" (label pinned-version) saying where and how; it closes itself once the pin is current.
+# scripts' alpine, the Go and Node versions of the workflows, the Expo SDK and govulncheck. Each pin that should move
+# gets an issue "Pinned version: <name>" (label pinned-version) saying where and how; it closes itself once the pin is current.
 # Newer releases count only after the same 7-day wait as Dependabot's cooldown. Reads public metadata only; changes
 # nothing in the repository.
 on:

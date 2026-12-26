@@ -164,7 +164,8 @@ Insights › Dependency graph › Dependabot: a rejected file stops every update
   Cloudflare module (`deploy/tailnet/domain/Dockerfile`), Trivy of the image scan, the release's BuildKit daemon,
   QEMU and SBOM generator (a newer version, or the same tag rebuilt under another digest), the backup scripts'
   `alpine` against the `Dockerfile`, the NDK and Gradle of `canary.yml` and `android-deps.yml` against `android.yml`,
-  the workflows' Go and Node against the `Dockerfile`, and the Expo SDK. Each pin that should move gets an issue
+  the workflows' Go and Node against the `Dockerfile`, the Expo SDK, and govulncheck (`govulncheck.yml` and the
+  `Makefile`, which `go run` at a fixed version). Each pin that should move gets an issue
   "Pinned version: …" (label `pinned-version`) saying where and how; it closes itself once the pin is current. A
   newer release counts only after 7 days, the same wait as Dependabot's cooldown. Move a release image's tag and
   digest together: `docker buildx imagetools inspect <image>:<tag>` shows the digest. The `Dockerfile` has no
@@ -203,7 +204,33 @@ the QEMU image is not cached either) and
 checks what it downloads for the Android build against pinned hashes (NDK, Gradle, libsodium), only the jobs that sign
 or push run in the `release` environment, new dependency versions wait a few days (`cooldown` in
 `.github/dependabot.yml`), release files are checked for build paths before upload, and CodeQL and Scorecard run on
-the public repository. Check the workflows after changing them:
+the public repository. Further checks of the code itself:
+
+- **CodeQL** (`codeql.yml`, public repository only) analyses the Go code, the web and Android TypeScript, the
+  workflows and, in the job `kotlin`, the Android native module's Kotlin (`mobile/modules/cf-native`). Kotlin needs a
+  real compilation: the job runs `expo prebuild` and compiles only `:cf-native:compileDebugKotlin`, with the pinned
+  Gradle, no secrets, no NDK and an empty `libsodium.so` placeholder (the build only checks the file is there; this
+  build is never shipped). What the module depends on is compiled first, before CodeQL watches, so only the module's
+  own code is analysed. CodeQL runs on every pull request, docs only too, because the ruleset requires its results.
+- **Race detector:** the `server`, `decrypt-tool` and `upload-tool` jobs run `go test -race ./...` (cgo on the
+  runner; the server's with `-timeout 30m`, its argon2-heavy tests take about 13 minutes under the detector in
+  Docker on an arm64 Mac). Tests that hold the server to a wall-clock budget scale it by `raceSlowdown`
+  (`server/race_on_test.go`). Locally: `make test-server-race` (all three, in the Debian `golang` image, which has gcc).
+- **govulncheck** (`govulncheck.yml`, job `govulncheck`) on every pull request, every push to master and every
+  Monday: the Go team's checker, at a fixed version (`go run golang.org/x/vuln/cmd/govulncheck@vX.Y.Z`; `pins.yml`
+  reports a newer one), over `server`, `tools/decrypt` and `tools/upload`. It fails when the code reaches a known
+  vulnerability, in a dependency or in the standard library of the CI's Go; a vulnerability in code that is never
+  called is listed but doesn't fail. Fix by raising the module (`go get <module>@<fixed> && go mod tidy`) or Go.
+  Since the database grows on its own, a pull request can fail without having changed anything: fix master first.
+  Locally: `make govulncheck`.
+- **Fuzzing** (`fuzz.yml`, Sundays and by hand, Actions › Fuzz › Run workflow with a time per target): every
+  `FuzzX` of the three Go modules for 3 minutes each (`scripts/fuzz.sh`, which lists the targets itself). A failing
+  input fails the run and is attached as the artifact `fuzz-<module>` (the new files under `testdata/fuzz/`, with
+  their paths): put it at the same path, fix the bug and commit the input with the fix, so `go test` runs it from
+  then on. GitHub notifies about a failed scheduled run; nothing else is opened. Locally: `make fuzz`
+  (`FUZZTIME=30s` by default). The everyday `go test` runs only the seeds.
+
+Check the workflows after changing them:
 
 ```bash
 docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:latest
@@ -217,7 +244,17 @@ Settings that live on GitHub, not in the repository, set once the repository is 
 - **Allow auto-merge** (General), so Dependabot's minor and patch updates merge once the required checks pass, and
   the label `automerge` (it marks them; the merge works without it).
 - **Ruleset for `master`:** no force pushes or deletion; pull requests need the checks `identity` (it checks the
-  pull request's own commits), `tokens`, `server`, `web`, `mobile`, `android` (the app builds), `decrypt-tool`, `upload-tool` and `e2e`. The owner is on the bypass
+  pull request's own commits), `tokens`, `server`, `web`, `mobile`, `android` (the app builds), `decrypt-tool`, `upload-tool`,
+  `e2e` and `govulncheck` (Settings › Rules › Rulesets › the master ruleset › *Require status checks to pass* › *Add
+  checks*: type `govulncheck`, source *GitHub Actions*; it shows up there once the workflow has run once), and
+  *Require code scanning results* with the tool `CodeQL`, *Alerts* "Errors" and *Security alerts* "High or higher"
+  (a pull request that brings a new alert at that level can't merge; older alerts on master don't block). The
+  CodeQL jobs themselves (`analyze (…)`, `kotlin`) are not added as status checks: the code scanning rule already
+  waits for their results. Check with
+  `gh api repos/OWNER/REPO/rulesets/ID --jq '[.rules[] | select(.type=="required_status_checks" or .type=="code_scanning") | .parameters]'`:
+  expect `govulncheck` among the `required_status_checks` contexts and a `code_scanning_tools` entry
+  `{"tool":"CodeQL","alerts_threshold":"errors","security_alerts_threshold":"high_or_higher"}`. Code scanning (and
+  so this rule) works only once the repository is public. The owner is on the bypass
   list for emergencies, but every change, releases included, goes through a pull request with these checks.
 - **Ruleset for tags `v*`:** only the owner may create, move or delete them (a tag starts a release).
 - **Environment `release`** (Settings › Environments): holds the secrets `ANDROID_KEYSTORE_B64` and

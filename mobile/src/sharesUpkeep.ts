@@ -11,7 +11,7 @@ import { openOwnerCopy } from "./linkOwnerCopy";
 import { metaDigest, metaVersion } from "@crypto/metaVersion";
 import { api, ApiError } from "./api";
 import { currentUnlock, type Unlock } from "./unlock";
-import { baseOf, freshShare, signRoster, ShareNeedsCheck, type Share } from "./shares";
+import { baseOf, checkedId, freshShare, signRoster, ShareNeedsCheck, type Share } from "./shares";
 import type { RawShareItem } from "./shareItems";
 import type { ItemMeta } from "./library";
 import { refreshShares, sharesNow } from "./sharesStore";
@@ -94,10 +94,19 @@ export function nextEpochParts(s: Sodium, u: Unlock, sh: Share, newKey: Uint8Arr
   return { grants, members, links, rlinks };
 }
 
+/** What the last rotations took out: rows whose key didn't open under the old key (a member's bad wrap). */
+export const rotationDropped = { rows: 0 };
+
+/** 409 rotation_replaced: another of the owner's devices started the new key after this one; it carries on. */
+const replacedBy = (e: unknown) => e instanceof ApiError && (e.body as { code?: string } | null)?.code === "rotation_replaced";
+
 /**
  * A new epoch for an owned share (section 3.8): password links revoked first, then a new key, every row's item key
  * wrapped under it, every member's grant and link key made again, one commit. Rows added meanwhile (409 missing) are
- * wrapped and committed again; a change of members or links meanwhile starts over.
+ * wrapped and committed again; a change of members or links meanwhile starts over. A row whose key doesn't open
+ * under the old key (the server checks only a wrap's length, so a member with "add" can send a bad one) is taken out
+ * of the share and counted (rotationDropped), so one bad row can't hold up the new key. Another device starting the
+ * new key meanwhile (409 rotation_replaced): the list is loaded again and this one stops, false, without an error.
  */
 export async function rotate(shareId: string): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -114,24 +123,38 @@ export async function rotate(shareId: string): Promise<boolean> {
     const s = await getSodium();
     const epoch = sh.epoch + 1;
     const old = sh.key!;
-    await api("POST", `/api/shares/${sh.id}/rotate`, { epoch });
+    const started = await api<{ rotation?: string }>("POST", `/api/shares/${sh.id}/rotate`, { epoch });
+    const rotation = started?.rotation;
+    if (!rotation || !/^[0-9a-f]{32}$/.test(rotation)) throw new Error(t("The album's key couldn't be renewed. It is tried again at the next unlock."));
     const key = newShareKey(s);
     try {
       const wrapRows = async (rows: { id: string; key_wrap: string }[]) => {
         for (let i = 0; i < rows.length; i += ROTATE_BATCH) {
-          const items = rows.slice(i, i + ROTATE_BATCH).map((r) => {
-            const ik = unwrapShareItemKey(s, unb64(s, r.key_wrap), old, sh.id, sh.epoch, r.id);
-            try { return { id: r.id, key_wrap: b64(s, wrapShareItemKey(s, ik, key, sh.id, epoch, r.id)) }; } finally { s.memzero(ik); }
-          });
+          const items: { id: string; key_wrap: string }[] = [];
+          for (const r of rows.slice(i, i + ROTATE_BATCH)) {
+            let ik: Uint8Array;
+            try { ik = unwrapShareItemKey(s, unb64(s, r.key_wrap), old, sh.id, sh.epoch, r.id); } catch {
+              await api("DELETE", `/api/shares/${sh.id}/items/${checkedId(r.id)}`).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
+              rotationDropped.rows++;
+              console.warn(`Cipherfilm: a photo whose key couldn't be opened was taken out of shared album ${sh.id} at its new key`);
+              continue;
+            }
+            try { items.push({ id: r.id, key_wrap: b64(s, wrapShareItemKey(s, ik, key, sh.id, epoch, r.id)) }); } finally { s.memzero(ik); }
+          }
           u.check(key);
-          await api("PUT", `/api/shares/${sh.id}/rotate/items`, { epoch, items });
+          if (items.length) await api("PUT", `/api/shares/${sh.id}/rotate/items`, { epoch, rotation, items });
         }
       };
-      await wrapRows(await rotationRows(sh.id));
+      try {
+        await wrapRows(await rotationRows(sh.id));
+      } catch (e) {
+        if (replacedBy(e)) { await refreshShares().catch(() => {}); return false; }
+        throw e;
+      }
       const parts = nextEpochParts(s, u, sh, key, epoch);
       const nameEnc = encryptShareName(s, sh.name, key, sh.id, epoch);
       const body = () => ({
-        epoch, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, key, u.masterKey, sh.id, epoch)), grants: parts.grants, links: parts.links,
+        epoch, rotation, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, key, u.masterKey, sh.id, epoch)), grants: parts.grants, links: parts.links,
         ...signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
       });
       for (let i = 0; i < 5; i++) {
@@ -139,12 +162,16 @@ export async function rotate(shareId: string): Promise<boolean> {
           await api("POST", `/api/shares/${sh.id}/rotate/commit`, body());
           return true;
         } catch (e) {
+          if (replacedBy(e)) { await refreshShares().catch(() => {}); return false; }
           const code = e instanceof ApiError ? (e.body as { code?: string; missing?: string[] } | null) : null;
           if (code?.code === "missing" && code.missing?.length) {
             const want = new Set(code.missing);
             const late = (await rotationRows(sh.id)).filter((r) => want.has(r.id));
             if (!late.length) throw e;
-            await wrapRows(late);
+            try { await wrapRows(late); } catch (e2) {
+              if (replacedBy(e2)) { await refreshShares().catch(() => {}); return false; }
+              throw e2;
+            }
             continue;
           }
           if (code?.code === "members_changed" || code?.code === "roster_seq") break; // start over with the newest share

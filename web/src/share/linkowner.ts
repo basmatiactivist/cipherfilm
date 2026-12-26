@@ -297,23 +297,24 @@ export async function createAlbumLink(album: { id: string; name: string }, items
  * Revokes a link: the server deletes it and ends its sessions at once. A selection's last link takes the selection
  * with it. An album link's holders had the album key, so the album then gets a new one right away (shares.ts rotate,
  * the one rotation driver). rotated false: the new key couldn't be made now (it is tried again at the next unlock or
- * link change); droppedLinks: older links with a password whose owner copy holds f alone (no K_L), which had to go.
+ * link change); droppedLinks: older links with a password whose owner copy holds f alone (no K_L), which had to go;
+ * droppedRows: photos whose key couldn't be opened, taken out at the new key.
  */
-export async function revokeLink(shareId: string, linkId: string, onProgress?: (text: string) => void): Promise<{ rotated: boolean; droppedLinks: number; error?: string }> {
+export async function revokeLink(shareId: string, linkId: string, onProgress?: (text: string) => void): Promise<{ rotated: boolean; droppedLinks: number; droppedRows: number; replaced?: boolean; error?: string }> {
   const { me } = need();
   const s = await getSodium();
   const sh = (await loadShares()).find((x) => x.id === shareId && x.state === "owner");
-  if (!sh?.links?.some((l) => l.id === linkId)) return { rotated: true, droppedLinks: 0 }; // gone already
+  if (!sh?.links?.some((l) => l.id === linkId)) return { rotated: true, droppedLinks: 0, droppedRows: 0 }; // gone already
   const keys = await signingKeysReady(s);
   const prev = ownRoster(s, keys, sh, me.user.id);
   const body = signRoster(s, keys, nextRoster(prev, { links: prev.links.filter((l) => l.linkId !== linkId) }));
   await api("DELETE", `/api/shares/${shareId}/links/${linkId}`, body);
-  if (sh.kind !== "album") { storeChanged(); return { rotated: true, droppedLinks: 0 }; }
+  if (sh.kind !== "album") { storeChanged(); return { rotated: true, droppedLinks: 0, droppedRows: 0 }; }
   onProgress?.("Securing the album…");
   try {
     return { rotated: true, ...(await rotateShareById(shareId)) };
   } catch (e) {
     storeChanged();
-    return { rotated: false, droppedLinks: 0, error: e instanceof Error ? e.message : undefined };
+    return { rotated: false, droppedLinks: 0, droppedRows: 0, error: e instanceof Error ? e.message : undefined };
   }
 }

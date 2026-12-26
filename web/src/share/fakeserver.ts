@@ -16,7 +16,7 @@ export interface Account { id: string; email: string; master: Uint8Array; me: Me
 interface Member { state: "invited" | "joined"; grant: string; role: "view" | "add" }
 interface Row { id: string; kind: string; size: number; segment_count: number; has_thumb: boolean; has_preview: boolean; created_at: number; added_by: string; added_at: number; key_wrap: string; meta_enc: string; orig: boolean }
 export interface FakeShare {
-  id: string; kind: "album" | "selection"; owner: string; epoch: number; next_epoch: number | null; needs_rotation: boolean; seq: number; frozen: boolean;
+  id: string; kind: "album" | "selection"; owner: string; epoch: number; next_epoch: number | null; needs_rotation: boolean; rotation?: string; seq: number; frozen: boolean;
   name_enc: string; owner_wrap: string; roster: string; roster_sig: string; members: Map<string, Member>; rows: Map<string, Row>; staged: Map<string, string>;
 }
 
@@ -47,6 +47,8 @@ export class FakeServer {
   current: Account | null = null;
   /** called at the first PUT of a rotation's items (a test adds a photo meanwhile) */
   onRotateItems: (() => void) | null = null;
+  /** called at the commit of a rotation, before it is checked (a test starts another device's rotation meanwhile) */
+  onRotateCommit: (() => void) | null = null;
   /** answers the next PUT of items with 409 epoch_changed (another device made a new key just then) */
   refuseNextAdd = false;
   constructor(private s: Sodium) {}
@@ -146,17 +148,20 @@ export class FakeServer {
     }
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") { sh.rows.get(m[1])!.meta_enc = body.meta_enc; return json(204); }
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})$/)) && method === "DELETE") { sh.rows.delete(m[1]); return json(204); }
-    if (rest === "/rotate" && method === "POST") { sh.next_epoch = body.epoch; sh.staged = new Map(); return json(204); }
+    if (rest === "/rotate" && method === "POST") { this.startRotation(sh, body.epoch); return json(200, { ok: true, rotation: sh.rotation }); }
     if (rest === "/rotate/items" && method === "GET") return json(200, { items: [...sh.rows.values()].map((r) => ({ id: r.id, key_wrap: r.key_wrap })), next: "" });
     if (rest === "/rotate/items") {
       if (this.onRotateItems) { const f = this.onRotateItems; this.onRotateItems = null; f(); }
+      if (body.rotation !== sh.rotation) return json(409, { error: "x", code: "rotation_replaced" });
       for (const it of body.items) sh.staged.set(it.id, it.key_wrap);
       return json(204);
     }
     if (rest === "/rotate/commit") {
+      if (this.onRotateCommit) { const f = this.onRotateCommit; this.onRotateCommit = null; f(); }
+      if (body.rotation !== sh.rotation) return json(409, { error: "x", code: "rotation_replaced" });
       const missing = [...sh.rows.keys()].filter((id) => !sh.staged.has(id));
       if (missing.length) return json(409, { error: "x", code: "missing", missing });
-      sh.epoch = body.epoch; sh.next_epoch = null; sh.needs_rotation = false;
+      sh.epoch = body.epoch; sh.next_epoch = null; sh.rotation = undefined; sh.needs_rotation = false;
       for (const [id, w] of sh.staged) { const r = sh.rows.get(id); if (r) r.key_wrap = w; }
       sh.name_enc = body.name_enc; sh.owner_wrap = body.owner_wrap;
       for (const [uid, g] of Object.entries(body.grants as Record<string, string>)) sh.members.get(uid)!.grant = g;
@@ -164,6 +169,12 @@ export class FakeServer {
       return json(204);
     }
     return json(404, { error: "not handled: " + method + " " + p });
+  }
+
+  /** POST …/rotate: a new rotation id, what was staged before goes (as another of the owner's devices starting does). */
+  startRotation(sh: FakeShare, epoch: number) {
+    sh.next_epoch = epoch; sh.staged = new Map();
+    sh.rotation = Array.from(this.s.randombytes_buf(16), (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   install(vi: { stubGlobal: (k: string, v: unknown) => void }) {

@@ -375,13 +375,18 @@ member who kept `K_S` and later gets ciphertext some other way (a backup copy, a
 The owner's device does it right after the removal, or at the owner's next unlock if it was interrupted or happened
 while the owner was away:
 
-1. `POST /api/shares/{id}/rotate {epoch: n+1}` → server sets `next_epoch`.
+1. `POST /api/shares/{id}/rotate {epoch: n+1}` → server sets `next_epoch` and a new random `rotation_id`, which it
+   answers (`{rotation}`). The batches and the commit carry it; a later start (another of the owner's devices, or an
+   interrupted rotation started again) replaces it and clears the wraps collected, and the replaced device's batches
+   and commit get 409 `rotation_replaced`: it reloads and stops, so no share mixes rows wrapped under two new keys.
 2. Make a new random `K_S'`. Load all rows from the owner's rotation list (`GET …/rotate/items`: every row's id and
    wrap, photos in the trash and unfinished ones too, which the album's list leaves out; as built, so a photo
    restored from the trash opens under the new key), unwrap each item key with the old `K_S`, wrap under
-   `K_S'` and epoch `n+1`, upload in batches: `PUT /api/shares/{id}/rotate/items {epoch, items: [{id, key_wrap}]}` →
-   stored in `next_wrap`.
-3. `POST /api/shares/{id}/rotate/commit {epoch, name_enc, owner_wrap, grants: {user_id: grant}, links: {link_id:
+   `K_S'` and epoch `n+1`, upload in batches: `PUT /api/shares/{id}/rotate/items {epoch, rotation, items: [{id, key_wrap}]}` →
+   stored in `next_wrap`. A row whose wrap doesn't open under the old key (a member with "add" sent a bad one) is taken
+   out of the share (`DELETE …/items/{item}`, the owner may take out any) and counted, so one bad row can't hold up
+   the new key for good.
+3. `POST /api/shares/{id}/rotate/commit {epoch, rotation, name_enc, owner_wrap, grants: {user_id: grant}, links: {link_id:
    wrapped_key}, roster, roster_sig}`. The server swaps everything in one transaction: `key_wrap = next_wrap` for every
    row, new grants for every remaining member, new link keys, new name, new roster, `epoch = n+1`, clears
    `next_epoch` and `needs_rotation`. If any row has no `next_wrap` (a member added a photo meanwhile, still under epoch
@@ -551,6 +556,7 @@ CREATE TABLE IF NOT EXISTS shares (
   epoch INTEGER NOT NULL,
   next_epoch INTEGER,                        -- while a new epoch is being made
   needs_rotation INTEGER NOT NULL DEFAULT 0,
+  rotation_id TEXT,                          -- the new epoch under way, from its start (§3.8)
   name_enc TEXT NOT NULL,
   owner_wrap TEXT NOT NULL,
   roster TEXT NOT NULL,
@@ -658,10 +664,10 @@ else 404.
 | `DELETE /api/shares/{id}/items/{item}` | share owner: any; member: own | → 200 |
 | `GET /api/shares/{id}/items/{item}/thumb`, `/preview`, `/segments/{n}` | owner, joined | the item's files, as `getBlob`; segments only if `orig = 1` or the caller owns the item |
 | `POST /api/shares/{id}/thumbs` | owner, joined | as `POST /api/items/thumbs`, for that share's items |
-| `POST /api/shares/{id}/rotate` | owner | `{epoch}` (= current + 1) → 200; clears earlier `next_wrap` |
+| `POST /api/shares/{id}/rotate` | owner | `{epoch}` (= current + 1) → 200 `{rotation}`; clears earlier `next_wrap` and replaces an earlier rotation id |
 | `GET /api/shares/{id}/rotate/items` | owner | `?after=<item id>` pages of 2,000 → `{items: [{id, key_wrap}], next}`: every row of the share, photos in the trash and unfinished ones too (added in integration: the rotation needs a new wrap for each). Runs under `listing()`. |
-| `PUT /api/shares/{id}/rotate/items` | owner | `{epoch, items: [{id, key_wrap}]}` (≤ 2,000) → 200 |
-| `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig}` → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
+| `PUT /api/shares/{id}/rotate/items` | owner | `{epoch, rotation, items: [{id, key_wrap}]}` (≤ 2,000) → 200; 409 `rotation_replaced` when another start replaced this rotation |
+| `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, rotation, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig}` → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
 | `POST /api/shares/{id}/links` | owner | `{id, lookup, access, kdf: null or {salt, ops, mem}, wrapped_key, owner_copy, expires_at, roster, roster_sig}` → 201. Server stores SHA-256 of `lookup` and `access`. `kdf` must be within the sign-in KDF range. |
 | `DELETE /api/shares/{id}/links/{lid}` | owner | → 200 (with a new `roster`) |
 

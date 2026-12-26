@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS shares (
   epoch INTEGER NOT NULL,
   next_epoch INTEGER,
   needs_rotation INTEGER NOT NULL DEFAULT 0,
+  rotation_id TEXT,
   name_enc TEXT NOT NULL,
   owner_wrap TEXT NOT NULL,
   roster TEXT NOT NULL,
@@ -205,6 +206,16 @@ func migrateSharing(db *sql.DB) error {
 	if _, err := db.Exec(sharingSchema); err != nil {
 		return err
 	}
+	// shares.rotation_id: the one new epoch under way, from its start; another start replaces it (§3.8)
+	scols, err := tableCols(db, "shares")
+	if err != nil {
+		return err
+	}
+	if !scols["rotation_id"] {
+		if _, err := db.Exec(`ALTER TABLE shares ADD COLUMN rotation_id TEXT`); err != nil {
+			return err
+		}
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -260,16 +271,17 @@ type shareRow struct {
 	Epoch                        int64
 	NextEpoch                    sql.NullInt64
 	NeedsRot                     bool
+	RotationID                   sql.NullString
 	NameEnc, OwnerWrap           string
 	Roster, RosterSig            string
 	Seq, Rev, TombFloor, Created int64
 }
 
-const shareCols = `id,owner_id,kind,epoch,next_epoch,needs_rotation,name_enc,owner_wrap,roster,roster_sig,seq,rev,tomb_floor,created_at`
+const shareCols = `id,owner_id,kind,epoch,next_epoch,needs_rotation,rotation_id,name_enc,owner_wrap,roster,roster_sig,seq,rev,tomb_floor,created_at`
 
 func scanShare(row interface{ Scan(...any) error }) (*shareRow, error) {
 	var s shareRow
-	err := row.Scan(&s.ID, &s.Owner, &s.Kind, &s.Epoch, &s.NextEpoch, &s.NeedsRot, &s.NameEnc, &s.OwnerWrap, &s.Roster, &s.RosterSig, &s.Seq, &s.Rev, &s.TombFloor, &s.Created)
+	err := row.Scan(&s.ID, &s.Owner, &s.Kind, &s.Epoch, &s.NextEpoch, &s.NeedsRot, &s.RotationID, &s.NameEnc, &s.OwnerWrap, &s.Roster, &s.RosterSig, &s.Seq, &s.Rev, &s.TombFloor, &s.Created)
 	if err != nil {
 		return nil, err
 	}
@@ -1501,7 +1513,9 @@ func (a *App) ownedShare(w http.ResponseWriter, q queryRower, r *http.Request, u
 }
 
 // rotateStart begins epoch n+1: the rows' wraps under the new key are collected in next_wrap until the commit.
-// Starting again (an interrupted rotation) clears what was collected before.
+// Starting again (an interrupted rotation, or another of the owner's devices) clears what was collected before and
+// gives a new rotation id: the batches and the commit carry it, so a device whose rotation was replaced meanwhile gets
+// 409 rotation_replaced and can't mix its wraps (under its own new key) with the other device's.
 func (a *App) rotateStart(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	var req struct {
 		Epoch int64 `json:"epoch"`
@@ -1527,7 +1541,8 @@ func (a *App) rotateStart(w http.ResponseWriter, r *http.Request, u *user, s *se
 		fail(w, 500, "server error")
 		return
 	}
-	if _, err := tx.Exec(`UPDATE shares SET next_epoch=? WHERE id=?`, req.Epoch, sh.ID); err != nil {
+	rot := randID()
+	if _, err := tx.Exec(`UPDATE shares SET next_epoch=?, rotation_id=? WHERE id=?`, req.Epoch, rot, sh.ID); err != nil {
 		fail(w, 500, "server error")
 		return
 	}
@@ -1535,7 +1550,21 @@ func (a *App) rotateStart(w http.ResponseWriter, r *http.Request, u *user, s *se
 		fail(w, 500, "server error")
 		return
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "rotation": rot})
+}
+
+// rotationUnderWay answers 409 unless the request's epoch and rotation id are the ones the last start set: no new epoch
+// under way (epoch_changed), or another start replaced this one (rotation_replaced).
+func rotationUnderWay(w http.ResponseWriter, sh *shareRow, epoch int64, rotation string) bool {
+	if !sh.NextEpoch.Valid || sh.NextEpoch.Int64 != epoch {
+		writeJSON(w, 409, map[string]any{"error": "no such new epoch under way", "code": "epoch_changed", "epoch": sh.Epoch})
+		return false
+	}
+	if !sh.RotationID.Valid || !ctEqual(sh.RotationID.String, rotation) {
+		writeJSON(w, 409, map[string]any{"error": "another device started the album's new key", "code": "rotation_replaced"})
+		return false
+	}
+	return true
 }
 
 // rotateRows lists every row of the share with its wrap, for the owner's new epoch, paged by item id (?after=<id>):
@@ -1579,8 +1608,9 @@ func (a *App) rotateRows(w http.ResponseWriter, r *http.Request, u *user, s *ses
 // rows, but aren't refused at the limit: a member at their limit must not be able to hold up the owner's new key.
 func (a *App) rotateItems(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	var req struct {
-		Epoch int64 `json:"epoch"`
-		Items []struct {
+		Epoch    int64  `json:"epoch"`
+		Rotation string `json:"rotation"`
+		Items    []struct {
 			ID      string `json:"id"`
 			KeyWrap string `json:"key_wrap"`
 		} `json:"items"`
@@ -1588,7 +1618,7 @@ func (a *App) rotateItems(w http.ResponseWriter, r *http.Request, u *user, s *se
 	if !readJSONMax(w, r, &req, 1<<20) {
 		return
 	}
-	if len(req.Items) == 0 || len(req.Items) > rotateBatch {
+	if len(req.Items) == 0 || len(req.Items) > rotateBatch || !idRe.MatchString(req.Rotation) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -1608,8 +1638,7 @@ func (a *App) rotateItems(w http.ResponseWriter, r *http.Request, u *user, s *se
 	if !ok {
 		return
 	}
-	if !sh.NextEpoch.Valid || sh.NextEpoch.Int64 != req.Epoch {
-		writeJSON(w, 409, map[string]any{"error": "no such new epoch under way", "code": "epoch_changed", "epoch": sh.Epoch})
+	if !rotationUnderWay(w, sh, req.Epoch, req.Rotation) {
 		return
 	}
 	updated := 0
@@ -1631,6 +1660,7 @@ func (a *App) rotateItems(w http.ResponseWriter, r *http.Request, u *user, s *se
 
 type commitReq struct {
 	Epoch     int64             `json:"epoch"`
+	Rotation  string            `json:"rotation"`
 	NameEnc   string            `json:"name_enc"`
 	OwnerWrap string            `json:"owner_wrap"`
 	Grants    map[string]string `json:"grants"`
@@ -1647,7 +1677,7 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if !readJSONMax(w, r, &req, 1<<20) {
 		return
 	}
-	if !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil {
+	if !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil || !idRe.MatchString(req.Rotation) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -1673,8 +1703,7 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if !ok {
 		return
 	}
-	if !sh.NextEpoch.Valid || sh.NextEpoch.Int64 != req.Epoch {
-		writeJSON(w, 409, map[string]any{"error": "no such new epoch under way", "code": "epoch_changed", "epoch": sh.Epoch})
+	if !rotationUnderWay(w, sh, req.Epoch, req.Rotation) {
 		return
 	}
 	mrows, err := tx.Query(`SELECT item_id FROM share_items WHERE share_id=? AND next_wrap IS NULL ORDER BY item_id LIMIT ?`, sh.ID, rotateBatch)
@@ -1731,7 +1760,7 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 		args []any
 	}{
 		{`UPDATE share_items SET key_wrap=next_wrap, next_wrap=NULL WHERE share_id=?`, []any{sh.ID}},
-		{`UPDATE shares SET epoch=?, next_epoch=NULL, needs_rotation=0, name_enc=?, owner_wrap=? WHERE id=?`, []any{req.Epoch, req.NameEnc, req.OwnerWrap, sh.ID}},
+		{`UPDATE shares SET epoch=?, next_epoch=NULL, rotation_id=NULL, needs_rotation=0, name_enc=?, owner_wrap=? WHERE id=?`, []any{req.Epoch, req.NameEnc, req.OwnerWrap, sh.ID}},
 	} {
 		if _, err := tx.Exec(q.sql, q.args...); err != nil {
 			fail(w, 500, "server error")

@@ -463,6 +463,11 @@ const oldPasswordLink = (s: Sodium, l: RawLink): boolean => {
 
 /** The share changed under a rotation (a roster, the members or the epoch): it starts over from the share loaded again. */
 const changedMeanwhile = (e: unknown) => e instanceof ApiError && e.status === 409 && (e.code === "roster_seq" || e.code === "members_changed" || e.code === "epoch_changed");
+/** Another of the owner's devices started the new key after this one: it carries on, this one stops. */
+const replaced = (e: unknown) => e instanceof ApiError && e.status === 409 && e.code === "rotation_replaced";
+
+/** What a rotation did besides the new key: older password links revoked, rows whose key couldn't be opened taken out. */
+export interface Rotated { droppedLinks: number; droppedRows: number; replaced?: boolean }
 
 /**
  * The new epoch, after someone lost access: a new random K_S, every photo's key wrapped under it (photos in the trash
@@ -471,16 +476,20 @@ const changedMeanwhile = (e: unknown) => e instanceof ApiError && e.status === 4
  * copy and a new roster, all swapped by the server in one transaction. Photos added under the old key meanwhile come
  * back as missing and are wrapped too. Members whose key isn't the one the owner signed stop it: remove them first.
  * A link with a password whose owner copy holds f alone (an older one, no K_L) is revoked first: droppedLinks counts them.
+ * A row whose key doesn't open under the old K_S (a member's bad wrap) is taken out of the share, so it can't hold up
+ * the new key: droppedRows counts them. Another of the owner's devices starting the new key meanwhile replaces this
+ * rotation: the list is loaded again and this one stops (replaced), without an error.
  * The one rotation driver: removals (here), revoked album links (linkowner.ts) and pending ones at unlock use it.
  */
-export async function rotate(share: Share, onProgress?: (done: number, total: number) => void): Promise<{ droppedLinks: number }> {
-  let dropped = 0;
+export async function rotate(share: Share, onProgress?: (done: number, total: number) => void): Promise<Rotated> {
+  const done: Rotated = { droppedLinks: 0, droppedRows: 0 };
   let sh = share;
   for (let tries = 0; ; tries++) {
     try {
-      dropped += await rotateOnce(sh, onProgress);
+      await rotateOnce(sh, done, onProgress);
       break;
     } catch (e) {
+      if (replaced(e)) { done.replaced = true; break; }
       if (!changedMeanwhile(e) || tries >= 2) throw e;
       const again = (await loadShares()).find((x) => x.id === share.id);
       if (!again || again.problem || again.state !== "owner") throw e;
@@ -489,28 +498,28 @@ export async function rotate(share: Share, onProgress?: (done: number, total: nu
     }
   }
   await loadShares();
-  return { droppedLinks: dropped };
+  if (done.droppedRows) console.warn(`Cipherfilm: ${done.droppedRows} photo(s) whose key couldn't be opened were taken out of a shared album at its new key.`);
+  return done;
 }
 
 /** The new key for a share by its id, if one is due (a revoked album link, linkowner.ts). */
-export async function rotateShareById(id: string, onProgress?: (done: number, total: number) => void): Promise<{ droppedLinks: number }> {
+export async function rotateShareById(id: string, onProgress?: (done: number, total: number) => void): Promise<Rotated> {
   const sh = (await loadShares()).find((x) => x.id === id);
   if (!sh) throw new ShareError("This album isn't shared any more.");
   if (sh.problem || sh.state !== "owner") throw new ShareError("Only the album's owner can make its new key.");
-  if (!sh.needsRotation && !sh.nextEpoch) return { droppedLinks: 0 };
+  if (!sh.needsRotation && !sh.nextEpoch) return { droppedLinks: 0, droppedRows: 0 };
   return rotate(sh, onProgress);
 }
 
-async function rotateOnce(share: Share, onProgress?: (done: number, total: number) => void): Promise<number> {
+async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: number, total: number) => void): Promise<void> {
   const { master } = need();
   const s = await getSodium();
   if (share.state !== "owner" || !share.roster) throw new ShareError("Only the album's owner can make its new key.");
   // links with a password in the first owner-copy form go first, each with its own roster
-  let dropped = 0;
   for (const l of share.links.filter((x) => oldPasswordLink(s, x))) {
     const r = nextRoster(share);
     await api("DELETE", `/api/shares/${share.id}/links/${l.id}`, signedRoster(s, { ...r, links: r.links.filter((x) => x.linkId !== l.id) }));
-    dropped++;
+    done.droppedLinks++;
     const again = (await loadShares()).find((x) => x.id === share.id);
     if (!again || again.problem || again.state !== "owner") throw new ShareError("This album isn't shared any more.");
     share = again;
@@ -545,15 +554,30 @@ async function rotateOnce(share: Share, onProgress?: (done: number, total: numbe
         throw e instanceof Error && e.message ? e : new ShareError("A link of this album couldn't be opened with your key. Revoke it, then try again.");
       }
     }
-    await api("POST", `/api/shares/${share.id}/rotate`, { epoch: next });
-    const rewrap = (rows: { id: string; key_wrap: string }[]) => rows.map((x) => {
-      const ik = unwrapShareItemKey(s, unb64(s, x.key_wrap), old, share.id, share.epoch, x.id);
-      try { return { id: x.id, key_wrap: b64(s, wrapShareItemKey(s, ik, k2, share.id, next, x.id)) }; } finally { s.memzero(ik); }
-    });
-    const send = async (rows: { id: string; key_wrap: string }[], done: number, total: number) => {
+    const started = await api<{ rotation?: string }>("POST", `/api/shares/${share.id}/rotate`, { epoch: next });
+    const rotation = started?.rotation;
+    if (!rotation || !isItemId(rotation)) throw new ShareError("The server didn't start the album's new key. Try again in a moment.");
+    // a row whose key doesn't open under the old K_S (the server only checks a wrap's length, so a member with "add"
+    // can send a bad one) would stop every new key: it is taken out of the share (the owner may take out any row)
+    const rewrap = async (rows: { id: string; key_wrap: string }[]) => {
+      const out: { id: string; key_wrap: string }[] = [];
+      for (const x of rows) {
+        let ik: Uint8Array;
+        try { ik = unwrapShareItemKey(s, unb64(s, x.key_wrap), old, share.id, share.epoch, x.id); } catch {
+          if (!isItemId(x.id)) throw new ShareError("The server's list of this album's photos isn't valid. Nothing was changed.");
+          await api("DELETE", `/api/shares/${share.id}/items/${x.id}`).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
+          done.droppedRows++;
+          continue;
+        }
+        try { out.push({ id: x.id, key_wrap: b64(s, wrapShareItemKey(s, ik, k2, share.id, next, x.id)) }); } finally { s.memzero(ik); }
+      }
+      return out;
+    };
+    const send = async (rows: { id: string; key_wrap: string }[], sent: number, total: number) => {
       for (let i = 0; i < rows.length; i += ROTATE_BATCH) {
-        await api("PUT", `/api/shares/${share.id}/rotate/items`, { epoch: next, items: rewrap(rows.slice(i, i + ROTATE_BATCH)) });
-        onProgress?.(Math.min(total, done + i + ROTATE_BATCH), total);
+        const items = await rewrap(rows.slice(i, i + ROTATE_BATCH));
+        if (items.length) await api("PUT", `/api/shares/${share.id}/rotate/items`, { epoch: next, rotation, items });
+        onProgress?.(Math.min(total, sent + i + ROTATE_BATCH), total);
       }
     };
     const rows = await rotationRows(share.id);
@@ -572,15 +596,16 @@ async function rotateOnce(share: Share, onProgress?: (done: number, total: numbe
       links[l.id] = b64(s, w);
       return { ...entry, keyHash: hash32(s, w) };
     });
+    const roster = nextRoster(share, { epoch: next, nameEnc, members, links: rlinks }, s);
     const body = {
-      epoch: next, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, k2, master, share.id, next)), grants, links,
-      ...signedRoster(s, nextRoster(share, { epoch: next, nameEnc, members, links: rlinks }, s)),
+      epoch: next, rotation, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, k2, master, share.id, next)), grants, links,
+      ...signedRoster(s, roster),
     };
     let total = rows.length;
     for (let tries = 0; ; tries++) {
       try {
         await api("POST", `/api/shares/${share.id}/rotate/commit`, body);
-        return dropped;
+        return;
       } catch (e) {
         // photos added under the old key while this ran: wrapped too, then the commit again
         const missing = e instanceof ApiError && e.status === 409 && Array.isArray(e.body?.missing) ? (e.body.missing as string[]) : null;

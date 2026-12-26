@@ -107,6 +107,7 @@ type mShare struct {
 	name     string
 	members  map[string]*mMember
 	links    map[string]*mLink
+	rot      string // the rotation id of the last start
 }
 
 func (m *mShare) clone() *mShare {
@@ -257,8 +258,7 @@ func (m *mShare) items(s *sharer) (map[string]map[string]any, string) {
 // rotate makes the next epoch as the owner's device does: start, every row wrapped again, commit.
 func (m *mShare) rotate() {
 	m.e.t.Helper()
-	o := m.owner.c
-	if code, out := o.do("POST", m.path("/rotate"), map[string]any{"epoch": m.epoch + 1}, true); code != 200 {
+	if code, out := m.start(); code != 200 {
 		m.e.t.Fatalf("rotate: %d %v", code, out)
 	}
 	rows, _ := m.items(m.owner)
@@ -268,7 +268,7 @@ func (m *mShare) rotate() {
 			items = append(items, map[string]any{"id": id, "key_wrap": rb(wrappedLen)})
 		}
 		if len(items) > 0 {
-			if code, out := o.do("PUT", m.path("/rotate/items"), map[string]any{"epoch": m.epoch + 1, "items": items}, true); code != 200 {
+			if code, out := m.wrapRows(items); code != 200 {
 				m.e.t.Fatalf("rotate items: %d %v", code, out)
 			}
 		}
@@ -286,6 +286,24 @@ func (m *mShare) rotate() {
 	}
 }
 
+// start begins the next epoch and keeps its rotation id.
+func (m *mShare) start() (int, map[string]any) {
+	code, out := m.owner.c.do("POST", m.path("/rotate"), map[string]any{"epoch": m.epoch + 1}, true)
+	if code == 200 {
+		m.rot, _ = out["rotation"].(string)
+	}
+	return code, out
+}
+
+// wrapRows sends new wraps for the epoch under way, with the rotation id of the last start.
+func (m *mShare) wrapRows(items any) (int, map[string]any) {
+	return m.owner.c.do("PUT", m.path("/rotate/items"), map[string]any{"epoch": m.epoch + 1, "rotation": m.rot, "items": items}, true)
+}
+
+func (m *mShare) wrapOne(id string) (int, map[string]any) {
+	return m.wrapRows([]any{map[string]any{"id": id, "key_wrap": rb(wrappedLen)}})
+}
+
 func (m *mShare) commit() (int, map[string]any) {
 	n := m.clone()
 	n.seq++
@@ -300,7 +318,7 @@ func (m *mShare) commit() (int, map[string]any) {
 		x.wrapped = rb(wrappedLen)
 		links[lid] = x.wrapped
 	}
-	code, out := m.owner.c.do("POST", m.path("/rotate/commit"), with(n.signed(), "epoch", n.epoch, "name_enc", n.name, "owner_wrap", rb(wrappedLen),
+	code, out := m.owner.c.do("POST", m.path("/rotate/commit"), with(n.signed(), "epoch", n.epoch, "rotation", m.rot, "name_enc", n.name, "owner_wrap", rb(wrappedLen),
 		"grants", grants, "links", links), true)
 	if code == 200 {
 		*m = *n
@@ -1241,16 +1259,16 @@ func TestRotation(t *testing.T) {
 	if code, _ := o.do("POST", m.path("/rotate"), map[string]any{"epoch": m.epoch + 2}, true); code != 409 {
 		t.Fatalf("skipping an epoch: %d", code)
 	}
-	if code, _ := o.do("POST", m.path("/rotate"), map[string]any{"epoch": m.epoch + 1}, true); code != 200 {
+	if code, _ := m.start(); code != 200 {
 		t.Fatal("start")
 	}
-	o.do("PUT", m.path("/rotate/items"), map[string]any{"epoch": m.epoch + 1, "items": []any{map[string]any{"id": i1, "key_wrap": rb(wrappedLen)}}}, true)
+	m.wrapOne(i1)
 	// a row without a new wrap
 	code, out := m.commit()
 	if code != 409 || fmt.Sprint(out["missing"]) != "["+i2+"]" {
 		t.Fatalf("missing: %d %v", code, out)
 	}
-	o.do("PUT", m.path("/rotate/items"), map[string]any{"epoch": m.epoch + 1, "items": []any{map[string]any{"id": i2, "key_wrap": rb(wrappedLen)}}}, true)
+	m.wrapOne(i2)
 	// a member adds under the old epoch meanwhile: allowed, and then missing
 	i3 := e.readyItem(m2.c)
 	if code, _ := m.add(m2, 1, i3); code != 200 {
@@ -1259,13 +1277,13 @@ func TestRotation(t *testing.T) {
 	if code, out := m.commit(); code != 409 || fmt.Sprint(out["missing"]) != "["+i3+"]" {
 		t.Fatalf("missing after the add: %d %v", code, out)
 	}
-	o.do("PUT", m.path("/rotate/items"), map[string]any{"epoch": m.epoch + 1, "items": []any{map[string]any{"id": i3, "key_wrap": rb(wrappedLen)}}}, true)
+	m.wrapOne(i3)
 	// wrong grants or links
 	wrongCommit := func(grants, links map[string]string) (int, map[string]any) {
 		n := m.clone()
 		n.seq++
 		n.epoch++
-		return o.do("POST", m.path("/rotate/commit"), with(n.signed(), "epoch", n.epoch, "name_enc", n.name, "owner_wrap", rb(wrappedLen), "grants", grants, "links", links), true)
+		return o.do("POST", m.path("/rotate/commit"), with(n.signed(), "epoch", n.epoch, "rotation", m.rot, "name_enc", n.name, "owner_wrap", rb(wrappedLen), "grants", grants, "links", links), true)
 	}
 	if code, _ := wrongCommit(map[string]string{m1.id: newGrant()}, map[string]string{link.id: rb(wrappedLen)}); code != 409 {
 		t.Fatalf("a member left out: %d", code)
@@ -1301,6 +1319,66 @@ func TestRotation(t *testing.T) {
 		t.Fatalf("old-epoch add: %d %v", code, out)
 	}
 	checkCounters(e, "after the rotation")
+}
+
+// Two of the owner's devices making the new key at once: the later start replaces the earlier, whose batches and
+// commit are refused, so the rows never mix wraps under two different new keys.
+func TestRotationReplacedByAnotherStart(t *testing.T) {
+	e, p := sharingEnv(t, 1)
+	owner, m1 := p[0], p[1]
+	m := e.newShare(owner, "album")
+	m.join(m1, roleAdd)
+	i1, i2 := e.readyItem(owner.c), e.readyItem(m1.c)
+	m.add(owner, 1, i1)
+	m.add(m1, 1, i2)
+	if code, _ := m.start(); code != 200 || m.rot == "" {
+		t.Fatalf("first start: %d %q", code, m.rot)
+	}
+	first := m.clone()
+	if code, out := first.wrapOne(i1); code != 200 {
+		t.Fatalf("first device's batch: %d %v", code, out)
+	}
+	// the second device starts: the first one's wraps are cleared
+	if code, _ := m.start(); code != 200 || m.rot == first.rot {
+		t.Fatalf("second start: %d", code)
+	}
+	var kept int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM share_items WHERE share_id=? AND next_wrap IS NOT NULL`, m.id).Scan(&kept)
+	if kept != 0 {
+		t.Fatal("the replaced rotation's wraps stayed")
+	}
+	if code, out := first.wrapOne(i2); code != 409 || out["code"] != "rotation_replaced" {
+		t.Fatalf("replaced device's batch: %d %v", code, out)
+	}
+	if code, out := first.commit(); code != 409 || out["code"] != "rotation_replaced" {
+		t.Fatalf("replaced device's commit: %d %v", code, out)
+	}
+	none := m.clone()
+	none.rot = ""
+	if code, _ := none.wrapOne(i2); code != 400 {
+		t.Fatalf("a batch without the rotation id: %d", code)
+	}
+	if code, _ := none.commit(); code != 400 {
+		t.Fatalf("a commit without the rotation id: %d", code)
+	}
+	var next sql.NullString
+	e.app.db.QueryRow(`SELECT next_wrap FROM share_items WHERE share_id=? AND item_id=?`, m.id, i2).Scan(&next)
+	if next.Valid {
+		t.Fatal("the replaced device's batch was stored")
+	}
+	// the second device finishes as usual
+	m.wrapOne(i1)
+	m.wrapOne(i2)
+	if code, out := m.commit(); code != 200 {
+		t.Fatalf("commit: %d %v", code, out)
+	}
+	if sh := e.shareRow(m.id); sh.RotationID.Valid || sh.NextEpoch.Valid {
+		t.Fatalf("after the commit: %+v", sh)
+	}
+	// a commit with the old id after the commit: nothing under way
+	if code, out := first.commit(); code != 409 || out["code"] != "epoch_changed" {
+		t.Fatalf("stale commit afterwards: %d %v", code, out)
+	}
 }
 
 // Rotation, adds and a removal at once: every commit sees a consistent set, and no row of a removed member stays.
@@ -1364,8 +1442,8 @@ func TestShareRowsCountTowardTheItemsOwner(t *testing.T) {
 	}
 	checkCounters(e, "after adding")
 	// during a rotation the new wraps count too
-	owner.c.do("POST", m.path("/rotate"), map[string]any{"epoch": m.epoch + 1}, true)
-	owner.c.do("PUT", m.path("/rotate/items"), map[string]any{"epoch": m.epoch + 1, "items": []any{map[string]any{"id": ids[0], "key_wrap": rb(wrappedLen)}}}, true)
+	m.start()
+	m.wrapOne(ids[0])
 	if got := e.app.usedBytes(member.id); got != before+cost+int64(len(rb(wrappedLen))) {
 		t.Fatalf("with next_wrap: %d", got)
 	}

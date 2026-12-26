@@ -244,6 +244,50 @@ describe("the new key after a removal (§3.8)", () => {
     expect(await loadShares()).toEqual([]);
   });
 
+  it("another of the owner's devices starting the new key meanwhile: this one stops cleanly, the other carries on", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(owner);
+    await loadShares();
+    await addPlanned(shareById(ALBUM)!, planAdd([photo(1)], false), false);
+    const fake = srv.shares.get(ALBUM)!;
+    fake.needs_rotation = true;
+    srv.onRotateCommit = () => srv.startRotation(fake, fake.epoch + 1);
+    const before = srv.log.length;
+    const r = await rotate(shareById(ALBUM)!);
+    expect(r.replaced).toBe(true);
+    expect(fake.epoch).toBe(1); // nothing of this device's new key went in
+    expect(fake.next_epoch).toBe(2);
+    expect(fake.staged.size).toBe(0);
+    expect(srv.log.slice(before).filter((x) => x.path.endsWith("/rotate/commit")).length).toBe(1); // no retry
+    expect(srv.log.slice(before).filter((x) => x.path.endsWith("/rotate") && x.method === "POST").length).toBe(1);
+    // every batch and the commit carried the id the start gave
+    const rot = srv.log.slice(before).find((x) => x.path.endsWith("/rotate/items") && x.method === "PUT")!.body.rotation;
+    expect(rot).toMatch(/^[0-9a-f]{32}$/);
+    expect(srv.log.slice(before).find((x) => x.path.endsWith("/rotate/commit"))!.body.rotation).toBe(rot);
+  });
+
+  it("a row whose key doesn't open (a member's bad wrap) is taken out; the rest gets the new key", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(owner);
+    await loadShares();
+    const good = photo(1);
+    await addPlanned(shareById(ALBUM)!, planAdd([good], false), false);
+    const fake = srv.shares.get(ALBUM)!;
+    const bad = photo(2);
+    const r0 = fake.rows.get(good.id)!;
+    fake.rows.set(bad.id, { ...r0, id: bad.id, added_by: member.id, key_wrap: b64(s, s.randombytes_buf(unb64(s, r0.key_wrap).length)) });
+    fake.needs_rotation = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const r = await rotate(shareById(ALBUM)!);
+    warn.mockRestore();
+    expect(r.droppedRows).toBe(1);
+    expect(fake.epoch).toBe(2);
+    expect(fake.rows.has(bad.id)).toBe(false);
+    expect(srv.log.some((x) => x.method === "DELETE" && x.path === `/api/shares/${ALBUM}/items/${bad.id}`)).toBe(true);
+    const items = await loadShareItems(shareById(ALBUM)!);
+    expect(items.map((i) => [i.id, !!i.broken])).toEqual([[good.id, false]]);
+  });
+
   it("the next roster's seq comes from the signed roster, not from the server's word", async () => {
     await sharedWithMember(ROLE.view);
     srv.as(owner);

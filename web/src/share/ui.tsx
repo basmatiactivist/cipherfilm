@@ -354,7 +354,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
               <p>Someone lost access to this album. It needs a new key before anyone can be invited.</p>
               {rotating && <p role="status">{rotating}</p>}
               <ErrorLine text={rotError} />
-              <button class="btn small" disabled={!!rotating} onClick={async () => { setRotError(""); setRotating("Making the new key…"); try { const r = await rotate(share, (d, t) => setRotating(`Making the new key: ${d} of ${t}…`)); if (r.droppedLinks) p.setNote(`The album has a new key. ${plural(r.droppedLinks, "link with a password")} made by an older version had to be revoked; make ${r.droppedLinks === 1 ? "it" : "them"} again if needed.`); } catch (e) { setRotError(msg(e)); } finally { setRotating(""); } }}>Make the new key</button>
+              <button class="btn small" disabled={!!rotating} onClick={async () => { setRotError(""); setRotating("Making the new key…"); try { const r = await rotate(share, (d, t) => setRotating(`Making the new key: ${d} of ${t}…`)); if (r.droppedLinks) p.setNote(`The album has a new key. ${plural(r.droppedLinks, "link with a password")} made by an older version had to be revoked; make ${r.droppedLinks === 1 ? "it" : "them"} again if needed.`); else if (r.droppedRows) p.setNote(`The album has a new key. ${plural(r.droppedRows, "photo")} that couldn't be opened ${r.droppedRows === 1 ? "was" : "were"} taken out of it.`); } catch (e) { setRotError(msg(e)); } finally { setRotating(""); } }}>Make the new key</button>
             </div>
           )}
           <ul class="people">

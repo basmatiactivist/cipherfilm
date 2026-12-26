@@ -12,7 +12,7 @@ const sha256Hex = (b: Uint8Array): string => new Sha256().update(b).hex();
 interface Row { key_wrap: string; next_wrap?: string; meta_enc: string; orig: number; added_at: number }
 interface Link { id: string; lookup: string; access: string; kdf: unknown; wrapped_key: string; owner_copy: string; expires_at: number; created_at: number; opens: number; wrong: number }
 interface Share {
-  id: string; kind: "album" | "selection"; owner: string; epoch: number; next_epoch: number | null; needs_rotation: boolean; seq: number;
+  id: string; kind: "album" | "selection"; owner: string; epoch: number; next_epoch: number | null; needs_rotation: boolean; rotation?: string; seq: number;
   name_enc: string; owner_wrap: string; roster: string; roster_sig: string; rows: Map<string, Row>; links: Map<string, Link>;
   members: Map<string, { state: "invited" | "joined"; grant: string; role: "view" | "add" }>; created_at: number;
 }
@@ -120,7 +120,8 @@ export class TestServer {
       if (body.epoch !== sh.epoch + 1) return err(409, "the epoch must be the next one", { code: "epoch_changed" });
       for (const r of sh.rows.values()) r.next_wrap = undefined;
       sh.next_epoch = body.epoch;
-      return ok({ ok: true });
+      sh.rotation = Array.from(this.s.randombytes_buf(16), (b) => b.toString(16).padStart(2, "0")).join("");
+      return ok({ ok: true, rotation: sh.rotation });
     }
     if (rest === "rotate/items" && method === "GET") {
       // the owner's rotation list: every row with its wrap, the photos in the trash too
@@ -129,11 +130,13 @@ export class TestServer {
     }
     if (rest === "rotate/items" && method === "PUT") {
       if (sh.next_epoch !== body.epoch) return err(409, "no such new epoch", { code: "epoch_changed" });
+      if (sh.rotation !== body.rotation) return err(409, "another device started the album's new key", { code: "rotation_replaced" });
       for (const it of body.items) { const r = sh.rows.get(it.id); if (r) r.next_wrap = it.key_wrap; }
       return ok({ updated: body.items.length });
     }
     if (rest === "rotate/commit" && method === "POST") {
       if (sh.next_epoch !== body.epoch) return err(409, "no such new epoch", { code: "epoch_changed" });
+      if (sh.rotation !== body.rotation) return err(409, "another device started the album's new key", { code: "rotation_replaced" });
       const missing = [...sh.rows].filter(([, r]) => !r.next_wrap).map(([id]) => id);
       if (missing.length) return err(409, "some photos have no new key yet", { code: "missing", missing });
       if (Object.keys(body.grants).sort().join() !== [...sh.members.keys()].sort().join() || Object.keys(body.links).sort().join() !== [...sh.links.keys()].sort().join()) {
@@ -145,7 +148,7 @@ export class TestServer {
       for (const r of sh.rows.values()) { r.key_wrap = r.next_wrap!; r.next_wrap = undefined; }
       for (const [uid, g] of Object.entries(body.grants)) sh.members.get(uid)!.grant = g as string;
       for (const [lid, k] of Object.entries(body.links)) sh.links.get(lid)!.wrapped_key = k as string;
-      Object.assign(sh, { epoch: body.epoch, next_epoch: null, needs_rotation: false, name_enc: body.name_enc, owner_wrap: body.owner_wrap });
+      Object.assign(sh, { epoch: body.epoch, next_epoch: null, rotation: undefined, needs_rotation: false, name_enc: body.name_enc, owner_wrap: body.owner_wrap });
       return ok({ ok: true, epoch: body.epoch });
     }
     return err(404, "not found");

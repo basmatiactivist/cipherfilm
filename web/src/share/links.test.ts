@@ -133,7 +133,7 @@ describe("a link for photos picked in the library", () => {
   test("revoking its only link removes the selection; the link stops working", async () => {
     const { url, shareId, linkId } = await createSelectionLink([item()], "x", { days: 7 });
     const h = await holder(url);
-    expect(await revokeLink(shareId, linkId)).toEqual({ rotated: true, droppedLinks: 0 });
+    expect(await revokeLink(shareId, linkId)).toEqual({ rotated: true, droppedLinks: 0, droppedRows: 0 });
     expect(srv.shares.has(shareId)).toBe(false);
     await expect(listItems(h.link)).rejects.toMatchObject({ problem: "ended" });
     await expect(findLink(s, parseLinkFragment(s, new URL(url).hash)!)).rejects.toMatchObject({ problem: "gone" });
@@ -225,7 +225,7 @@ describe("revoking an album link gives the album a new key", () => {
     const oldHolder = await holder(gone.url);
 
     const progress: string[] = [];
-    expect(await revokeLink(album.id, gone.linkId, (t) => progress.push(t))).toEqual({ rotated: true, droppedLinks: 0 });
+    expect(await revokeLink(album.id, gone.linkId, (t) => progress.push(t))).toEqual({ rotated: true, droppedLinks: 0, droppedRows: 0 });
     expect(progress).toEqual(["Securing the album…"]);
     const sh = srv.shares.get(album.id)!;
     expect(sh.epoch).toBe(2);
@@ -263,7 +263,7 @@ describe("revoking an album link gives the album a new key", () => {
     const kept = await createAlbumLink(album, [], { days: 0 });
     const l = srv.shares.get(album.id)!.links.get(old.linkId)!;
     l.owner_copy = b64(s, wrapLinkOwnerCopy(s, parseLinkFragment(s, new URL(old.url).hash)!, master, old.linkId));
-    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 1 });
+    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 1, droppedRows: 0 });
     const sh = srv.shares.get(album.id)!;
     expect([sh.epoch, [...sh.links.keys()]]).toEqual([2, [kept.linkId]]);
     await expect(findLink(s, parseLinkFragment(s, new URL(old.url).hash)!)).rejects.toMatchObject({ problem: "gone" });
@@ -314,7 +314,7 @@ describe("revoking an album link gives the album a new key", () => {
     const gone = await createAlbumLink(album, [], { days: 7 });
     srv.blobs.get(b.id)!.trashed = true;
     expect((await holder(kept.url)).items.map((i) => i.id)).toEqual([a.id]);
-    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 0 });
+    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 0, droppedRows: 0 });
     const sh = srv.shares.get(album.id)!;
     expect(sh.epoch).toBe(2);
     srv.blobs.get(b.id)!.trashed = false;

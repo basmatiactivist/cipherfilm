@@ -38,7 +38,7 @@ import { loadReviews, useReviews, watched } from "./memories/reviews";
 import { ReviewsDialog, ReviewsRow } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, RecapRow, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
-import { AddDialog, addToShared, Invitations, ShareAlbumButton, SharedAlbum, SharedWithMe, useShares } from "./share/ui";
+import { AddDialog, addToShared, Invitations, ShareAlbumButton, SharedAlbum, SharedWithMe, SigKeyWarning, useShares } from "./share/ui";
 import { upkeep, type Share } from "./shares";
 import { loadContacts } from "./contacts";
 
@@ -960,6 +960,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           )}
 
           {view.n === "albums" && !albumsLoaded && <Loading label="Opening your albums…" />}
+          {view.n === "albums" && <SigKeyWarning onOpen={() => go({ n: "account", open: "sharing" })} />}
           {view.n === "albums" && shares && <Invitations shares={shares} onOpen={(id) => go({ n: "shared", id })} setNote={(text) => setNote({ text })} />}
           {view.n === "albums" && albumsLoaded && <AlbumList shared={(id) => !!ownShare(id)} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "album", id })} albums={albums} items={items ?? []} hidden={hiddenIds} dropTarget={(a) => dropTarget((ids) => addIdsToAlbum(a, ids))} onOpen={(id) => go({ n: "album", id })} onCreated={(a) => { setAlbums((x) => [...x, a]); go({ n: "album", id: a.id }); }} setError={setError} />}
           {view.n === "albums" && shares && <SharedWithMe shares={shares} onOpen={(id) => go({ n: "shared", id })} />}

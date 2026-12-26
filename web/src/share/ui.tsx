@@ -15,9 +15,10 @@ import { mainGrid } from "../edit/folders";
 import { downloadItems } from "../downloads";
 import { addToAlbum, removeFromAlbum, deleteAlbum, renameAlbum } from "../albums";
 import { mem } from "../state";
+import { onSigState, sigState } from "../sigkey";
 import { ROLE, type Role } from "../crypto/share";
 import type { Identity, PublicKeys } from "../crypto/contacts";
-import { checkIdentity, markContactCompared, pinContact, safetyCodeWith } from "../contacts";
+import { checkIdentity, pinContact, safetyCodeWith } from "../contacts";
 import {
   accept, addPlanned, createShare, invite, leave, loadShareItems, loadShares, onShares, placesDefault, planAdd, rememberPlaces,
   removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
@@ -78,7 +79,7 @@ export function SafetyCode(p: { id: Identity; changed?: boolean; onDone: (compar
       {code === null ? <Loading inline label="Working out the code…" /> : <p class="safetycode" aria-label="Safety code">{code.map((g, i) => <span key={i}>{g}</span>)}</p>}
       <ErrorLine text={error} />
       <div class="row">
-        <button class="btn" disabled={busy || !code?.length} onClick={() => run(async () => { p.changed ? await pinContact(p.id, true) : await markContactCompared(p.id); p.onDone(true); })}>The codes match</button>
+        <button class="btn" disabled={busy || !code?.length} onClick={() => run(async () => { await pinContact(p.id, true); p.onDone(true); })}>The codes match</button>
         <button class="btn secondary" onClick={() => p.onDone(false)}>{p.changed ? "Not now" : "Close"}</button>
       </div>
       {p.changed && <p class="small">If the codes don't match, don't share anything with this account and tell the person another way.</p>}
@@ -523,4 +524,13 @@ export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds
       {asking && <AddDialog share={draft} items={inAlbum} onClose={() => setAsking(false)} onDone={async ({ plan, places }) => { await start(plan, places); }} />}
     </>
   );
+}
+
+/** The server's copy of this account's signing key isn't the one its devices make (sigkey.ts): said on the albums
+ *  page, where sharing happens; Account › Sharing puts the right one back. */
+export function SigKeyWarning(p: { onOpen: () => void }) {
+  const [state, setState] = useState(sigState());
+  useEffect(() => onSigState(() => setState(sigState())), []);
+  if (state !== "mismatch") return null;
+  return <p class="warning small" role="alert">Your sharing key on the server isn't the one your devices make. Don't share until you've put yours back. <button class="link" onClick={p.onOpen}>Open Account › Sharing</button></p>;
 }

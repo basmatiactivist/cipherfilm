@@ -21,7 +21,9 @@ masterKey (32 random B)
    ├─► wrapped by KEK            (wrapped_master_pw)
    ├─► wrapped by recoveryKEK    (wrapped_master_recovery)
    ├─► wrapped by prfKEK         (wrapped_master_prf, one per sign-in passkey)
-   ├─► wraps X25519 secret key   (wrapped_privkey)   [future sharing, unused in v1]
+   ├─► wraps X25519 secret key   (wrapped_privkey)
+   ├─► signing key (Ed25519 + ML-DSA-44) = from KDF(masterKey, "SIGNED25"/"SIGNMLDS", 1), derived (Sharing, below)
+   ├─► wraps each share key K_S of the account's own shares, and each share link's secret (Sharing, below)
    ├─► albumKey / album name key = KDF(masterKey, "ALBUMNAM", 0)
    └─► wraps each itemKey        (wrapped_item_key)
 
@@ -133,6 +135,68 @@ doesn't change the entry's size. The people list (names) is
 between unlocks in its cache, encrypted with AEAD under `KDF(master, "IDXCOPY1", 1)` with
 `ad = "cipherfilm search index copy v1|" ‖ user id ‖ "|" ‖ model family`, and deletes it at sign-out. Details:
 docs/SEARCH.md.
+
+### Sharing (shared albums, share links, contacts)
+
+The full design is docs/SHARING.md; these are the formats, as built in `web/src/crypto/sign.ts`, `share.ts`,
+`link.ts` and `contacts.ts` (shared with Android through `@crypto/*`) and read by the server
+(`server/sharekeys.go`) and both Go tools (`sign.go`, `share.go`). Integers are big-endian; an epoch inside an
+associated-data string is decimal; `H(x)` = BLAKE2b-256 without a key; `id16` = the 16 raw bytes of a server id.
+
+KDF contexts (all 8 bytes, unique with the ones above):
+
+| Context | From, id | For |
+|---|---|---|
+| `SIGNED25` | master key, 1 | Ed25519 seed of the account's signing key |
+| `SIGNMLDS` | master key, 1 | ML-DSA-44 seed of the account's signing key |
+| `CONTACTS` | master key, 0 | the contacts document |
+| `SHARENAM` | share key `K_S`, epoch | the share's name |
+| `SHAREMET` | item key, 0 | the shared copy of an item's metadata |
+| `LINKLOOK` | link secret `f`, 1 | a link's lookup value |
+| `LINKKEY1` | link secret `f`, 1 | a link key's base |
+| `LINKAUTH` | link key `K_L`, 1 | a link's access proof |
+
+```
+signing key   sig_pubkey = 0x01 || Ed25519 pk(32) || ML-DSA-44 pk(1312)                      1345 B, derived, not stored
+signature     sig = 0x01 || Ed25519(M)(64) || ML-DSA-44(M, context "cipherfilm")(2420), M = label || 0x00 || payload
+              valid only if both halves verify; labels "cipherfilm/identity/v1", "cipherfilm/roster/v1"
+fingerprint   fp = H("cipherfilm/fp/v1" || sig_pubkey)
+safety code   H("cipherfilm/pair/v1" || min(fpA, fpB) || max(fpA, fpB)), first 30 bytes as 6 x (u40 mod 100000)
+identity      P = id16(user_id) || u16(len) || e-mail (normalised) || sig_pubkey || pubkey(32) || kem_pubkey(1216)
+
+share key     K_S = 32 random bytes per share and epoch (epochs 1 to 2^31 - 1)
+owner copy    wrap(K_S, master, "wrap/share/own", share_id ":" epoch)                                   73 B
+grant         0x03 || ct(1120) || nonce(24) || AEAD(K_S || u32(epoch) || id16(share_id),                  1213 B
+                  ad = "sealed/share" 0x00 share_id 0x00 recipient_id 0x00 epoch, key = KDF(ss, "SEALEDV3", 1))
+item key      wrap(itemKey, K_S, "wrap/share/item", share_id ":" epoch ":" item_id)                     73 B
+share name    wrap(pad(name, 64), KDF(K_S, "SHARENAM", epoch), "share/name", share_id ":" epoch)
+shared meta   wrap(pad(JSON, 256), KDF(itemKey, "SHAREMET", 0), "share/meta", share_id ":" item_id)
+roster        P = id16(share_id) || id16(owner_id) || u8(kind 1 album, 2 selection) || u64(seq) || u32(epoch)
+                  || H(name blob) || u16(n) || n x [id16(user_id) || fp || H(grant) || u8(role 1 view, 2 add)]
+                  || u16(m) || m x [id16(link_id) || H(wrapped key) || u64(expires_at) || u8(has_password)]
+              members and links strictly ascending by id, the owner not a member; signed by the owner
+
+link          f = 32 random bytes, only in the URL fragment (/s#base64url(f), 43 characters)
+              lookup = KDF(f, "LINKLOOK", 1), base = KDF(f, "LINKKEY1", 1)
+              K_L = base, or with a password BLAKE2b-256(key = base, "cipherfilm link password v1" ||
+                    Argon2id(32, NFC(password), salt(16), ops, mem))
+              access = KDF(K_L, "LINKAUTH", 1); the server stores SHA-256(lookup) and SHA-256(access)
+              wrapped = wrap(K_S, K_L, "wrap/link/key", link_id ":" epoch); owner copy = wrap(f, master, "wrap/link/own", link_id)
+
+contacts      wrap(pad(JSON, 1024), KDF(master, "CONTACTS", 0), "blob/contacts", user_id)
+              {"v": n, "c": {"<user_id>": {"e", "k": b64 sig_pubkey, "at", "ok"}}}; v rises at every write
+```
+
+The shared copy of the metadata keeps only `name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`,
+`duration`, `edit`, `mv`, and `gps` only when the person adding chose "Include places" (an allow-list, applied again
+when it is read). Readers refuse: a grant for another person, share or epoch (both the AD and the plaintext carry
+them); a wrap under another epoch, share, item or link; a roster that doesn't verify against the owner's pinned key,
+that is older than one the device saw, names another share, owner, kind or epoch, lacks the reader's own entry with its
+fingerprint and grant hash, or doesn't hash the name blob it came with; a contacts document older than the newest the
+device saw. A link's Argon2id settings must be in the sign-in range (ops 2-10, 32 MiB-1 GiB). Test vectors:
+`tools/decrypt/testdata/sharing.json` (written by `web/src/crypto/vectors.gen.test.ts` with fixed keys, nonces and
+X-Wing encapsulation seed: byte-exact everywhere except the ML-DSA halves, which libsodium randomises and checkers
+verify), checked by the web, Android's libsodium stand-in, both Go tools and the server's own code.
 
 ## 4. File (item) format
 

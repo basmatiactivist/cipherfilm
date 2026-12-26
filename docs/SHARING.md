@@ -34,7 +34,7 @@ characters (16 random bytes). `id16(x)` means the 16 raw bytes of such an id.
 | Who wrote what | Each account gets a **signing key pair** (Ed25519 + ML-DSA-44), derived from the master key. Its public half is published with an **identity statement** signed by it, which binds the account's user id, e-mail, X25519 key and X-Wing key. The owner signs a **roster** (members, their keys, the hash of each member's sealed key, the links) at every change. |
 | Trusting public keys | Pinned per contact on first use (TOFU), kept in an encrypted per-account document; a **safety code** per pair of people to compare out of band; a changed key stops everything with that person until they compare again. |
 | Accepting | An invitation is only a proposal. Nothing of the album is shown or downloaded before the person accepts, after their device checked the owner's signature. |
-| Members' rights | One role: member = view and add. Only the owner invites, removes, renames, makes links and stops sharing. |
+| Members' rights | Two roles (§16): "can view" or "can view and add", in the signed roster. Only the owner invites, removes, renames, changes roles, makes links and stops sharing. |
 | Quota | An item always belongs to whoever uploaded it and counts toward their storage. The share's row for an item (key wrap and shared metadata) counts toward the item's owner too. |
 | Removing | The owner can take any photo out of the album; a member only their own. Taking a photo out of a share never deletes the photo. |
 | Leaving | When a member leaves or is removed, their photos leave the album with them (they stay in their own library). |
@@ -127,6 +127,9 @@ shared meta   = wrap(sodium_pad(JSON, 256), KDF(itemKey, "SHAREMET", 0), "share/
 ```
 
 (`epoch` written in decimal.) The epoch in every AD means a wrap of an older epoch can't be passed off as current.
+Epochs run from 1 to 2^31 − 1: the formats hold a `u32`, but the name key's KDF subkey id is the epoch, and
+libsodium.js takes plain-number subkey ids only up to 2^31 − 1 (`web/src/crypto/kdf.ts`); one epoch per removal never
+gets there. The clients refuse anything outside that range.
 The shared metadata is under the item key, not `K_S`: it then needs no change at a new epoch, and only someone who
 already has the item key can read it.
 
@@ -143,6 +146,8 @@ ad     = "sealed/share" ‖ 0x00 ‖ share_id ‖ 0x00 ‖ recipient_user_id ‖
 grant  = 0x03 ‖ ct(1120) ‖ nonce(24) ‖ AEAD(pt, ad, KDF(ss, "SEALEDV3", 1))           1213 B
 ```
 
+The whole `ad` takes the place of the label in the version 3 format (`sealV3(pt, kem_pubkey, ad)` in
+`web/src/crypto/sealed.ts`, `openSealedV3` in the Go tools), so a grant opened as any other sealed blob fails.
 `(ct, ss) = crypto_kem_xwing_enc(recipient's kem_pubkey)`, where the owner takes `kem_pubkey` only from a verified
 identity statement of a pinned contact (§2.6). The opener checks that the id and epoch inside equal the share's. A
 grant made for another person, share or epoch fails to open.
@@ -165,6 +170,13 @@ its own, see §6.4). JSON:
 and refuses an older document, so the server can't roll a pin back to "never seen". Each device also keeps its own
 copy of the pins in its private storage, so a server that withholds the document gets no fresh first use either. `ok`
 is true once the person said they compared the safety code.
+
+**Merging with the device's copy** (`mergeContacts`). Both copies are authentic (only the account's master key writes
+them); either can be behind. Pins only one of them has are kept. Where both pin a person, the one with the higher `v`
+wins: a changed key is pinned only after comparing, which writes a newer document. `ok` stays true if either copy has
+it for the same key. If the result differs from the server's copy, the device writes it with `v` one above the higher
+of the two. The JSON is checked strictly (ids, a 1345-byte key, an e-mail, `at` and `ok` of the right type); anything
+else is refused as a whole.
 
 **When a pin is made.** The first time a device sees a contact's identity: when the owner invites them, when a person
 looks at an invitation, when a member sees another member. The device verifies `identity_sig` with the `sig_pubkey`
@@ -195,13 +207,16 @@ links exist. Binary, so there is no doubt about the bytes signed:
 ```
 P = id16(share_id) ‖ id16(owner_id) ‖ u8(kind: 1 album, 2 selection) ‖ u64(seq) ‖ u32(epoch)
     ‖ H(share name blob)
-    ‖ u16(n) ‖ n × [ id16(user_id) ‖ fp(32) ‖ H(grant)(32) ]          members, invited or joined, sorted by user id
+    ‖ u16(n) ‖ n × [ id16(user_id) ‖ fp(32) ‖ H(grant)(32) ‖ u8(role: 1 view, 2 view and add) ]
+                                                                     members, invited or joined, sorted by user id
     ‖ u16(m) ‖ m × [ id16(link_id) ‖ H(link's wrapped key)(32) ‖ u64(expires_at, 0 = never) ‖ u8(has_password) ]
                                                                      links, sorted by link id
 roster_sig = sign("cipherfilm/roster/v1", P)
 ```
 
-`seq` goes up by one at every change (invite, removal, rename, link made or revoked, new epoch). The server stores the
+Decoders (web, server, Go tools) are strict: exact length, kind 1 or 2, role 1 or 2, `has_password` 0 or 1, ids
+strictly ascending (so unique), the owner never among the members, `seq` and `epoch` at least 1, at most 64 KiB.
+`seq` goes up by one at every change (invite, removal, rename, role change, link made or revoked, new epoch). The server stores the
 latest `P` and `roster_sig` and refuses one whose `seq` isn't exactly one higher than the stored one, or whose ids,
 kind or epoch don't match the share (it parses `P`; it can't check the signature's meaning, only that it verifies
 against the owner's published `sig_pubkey`, which it does).
@@ -212,9 +227,13 @@ What a member's device checks, every time it loads the share:
 2. `seq` is not lower than the highest this device saw for the share (kept on the device), and the epoch is the
    share's epoch.
 3. Its own entry is there, with its own `fp` (computed from its own master key) and `H(grant)` equal to the grant the
-   server handed over. Then it opens the grant.
+   server handed over. Then it opens the grant. Its role is the one in its entry: a "can view" member's app offers no
+   adding (the server refuses it too).
 4. The name blob's hash matches.
-5. The members and links it shows are exactly those in the roster; e-mails come from the members' identity statements.
+5. The members and links it shows are exactly those in the roster; e-mails come from the members' identity statements
+   (`GET /api/shares` hands out each person's `pubkey` and `kem_pubkey` with `sig_pubkey`, so the statement can be
+   checked), and a member whose current key's fingerprint isn't the one in the roster shows as unverified. Someone
+   the server lists whom the roster doesn't name is never shown as a member (`checkRoster` reports them apart).
    One exception: a member who left (or whose account was deleted) is still in the roster until the owner's device
    signs the next one at the new epoch (§3.8). Meanwhile devices show such an entry as "left" when the server no
    longer lists the person. The server could claim this for someone who is still in; the next signed roster settles
@@ -406,6 +425,10 @@ wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ‖ ":" ‖ epoch)    73 B,
 owner copy = wrap(f, masterKey, "wrap/link/own", link_id)              so the owner can copy the link again later
 ```
 
+The devices check a link's `kdf` against the sign-in range (ops 2–10, 32 MiB–1 GiB, a 16-byte salt) before running
+Argon2id, so a server can't make a link holder run a huge one. `f` in the fragment must be exactly 43 base64url
+characters that decode to 32 bytes and encode back to the same text.
+
 How opening works:
 
 1. The page reads `f` from the fragment. `POST /api/link/params {lookup}` → `{link_id, kdf}` (`kdf` is null without a
@@ -595,14 +618,14 @@ else 404.
 | Route | Who | Body → answer |
 |---|---|---|
 | `GET /api/me` | self | adds `sig_pubkey`, `identity_sig` (empty if not set) |
-| `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, current?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
+| `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, current_auth?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
 | `GET /api/users/lookup?email=` | any signed-in | → `{user_id, email, sig_pubkey, identity_sig, pubkey, kem_pubkey}`; 404 for no account, a disabled one, oneself, or one without `sig_pubkey`. 30 per session per 15 minutes. |
 
 **Shares**
 
 | Route | Who | Body → answer |
 |---|---|---|
-| `GET /api/shares` | any | → `{shares: [share]}`: every share the caller owns or is a member of (invited or joined). `share` = `{id, kind, owner: {user_id, email, sig_pubkey, identity_sig}, state: "owner"/"invited"/"joined", epoch, next_epoch, needs_rotation (owner only), seq, rev, name_enc, key: owner_wrap or own grant, roster, roster_sig, members: [{user_id, email, state, sig_pubkey, identity_sig, kem_pubkey}], links: [{id, expires_at, has_password, created_at, last_used_at, opens, wrong_recent, owner_copy}] (owner only), item_count}` |
+| `GET /api/shares` | any | → `{shares: [share]}`: every share the caller owns or is a member of (invited or joined). `share` = `{id, kind, owner: {user_id, email, sig_pubkey, identity_sig, pubkey, kem_pubkey}, state: "owner"/"invited"/"joined", role: "view"/"add", can_add, epoch, next_epoch, needs_rotation (owner only), seq, rev, name_enc, key: owner_wrap or own grant, roster, roster_sig, members: [{user_id, email, state, role, sig_pubkey, identity_sig, pubkey, kem_pubkey}], links: [{id, expires_at, has_password, created_at, last_used_at, opens, wrong_recent, owner_copy}] (owner only), item_count}` |
 | `POST /api/shares` | owner of album / anyone for selection | `{id, kind, name_enc, owner_wrap, roster, roster_sig}` → 201. For `album`, `id` is an album the caller owns; for `selection`, a new id. |
 | `PATCH /api/shares/{id}` | owner | `{name_enc, roster, roster_sig}` → 200 (rename; the app also renames the private album) |
 | `DELETE /api/shares/{id}` | owner | stop sharing → 200. Members, rows, links go. |
@@ -1001,6 +1024,18 @@ Files: `web/src/crypto/share.ts`, `link.ts`, `contacts.ts` + tests, `vectors.gen
 `tools/decrypt/testdata/sharing.json`, Go vector tests in both tools, docs/CRYPTO.md (new section "Sharing", the
 contexts, formats).
 Done: vectors byte-exact on web and Go, all failure cases rejected.
+
+**Done (2026-12-26).** `web/src/crypto/share.ts`, `link.ts`, `contacts.ts` with tests; the vectors' `share`, `link`
+and `contacts` parts (fixed keys and nonces, the deterministic X-Wing encapsulation; every byte pinned but the ML-DSA
+halves) are checked byte-exact on the web, on Android's libsodium stand-in (`mobile/src/crypto/share.test.ts`), in
+both Go tools (`share.go`, the same file in each, with `share_test.go`) and against the server's own code
+(`server/sharingvectors_test.go`: `identityPayload`, `verifyHybrid`, `fingerprint`, `parseRoster`/`encode`, the
+lengths it checks). Alignments made: the roster's role byte written into §2.7; the server's roster parser now also
+refuses the owner as a member and `seq`/`epoch` 0, as the clients do; `GET /api/shares` hands out `pubkey` and
+`kem_pubkey` of the owner and `pubkey` of members (the identity statement can't be checked without them); epochs
+capped at 2^31 − 1 (§2.4). Android needed no new native bindings: everything the shared code calls was there (Argon2id
+for link passwords goes through `mobile/src/crypto/kdf-async.ts`'s new `pwhashAsync`, the web's through the kdf
+worker).
 
 **WP3 — Web: keys, contacts, shared albums (view, invite, accept, leave, remove, rotation)**
 Files: `web/src/kem.ts` (signing key at unlock) or new `web/src/sigkey.ts`, `web/src/shares.ts`, `web/src/contacts.ts`,

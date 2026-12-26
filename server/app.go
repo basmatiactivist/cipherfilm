@@ -385,7 +385,7 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 		if s.renewed {
 			setSessionCookie(w, c.Value, s.Created+int64(sessionAbs.Seconds())-a.now().Unix())
 		}
-		a.refreshDevice(w, r, u)
+		a.refreshDevice(w, r, u, s)
 		a.noteAppVersion(r, s)
 		if admin && u.Role != "admin" {
 			fail(w, http.StatusNotFound, "not found")

@@ -160,7 +160,7 @@ func (a *App) setDeviceIdle(w http.ResponseWriter, r *http.Request, u *user, s *
 	// signed in, keeps a current device cookie.
 	if a.endIdleSessions(u.ID) {
 		if nu, err := a.userByID(u.ID); err == nil {
-			a.refreshDevice(w, r, nu)
+			a.refreshDevice(w, r, nu, s)
 		}
 	}
 	a.db.Exec(`UPDATE users SET device_idle_days=? WHERE id=?`, req.Days, u.ID)

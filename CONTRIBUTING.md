@@ -8,6 +8,9 @@ Issues and pull requests are welcome. Please keep changes small and focused.
 make test         # design tokens check, Go server tests, web build and unit tests, decrypt tool and uploader tests (needs Docker), restore script checks (no Docker)
 make e2e          # full browser suite in a throwaway Docker stack, then the plaintext leak check (see e2e/README.md)
 make migration-test   # after make e2e: backup, restore into a new stack, sign in, decrypt offline (docs/MIGRATION.md)
+make test-server-race # Go tests of the server and both tools with the race detector, as CI runs them
+make govulncheck  # known vulnerabilities the Go code reaches (fetches the Go vulnerability database)
+make fuzz         # every Go fuzz target for FUZZTIME each (default 30s); CI fuzzes weekly (docs/RELEASING.md)
 ```
 
 The Android app (it shares `web/src/crypto`, so web's packages come first):

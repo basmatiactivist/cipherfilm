@@ -51,6 +51,9 @@ version into the GitHub release notes, so a release cannot be published without 
 - Android: notifications never name a file any more, not even once the phone is unlocked: the backup and upload
   progress shows how far and how fast, and a stopped backup points to the Backup screen for the reason. On the
   lock screen they still show nothing at all; where Android redacts, only "Cipherfilm".
+- More automatic checks of the code: CodeQL now also reads the Android app's native Kotlin code, the Go tests run
+  with the race detector, every change is checked for known vulnerabilities in the Go code's dependencies
+  (govulncheck), and the parsers of the server and the command-line tools are fuzzed every week.
 
 ## [2.15.0] - 2026-12-22
 

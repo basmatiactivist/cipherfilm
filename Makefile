@@ -1,9 +1,14 @@
-.PHONY: bench loadbench up down reset test tokens tokens-check test-server test-web lock e2e e2e-down migration-test restore-test leakcheck prod-config multiarch decrypt-test decrypt-tool upload-test upload-tool upload-e2e cli-e2e play-aab
+.PHONY: bench loadbench up down reset test tokens tokens-check test-server test-web lock e2e e2e-down migration-test restore-test leakcheck prod-config multiarch decrypt-test decrypt-tool upload-test upload-tool upload-e2e cli-e2e play-aab test-server-race fuzz govulncheck
 # The helper images are the Dockerfile's own (tag and digest), so Dependabot's Dockerfile update moves them too.
 image = $(shell awk '/^FROM/ { for (i = 2; i <= NF; i++) if (index($$i, "$(1):") == 1) print $$i }' Dockerfile)
 NODE_IMG := $(call image,node)
 GO_IMG := $(call image,golang)
 ALPINE_IMG := $(call image,alpine)
+# the race detector needs cgo and glibc: the Debian image of the Dockerfile's Go version (tag only, no digest)
+GO_RACE_IMG := $(firstword $(subst -alpine, ,$(GO_IMG)))
+# the same version as .github/workflows/govulncheck.yml (scripts/check-pins.py compares them)
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+FUZZTIME ?= 30s
 up:        ## build and start; app at https://cipherfilm.orb.local
 	docker compose -f compose.dev.yaml up -d --build --wait
 	@echo "https://cipherfilm.orb.local"
@@ -18,6 +23,16 @@ tokens-check: ## fail if a generated token file is out of date or a contrast pai
 	docker run --rm -v "$(CURDIR):/repo:ro" -w /repo $(NODE_IMG) node design/tokens/build.mjs --check
 test-server:
 	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo/server $(GO_IMG) sh -c 'mkdir -p static && go vet ./... && go test ./...'
+test-server-race: ## server, decrypt and upload tests with the race detector (as CI runs them)
+	for d in server tools/decrypt tools/upload; do \
+	  docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo/$$d -e GOTOOLCHAIN=local -e CGO_ENABLED=1 $(GO_RACE_IMG) \
+	    sh -c 'mkdir -p /repo/server/static && go test -race -timeout 30m ./...' || exit 1; done
+fuzz:      ## every Go fuzz target of server, tools/decrypt and tools/upload, FUZZTIME each (default 30s; CI: weekly, 3m)
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo -e GOTOOLCHAIN=local $(GO_IMG) \
+	  sh -c 'mkdir -p server/static && scripts/fuzz.sh -t $(FUZZTIME) server tools/decrypt tools/upload'
+govulncheck: ## known vulnerabilities the Go code reaches (server, tools/decrypt, tools/upload); fetches the vulnerability database
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo -e GOTOOLCHAIN=local $(GO_IMG) \
+	  sh -c 'mkdir -p server/static && for d in server tools/decrypt tools/upload; do echo "== $$d"; (cd $$d && go run $(GOVULNCHECK) ./...) || exit 1; done'
 test-web:
 	docker run --rm -v "$(CURDIR)/web:/web" -v /web/node_modules -v "$(CURDIR)/server/models.json:/server/models.json:ro" -v "$(CURDIR)/server/explicit-filter.json:/server/explicit-filter.json:ro" -v "$(CURDIR)/tools/decrypt/testdata:/tools/decrypt/testdata:ro" -w /web $(NODE_IMG) sh -c 'npm ci --ignore-scripts --silent && npm run build --silent && npm test --silent'
 lock:      ## regenerate web/package-lock.json

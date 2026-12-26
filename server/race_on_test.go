@@ -2,5 +2,6 @@
 
 package main
 
-// raceDetector: the tests run with -race, which makes the server several times slower (timing limits are looser).
-const raceDetector = true
+// The race detector makes the code several times slower (argon2 most of all): tests that hold the server to a
+// wall-clock budget scale it by this, so `go test -race` checks for races, not for speed.
+const raceSlowdown = 10

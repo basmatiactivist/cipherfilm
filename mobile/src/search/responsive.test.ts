@@ -64,6 +64,7 @@ vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32)
 vi.mock("@crypto/search", () => ({
   openIndexEntry: () => ({ v: 1, m: "laionb32/1", clip: "AQ" }),
   sealIndexEntry: () => new Uint8Array(1),
+  sealIndexEntryV3: () => new Uint8Array([3]),
   decryptPeople: () => ({}),
 }));
 vi.mock("../api", () => ({
@@ -79,7 +80,7 @@ vi.mock("../ownUploads", () => ({ matchable: async () => [] }));
 vi.mock("../session", () => ({
   onWipe: () => {},
   refreshMe: async () => null,
-  session: () => ({ me: { user: { id: "alice", email: "alice@x.test" }, wrapped_privkey: "", pubkey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", session_id: "s", indexer: "s" }, masterKey: st.master }),
+  session: () => ({ me: { user: { id: "alice", email: "alice@x.test" }, wrapped_privkey: "", pubkey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", session_id: "s", indexer: "s", kem_pubkey: "" }, masterKey: st.master }),
 }));
 vi.mock("../store", () => ({ explicitSearchOffered: () => false }));
 vi.mock("../library", () => ({

@@ -11,7 +11,7 @@ import { openOwnerCopy } from "./linkOwnerCopy";
 import { metaDigest, metaVersion } from "@crypto/metaVersion";
 import { api, ApiError } from "./api";
 import { currentUnlock, type Unlock } from "./unlock";
-import { baseOf, checkedId, freshShare, signRoster, ShareNeedsCheck, type Share } from "./shares";
+import { baseOf, checkedId, freshShare, noteSigned, signRoster, ShareNeedsCheck, type Share } from "./shares";
 import type { RawShareItem } from "./shareItems";
 import type { ItemMeta } from "./library";
 import { refreshShares, sharesNow } from "./sharesStore";
@@ -160,6 +160,7 @@ export async function rotate(shareId: string): Promise<boolean> {
       for (let i = 0; i < 5; i++) {
         try {
           await api("POST", `/api/shares/${sh.id}/rotate/commit`, body());
+          noteSigned(sh.id, sh.roster!.seq + 1);
           return true;
         } catch (e) {
           if (replacedBy(e)) { await refreshShares().catch(() => {}); return false; }

@@ -21,6 +21,9 @@ vi.mock("./api", () => {
 vi.mock("./unlock", () => ({ currentUnlock: () => viewer.unlock }));
 vi.mock("./sharesStore", () => ({ refreshShares: async () => { fake.refreshes++; return [fake.open()]; }, sharesNow: () => null }));
 vi.mock("./shares", async (orig) => ({ ...(await orig<typeof import("./shares")>()), freshShare: async () => fake.open() }));
+// the real list load (loadShares) for the seq this phone keeps: contacts and the store's id stood in for
+vi.mock("./contacts", async (orig) => ({ ...(await orig<typeof import("./contacts")>()), loadContacts: async () => (await import("@crypto/contacts")).emptyContacts(), pinNew: async () => {} }));
+vi.mock("@crypto/item", async (orig) => ({ ...(await orig<typeof import("@crypto/item")>()), accountKeyPair: () => ({ pk: new Uint8Array(32).fill(7), sk: new Uint8Array(32) }) }));
 
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL } from "@crypto/sign";
@@ -28,7 +31,7 @@ import { kemKeyPair } from "@crypto/sealed";
 import { encryptShareName, hash32, newShareKey, openOwnShareKey, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
 import { emptyContacts, type PublicKeys } from "@crypto/contacts";
 import { ApiError } from "./api";
-import { openShare, signRoster, type Ctx, type RawShare } from "./shares";
+import { loadShares, openShare, setRole, signRoster, type Ctx, type RawShare } from "./shares";
 import { rotate, rotationDropped } from "./sharesUpkeep";
 import { addRows, KeyRenewing } from "./shareAdd";
 import type { Unlock } from "./unlock";
@@ -47,7 +50,7 @@ function account(n: number, email: string): Account {
   const id = hexId(n);
   const sig = sign(s, sk, SIGN_LABEL.identity, identityPayload(id, email, sk.pk, x, kem.pk));
   const keys: PublicKeys = { user_id: id, email, sig_pubkey: b64(s, sk.pk), identity_sig: b64(s, sig), pubkey: b64(s, x), kem_pubkey: b64(s, kem.pk) };
-  const unlock = { me: { user: { id, email } }, masterKey: master, live: () => true, check: () => {} } as unknown as Unlock;
+  const unlock = { me: { user: { id, email }, wrapped_privkey: b64(s, s.randombytes_buf(32)) }, masterKey: master, live: () => true, check: () => {} } as unknown as Unlock;
   return { id, email, master, keys, sigPk: sk.pk, fp: fingerprint(s, sk.pk), unlock };
 }
 const ctxOf = (a: Account): Ctx => ({ s, me: { id: a.id, email: a.email }, master: a.master, sigPk: a.sigPk, fp: a.fp, kemSk: () => kemKeyPair(s, a.master).sk, doc: emptyContacts(), seen: () => 0 });
@@ -88,8 +91,10 @@ class Fake {
 
   async handle(method: string, path: string, body: any): Promise<any> {
     this.calls.push({ method, path, body });
+    if (path === "/api/shares" && method === "GET") return { shares: [this.raw(viewer)] };
     const rest = path.replace(`/api/shares/${SHARE}`, "");
     let m: RegExpMatchArray | null;
+    if (rest === "" && method === "PATCH") { Object.assign(this, { roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1 }); return { ok: true }; }
     if (rest === "/rotate" && method === "POST") {
       if (body.epoch !== this.epoch + 1) throw err(409, "epoch_changed");
       this.start(body.epoch);
@@ -228,5 +233,16 @@ describe("adds while a new key is due (409 needs_rotation)", () => {
     expect(await addRows(fake.open(), [{ item: it, orig: 1 }], false)).toBe(1);
     expect(fake.epoch).toBe(2);
     expect(s.memcmp(unwrapShareItemKey(s, unb64(s, fake.rows.get(it.id)!), fake.ownerKey(), SHARE, 2, it.id), it.itemKey!)).toBe(true);
+  });
+});
+
+describe("the seq the owner's own change signed (no rollback right after it)", () => {
+  it("a server that takes the change and then hands out the roster before is caught at the next load", async () => {
+    expect((await loadShares())[0].problem).toBeUndefined(); // the phone has seen seq 2
+    const old = { roster: fake.roster, rosterSig: fake.rosterSig, seq: fake.seq };
+    await setRole(SHARE, member.id, "view"); // seq 3, accepted
+    Object.assign(fake, old); // and rolled back before any load saw seq 3
+    const [sh] = await loadShares();
+    expect(sh.problem).toBe("unverified");
   });
 });

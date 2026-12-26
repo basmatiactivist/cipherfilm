@@ -106,8 +106,10 @@ function seqStore(s: Sodium): { name: string; m: Record<string, number> } {
   seqs = { name, m };
   return seqs;
 }
-const seenSeq = (s: Sodium, id: string) => seqStore(s).m[id] ?? 0;
-function noteSeq(s: Sodium, id: string, seq: number) {
+/** The highest roster seq this browser saw for a share (0: none); a lower one is a rollback. */
+export const seenSeq = (s: Sodium, id: string) => seqStore(s).m[id] ?? 0;
+/** Records a roster seq that passed its checks. */
+export function noteSeq(s: Sodium, id: string, seq: number) {
   const st = seqStore(s);
   if ((st.m[id] ?? 0) >= seq) return;
   st.m[id] = seq;
@@ -375,6 +377,7 @@ export async function invite(share: Share, id: Identity, role: Role): Promise<vo
   const r = nextRoster(share);
   const roster = { ...r, members: [...r.members, { userId: id.userId, fp: id.fp, grantHash: hash32(s, grant), role }] };
   await api("POST", `/api/shares/${share.id}/members`, { user_id: id.userId, grant: b64(s, grant), ...signedRoster(s, roster) });
+  noteSeq(s, share.id, roster.seq);
   await loadShares();
 }
 
@@ -384,6 +387,7 @@ export async function setRole(share: Share, userId: string, role: Role): Promise
   const r = nextRoster(share);
   if (!r.members.some((m) => m.userId === userId)) throw new ShareError("This person is no longer in the album.");
   await api("PATCH", `/api/shares/${share.id}`, signedRoster(s, { ...r, members: r.members.map((m) => (m.userId === userId ? { ...m, role } : m)) }));
+  noteSeq(s, share.id, r.seq);
   await loadShares();
 }
 
@@ -391,7 +395,9 @@ export async function setRole(share: Share, userId: string, role: Role): Promise
 export async function renameShare(share: Share, name: string): Promise<void> {
   const s = await getSodium();
   const nameEnc = encryptShareName(s, name, keyOf(share), share.id, share.epoch);
-  await api("PATCH", `/api/shares/${share.id}`, { name_enc: b64(s, nameEnc), ...signedRoster(s, nextRoster(share, { nameEnc }, s)) });
+  const r = nextRoster(share, { nameEnc }, s);
+  await api("PATCH", `/api/shares/${share.id}`, { name_enc: b64(s, nameEnc), ...signedRoster(s, r) });
+  noteSeq(s, share.id, r.seq);
   await loadShares();
 }
 
@@ -400,6 +406,7 @@ export async function removeMember(share: Share, userId: string, onProgress?: (d
   const s = await getSodium();
   const r = nextRoster(share);
   await api("DELETE", `/api/shares/${share.id}/members/${userId}`, signedRoster(s, { ...r, members: r.members.filter((m) => m.userId !== userId) }));
+  noteSeq(s, share.id, r.seq);
   const now = (await loadShares()).find((x) => x.id === share.id);
   if (now && now.state === "owner" && (now.needsRotation || now.nextEpoch)) await rotate(now, onProgress);
 }
@@ -519,6 +526,7 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
   for (const l of share.links.filter((x) => oldPasswordLink(s, x))) {
     const r = nextRoster(share);
     await api("DELETE", `/api/shares/${share.id}/links/${l.id}`, signedRoster(s, { ...r, links: r.links.filter((x) => x.linkId !== l.id) }));
+    noteSeq(s, share.id, r.seq);
     done.droppedLinks++;
     const again = (await loadShares()).find((x) => x.id === share.id);
     if (!again || again.problem || again.state !== "owner") throw new ShareError("This album isn't shared any more.");
@@ -605,6 +613,7 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
     for (let tries = 0; ; tries++) {
       try {
         await api("POST", `/api/shares/${share.id}/rotate/commit`, body);
+        noteSeq(s, share.id, roster.seq);
         return;
       } catch (e) {
         // photos added under the old key while this ran: wrapped too, then the commit again

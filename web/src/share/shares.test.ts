@@ -154,6 +154,22 @@ describe("what the client refuses (§2.7)", () => {
     expect((await loadShares())[0].problem).toBe("unverified");
   });
 
+  it("the owner's own change: a server that takes it and hands out the roster before is caught at once", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const fake = srv.shares.get(ALBUM)!;
+    const old = { roster: fake.roster, roster_sig: fake.roster_sig, seq: fake.seq };
+    const handle = srv.handle.bind(srv);
+    srv.handle = (method, path, body) => {
+      const r = handle(method, path, body);
+      if (method === "PATCH") Object.assign(fake, old); // accepted, then rolled back before the next load
+      return r;
+    };
+    await setRole(shareById(ALBUM)!, member.id, ROLE.add);
+    expect(shareById(ALBUM)!.problem).toBe("unverified");
+  });
+
   it("a roster the owner didn't sign", async () => {
     await sharedWithMember();
     const fake = srv.shares.get(ALBUM)!;

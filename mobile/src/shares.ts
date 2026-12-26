@@ -186,7 +186,7 @@ function seenFor(s: Sodium, u: Unlock) {
   seen = { owner, seqs };
   return seen;
 }
-function noteSeen(list: Share[]) {
+function noteSeen(list: { id: string; roster?: { seq: number } }[]) {
   if (!seen) return;
   let changed = false;
   for (const sh of list) {
@@ -199,6 +199,9 @@ function noteSeen(list: Share[]) {
     new File(SEEN_DIR(), `${seen.owner}.json`).write(JSON.stringify(seen.seqs)).catch(() => {});
   } catch { /* this run only */ }
 }
+/** The owner's own change went through with this seq: an older roster from the server is a rollback from now on (the
+ *  list loaded next could already be one). */
+export function noteSigned(shareId: string, seq: number) { noteSeen([{ id: shareId, roster: { seq } }]); }
 onOwnSignOut(() => { seen = null; try { const d = SEEN_DIR(); if (d.exists) d.delete(); } catch { /* best effort */ } });
 
 // ---- loading ----
@@ -338,6 +341,7 @@ export async function invite(shareId: string, f: Found, role: "view" | "add"): P
   const members = [...b.members, { userId: id.userId, fp: id.fp, grantHash: hash32(s, grant), role: roleOf(role) }];
   const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members, links: b.links });
   await api("POST", `/api/shares/${sh.id}/members`, { user_id: id.userId, grant: b64(s, grant), ...r });
+  noteSigned(sh.id, sh.roster!.seq + 1);
 }
 
 /** A new roster with the same members and links, changed by f (a role, the name). */
@@ -351,6 +355,7 @@ async function patchRoster(shareId: string, f: (b: { members: RosterMember[]; li
   const nameEnc = newName === undefined ? unb64(s, sh.raw.name_enc) : encryptShareName(s, newName, key, sh.id, sh.epoch);
   const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc, members: b.members, links: b.links });
   await api("PATCH", `/api/shares/${sh.id}`, newName === undefined ? r : { name_enc: b64(s, nameEnc), ...r });
+  noteSigned(sh.id, sh.roster!.seq + 1);
 }
 
 export const setRole = (shareId: string, userId: string, role: "view" | "add") =>
@@ -368,6 +373,7 @@ export async function removeMember(shareId: string, userId: string): Promise<voi
   const b = baseOf(sh);
   const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members.filter((m) => m.userId !== userId), links: b.links });
   await api("DELETE", `/api/shares/${sh.id}/members/${checkedId(userId)}`, r);
+  noteSigned(sh.id, sh.roster!.seq + 1);
 }
 
 /** Stop sharing: members, their photos in it and the links go; the album stays the owner's, private. */

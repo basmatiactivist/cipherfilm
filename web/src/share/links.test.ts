@@ -214,6 +214,27 @@ async function addMember(shareId: string) {
   return { kem, keys };
 }
 
+describe("the owner's link actions check the roster's seq", () => {
+  test("a roster the server rolled back to an older one the owner signed is refused before anything is signed", async () => {
+    const album = { id: "d".repeat(32), name: "Autumn" };
+    const photos = [item()];
+    const first = await createAlbumLink(album, photos, { days: 7 });
+    const sh = srv.shares.get(album.id)!;
+    const old = { roster: sh.roster, roster_sig: sh.roster_sig, seq: sh.seq };
+    const firstLink = sh.links.get(first.linkId)!;
+    await createAlbumLink(album, photos, { days: 7 });
+    expect(sh.seq).toBe(old.seq + 1);
+    // the server hands out the older roster again, as if the second link had never been made
+    for (const id of [...sh.links.keys()]) if (id !== first.linkId) sh.links.delete(id);
+    sh.links.set(first.linkId, firstLink);
+    Object.assign(sh, old);
+    const before = srv.calls.length;
+    await expect(revokeLink(album.id, first.linkId)).rejects.toThrow();
+    await expect(createAlbumLink(album, photos, { days: 7 })).rejects.toThrow();
+    expect(srv.calls.slice(before).some((c) => c.init.method === "DELETE" || (c.init.method === "POST" && c.path.endsWith("/links")))).toBe(false);
+  });
+});
+
 describe("revoking an album link gives the album a new key", () => {
   test("other links (with a password too) and members get the new key; the revoked one stops", async () => {
     const album = { id: "c".repeat(32), name: "Summer" };

@@ -11,7 +11,7 @@ import { api } from "../api";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { fingerprint, sign, SIGN_LABEL, type SigningKeys } from "../crypto/sign";
 import { signingReady } from "../sigkey";
-import { addPlanned, createShare as createShareFor, loadShares as reloadShareStore, planAdd, rotateShareById, sharesNow } from "../shares";
+import { addPlanned, createShare as createShareFor, loadShares as reloadShareStore, noteSeq, planAdd, rotateShareById, seenSeq, sharesNow } from "../shares";
 import {
   checkRoster, decryptShareName, encodeRoster, encryptShareName, encryptSharedMeta, hash32, newShareKey, openOwnShareKey, origFor,
   sharedMetaOf, wrapOwnShareKey, wrapShareItemKey, type Roster, type RosterLink, type ShareKind,
@@ -84,13 +84,15 @@ export const signingKeysReady = (s: Sodium): Promise<SigningKeys> => signingRead
 // ---- rosters ----
 
 /** The share's roster, checked as this owner's own: signed with this device's key, for this share, owner, kind and
- *  epoch, with the name the server holds. A server can't get the owner to sign anything it made up. */
+ *  epoch, with the name the server holds, and no older than the newest this browser saw (shares.ts keeps the seq per
+ *  share): a server can't get the owner to sign anything it made up, nor to build on a roster it rolled back. */
 export function ownRoster(s: Sodium, keys: SigningKeys, sh: ShareOut, ownerId: string): Roster {
   const view = checkRoster(s, {
     roster: unb64(s, sh.roster), sig: unb64(s, sh.roster_sig), shareId: sh.id, ownerId, kind: sh.kind, epoch: sh.epoch,
-    nameEnc: unb64(s, sh.name_enc), ownerSigPubkey: keys.pk, seenSeq: 0, self: { userId: ownerId, fp: fingerprint(s, keys.pk) }, memberFps: new Map(),
+    nameEnc: unb64(s, sh.name_enc), ownerSigPubkey: keys.pk, seenSeq: seenSeq(s, sh.id), self: { userId: ownerId, fp: fingerprint(s, keys.pk) }, memberFps: new Map(),
   });
   if (view.roster.seq !== sh.seq) throw new Error("The shared album changed meanwhile. Try again.");
+  noteSeq(s, sh.id, view.roster.seq);
   return view.roster;
 }
 
@@ -212,10 +214,12 @@ async function addLink(s: Sodium, keys: SigningKeys, master: Uint8Array, shareId
     const wrapped = wrapLinkKey(s, shareKey, kl, id, epoch);
     const expiresAt = expiryOf(o.days);
     const link: RosterLink = { linkId: id, keyHash: hash32(s, wrapped), expiresAt, hasPassword: !!kdf };
+    const next = nextRoster(prev, { links: [...prev.links, link] });
     await api("POST", `/api/shares/${shareId}/links`, {
       id, lookup: b64(s, linkLookup(s, f)), access: b64(s, linkAccess(s, kl)), kdf, wrapped_key: b64(s, wrapped),
-      owner_copy: b64(s, wrapLinkOwnerCopy(s, f, master, id, undefined, kdf ? kl : undefined)), expires_at: expiresAt, ...signRoster(s, keys, nextRoster(prev, { links: [...prev.links, link] })),
+      owner_copy: b64(s, wrapLinkOwnerCopy(s, f, master, id, undefined, kdf ? kl : undefined)), expires_at: expiresAt, ...signRoster(s, keys, next),
     });
+    noteSeq(s, shareId, next.seq); // the server took it: an older roster is a rollback from now on
     return { url: linkUrl(s, location.origin, f), id };
   } finally {
     s.memzero(kl);
@@ -307,8 +311,9 @@ export async function revokeLink(shareId: string, linkId: string, onProgress?: (
   if (!sh?.links?.some((l) => l.id === linkId)) return { rotated: true, droppedLinks: 0, droppedRows: 0 }; // gone already
   const keys = await signingKeysReady(s);
   const prev = ownRoster(s, keys, sh, me.user.id);
-  const body = signRoster(s, keys, nextRoster(prev, { links: prev.links.filter((l) => l.linkId !== linkId) }));
-  await api("DELETE", `/api/shares/${shareId}/links/${linkId}`, body);
+  const next = nextRoster(prev, { links: prev.links.filter((l) => l.linkId !== linkId) });
+  await api("DELETE", `/api/shares/${shareId}/links/${linkId}`, signRoster(s, keys, next));
+  noteSeq(s, shareId, next.seq);
   if (sh.kind !== "album") { storeChanged(); return { rotated: true, droppedLinks: 0, droppedRows: 0 }; }
   onProgress?.("Securing the album…");
   try {

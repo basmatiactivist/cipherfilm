@@ -9,6 +9,7 @@ import { kemKeyPair } from "../crypto/sealed";
 import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL } from "../crypto/sign";
 import { decodeRoster, hash32, openGrant, openOwnShareKey, sealGrant, unwrapShareItemKey, wrapShareItemKey, ROLE } from "../crypto/share";
 import { linkKey, linkKeyFrom, parseLinkFragment, wrapLinkOwnerCopy } from "../crypto/link";
+import { accountMe } from "../test-account";
 import { mem, type Me } from "../state";
 import type { Item } from "../items";
 import { TestServer } from "./testserver";
@@ -28,10 +29,10 @@ beforeAll(async () => { s = await getSodium(); });
 
 /** An account as kem.ts leaves it at unlock: its X-Wing key published; no signing key yet (sigkey.ts publishes it). */
 function account(id: string, email: string, m: Uint8Array): Me {
-  const kp = s.crypto_box_keypair();
+  const a = accountMe(s, m, { id, email, role: "user" }, id.charCodeAt(0));
   const kem = b64(s, kemKeyPair(s, m).pk);
-  srv.addUser({ id, email, sig_pubkey: "", identity_sig: "", pubkey: b64(s, kp.publicKey), kem_pubkey: kem });
-  return { user: { id, email, role: "user" }, csrf: "", kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "" }, wrapped_master_pw: "", wrapped_privkey: "", pubkey: b64(s, kp.publicKey), kem_pubkey: kem, sig_pubkey: "", session_id: "s" + id } as Me;
+  srv.addUser({ id, email, sig_pubkey: "", identity_sig: "", pubkey: a.pubkey, kem_pubkey: kem });
+  return { user: { id, email, role: "user" }, csrf: "", kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "" }, wrapped_master_pw: "", wrapped_privkey: a.wrapped_privkey, pubkey: a.pubkey, kem_pubkey: kem, sig_pubkey: "", session_id: "s" + id } as Me;
 }
 
 beforeEach(() => {

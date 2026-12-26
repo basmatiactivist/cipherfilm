@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { creationOptions, handoffFits, handoffReturn, handoffWarning, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u } from "./passkeys";
+import { creationOptions, handoffFits, handoffReturn, handoffWarning, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u, unlocks } from "./passkeys";
 
 // The conversions between the server's WebAuthn JSON and what the browser takes, and the Android app's hand-off.
 const bytes = (b: BufferSource) => Array.from(new Uint8Array(b instanceof ArrayBuffer ? b : b.buffer));
@@ -115,6 +115,24 @@ describe("the hand-off page and links made by someone else", () => {
     expect(readHandoff(frag({ op: "create", app: "android", pk: key, options: { challenge: "c" } }))).toBeNull();
     expect(readHandoff(frag({ op: "get", app: "android", pk: "short", options: { challenge: "c" } }))).toBeNull();
     expect(readHandoff(frag({ op: "get", app: "android", options: named }))?.pk).toBeUndefined();
+  });
+
+  it("takes the one-time X-Wing key (xpk) only for a get and of the right length, with or without the older X25519 key", () => {
+    const xpk = "B".repeat(1622), key = "A".repeat(43);
+    const named = { challenge: "c", allowCredentials: [{ id: "k", type: "public-key" }] };
+    const both = readHandoff(frag({ op: "get", app: "android", pk: key, xpk, options: { challenge: "c" } }))!;
+    expect(both.xpk).toBe(xpk);
+    expect(both.pk).toBe(key);
+    expect(unlocks(both)).toBe(true);
+    // a sign-in by passkey alone with the X-Wing key alone (no older key) is an unlock as well
+    const only = readHandoff(frag({ op: "get", app: "android", xpk, options: { challenge: "c" } }))!;
+    expect(only.xpk).toBe(xpk);
+    expect(handoffWarning(only)).toBe("unlocks");
+    expect(readHandoff(frag({ op: "create", app: "android", xpk, options: { challenge: "c" } }))).toBeNull();
+    for (const bad of ["B".repeat(1621), "B".repeat(1623), "B".repeat(1621) + "+", 7]) {
+      expect(readHandoff(frag({ op: "get", app: "android", pk: key, xpk: bad, options: { challenge: "c" } }))).toBeNull();
+    }
+    expect(unlocks(readHandoff(frag({ op: "get", app: "android", options: named }))!)).toBe(false);
   });
 
   it("runs a sign-in by passkey alone only for an app that sent its one-time key", () => {

@@ -15,6 +15,10 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web: a reload now asks for the password again, unless you switch on "Stay unlocked when this tab reloads" under
   Account › Reload (this browser only). It is off after the update also if a reload kept you unlocked before; what the
   browser had kept for that is deleted (docs/CRYPTO.md §6).
+- Post-quantum for the rest: the Android app's passkey step through the browser now seals the passkey's secret to a
+  one-time X-Wing key (an app or server from before still uses the older key until both are updated), and photos an
+  earlier version's backup sealed on a phone that is no longer used are sealed again with X-Wing by any unlocked web
+  or Android app of the account, once they are 30 days old (docs/CRYPTO.md, docs/THREAT_MODEL.md).
 
 ## [2.15.0] - 2026-12-22
 

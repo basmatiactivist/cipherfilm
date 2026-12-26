@@ -168,9 +168,10 @@ func TestRewrapReplacesASealedKey(t *testing.T) {
 		return c.do("POST", "/api/items/"+id+"/rewrap", map[string]any{"wrapped_item_key": key}, csrf)
 	}
 
-	// what the new key must be: version 1, 73 bytes
+	// what the new key must be: version 1, 73 bytes, or version 3, 1209 bytes
 	for _, bad := range []string{keyOf(1, wrappedLen-1), keyOf(1, wrappedLen+1), keyOf(2, wrappedLen), keyOf(3, wrappedLen),
-		keyOf(2, sealedItemKeyLen), keyOf(3, sealedV3ItemKeyLen), "", "!!"} {
+		keyOf(2, sealedItemKeyLen), keyOf(1, sealedV3ItemKeyLen), keyOf(2, sealedV3ItemKeyLen), keyOf(3, sealedV3ItemKeyLen-1),
+		keyOf(3, sealedItemKeyLen), "", "!!"} {
 		if code, _ := rewrap(admin, id, bad, true); code != 400 {
 			t.Fatalf("new key %q...: %d", bad[:min(len(bad), 8)], code)
 		}
@@ -227,6 +228,92 @@ func TestRewrapReplacesASealedKey(t *testing.T) {
 	up := e.newItem(admin, 10)
 	if code, _ := rewrap(admin, up, newKey, true); code != 409 {
 		t.Fatalf("unfinished upload: %d", code)
+	}
+}
+
+// Any unlocked client moves a leftover version-2 key to version 3 (sealed to the X-Wing key): only a version-2 key, as
+// for version 1, counted toward the storage limit, and the change reaches the other devices.
+func TestRewrapToVersion3(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	sealed := keyOf(2, sealedItemKeyLen)
+	id := e.readyItemWithKey(bob, sealed)
+	v3 := keyOf(3, sealedV3ItemKeyLen)
+	rewrap := func(c *client, id, key string) (int, map[string]any) {
+		return c.do("POST", "/api/items/"+id+"/rewrap", map[string]any{"wrapped_item_key": key}, true)
+	}
+	// someone else's item: as if missing
+	if code, _ := rewrap(admin, id, v3); code != 404 {
+		t.Fatalf("foreign: %d", code)
+	}
+	// over the storage limit: refused, nothing changed
+	var used int64
+	e.app.db.QueryRow(`SELECT used_bytes FROM users WHERE email='bob@x.org'`).Scan(&used)
+	e.app.db.Exec(`UPDATE users SET quota_bytes=? WHERE email='bob@x.org'`, used+100)
+	if code, _ := rewrap(bob, id, v3); code != 413 {
+		t.Fatalf("over the limit: %d", code)
+	}
+	if storedKey(e, id) != sealed {
+		t.Fatal("a refused rewrap changed the key")
+	}
+	e.app.db.Exec(`UPDATE users SET quota_bytes=0 WHERE email='bob@x.org'`)
+
+	cur := bob.cursorOf("/api/items")
+	var before int64
+	e.app.db.QueryRow(`SELECT stored_bytes FROM items WHERE id=?`, id).Scan(&before)
+	if code, out := rewrap(bob, id, v3); code != 204 {
+		t.Fatalf("rewrap to v3: %d %v", code, out)
+	}
+	if storedKey(e, id) != v3 {
+		t.Fatal("key not replaced")
+	}
+	var after int64
+	e.app.db.QueryRow(`SELECT stored_bytes FROM items WHERE id=?`, id).Scan(&after)
+	if after != before+int64(len(v3)-len(sealed)) {
+		t.Fatalf("stored bytes %d -> %d", before, after)
+	}
+	r := bob.since("/api/items", cur)
+	if !same(r.items, id) || r.raw["items"].([]any)[0].(map[string]any)["wrapped_item_key"] != v3 {
+		t.Fatalf("change list after rewrap: %v", r.raw)
+	}
+	// a version-3 key is never replaced again: not by version 1 (the uploading phone, later), nor by another version 3
+	for _, k := range []string{keyOf(1, wrappedLen), keyOf(3, sealedV3ItemKeyLen)} {
+		if code, out := rewrap(bob, id, k); code != 409 || out["code"] != "not_sealed" {
+			t.Fatalf("after v3: %d %v", code, out)
+		}
+	}
+	if storedKey(e, id) != v3 {
+		t.Fatal("the v3 key was replaced")
+	}
+}
+
+// The uploading phone (version 1) and another device (version 3) moving the same key at the same time: exactly one
+// wins, the other gets 409, and the key is the winner's.
+func TestRewrapRaceOfVersion1AndVersion3(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	other := e.login("admin@x.org", ab) // another device of the same account
+	for round := range 6 {
+		id := e.readyItemWithKey(admin, keyOf(2, sealedItemKeyLen))
+		k1, k3 := keyOf(1, wrappedLen), keyOf(3, sealedV3ItemKeyLen)
+		var wg sync.WaitGroup
+		codes := make([]int, 2)
+		for i, c := range []struct {
+			cl  *client
+			key string
+		}{{admin, k1}, {other, k3}} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				codes[i], _ = c.cl.do("POST", "/api/items/"+id+"/rewrap", map[string]any{"wrapped_item_key": c.key}, true)
+			}()
+		}
+		wg.Wait()
+		got := storedKey(e, id)
+		if !((codes[0] == 204 && codes[1] == 409 && got == k1) || (codes[0] == 409 && codes[1] == 204 && got == k3)) {
+			t.Fatalf("round %d: codes %v, key v%d", round, codes, func() byte { b, _ := b64.DecodeString(got); return b[0] }())
+		}
 	}
 }
 

@@ -166,7 +166,11 @@ const RETURN: Record<HandoffApp, string> = {
 /** What an app hands to /passkey in the address's fragment (never sent to the server): what to do, the options, which
  *  app it is, and a random state its answer must carry back, so the app takes only the answer to its
  *  own request. */
-export interface Handoff { op: "get" | "create"; options: J; app: HandoffApp; state?: string; pk?: string }
+export interface Handoff { op: "get" | "create"; options: J; app: HandoffApp; state?: string; pk?: string; xpk?: string }
+/** A one-time X-Wing public key in base64url (crypto/handoff.ts HANDOFF_XPK_B64_LEN). */
+const XPK = /^[A-Za-z0-9_-]{1622}$/;
+/** Whether the hand-off asks for an unlock: the passkey's secret, sealed to the app's one-time key. */
+export const unlocks = (h: Handoff): boolean => !!(h.pk || h.xpk);
 
 const own = (o: unknown, k: string) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
 /** Only the fields the server's options have (server/passkeys.go): a link made by someone else can't add a user name
@@ -188,13 +192,16 @@ export function readHandoff(hash: string): Handoff | null {
     const app: unknown = h.app;
     if (typeof app !== "string" || !own(RETURN, app)) return null;
     if (h.state !== undefined && !(typeof h.state === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(h.state))) return null;
-    // pk: an unlock (passkey unlock): the app's one-time public key, which the passkey's secret is sealed to
+    // an unlock (passkey unlock): the app's one-time public keys, which the passkey's secret is sealed to. xpk, X-Wing
+    // (crypto/handoff.ts), from this version's apps; pk, X25519, from 2.15.0 and older (this version's apps send both,
+    // for a server from before), answered only when there is no xpk
     if (h.pk !== undefined && !(h.op === "get" && typeof h.pk === "string" && /^[A-Za-z0-9_-]{43}$/.test(h.pk))) return null;
+    if (h.xpk !== undefined && !(h.op === "get" && typeof h.xpk === "string" && XPK.test(h.xpk))) return null;
     // a sign-in by passkey alone (no passkeys named: any of the person's) only for an app that sent its one-time key: the
     // answer then signs in and unlocks, and a link made by someone else must not be able to ask for it bare
     const named = Array.isArray(h.options.allowCredentials) && h.options.allowCredentials.length > 0;
-    if (h.op === "get" && !named && !h.pk) return null;
-    return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), ...(h.pk ? { pk: h.pk } : {}) };
+    if (h.op === "get" && !named && !h.pk && !h.xpk) return null;
+    return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), ...(h.pk ? { pk: h.pk } : {}), ...(h.xpk ? { xpk: h.xpk } : {}) };
   } catch { /* not a hand-off */ }
   return null;
 }
@@ -204,7 +211,7 @@ export function readHandoff(hash: string): Handoff | null {
  *  chooses) doesn't make it less, so every "get" is said to sign in; one with the app's one-time key also unlocks. */
 export function handoffWarning(h: Handoff): "unlocks" | "signsIn" | null {
   if (h.op !== "get") return null;
-  return h.pk ? "unlocks" : "signsIn";
+  return unlocks(h) ? "unlocks" : "signsIn";
 }
 
 /** Whether the app the hand-off names can be on this device (ua: the browser's user agent): the Android app's answer

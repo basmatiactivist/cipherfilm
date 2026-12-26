@@ -1,10 +1,13 @@
 name: CodeQL
-# Static analysis of the server (Go), the web and Android JavaScript/TypeScript, and the workflows themselves. GitHub
-# runs it for free on public repositories only; on a private one the jobs are skipped.
+# Static analysis of the server (Go), the web and Android JavaScript/TypeScript, the Android app's native module
+# (Kotlin, mobile/modules/cf-native) and the workflows themselves. GitHub runs it for free on public repositories only;
+# on a private one the jobs are skipped.
 on:
-  # text and docs/ aren't code: nothing to analyze
+  # text and docs/ aren't code: nothing to analyze on master
   push: { branches: [master], paths-ignore: ["**/*.md", "docs/**"] }
-  pull_request: { branches: [master], paths-ignore: ["**/*.md", "docs/**"] }
+  # every pull request, docs only too: the master ruleset requires CodeQL results (docs/RELEASING.md), and a pull
+  # request without an analysis would wait for them
+  pull_request: { branches: [master] }
   schedule: [{ cron: "23 4 * * 1" }]
 permissions:
   contents: read
@@ -35,3 +38,55 @@ jobs:
         run: for d in server tools/decrypt tools/upload; do (cd $d && go build ./...); done
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with: { category: "/language:${{ matrix.language }}" }
+
+  kotlin:
+    # The Kotlin of the native module, the Android code that handles keys, decrypted files and the network. CodeQL
+    # reads Kotlin only from a real compilation, so this builds, but only as far as compiling that module: prebuild
+    # as in ci.yml's android job (no secrets, no environment, debug variant), then two Gradle runs. The first, before
+    # CodeQL starts watching, compiles what the module depends on (React Native, Expo modules); the second, watched,
+    # compiles only cf-native again (--rerun), in Gradle's own process (in-process Kotlin compiler, no daemons), so
+    # CodeQL sees all of it and nothing of node_modules. Not needed for compiling Kotlin, so left out: the NDK (no
+    # C is compiled), libsodium (the build only checks the .so is there: an empty placeholder, as in ci.yml; this
+    # build is never shipped), Metro and the APK.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      GRADLE_DIST: gradle-9.4.1-bin.zip  # the same pinned Gradle as android.yml
+      GRADLE_SHA256: 2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "26", package-manager-cache: false }
+      - name: JavaScript dependencies and native project
+        run: |
+          cd mobile && npm ci --ignore-scripts
+          CF_VERSION=0.0.1 npx expo prebuild --platform android --clean --no-install
+          mkdir -p modules/cf-native/android/src/main/jniLibs/arm64-v8a
+          : > modules/cf-native/android/src/main/jniLibs/arm64-v8a/libsodium.so
+      - name: Gradle only with the pinned hash
+        run: |
+          props=mobile/android/gradle/wrapper/gradle-wrapper.properties
+          grep -qx "distributionUrl=https\\\\://services.gradle.org/distributions/$GRADLE_DIST" "$props" \
+            || { echo "the wrapper wants another Gradle: pin its hash here and in android.yml"; grep distributionUrl "$props"; exit 1; }
+          echo "distributionSha256Sum=$GRADLE_SHA256" >> "$props"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with: { cache-disabled: true, validate-wrappers: true }
+      - name: Compile what the module depends on (not analyzed)
+        working-directory: mobile/android
+        run: ./gradlew :cf-native:compileDebugKotlin --no-daemon -PreactNativeArchitectures=arm64-v8a --console=plain
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with: { languages: java-kotlin, build-mode: manual, queries: security-extended }
+      - name: Compile the native module (analyzed)
+        working-directory: mobile/android
+        run: |
+          ./gradlew :cf-native:compileDebugKotlin --rerun --no-daemon --no-build-cache \
+            -Pkotlin.compiler.execution.strategy=in-process -PreactNativeArchitectures=arm64-v8a --console=plain
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with: { category: "/language:java-kotlin" }

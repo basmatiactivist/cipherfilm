@@ -108,6 +108,11 @@ P = id16(user_id) ‖ u16(len(email)) ‖ email (normalised, UTF-8) ‖ sig_pubk
 identity_sig = sign("cipherfilm/identity/v1", P)
 ```
 
+A device signs the statement only over keys it computes itself: the X25519 key from the account's wrapped private
+key opened with the master key, the X-Wing key and the signing key from the master key, the e-mail the unlock is
+bound to. When the server's copy of the X25519 or X-Wing key differs from those, it signs nothing (and tries again at
+the next unlock), so a server that keeps or hands out another X-Wing key never gets the account's signature over it.
+
 The server stores `users.sig_pubkey` and `users.identity_sig` and hands both out with an account's public keys. A
 client sets them when missing (like `kem_pubkey`, docs/CRYPTO.md §3) with `PUT /api/me/sig-pubkey`. The server checks
 the signature itself (Go 1.27 has `crypto/mldsa` and `crypto/ed25519`, §11.3), so garbage can't be published. Because

@@ -58,6 +58,22 @@ describe("the signing key at unlock (§2.2, §2.3)", () => {
     expect(srv.log.find((x) => x.path === "/api/me/sig-pubkey")!.body.current_auth).toBe("proof");
   });
 
+  it("never signs over an X-Wing or X25519 key the server says but this browser doesn't compute", async () => {
+    // the server keeps its own X-Wing key (refusing the browser's) and hands it out as the account's
+    srv.as(a);
+    mem.me = { ...a.me, kem_pubkey: b.pub.kem_pubkey, identity_sig: "", session_id: "x6" };
+    await syncSigKey(mem.me, a.master);
+    expect(sigState()).toBe("error");
+    expect(srv.log.some((x) => x.path === "/api/me/sig-pubkey")).toBe(false);
+    srv.as(a);
+    mem.me = { ...a.me, pubkey: b.pub.pubkey, identity_sig: "", session_id: "x7" };
+    await syncSigKey(mem.me, a.master);
+    expect(sigState()).toBe("error");
+    expect(srv.log.some((x) => x.path === "/api/me/sig-pubkey")).toBe(false);
+    mem.me = { ...a.me, kem_pubkey: b.pub.kem_pubkey };
+    await expect(replaceSigKey({ current_auth: "proof" })).rejects.toThrow(/keys on the server/);
+  });
+
   it("does nothing on a server without sharing", async () => {
     srv.as(a);
     mem.me = { ...a.me, sig_pubkey: undefined, session_id: "x5" };

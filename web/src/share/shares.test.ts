@@ -7,7 +7,7 @@ import type { Item } from "../items";
 import type { ItemMeta } from "../media";
 import { checkIdentity, contactList, pinContact } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, leave, loadShareItems, loadShares, planAdd, removeMember, rotate, setRole, shareById,
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, planAdd, removeMember, rotate, setRole, shareById,
   shareKeyOf, ShareError, updateSharedCopies,
 } from "../shares";
 import { FakeServer, hexId, makeAccount, type Account } from "./fakeserver";
@@ -286,6 +286,22 @@ describe("the new key after a removal (§3.8)", () => {
     expect(srv.log.some((x) => x.method === "DELETE" && x.path === `/api/shares/${ALBUM}/items/${bad.id}`)).toBe(true);
     const items = await loadShareItems(shareById(ALBUM)!);
     expect(items.map((i) => [i.id, !!i.broken])).toEqual([[good.id, false]]);
+  });
+
+  it("adds wait while a new key is due: a member is asked to try again, the owner makes the key first", async () => {
+    await sharedWithMember(ROLE.add);
+    const fake = srv.shares.get(ALBUM)!;
+    fake.needs_rotation = true;
+    await expect(addPlanned(shareById(ALBUM)!, planAdd([photo(3)], false), false)).rejects.toThrow(KeyRenewing);
+    expect(fake.rows.size).toBe(0);
+    srv.as(owner);
+    await loadShares();
+    expect(await addPlanned(shareById(ALBUM)!, planAdd([photo(4)], false), false)).toBe(1);
+    expect(fake.epoch).toBe(2);
+    expect(fake.needs_rotation).toBe(false);
+    const puts = srv.log.filter((x) => x.method === "PUT" && x.path === `/api/shares/${ALBUM}/items`);
+    expect(puts.at(-1)!.body.epoch).toBe(2);
+    expect((await loadShareItems(shareById(ALBUM)!)).map((i) => [i.id, !!i.broken])).toEqual([[photo(4).id, false]]);
   });
 
   it("the next roster's seq comes from the signed roster, not from the server's word", async () => {

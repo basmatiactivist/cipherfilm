@@ -1381,6 +1381,35 @@ func TestRotationReplacedByAnotherStart(t *testing.T) {
 	}
 }
 
+// Photos added after someone lost access, before the new key, would be wrapped under the key they still hold: refused
+// (as invitations and links are) until the owner's new epoch.
+func TestAddsWaitForTheNewKey(t *testing.T) {
+	e, p := sharingEnv(t, 2)
+	owner, m1, m2 := p[0], p[1], p[2]
+	m := e.newShare(owner, "album")
+	m.join(m1, roleAdd)
+	m.join(m2, roleView)
+	m.remove(m2.id)
+	if !e.shareRow(m.id).NeedsRot {
+		t.Fatal("no new key due after the removal")
+	}
+	for _, who := range []*sharer{m1, owner} {
+		if code, out := m.add(who, 1, e.readyItem(who.c)); code != 409 || out["code"] != "needs_rotation" {
+			t.Fatalf("%s adds while the new key is due: %d %v", who.email, code, out)
+		}
+	}
+	var n int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM share_items WHERE share_id=?`, m.id).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d rows went in", n)
+	}
+	m.rotate()
+	if code, out := m.add(m1, 1, e.readyItem(m1.c)); code != 200 {
+		t.Fatalf("add after the new key: %d %v", code, out)
+	}
+	checkCounters(e, "after the adds")
+}
+
 // Rotation, adds and a removal at once: every commit sees a consistent set, and no row of a removed member stays.
 func TestRotationRacesWithAddsAndRemoval(t *testing.T) {
 	e, p := sharingEnv(t, 2)

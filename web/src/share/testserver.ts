@@ -84,6 +84,7 @@ export class TestServer {
     if (rest === "" && method === "DELETE") { this.shares.delete(sh.id); this.dropSessions(sh.id); return ok({ ok: true }); }
     if (rest === "items" && method === "PUT") {
       if (body.epoch !== sh.epoch) return err(409, "the album's key changed", { code: "epoch_changed" });
+      if (sh.needs_rotation) return err(409, "the album's key is being renewed", { code: "needs_rotation" });
       for (const it of body.items) {
         if (!this.blobs.has(it.id)) return err(404, "not found");
         sh.rows.set(it.id, { key_wrap: it.key_wrap, meta_enc: it.meta_enc, orig: it.orig, added_at: this.now });

@@ -1250,6 +1250,12 @@ func (a *App) addShareItems(w http.ResponseWriter, r *http.Request, u *user, s *
 		writeJSON(w, 409, map[string]any{"error": "the album's key changed; load it again", "code": "epoch_changed", "epoch": cur.Epoch})
 		return
 	}
+	// someone lost access and still holds the current key: nothing new goes in under it until the owner's new epoch
+	// (as for invitations and links)
+	if cur.NeedsRot {
+		writeJSON(w, 409, map[string]string{"error": "the album's key is being renewed; try again after", "code": "needs_rotation"})
+		return
+	}
 	var inShare, mine int64
 	tx.QueryRow(`SELECT COUNT(*) FROM share_items WHERE share_id=?`, sh.ID).Scan(&inShare)
 	tx.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE i.user_id=?`, u.ID).Scan(&mine)

@@ -67,13 +67,21 @@ export function shareRow(s: Sodium, key: Uint8Array, shareId: string, epoch: num
   };
 }
 
+/** Photos can't go in while the album waits for its new key (someone lost access and still holds this one): a wait,
+ *  not a failure. The owner's own phone makes the key and goes on; a member is asked to try again in a moment. */
+export class KeyRenewing extends Error {
+  constructor() { super(t("The album's key is being renewed. Try again in a moment.")); }
+}
+
 /** Sends the rows, 500 at a time. At a new epoch meanwhile (409 epoch_changed) the share is loaded again and the rest
- *  wrapped under its new key. */
+ *  wrapped under its new key. A new key due (409 needs_rotation): the owner makes it first, once; a member gets
+ *  KeyRenewing. */
 export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], includePlaces: boolean, onProgress?: (done: number, total: number) => void): Promise<number> {
   const u: Unlock = currentUnlock();
   const s = await getSodium();
   let share = sh;
   let done = 0;
+  let renewed = false;
   for (let i = 0; i < rows.length;) {
     if (!share.key) throw new Error(t("This shared album couldn't be verified."));
     const part = rows.slice(i, i + BATCH);
@@ -86,6 +94,16 @@ export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], in
       if (code === "epoch_changed") {
         const again = (await refreshShares()).find((x) => x.id === share.id);
         if (!again || again.epoch === share.epoch) throw e;
+        share = again;
+        continue;
+      }
+      if (code === "needs_rotation") {
+        if (share.state !== "owner" || renewed) throw new KeyRenewing();
+        renewed = true;
+        const { rotate } = await import("./sharesUpkeep");
+        await rotate(share.id).catch(() => false);
+        const again = (await refreshShares()).find((x) => x.id === share.id);
+        if (!again || again.needsRotation) throw new KeyRenewing();
         share = again;
         continue;
       }

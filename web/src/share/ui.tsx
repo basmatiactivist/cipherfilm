@@ -20,7 +20,7 @@ import { ROLE, type Role } from "../crypto/share";
 import type { Identity, PublicKeys } from "../crypto/contacts";
 import { checkIdentity, pinContact, safetyCodeWith } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, leave, loadShareItems, loadShares, onShares, placesDefault, planAdd, rememberPlaces,
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, onShares, placesDefault, planAdd, rememberPlaces,
   removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
 } from "../shares";
 
@@ -421,7 +421,11 @@ export function SharedAlbum(p: SharedAlbumProps) {
     p.setNote("Removed from the album. It's still in its owner's library.");
   };
   const added = async (plan: AddPlan, places: boolean) => {
-    const n = await addToShared(share, plan, places);
+    let n: number;
+    try { n = await addToShared(share, plan, places); } catch (e) {
+      if (e instanceof KeyRenewing) { p.setNote(e.message); return; } // a wait, not an error
+      throw e;
+    }
     await refresh();
     p.setNote(n ? `Added ${plural(n, "photo")} to “${share.name}”.` : "Nothing was added.");
     if (owner) p.onAlbumChanged();

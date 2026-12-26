@@ -30,7 +30,9 @@ import { emptyContacts, type PublicKeys } from "@crypto/contacts";
 import { ApiError } from "./api";
 import { openShare, signRoster, type Ctx, type RawShare } from "./shares";
 import { rotate, rotationDropped } from "./sharesUpkeep";
+import { addRows, KeyRenewing } from "./shareAdd";
 import type { Unlock } from "./unlock";
+import type { Item } from "./library";
 
 let s: Sodium;
 const hexId = (n: number) => n.toString(16).padStart(32, "0");
@@ -139,6 +141,12 @@ function row(n: number) {
   fake.rows.set(id, b64(s, wrapShareItemKey(s, ik, fake.ownerKey(), SHARE, fake.epoch, id)));
   return id;
 }
+function item(n: number): Item {
+  const id = hexId(0x200 + n);
+  const ik = s.randombytes_buf(32);
+  items.set(id, ik);
+  return { id, kind: "image", itemKey: ik, meta: { name: `p${n}.jpg`, mime: "image/jpeg", size: 10 } } as unknown as Item;
+}
 
 beforeAll(async () => { s = await getSodium(); });
 beforeEach(() => {
@@ -200,5 +208,25 @@ describe("the new key (section 3.8)", () => {
     expect(fake.calls.some((c) => c.method === "DELETE" && c.path === `/api/shares/${SHARE}/items/${bad}`)).toBe(true);
     expect(fake.epoch).toBe(2);
     expect(s.memcmp(unwrapShareItemKey(s, unb64(s, fake.rows.get(good)!), fake.ownerKey(), SHARE, 2, good), items.get(good)!)).toBe(true);
+  });
+});
+
+describe("adds while a new key is due (409 needs_rotation)", () => {
+  it("a member is told calmly to try again; nothing goes in under the old key", async () => {
+    fake.needs = true;
+    viewer = member;
+    const sh = fake.open();
+    expect(sh.problem).toBeUndefined();
+    await expect(addRows(sh, [{ item: item(1), orig: 1 }], false)).rejects.toBeInstanceOf(KeyRenewing);
+    expect(fake.rows.size).toBe(0);
+  });
+
+  it("the owner's phone makes the new key first, then adds under it", async () => {
+    row(1);
+    fake.needs = true;
+    const it = item(2);
+    expect(await addRows(fake.open(), [{ item: it, orig: 1 }], false)).toBe(1);
+    expect(fake.epoch).toBe(2);
+    expect(s.memcmp(unwrapShareItemKey(s, unb64(s, fake.rows.get(it.id)!), fake.ownerKey(), SHARE, 2, it.id), it.itemKey!)).toBe(true);
   });
 });

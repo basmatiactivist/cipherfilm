@@ -40,7 +40,7 @@ import { ReviewsDialog, ReviewsRow } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, RecapRow, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
 import { AddDialog, addToShared, Invitations, ShareAlbumButton, SharedAlbum, SharedWithMe, SigKeyWarning, useShares } from "./share/ui";
-import { upkeep, type Share } from "./shares";
+import { KeyRenewing, upkeep, type Share } from "./shares";
 import { loadContacts } from "./contacts";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
@@ -1086,7 +1086,13 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       {ctx && libraryView && <ContextMenu x={ctx.x} y={ctx.y} title={ctx.kind === "album" ? "Album actions" : "Photo actions"} items={ctxItems()} onClose={() => setCtx(null)} />}
       {addShared && (
         <AddDialog share={addShared.share} items={addShared.items} onClose={() => setAddShared(null)}
-          onDone={async ({ plan, places }) => { const n = await addToShared(addShared.share, plan, places); await refreshAlbums(); endSelect(); setAddShared(null); setNote({ text: n ? `Added ${n} to “${addShared.share.name}”.` : "Nothing was added." }); }} />
+          onDone={async ({ plan, places }) => {
+            let n: number;
+            try { n = await addToShared(addShared.share, plan, places); } catch (e) {
+              if (e instanceof KeyRenewing) { setAddShared(null); setNote({ text: e.message }); return; } // a wait, not an error
+              throw e;
+            }
+            await refreshAlbums(); endSelect(); setAddShared(null); setNote({ text: n ? `Added ${n} to “${addShared.share.name}”.` : "Nothing was added." }); }} />
       )}
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
       {report && <ReportDialog serverVersion={mem.me?.server_version} onClose={() => setReport(false)} />}

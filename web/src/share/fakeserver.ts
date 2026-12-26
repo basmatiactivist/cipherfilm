@@ -141,6 +141,7 @@ export class FakeServer {
     if (rest === "/items" && method === "GET") return json(200, { items: [...sh.rows.values()] });
     if (rest === "/items" && method === "PUT") {
       if (body.epoch !== sh.epoch || this.refuseNextAdd) { this.refuseNextAdd = false; return json(409, { error: "x", code: "epoch_changed" }); }
+      if (sh.needs_rotation) return json(409, { error: "x", code: "needs_rotation" });
       const mm = sh.members.get(me);
       if (!owner && !(mm?.state === "joined" && mm.role === "add")) return json(403, { error: "x", code: "view_only" });
       for (const it of body.items) sh.rows.set(it.id, { id: it.id, kind: "image", size: 1000, segment_count: 1, has_thumb: true, has_preview: true, created_at: 1, added_by: me, added_at: 2, key_wrap: it.key_wrap, meta_enc: it.meta_enc, orig: !!it.orig });

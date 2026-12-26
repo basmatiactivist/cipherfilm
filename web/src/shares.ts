@@ -665,7 +665,9 @@ export const placesDefault = (): boolean => { try { return localStorage.getItem(
 export const rememberPlaces = (on: boolean) => { try { on ? localStorage.setItem(PLACES, "1") : localStorage.removeItem(PLACES); } catch { /* storage off */ } };
 
 /** Adds the account's own photos to a share as planned: each key wrapped under K_S, the shared copy of its metadata,
- *  whether members get the original. A new epoch meanwhile (409 epoch_changed): the share loads again, once more. */
+ *  whether members get the original. A new epoch meanwhile (409 epoch_changed): the share loads again, once more.
+ *  A new key due (409 needs_rotation: someone lost access and still holds this one): the owner makes it first and
+ *  goes on; a member is asked to try again once the owner's device has made it. */
 export async function addPlanned(share: Share, plan: AddPlan, places: boolean): Promise<number> {
   if (!plan.add.length) return 0;
   if (!share.canAdd) throw new ShareError(share.frozen ? "Sharing is turned off on this server, so nothing can be added." : "You can view this album but not add to it.");
@@ -682,13 +684,26 @@ export async function addPlanned(share: Share, plan: AddPlan, places: boolean): 
       for (let i = 0; i < rows.length; i += ADD_BATCH) await api("PUT", `/api/shares/${sh.id}/items`, { epoch: sh.epoch, items: rows.slice(i, i + ADD_BATCH) });
       break;
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 409 && e.code === "epoch_changed") || tries >= 1) throw e;
-      const again = (await loadShares()).find((x) => x.id === sh.id);
+      const due = e instanceof ApiError && e.status === 409 && e.code === "needs_rotation";
+      if (due && (sh.state !== "owner" || tries >= 1)) throw new KeyRenewing();
+      if (!due && !(e instanceof ApiError && e.status === 409 && e.code === "epoch_changed")) throw e;
+      if (tries >= 1) throw e;
+      let again = (await loadShares()).find((x) => x.id === sh.id);
       if (!again || again.problem) throw e;
+      if (due && again.state === "owner" && (again.needsRotation || again.nextEpoch)) {
+        await rotate(again);
+        again = shareById(sh.id);
+        if (!again || again.problem) throw e;
+      }
       sh = again;
     }
   }
   return plan.add.length;
+}
+
+/** Photos can't go in while the album waits for its new key (someone lost access): not an error, a wait. */
+export class KeyRenewing extends ShareError {
+  constructor() { super("The album's key is being renewed after someone left. Try adding these photos again in a moment."); }
 }
 
 /** Takes a photo out of the share (never deletes it): the owner any, a member only their own. */

@@ -389,8 +389,9 @@ while the owner was away:
 3. `POST /api/shares/{id}/rotate/commit {epoch, rotation, name_enc, owner_wrap, grants: {user_id: grant}, links: {link_id:
    wrapped_key}, roster, roster_sig}`. The server swaps everything in one transaction: `key_wrap = next_wrap` for every
    row, new grants for every remaining member, new link keys, new name, new roster, `epoch = n+1`, clears
-   `next_epoch` and `needs_rotation`. If any row has no `next_wrap` (a member added a photo meanwhile, still under epoch
-   n), it answers 409 `{missing: [ids]}`; the device wraps those and commits again.
+   `next_epoch` and `needs_rotation`. If any row has no `next_wrap` (a photo added meanwhile, still under epoch n: by a
+   rotation the owner started without one being due, as adds wait while `needs_rotation` is set), it answers 409
+   `{missing: [ids]}`; the device wraps those and commits again.
 4. Members' devices see the epoch change (`shares` topic), reload the share, open their new grant.
 
 Cost: one 73-byte wrap per photo. 10,000 photos ≈ 1 MB up and a few seconds of client work.
@@ -659,7 +660,7 @@ else 404.
 | `POST /api/shares/{id}/accept` | invited | → 200; notice to the owner |
 | `DELETE /api/shares/{id}/members/{uid}` | owner (anyone but self), or the member self (leave/decline) | → 200; the person's rows in that share go; `needs_rotation`. Notice to the removed person or the owner. The owner sends a new `roster` with it (body `{roster, roster_sig}`); a member leaving sends none, the owner's device signs the next roster at the new epoch. |
 | `GET /api/shares/{id}/items` | owner, joined | `?after=` pages (2,000 rows / 4 MiB, as `/api/items`) or `?since=<cursor>` → `{items: [{id, kind, size, segment_count, has_thumb, has_preview, created_at, added_by: user_id, added_at, key_wrap, meta_enc, orig}], removed: [ids], cursor, next, reset}`. `reset` also after an epoch change. Runs under `listing()`. |
-| `PUT /api/shares/{id}/items` | owner, joined | `{epoch, items: [{id, key_wrap, meta_enc, orig}]}` (≤ 500) → 200. Own, finished, not trashed. 409 `epoch_changed`; 413 over the storage limit. |
+| `PUT /api/shares/{id}/items` | owner, joined | `{epoch, items: [{id, key_wrap, meta_enc, orig}]}` (≤ 500) → 200. Own, finished, not trashed. 409 `epoch_changed`; 409 `needs_rotation` while a new key is due (someone lost access and still holds the current one: added after the owner's new epoch); 413 over the storage limit. |
 | `PUT /api/shares/{id}/items/{item}/meta` | the item's owner | `{meta_enc, base?}` → 200; 409 when `base` doesn't match (as `putMeta`) |
 | `DELETE /api/shares/{id}/items/{item}` | share owner: any; member: own | → 200 |
 | `GET /api/shares/{id}/items/{item}/thumb`, `/preview`, `/segments/{n}` | owner, joined | the item's files, as `getBlob`; segments only if `orig = 1` or the caller owns the item |

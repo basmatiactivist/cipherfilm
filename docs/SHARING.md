@@ -331,6 +331,8 @@ writes it from the item's decrypted metadata:
 - Always dropped: `orig` (values before an edit), `make`, `model`, `sha256`, `archived`, `locked`, and any field this
   version doesn't know (an allow-list, so a future field doesn't leak by default).
 - `gps`: kept only if the person ticked **"Include places"** in the add dialog. Off by default, remembered per device.
+  A place the person removed from a photo stays out, "Include places" or not, and so does that photo's original
+  (the file still holds the place): members get the preview, a video asks.
 
 The original file can carry the place too (EXIF GPS in a photo, the location atom in a video). Thumbnails and previews
 don't: the apps draw them anew from pixels (canvas / Android bitmap), so they carry no EXIF. WP4 adds a test that

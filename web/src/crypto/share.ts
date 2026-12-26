@@ -193,11 +193,13 @@ export function fileHasPlace(meta: { gps?: unknown; orig?: unknown } | null | un
 /**
  * May members fetch the original file (section 3.6)? The original can carry the place (EXIF, a video's location
  * atom), thumbnails and previews don't; "remove place" changes only the metadata, so a place removed counts too
- * (fileHasPlace). 1: yes; 0: no, members get the preview (an image with a place, places not included); "ask": a video
+ * (fileHasPlace), and a place removed keeps the original back even when places are included. 1: yes; 0: no, members get the preview (an image with a place, places not included); "ask": a video
  * with a place, places not included (its preview is a still): the person decides.
  */
 export function origFor(meta: { gps?: unknown; orig?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
-  if (includePlaces || !fileHasPlace(meta)) return 1;
+  // a place the person removed stays removed, "Include places" or not: the original still carries it
+  const removed = meta.gps == null && fileHasPlace(meta);
+  if (!fileHasPlace(meta) || (includePlaces && !removed)) return 1;
   return kind === "video" ? "ask" : 0;
 }
 

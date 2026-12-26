@@ -371,14 +371,15 @@ describe("planning what goes in (§3.6)", () => {
     expect(on.withoutOriginal).toBe(0);
   });
 
-  it("a place removed from a photo still keeps its original back: the file holds the place", () => {
+  it("a place removed from a photo keeps its original back, places included or not: the file holds the place", () => {
     const removed = photo(1, { orig: { gps: { lat: 47, lon: 8 } } } as any);
     const vid = photo(2, { orig: { gps: { lat: 47, lon: 8 } } } as any, "video");
     const plan = planAdd([removed, vid], false);
     expect(plan.add.map((a) => [a.it.id, a.orig])).toEqual([[removed.id, 0]]);
     expect(plan.withoutOriginal).toBe(1);
     expect(plan.leftOut).toEqual([vid]);
-    expect(planAdd([removed], true).add[0].orig).toBe(1);
+    // with places included too: the person took this place out
+    expect(planAdd([removed], true).add[0].orig).toBe(0);
   });
 
   it("an edit updates the shared copy, keeping the place out when it was left out", async () => {

@@ -122,7 +122,8 @@ describe("shared metadata", () => {
     expect(fileHasPlace(undefined)).toBe(false);
     expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, false, "image")).toBe(0);
     expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, false, "video")).toBe("ask");
-    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, true, "image")).toBe(1);
+    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, true, "image")).toBe(0);
+    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, true, "video")).toBe("ask");
   });
 
   test("round trip under the item key, bound to share and item; decrypting drops fields outside the list again", () => {

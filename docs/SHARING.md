@@ -754,6 +754,10 @@ else 404.
 | `POST /api/link/thumbs` | as `/api/items/thumbs` |
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
 
+Blocking, reports and the sharing rules have routes of their own (§17). `POST /api/shares`, `POST …/members`,
+`POST …/accept` and `POST …/links` answer 403 `{code: "sharing_rules", rules_version}` until the caller accepted the
+current rules.
+
 Every signed field the server stores (`roster`) it also parses: share id, owner id, kind, epoch must match; `seq` must
 be stored `seq + 1`; the member list must equal the members after the change; the link list must equal the links
 after the change; `H(grant)` of the changed member must match; the signature must verify against the owner's
@@ -794,7 +798,8 @@ unknown topic makes an old-style client load nothing.
 In a sharing part of the log of its own (kept apart from the administrative events and from people's sign-in changes,
 each trimmed to its own newest 500, so making and revoking links again and again pushes out neither): "shared an album
 with {email}", "removed {email} from a shared album", "left a shared album of {email}", "joined a shared album of
-{email}", "stopped sharing an album", "made a share link", "revoked a share link". "changed their sharing key" (the
+{email}", "stopped sharing an album", "made a share link", "revoked a share link", "reported someone" (with the
+reason, never the note; §17). "changed their sharing key" (the
 step-up replacement of §2.3) goes with the sign-in changes. In both parts people write, one account keeps at most its
 newest 100 entries. Never names, never counts of photos.
 
@@ -1290,3 +1295,85 @@ No migration of existing data. The pins watcher's libsodium issue closes with WP
    and password, are part of WP7, with the same formats and checks as the web (WP2's link crypto is shared code). The
    Android link UI hands the link to Android's share sheet; the fragment never goes to the server or a log.
 9. **libsodium 1.0.23** is built in now on this branch; the 7-day cooldown is checked again before any release.
+
+## 17. Safety: sharing rules, blocking, reports (Google Play's User Generated Content policy)
+
+Built 2026-12-26 (server `server/safety.go`, web `web/src/share/safety.ts`, `safetyui.tsx`, `adminreports.tsx`,
+Android `mobile/src/safety.ts`, `SafetyDialogs.tsx`). The developer can't see shared content: it is end-to-end
+encrypted on servers the users or their administrator run. So reports and moderation go to **that server's
+administrators**, who already run the server and can turn sharing off for an account (§16 decision 4).
+
+### 17.1 Sharing rules, accepted once per account
+
+Before the first share of an album, invitation, accepting an invitation or link, the apps show a short screen that
+can't be skipped: "I agree" goes on, "Not now" cancels what needed it.
+
+- Share only what you have the right to share. Nothing illegal.
+- Never anything that sexualises minors.
+- No harassment, threats or hate.
+- The administrator of this server can turn sharing off for an account and sees the reports people send. They can't
+  see your photos.
+- You are responsible for what you share.
+
+The server keeps the accepted version and when (`users.sharing_rules`, `users.sharing_rules_at`;
+`sharingRulesVersion`, now 1). `POST /api/shares`, `POST /api/shares/{id}/members`, `POST /api/shares/{id}/accept` and
+`POST /api/shares/{id}/links` answer 403 `{code: "sharing_rules", rules_version}` until the current version is
+accepted; the apps then show the rules and try once more. Raising the version asks everyone again. Declining an
+invitation, leaving, removing, revoking and stopping sharing need no rules: no one is held in a share by them.
+
+| Route | Body → answer |
+|---|---|
+| `GET /api/me/sharing` | → `{rules_version, rules_accepted, rules_accepted_at, rules_ok, blocked: [{user_id, email, at}]}` |
+| `POST /api/me/sharing/rules` | `{version}` → 204; 409 `{code: "rules_version", rules_version}` when it isn't the server's |
+
+### 17.2 Blocking a person
+
+From an invitation, from a shared album's people (also the owner, for a member), and listed with Unblock under
+Account › Sharing. Only someone one shares with (owner or member of a share both are in, invited or joined) can be
+blocked; a block already made is kept.
+
+| Route | Body → answer |
+|---|---|
+| `POST /api/me/blocks` | `{user_id}` → 204 (again: 204); 404 for an account one doesn't share with; 400 for oneself |
+| `DELETE /api/me/blocks/{uid}` | → 204 |
+
+What a block does (table `blocks(user_id, blocked_id, at)`, both cascading with the accounts):
+
+- **Open invitations from them** to the blocker end as a decline would: the owner sees the person gone, gets the usual
+  "left" notice, the log the usual "left a shared album of". Nothing tells a decline and a block apart.
+- **New invitations from them** are stored and answered exactly as any other (201, listed as invited for the owner),
+  so they look sent. The blocker isn't told (no notice) and doesn't see them (`GET /api/shares` leaves them out, accept
+  answers 404); they don't take the blocker's open-invitation slots. Unblocking shows them again.
+- **Their sharing notices** to the blocker are dropped, and the ones the blocker had go at the block.
+- **The lookup** (`/api/users/lookup`) answers as before, for both: being blocked shows nowhere.
+- **Inviting someone one blocked** answers 409 `{code: "blocked"}` (to the blocker only): unblock first.
+- **Albums stay as they are.** A block takes no one out of an album, one's own or someone else's: the apps say so next
+  to the block and offer "Leave this album" (member) or "Remove from this album" (owner).
+
+### 17.3 Reporting a person or an album
+
+"Report…" next to a person (invitation, people of an album) and "Report album…" for a member (reports the owner, with
+the share). The report holds: the reporter and the reported account, the share id (optional; both must be in that
+share), a reason (`child_safety` "Sexualises minors", `illegal` "Abusive or illegal content", `harassment`, `spam`,
+`other` "Something else") and an optional note (at most 500 characters, line breaks allowed, no other control
+characters). **Never photos, names or keys**: the server has none to give. "Also block" blocks right after.
+
+| Route | Who | Body → answer |
+|---|---|---|
+| `POST /api/reports` | anyone signed in | `{user_id, share_id?, reason, text?}` → 201; 404 for someone one neither shares with nor blocked; 429 over 10 a day or 100 open |
+| `GET /api/admin/reports` | admin | → `{reports: [{id, at, reason, text, share_id, share_owner, state, handled_by, handled_at, reporter: {id, email, sharing_off}, reported: {…}}], open}`: open first, newest first, at most 500 |
+| `POST /api/admin/reports/{id}` | admin | `{action: "dismiss"}` or `{action: "sharing_off"}` (turns sharing off for the reported account, the per-account switch, and closes the report) → 200 |
+
+The same report again while the first is open is kept once, with the newer note. Handled reports go after 180 days.
+The activity log's sharing part gets "reported someone" (reporter, reported, reason; never the note); the
+administrators' part "dismissed a report about" and "turned sharing off" (detail "report").
+
+A restore from a backup keeps the blocks, reports and accepted rules of the replaced database (`carrySafety`), so a
+restore lifts no block made since and loses no report.
+
+### 17.4 What the server learns from it
+
+Who blocked whom and since when, every report with its note, and when each account accepted which rules
+(docs/THREAT_MODEL.md). Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
+it still can't make an invitation readable without the owner's signature and the person accepting.
+

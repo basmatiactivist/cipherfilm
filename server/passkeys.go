@@ -347,31 +347,50 @@ func (c *challengeStore) take(key string, now time.Time) *waChallenge {
 	return x
 }
 
-// putFrom stores a challenge unless the store holds max open ones already. A source (ch.source) that has perSource
-// open ones has its oldest replaced, so one source can hold only a small share of the store.
+// putFrom stores a challenge from ch.source. A source that has perSource open ones has its oldest replaced, so one
+// source holds only a small share of the store. When the store holds max open ones, the new one takes the place of
+// the oldest of the source that holds the most, as long as that is more than the new one's source holds: so filling
+// the store from many sources never shuts out a new source, the sources only end up with equal shares. It refuses
+// (false) only when no source holds more than the new one's.
 func (c *challengeStore) putFrom(key string, ch *waChallenge, now time.Time, max, perSource int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var mine []string
+	bySource := map[string][]string{}
 	for k, x := range c.m {
 		if now.After(x.expires) {
 			delete(c.m, k)
-		} else if x.source == ch.source {
-			mine = append(mine, k)
+		} else {
+			bySource[x.source] = append(bySource[x.source], k)
 		}
 	}
-	for len(mine) >= perSource {
-		old := 0
-		for i, k := range mine {
-			if c.m[k].expires.Before(c.m[mine[old]].expires) {
-				old = i
+	oldest := func(keys []string) string {
+		o := keys[0]
+		for _, k := range keys[1:] {
+			if c.m[k].expires.Before(c.m[o].expires) {
+				o = k
 			}
 		}
-		delete(c.m, mine[old])
-		mine = append(mine[:old], mine[old+1:]...)
+		return o
 	}
-	if len(c.m) >= max {
-		return false
+	mine := bySource[ch.source]
+	switch {
+	case len(mine) >= perSource:
+		for len(mine) >= perSource {
+			o := oldest(mine)
+			delete(c.m, o)
+			mine = slices.DeleteFunc(mine, func(k string) bool { return k == o })
+		}
+	case len(c.m) >= max:
+		heavy := ""
+		for src, keys := range bySource {
+			if len(keys) > len(bySource[heavy]) || (len(keys) == len(bySource[heavy]) && src < heavy) {
+				heavy = src
+			}
+		}
+		if len(bySource[heavy]) <= len(mine) {
+			return false
+		}
+		delete(c.m, oldest(bySource[heavy]))
 	}
 	c.m[key] = ch
 	return true

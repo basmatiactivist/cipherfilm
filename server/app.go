@@ -72,6 +72,7 @@ type App struct {
 	waOpen     *challengeStore  // signed-in sessions unlocking with a passkey, per session (signinpasskeys.go)
 	sigProof   *challengeStore  // proofs that a session's device holds the account's private key, per session (sharekeys.go)
 	pkBegin    *limiter         // challenges for a sign-in with a passkey alone, per source (every sign-in page asks one)
+	paramsIP   *limiter         // answers of /api/auth/params per source (handlers_auth.go authParams)
 	resMu      sync.Mutex       // guards reserved
 	auxMu      sync.Mutex       // pairs a thumbnail or preview count with its file
 	reserved   map[string]int64 // in-flight upload bytes per user
@@ -81,6 +82,7 @@ type App struct {
 	adminMu    sync.Mutex               // serialises admin changes to accounts (see adminGuard)
 	live       *hub                     // the open live-update streams (events.go)
 	lookups    *limiter                 // account lookups for sharing, per session (sharekeys.go)
+	invites    *limiter                 // share invitations sent, per account, per hour (shares.go inviteMember)
 	linkOpens  *limiter                 // share-link params and opens, per source (links.go)
 	linkWrong  *limiter                 // wrong share-link access proofs, per link, 15 minutes
 	linkWrongD *limiter                 // the same, per day
@@ -176,11 +178,13 @@ func newApp(dataDir string) (*App, error) {
 		waOpen:     newChallengeStore(),
 		sigProof:   newChallengeStore(),
 		pkBegin:    newSourceLimiter(15*time.Minute, 300),
+		paramsIP:   newSourceLimiter(15*time.Minute, paramsPerSource),
 		now:        time.Now,
 		reserved:   map[string]int64{},
 		lists:      map[string]chan struct{}{},
 		live:       newHub(time.Now()),
 		lookups:    newLimiter(15*time.Minute, lookupsPerWindow),
+		invites:    newLimiter(time.Hour, invitesPerHour),
 		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
 		linkWrong:  newLimiter(linkOpenWindow, linkWrongShort),
 		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),
@@ -383,7 +387,7 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 		if s.renewed {
 			setSessionCookie(w, c.Value, s.Created+int64(sessionAbs.Seconds())-a.now().Unix())
 		}
-		a.refreshDevice(w, r, u)
+		a.refreshDevice(w, r, u, s)
 		a.noteAppVersion(r, s)
 		if admin && u.Role != "admin" {
 			fail(w, http.StatusNotFound, "not found")

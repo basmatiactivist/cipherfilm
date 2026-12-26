@@ -34,6 +34,18 @@ version into the GitHub release notes, so a release cannot be published without 
   docs/THREAT_MODEL.md. Sharing works only between people whose apps are this version, on a server of this version.
 
 ### Security
+- Sharing notices from other people are kept apart from sign-in and two-step notices, so many invitations can't push
+  those out or hide them; one person causes at most 10 sharing notices an hour. Open invitations have their own limits
+  (100 per person, 20 from one owner, 100 sent per hour) and no longer use up someone's 200 shared-album places.
+- Admin › Activity: sharing actions have their own part of the log, so making and revoking links can't push out
+  people's sign-in changes; "password stored more strongly" now counts with people's own changes.
+- Restoring a backup no longer brings back sharing that was taken away since: stopped shares, removed members,
+  revoked or expired links and photos taken out of an album stay gone, and the sharing switches stay as they are now.
+- Choosing a longer time before unused devices are signed out no longer lets back in a device that was already signed
+  out. An expired album link now makes the album's new key due at once.
+- Sign-in: the address check before sign-in is limited per source, passkey sign-in can no longer be blocked by
+  filling the server's open challenges, and a browser signed out from another device can't stay a known one.
+- Tailnet with your own name: updating now rebuilds Caddy (`docker compose up -d --build`, docs/TAILNET.md).
 - Changing your password in the browser now also gives you a new recovery key, shown before the change is saved; the
   old recovery key stops working, also one someone else made (docs/CRYPTO.md, docs/THREAT_MODEL.md).
 - Accounts whose password is stored with weaker settings than new accounts get have them raised at the next sign-in

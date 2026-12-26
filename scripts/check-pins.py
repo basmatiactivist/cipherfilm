@@ -171,6 +171,15 @@ def images():
 
 # what has to match the Dockerfile, which Dependabot does move
 def matches_dockerfile():
+    # the domain overlay's local Caddy image is tagged with its Dockerfile's Caddy version: a fixed tag that stayed
+    # behind would let an update keep running the old local build
+    caddy_df = "deploy/tailnet/domain/Dockerfile"
+    caddy = one(r"^FROM caddy:([\d.]+)-alpine@", read(caddy_df), caddy_df).group(1)
+    overlay = "deploy/tailnet/compose.domain.yaml"
+    tag = one(r"image:\s*cipherfilm-caddy:(\S+)", read(overlay), overlay).group(1)
+    if tag != caddy:
+        found("caddy-tag", "Domain overlay's Caddy image tag differs from its Dockerfile", overlay, tag, caddy,
+              f"Set image: cipherfilm-caddy:{caddy} in {overlay}.")
     docker = read("Dockerfile")
     alpine = one(r"^FROM (alpine:\S+@sha256:[0-9a-f]{64})", docker, "Dockerfile").group(1)
     for script in ["scripts/backup.sh", "scripts/restore.sh"]:

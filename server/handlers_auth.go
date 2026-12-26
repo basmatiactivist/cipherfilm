@@ -174,13 +174,34 @@ func (a *App) fakeParams(email string) kdfParams {
 	return kdfParams{Alg: "argon2id13", V: 1, Ops: 3, Mem: 64 << 20, Salt: b64.EncodeToString(hmacSum(a.secret, "fakesalt|"+email)[:16])}
 }
 
+// paramsPerSource: answers of /api/auth/params per source per 15 minutes (a browser it knows for the account isn't
+// counted: knownDevice). Every sign-in asks once; more is someone trying addresses.
+const paramsPerSource = 60
+
+// authParams tells a client the settings to derive the password's proof with, before it signs in. An unknown address
+// gets settings made up from it (fakeParams), always the same, and real ones go out in exactly the same form (decoded
+// and encoded again, whatever the stored text looks like), so the answer alone doesn't tell whether an account
+// exists. Settings an account has that differ from the default, or a salt that changes with a new password, still
+// would, to someone who asks often: so each source gets paramsPerSource answers per 15 minutes.
 func (a *App) authParams(w http.ResponseWriter, r *http.Request) {
 	email, ok := normEmail(r.URL.Query().Get("email"))
 	if !ok {
 		fail(w, 400, "invalid request")
 		return
 	}
-	if u, err := a.userByEmail(email); err == nil {
+	u, err := a.userByEmail(email)
+	if err != nil || !a.knownDevice(r, u) {
+		if !a.paramsIP.take(limiterIP(a.clientIP(r))) {
+			fail(w, 429, "too many attempts, try later")
+			return
+		}
+	}
+	if err == nil {
+		var k kdfParams
+		if json.Unmarshal([]byte(u.KDF), &k) == nil {
+			writeJSON(w, 200, k)
+			return
+		}
 		writeJSON(w, 200, json.RawMessage(u.KDF))
 		return
 	}

@@ -7,7 +7,7 @@ vi.mock("expo-file-system", () => {
   class Entry { exists = false; constructor(..._: unknown[]) {} create() {} delete() {} write() { return Promise.resolve(); } textSync() { return ""; } bytesSync() { return new Uint8Array(0); } }
   return { Directory: Entry, File: Entry, Paths: { document: "doc", cache: "cache" } };
 });
-vi.mock("./session", () => ({ onWipe: () => {}, onOwnSignOut: () => {}, session: () => ({}), passwordProof: async () => "", refreshMe: async () => null }));
+vi.mock("./session", () => ({ onWipe: () => {}, onOwnSignOut: () => {}, onSignOut: () => {}, session: () => ({}), passwordProof: async () => "", refreshMe: async () => null }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: { base64: () => "" } }));
 vi.mock("./library", () => ({ thumbBytes: async () => new Uint8Array(0) }));
 vi.mock("react-native", () => ({ Share: { share: async () => ({}) }, AppState: { addEventListener: () => ({ remove() {} }) } }));

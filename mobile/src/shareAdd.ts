@@ -7,6 +7,7 @@ import { b64, getSodium, type Sodium } from "@crypto/sodium";
 import { encryptSharedMeta, fileHasPlace as fileHasPlaceOf, origFor, sharedMetaOf, wrapShareItemKey } from "@crypto/share";
 import { api, ApiError } from "./api";
 import { currentUnlock, type Unlock } from "./unlock";
+import { onSignOut } from "./session";
 import type { Item } from "./library";
 import { refreshShares } from "./sharesStore";
 import type { Share } from "./shares";
@@ -27,6 +28,11 @@ export function setIncludePlacesPref(on: boolean) {
   places = on;
   try { PREF().write(JSON.stringify({ on })).catch(() => {}); } catch { /* this run only */ }
 }
+// Sign-out: the next account on this phone starts with places off again, not with the last person's choice.
+onSignOut(() => {
+  places = null;
+  try { const f = PREF(); if (f.exists) f.delete(); } catch { /* gone */ }
+});
 
 // ---- the plan ----
 

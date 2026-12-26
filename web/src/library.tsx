@@ -320,7 +320,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     const from = new Map(list.map((i) => [i.id, (i.meta?.locked ? "locked" : i.meta?.archived ? "archive" : "library") as Folder]));
     setMoving(to === "locked" ? "Moving to the locked folder…" : to === "archive" ? "Archiving…" : "Moving…");
     try {
-      const { moved, failed } = await moveToFolder(list, to);
+      const { moved, failed, notOwned } = await moveToFolder(list, to);
       // nothing of an item that went into the locked folder stays in this tab's caches
       if (to === "locked") await dropStored(list.filter((i) => moved.includes(i.id)));
       await refreshItems();
@@ -330,7 +330,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
         : to === "locked" ? (one ? "Moved to the locked folder." : `${n} moved to the locked folder.`)
         : [...from.values()].includes("locked") ? (one ? "Moved out of the locked folder." : `${n} moved out of the locked folder.`)
         : (one ? "Back in the timeline." : `${n} back in the timeline.`);
-      const more = failed ? ` ${failed === 1 ? "1 item couldn't" : `${failed} items couldn't`} be moved; try again.` : "";
+      const more = (failed ? ` ${failed === 1 ? "1 item couldn't" : `${failed} items couldn't`} be moved; try again.` : "")
+        + (notOwned ? ` ${notOwned === 1 ? "1 item wasn't" : `${notOwned} items weren't`} moved: this browser can't confirm that you added ${notOwned === 1 ? "it" : "them"}. Move ${notOwned === 1 ? "it" : "them"} on the device that uploaded ${notOwned === 1 ? "it" : "them"}.` : "");
       // undo puts each back where it was; nothing goes back into the locked folder without its check
       const back = (f: Folder) => moved.filter((id) => from.get(id) === f);
       setNote({ text: text + more, undo: undo && n && to !== "locked" && ![...from.values()].includes("locked") ? () => { for (const f of ["library", "archive"] as Folder[]) if (back(f).length) move(back(f), f, false); } : undefined });

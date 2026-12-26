@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountMe } from "./test-account";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
-import { decryptMeta, encryptMeta, newItemKey, wrapItemKey } from "./crypto/item";
+import { decryptMeta, encryptMeta, kemKeyPair, newItemKey, sealItemKey, sealItemKeyV3, wrapItemKey } from "./crypto/item";
 
 // Archive and locked folder (edit/folders.ts): the folder is written only inside the encrypted metadata, as its next
 // version, and a locked item never reaches the list the other views read. The server is a stand-in; crypto is real.
@@ -45,7 +45,7 @@ describe("moving to a folder", () => {
     server.list = [record(0, { ...base, mv: 2, future: "kept" }), record(1, base)];
     const list = (await items.loadItems()).items;
     const r = await items.moveToFolder(list, "locked");
-    expect(r).toEqual({ moved: expect.arrayContaining(ids.slice(0, 2)), failed: 0 });
+    expect(r).toEqual({ moved: expect.arrayContaining(ids.slice(0, 2)), failed: 0, notOwned: 0 });
     expect(server.puts).toHaveLength(2);
     for (const put of server.puts) {
       // the request carries nothing but the sealed metadata and which sealed copy it was made from: no flag, no name,
@@ -82,7 +82,7 @@ describe("moving to a folder", () => {
     server.list = [record(0, base)];
     const [it] = (await items.loadItems()).items;
     const r = await items.moveToFolder([{ ...it, stale: true }, { ...it, id: ids[1], broken: true }], "archive").catch((e) => e);
-    expect(r).toEqual({ moved: [], failed: 2 });
+    expect(r).toEqual({ moved: [], failed: 2, notOwned: 0 });
     expect(server.puts).toHaveLength(0);
   });
 
@@ -94,7 +94,7 @@ describe("moving to a folder", () => {
     // meanwhile another device removed the place (version 1); the server refuses the change made from version 0 once
     server.list = [record(0, { ...base, gps: undefined, mv: 1 })];
     server.refuse = 1;
-    expect(await items.moveToFolder(list, "locked")).toEqual({ moved: [ids[0]], failed: 0 });
+    expect(await items.moveToFolder(list, "locked")).toEqual({ moved: [ids[0]], failed: 0, notOwned: 0 });
     expect(server.puts).toHaveLength(2);
     expect(server.puts[1].body.base).toBe(metaDigest(server.list[0].meta_enc));
     const meta = decryptMeta<any>(s, unb64(s, server.puts[1].body.meta_enc), keys[0], ids[0]);
@@ -115,5 +115,41 @@ describe("moving to a folder", () => {
     const { open, locked } = splitLocked([{ ...it, stale: true }, { ...it, id: ids[1] }]);
     expect(locked.map((i) => i.id)).toEqual([ids[0]]);
     expect(open.map((i) => i.id)).toEqual([ids[1]]);
+  });
+
+  it("never writes into an item whose key is only sealed to the public key (as the phone refuses it)", async () => {
+    // anyone holding the public key (the server, a stolen session) can add such an item under a key of their own:
+    // a move, a date, a place or a crop written into it would reach them
+    const items = await import("./items");
+    const { canEdit } = await import("./edit/apply");
+    const { accountMe } = await import("./test-account");
+    const kem = kemKeyPair(s, master);
+    const sealedRec = (i: number, wrap: (k: Uint8Array) => Uint8Array) => ({ ...record(i, base), wrapped_item_key: b64(s, wrap(keys[i])) });
+    server.list = [
+      record(0, base),
+      sealedRec(1, (k) => sealItemKeyV3(s, k, kem.pk, ids[1])),
+      sealedRec(2, (k) => sealItemKey(s, k, accountMe(s, master).publicKey, ids[2])),
+    ];
+    const list = (await items.loadItems()).items;
+    const byId = new Map(list.map((x) => [x.id, x]));
+    // readable and shown, but not the person's to change here
+    for (const id of ids.slice(1)) {
+      const x = byId.get(id)!;
+      expect(x.broken).toBeFalsy();
+      expect(x.meta?.name).toBe("receipt.jpg");
+      expect(x.sealed).toBe(true);
+      expect(items.ownedHere(x)).toBe(false);
+      expect(canEdit(x)).toBe(false);
+      await expect(items.writeMeta(x, { ...x.meta!, gps: undefined })).rejects.toThrow(/device that uploaded it/);
+    }
+    expect(items.ownedHere(byId.get(ids[0])!)).toBe(true);
+    expect(canEdit(byId.get(ids[0])!)).toBe(true);
+    expect(server.puts).toHaveLength(0);
+    const r = await items.moveToFolder(list, "locked");
+    expect(r).toEqual({ moved: [ids[0]], failed: 0, notOwned: 2 });
+    expect(server.puts.map((p) => p.path)).toEqual([`/api/items/${ids[0]}/meta`]);
+    // a list load that reuses what was decrypted keeps the mark
+    server.list = server.list.map((x) => ({ ...x, favorite: true }));
+    for (const x of (await items.loadItems()).items) expect(!!x.sealed).toBe(x.id !== ids[0]);
   });
 });

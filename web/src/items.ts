@@ -15,6 +15,8 @@ import { fetchFile, srcOf, type ItemSource } from "./source";
 
 /** The first byte of an item key sealed to the X25519 key alone (crypto/item.ts). */
 const SEALED_V2 = 2;
+/** The first byte of an item key wrapped with the master key (crypto/wrap.ts): only the owner's own devices make one. */
+const WRAPPED_V1 = 1;
 
 export interface Item {
   id: string;
@@ -32,6 +34,11 @@ export interface Item {
    *  seen (crypto/metaVersion.ts), and the newer one isn't known here any more: handled as a locked item
    *  (edit/folders.ts asLocked), never changed here, and never downloaded as the original by default. */
   stale?: boolean;
+  /** The item key is only sealed to a public key (version 2 or 3), not wrapped with the master key: anyone holding the
+   *  public key (the server, or a stolen session) could have added the item, under a key of their own. What the person
+   *  chooses for it (a date, a place, a crop, the archive or the locked folder) is never written into it here, as on
+   *  the phone (mobile/src/library.ts ownedHere): it would reach whoever made the key. */
+  sealed?: boolean;
   /** Which sealed copy of the metadata `meta` is (crypto/metaVersion.ts metaDigest): a change names it as its base. */
   base?: string;
   trashed_at?: number;
@@ -128,7 +135,7 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
       // the same record: keep what was decrypted, take the fields that change (favorite, thumbnail, trash) anew
       const same = k.item;
       if (same.favorite === it.favorite && same.has_thumb === it.has_thumb && same.has_preview === it.has_preview && same.trashed_at === it.trashed_at && same.purge_at === it.purge_at) return same;
-      const next = { ...it, kind: same.kind, itemKey: same.itemKey, meta: same.meta, broken: same.broken, base: same.base };
+      const next = { ...it, kind: same.kind, itemKey: same.itemKey, meta: same.meta, broken: same.broken, base: same.base, sealed: same.sealed };
       known.set(x.id, { ...k, item: next });
       return next;
     }
@@ -139,6 +146,7 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
       const wrapped = unb64(s, x.wrapped_item_key);
       it.itemKey = unwrapAnyItemKey(s, wrapped, master, keyPair, x.id, kemPair);
       sealedV2 = wrapped[0] === SEALED_V2;
+      if (wrapped[0] !== WRAPPED_V1) it.sealed = true;
       it.meta = wellFormed(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id), x.created_at);
       // the size and the number of segments are the server's plain record: both must match what the metadata says
       if (it.meta.size !== it.size || it.segment_count !== segmentCount(it.meta.size)) throw new Error("size mismatch");
@@ -204,6 +212,12 @@ export class MetaChanged extends Error {
 /** Whether an item's metadata may be changed here: readable, and its newest metadata known (not stale). */
 export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!it.itemKey;
 
+/** Whether this browser writes the person's changes into the item: only one whose key is wrapped with the master key,
+ *  which only the owner's own devices can make. One whose key is only sealed to the public key (`sealed`) is refused,
+ *  as the phone refuses it (mobile/src/library.ts ownedHere); the phone that uploaded it moves its key to version 1. */
+export const ownedHere = (it: Item) => !it.sealed;
+export const NOT_OWNED = "This browser can't confirm that you added this item, so it doesn't change it here. Change it on the device that uploaded it.";
+
 /**
  * Writes `meta` as the next version of an item's metadata (crypto/metaVersion.ts), sealed with the item key, made from
  * the copy decrypted here: the request names that copy (`base`), and the server refuses it (MetaChanged) when another
@@ -212,6 +226,7 @@ export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!
  */
 export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
   if (!writable(it)) throw new Error("This item's newest details aren't known on this device. Reload the page and try again.");
+  if (!ownedHere(it)) throw new Error(NOT_OWNED);
   const s = await getSodium();
   const hw = highWater(s, need());
   // a higher version than any seen here: no device goes back to an older copy the server kept
@@ -239,10 +254,11 @@ export const metaWritten = new Set<(it: Item, meta: ItemMeta) => void>();
  * left alone: writing on top of an older copy would undo a change. One another device changed meanwhile is loaded
  * again and moved from its current metadata. Resolves with the ids that moved.
  */
-export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<{ moved: string[]; failed: number }> {
-  const todo = items.filter(writable);
+export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<{ moved: string[]; failed: number; notOwned: number }> {
+  const notOwned = items.filter((it) => writable(it) && !ownedHere(it)).length;
+  const todo = items.filter((it) => writable(it) && ownedHere(it));
   const moved: string[] = [], changed: Item[] = [];
-  let failed = items.length - todo.length, done = 0, next = 0, last: unknown;
+  let failed = items.length - todo.length - notOwned, done = 0, next = 0, last: unknown;
   const move = async (it: Item, again: boolean) => {
     try {
       await writeMeta(it, withFolder(it.meta!, to));
@@ -265,12 +281,12 @@ export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done
     try { fresh = new Map((await loadItems()).items.map((it) => [it.id, it])); } catch (e) { last = e; }
     for (const old of changed) {
       const it = fresh.get(old.id);
-      if (it && writable(it)) await move(it, true);
+      if (it && writable(it) && ownedHere(it)) await move(it, true);
       else { failed++; last ??= new MetaChanged(); }
     }
   }
   if (!moved.length && last) throw last;
-  return { moved, failed };
+  return { moved, failed, notOwned };
 }
 /** Deletes exactly these trashed items permanently, in batches the server accepts. Emptying the trash passes the ids
  *  that are on screen, so an item trashed on another device in the meantime is not deleted unseen. */

@@ -4,7 +4,7 @@
 import { ApiError, putBytes } from "../api";
 import { getSodium } from "../crypto/sodium";
 import { encryptPreview, encryptThumb } from "../crypto/item";
-import { fetchOriginal, writable, writeMeta, type Item } from "../items";
+import { fetchOriginal, NOT_OWNED, ownedHere, writable, writeMeta, type Item } from "../items";
 import { decodeImage, PREVIEW_PX, THUMB_PX, type Decoded, type ItemMeta } from "../media";
 import { drawPlan, normEdit, sameEdit, versionName, withPicture, type Edit } from "./edit";
 import { retagJpeg, withExif } from "./exif";
@@ -16,9 +16,10 @@ export const EDIT_LIMIT = 200 * 1024 * 1024;
 /** Can this item's picture be turned and cropped here? Videos only get a new date or place. */
 export const canEditPicture = (it: Item) => it.kind === "image" && !it.broken && !!it.itemKey && it.size <= EDIT_LIMIT;
 
-/** Can anything be changed at all: not in the trash, readable, and its newest metadata known here
- *  (not stale: a change made from an older copy would undo a change on every device). */
-export const canEdit = (it: Item) => !it.trashed_at && writable(it) && (it.kind === "image" || it.kind === "video");
+/** Can anything be changed at all: not in the trash, readable, its newest metadata known here (not stale: a change
+ *  made from an older copy would undo a change on every device), and its key made by the owner's own devices
+ *  (items.ts ownedHere: nothing the person chooses goes into an item someone else could have added). */
+export const canEdit = (it: Item) => !it.trashed_at && writable(it) && ownedHere(it) && (it.kind === "image" || it.kind === "video");
 
 /** The original, decrypted and decoded (EXIF orientation applied, HEIC through its decoder). */
 export async function decodeOriginal(it: Item, onProgress?: (done: number, total: number) => void): Promise<Decoded> {
@@ -55,6 +56,7 @@ const tooOld = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.s
 
 /** New thumbnail and preview for the edit, stored with the item; resolves with the version name they go by. */
 export async function storePictures(it: Item, d: Decoded, e: Edit | undefined): Promise<string> {
+  if (!ownedHere(it)) throw new Error(NOT_OWNED); // the crop would reach whoever made the item key
   const s = await getSodium();
   const thumb = await canvasJpeg(drawEdited(d, e, THUMB_PX), 0.82);
   const preview = await canvasJpeg(drawEdited(d, e, PREVIEW_PX), 0.85);
@@ -76,6 +78,7 @@ export const storeMeta = (it: Item, meta: ItemMeta): Promise<void> => writeMeta(
  */
 export async function saveEdit(it: Item, next: ItemMeta, decoded?: Decoded | null): Promise<void> {
   if (!writable(it)) throw new Error("This item's newest details aren't known on this device. Reload the page and try again.");
+  if (!ownedHere(it)) throw new Error(NOT_OWNED); // before the new pictures, sealed under the item key, go up
   let meta = next;
   if (!sameEdit(it.meta?.edit, next.edit)) {
     const d = decoded ?? await decodeOriginal(it);

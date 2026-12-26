@@ -96,7 +96,7 @@ export const deBackup: Record<string, string> = {
   "Cipherfilm now uses another server. Turn backup on again.": "Cipherfilm nutzt jetzt einen anderen Server. Schalten Sie das Backup erneut ein.",
   "Backup paused": "Backup pausiert",
   "The server doesn't support the newer encryption. Backup is paused until it does.": "Der Server unterstützt die neuere Verschlüsselung nicht. Das Backup pausiert, bis er es tut.",
-  "Open Cipherfilm and unlock it once to finish setting up the newer encryption. Backup is paused until then.": "Öffne Cipherfilm und entsperre es einmal, um die neuere Verschlüsselung fertig einzurichten. Bis dahin pausiert das Backup.",
+  "Open Cipherfilm and unlock it once to finish setting up the newer encryption. Backup is paused until then.": "Öffnen Sie Cipherfilm und entsperren Sie es einmal, um die neuere Verschlüsselung fertig einzurichten. Bis dahin pausiert das Backup.",
   "Sign in to Cipherfilm to continue.": "Melden Sie sich bei Cipherfilm an, um fortzufahren.",
   "Signed in with another account. Turn backup on again for this one.": "Mit einem anderen Konto angemeldet. Schalten Sie das Backup für dieses Konto erneut ein.",
   "Your storage on the server is full.": "Ihr Speicher auf dem Server ist voll.",

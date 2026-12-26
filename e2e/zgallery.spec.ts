@@ -167,11 +167,14 @@ test.describe.serial("gallery", () => {
       const rnd = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return b; };
       const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const H = { "X-CSRF-Token": csrf };
+      // a key wrapped under the master key (version 1, 73 bytes) starts with byte 1: a random first byte is 2 once in
+      // 256, which the server refuses as a key sealed to X25519 alone (sealed_v2_retired), and 400 random ones hit it
+      const key = () => { const k = rnd(73); k[0] = 1; return k; };
       let n = 0;
       for (let i = 0; i < 400; i++) {
         const c = await (await fetch("/api/items", { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "image", size: 10, segment_count: 1 }) })).json();
         await fetch(`/api/items/${c.id}/segments/0`, { method: "PUT", headers: { ...H, "Content-Type": "application/octet-stream" }, body: rnd(51) });
-        const f = await fetch(`/api/items/${c.id}/finalize`, { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ wrapped_item_key: b64(rnd(73)), meta_enc: b64(rnd(80)) }) });
+        const f = await fetch(`/api/items/${c.id}/finalize`, { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ wrapped_item_key: b64(key()), meta_enc: b64(rnd(80)) }) });
         if (f.ok) n++;
       }
       return n;

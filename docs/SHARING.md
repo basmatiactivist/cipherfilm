@@ -1014,19 +1014,17 @@ WP3's item-source design); WP6 last.
 Web and Android of this version, and the server. Sharing between two people works only when both use the new apps.
 No migration of existing data. The pins watcher's libsodium issue closes with WP0.
 
-## 16. Open questions for the owner
+## 16. Owner decisions (2026-12-26)
 
-1. **View-only members?** This spec has one role (view and add) as asked. A "can only view" role is small to add later
-   (a field in the roster and one server check); include it now?
-2. **Members creating links?** Here only the owner can make links. Should members be able to share the album further by
-   link?
-3. **Places default.** "Include places" is off by default, and images with a place are then shared without their
-   original. Is that the right trade-off, or should originals always be shared (with a warning)?
-4. **E-mail lookup.** Any signed-in person can check whether an e-mail has an account on the server. Fine for a family
-   server; should an administrator be able to turn sharing off per server or per account?
-5. **Admin log.** Sharing events go into the activity log every administrator sees (who shares with whom). Keep, or log
-   only counts?
-6. **Leaving keeps photos?** Here a member's photos leave with them. Alternative: the owner may "keep a copy" (re-upload
-   into the owner's library, costing the owner's quota). Wanted?
-7. **Export.** Is WP8 (exporting others' photos of shared albums) needed for the first release, or later?
-8. **Android links.** Making links only on the web in v1; Android later?
+1. **Two roles:** the owner chooses per member "can view" or "can view and add". The role is in the signed roster, and
+   the server refuses adding (and the client hides it) for view-only members.
+2. **Only the owner makes links.** Members can't share the album further by link.
+3. **Places off by default**, as specified: an image with a place is shared without its original unless "Include
+   places" is on for that add.
+4. **Admins can turn sharing off**, server-wide and per account (default on). Off: no new shares, invitations or links;
+   existing shares stay readable but can't grow; the owner can still remove members and links.
+5. **Admin log** keeps the sharing events, as specified (self-hosted family servers; the admin runs the server anyway).
+6. **Leaving takes the member's photos with them**; no "keep a copy" in v1.
+7. **WP8 (export of others' photos) later**, not in the first release.
+8. **Link creation web-only in v1**; Android later.
+9. **libsodium 1.0.23** is built in now on this branch; the 7-day cooldown is checked again before any release.

@@ -439,8 +439,9 @@ func TestRewrapToVersion3WaitsForOldAndroidApps(t *testing.T) {
 	}
 }
 
-// The uploading phone (version 1) and another device (version 3) moving the same key at the same time: exactly one
-// wins, the other gets 409, and the key is the winner's.
+// The uploading phone (version 1) and another device (version 3) moving the same key at the same time: one wins and
+// the other gets 409, or version 3 goes first and the phone's version 1 then replaces it (a version-3 key may become
+// version 1); never anything else, and never version 3 over version 1.
 func TestRewrapRaceOfVersion1AndVersion3(t *testing.T) {
 	e := newEnv(t)
 	admin, ab := e.setupAdmin("admin@x.org")
@@ -462,7 +463,8 @@ func TestRewrapRaceOfVersion1AndVersion3(t *testing.T) {
 		}
 		wg.Wait()
 		got := storedKey(e, id)
-		if !((codes[0] == 204 && codes[1] == 409 && got == k1) || (codes[0] == 409 && codes[1] == 204 && got == k3)) {
+		if !((codes[0] == 204 && codes[1] == 409 && got == k1) || (codes[0] == 409 && codes[1] == 204 && got == k3) ||
+			(codes[0] == 204 && codes[1] == 204 && got == k1)) {
 			t.Fatalf("round %d: codes %v, key v%d", round, codes, func() byte { b, _ := b64.DecodeString(got); return b[0] }())
 		}
 	}

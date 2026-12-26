@@ -862,7 +862,7 @@ func TestRosterChecks(t *testing.T) {
 		return n, g
 	}
 	n, g := next(m1)
-	n.seq++ // wrong seq
+	n.seq = m.seq // wrong seq: the stored one again (one above it or more is taken, TestRosterSeqMayJumpAhead)
 	if code, out := try(n, owner.sg, m1, g); code != 409 || out["code"] != "roster_seq" {
 		t.Fatalf("wrong seq: %d %v", code, out)
 	}

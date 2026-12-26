@@ -251,11 +251,20 @@ func nameKey(rel string) string {
 }
 
 // freeName gives rel, or rel with the item id's start before the extension, so that no two items of one run land on
-// the same file there (nor on the other's ".partial" temp name), and marks the result as used.
-func freeName(rel, id string, used map[string]bool) string {
-	for used[nameKey(rel)] || used[nameKey(rel+".partial")] {
+// the same file there (nor on the other's ".partial" temp name), and marks the result as used. taken reports a name
+// that is in use outside the map (a file already in --out): it is never replaced, the item gets another name.
+func freeName(rel, id string, used map[string]bool, taken func(string) bool) string {
+	for n := 0; used[nameKey(rel)] || used[nameKey(rel+".partial")] || (taken != nil && (taken(rel) || taken(rel+".partial"))); n++ {
 		ext := filepath.Ext(rel)
-		rel = strings.TrimSuffix(rel, ext) + "-" + id[:6] + ext
+		suffix := "-" + id[:6]
+		if n > 0 { // the suffix is taken as well: count on
+			suffix = "-" + id[:min(len(id), 6+2*n)]
+		}
+		rel = strings.TrimSuffix(rel, ext) + suffix + ext
+		if n > 13 {
+			rel = strings.TrimSuffix(rel, ext) + "-" + id + ext
+			break
+		}
 	}
 	used[nameKey(rel)] = true
 	return rel
@@ -275,6 +284,11 @@ func export(b *backupDir, a *account, master []byte, o options) error {
 	albums, err := b.albums(a.ID)
 	if err != nil {
 		return err
+	}
+	if !o.verify {
+		if o.out, err = prepareOut(o.out, b.root, b.blobs); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(os.Stderr, "Restoring %d items for %s%s\n", len(items), clean(a.Email), map[bool]string{true: " (verify only)", false: ""}[o.verify])
 	var failures []string
@@ -309,13 +323,15 @@ func export(b *backupDir, a *account, master []byte, o options) error {
 				failures = append(failures, "album "+al.ID+": name could not be verified")
 				continue
 			}
-			dir := filepath.Join(o.out, "Albums", safeName(name, al.ID))
+			rel := filepath.Join("Albums", notShortName(safeName(name, al.ID), al.ID))
+			dir := filepath.Join(o.out, rel)
 			if !within(o.out, dir) {
 				failures = append(failures, "album "+al.ID+": unexpected folder name")
 				continue
 			}
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return err
+			if err := mkdirUnder(o.out, rel); err != nil {
+				failures = append(failures, "album "+al.ID+": "+err.Error())
+				continue
 			}
 			for _, id := range al.ItemIDs {
 				ex, ok := done[id]
@@ -324,7 +340,14 @@ func export(b *backupDir, a *account, master []byte, o options) error {
 				}
 				link := filepath.Join(dir, filepath.Base(ex.path))
 				target, _ := filepath.Rel(dir, filepath.Join(o.out, ex.path))
-				os.Remove(link)
+				if fi, err := os.Lstat(link); err == nil {
+					// a link of an earlier run is made again; anything else there (a file, a folder) is left alone
+					if fi.Mode()&os.ModeSymlink == 0 {
+						failures = append(failures, "album link "+link+": something else is there; left as it is")
+						continue
+					}
+					os.Remove(link)
+				}
 				if err := os.Symlink(target, link); err != nil {
 					failures = append(failures, "album link "+link+": "+err.Error())
 				}
@@ -443,8 +466,17 @@ func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[st
 	if isSealed(wrapped) { // sealed to a public key: possibly not made by the person's own devices
 		name = sealedName(name)
 	}
-	rel := filepath.Join(base, when.Format("2006"), when.Format("2006-01"), name)
-	rel = freeName(rel, it.ID, used)
+	name = notShortName(name, it.ID) // never an 8.3 short name that could stand for another restored file
+	dir := filepath.Join(base, when.Format("2006"), when.Format("2006-01"))
+	var taken func(string) bool
+	if !o.verify {
+		// folder by folder, never through a link; then a name nothing in --out has yet
+		if err := mkdirUnder(o.out, dir); err != nil {
+			return "", 0, err
+		}
+		taken = func(rel string) bool { return exists(filepath.Join(o.out, rel)) }
+	}
+	rel := freeName(filepath.Join(dir, name), it.ID, used, taken)
 	dst := filepath.Join(o.out, rel)
 	if !within(o.out, dst) {
 		return "", 0, errors.New("unexpected output path")
@@ -452,11 +484,7 @@ func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[st
 	var f *os.File
 	var tmp string
 	if !o.verify {
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return "", 0, err
-		}
 		tmp = dst + ".partial"
-		os.Remove(tmp) // left by an interrupted run; O_EXCL then never writes through a link placed there
 		if f, err = os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
 			return "", 0, err
 		}
@@ -492,7 +520,7 @@ func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[st
 			os.Remove(tmp)
 			return "", 0, err
 		}
-		if err := os.Rename(tmp, dst); err != nil {
+		if err := place(tmp, dst); err != nil {
 			return "", 0, err
 		}
 		os.Chtimes(dst, when, when)

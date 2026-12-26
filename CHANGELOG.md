@@ -63,6 +63,8 @@ version into the GitHub release notes, so a release cannot be published without 
 - Command-line tool: TLS 1.3 only, with the post-quantum key exchange first (docs/TOOLS.md).
 - The passkey step through the browser keeps its older one-time key for 2.15.0 apps and servers in this release
   only; the next release removes it.
+- `cipherfilm-decrypt`: an output folder inside the data folder is refused, folder links inside it are never
+  followed, and no file already there is replaced, also not through a Windows short name (docs/TOOLS.md).
 - More automatic checks of the code: CodeQL now also reads the Android app's native Kotlin code, the Go tests run
   with the race detector, every change is checked for known vulnerabilities in the Go code's dependencies
   (govulncheck), and the parsers of the server and the command-line tools are fuzzed every week.

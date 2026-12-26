@@ -131,7 +131,10 @@ If a folder holds both a live database and an older snapshot in `backup/`, the n
 - It reads the data but never changes it. The database is copied to a temporary folder first. If the app is running and
   someone uploads at that moment, the very last upload can be missing; stop the app first for a complete picture.
 - A hostile folder cannot make it write outside `--out`, but a tampered database can still hide or move items: it
-  decrypts what the keys authenticate and nothing else.
+  decrypts what the keys authenticate and nothing else. `--out` must lie outside the data folder (a folder inside it
+  is refused, also by way of a link), no folder link inside `--out` is followed, and nothing already in `--out` is
+  replaced: a name that is taken gets the item id's start added. A name in the Windows 8.3 short form (such as
+  `IMG_00~1.JPG`), which could stand for another restored file on Windows or on a FAT drive, gets it too.
 
 ## Run it on your Mac (OrbStack)
 

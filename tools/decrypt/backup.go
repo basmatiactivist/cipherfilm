@@ -15,7 +15,7 @@ import (
 
 // backupDir is a Cipherfilm backup: a SQLite database and the folder of encrypted blobs.
 type backupDir struct {
-	dbPath, blobs, tmp string
+	root, dbPath, blobs, tmp string
 	db                 *sql.DB
 }
 
@@ -100,7 +100,7 @@ func openBackup(root string) (*backupDir, error) {
 		os.RemoveAll(tmp)
 		return nil, err
 	}
-	return &backupDir{dbPath: dbPath, blobs: blobs, tmp: tmp, db: db}, nil
+	return &backupDir{root: root, dbPath: dbPath, blobs: blobs, tmp: tmp, db: db}, nil
 }
 
 func (b *backupDir) Close() {

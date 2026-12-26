@@ -35,6 +35,14 @@ interface Sodium : Library {
   fun crypto_kem_xwing_enc(ct: ByteArray, ss: ByteArray, pk: ByteArray): Int
   fun crypto_kem_xwing_enc_deterministic(ct: ByteArray, ss: ByteArray, pk: ByteArray, seed: ByteArray): Int
   fun crypto_kem_xwing_dec(ss: ByteArray, ct: ByteArray, sk: ByteArray): Int
+  // the account's hybrid signing key, Ed25519 + ML-DSA-44 (docs/SHARING.md section 2.2; ML-DSA-44 since libsodium 1.0.23).
+  // siglen_p may be NULL (the size is fixed), passed as a null LongArray like clen_p below.
+  fun crypto_sign_seed_keypair(pk: ByteArray, sk: ByteArray, seed: ByteArray): Int
+  fun crypto_sign_detached(sig: ByteArray, siglen_p: LongArray?, m: ByteArray, mlen: Long, sk: ByteArray): Int
+  fun crypto_sign_verify_detached(sig: ByteArray, m: ByteArray, mlen: Long, pk: ByteArray): Int
+  fun crypto_pqsign_mldsa44_seed_keypair(pk: ByteArray, sk: ByteArray, seed: ByteArray): Int
+  fun crypto_pqsign_mldsa44_detached_ctx(sig: ByteArray, siglen_p: LongArray?, m: ByteArray, mlen: Long, ctx: ByteArray, ctxlen: NativeLong, sk: ByteArray): Int
+  fun crypto_pqsign_mldsa44_verify_detached_ctx(sig: ByteArray, m: ByteArray, mlen: Long, ctx: ByteArray, ctxlen: NativeLong, pk: ByteArray): Int
   fun crypto_aead_xchacha20poly1305_ietf_encrypt(c: ByteArray, clen_p: LongArray?, m: ByteArray, mlen: Long, ad: ByteArray?, adlen: Long, nsec: ByteArray?, npub: ByteArray, k: ByteArray): Int
   fun crypto_aead_xchacha20poly1305_ietf_decrypt(m: ByteArray, mlen_p: LongArray?, nsec: ByteArray?, c: ByteArray, clen: Long, ad: ByteArray?, adlen: Long, npub: ByteArray, k: ByteArray): Int
   fun crypto_secretstream_xchacha20poly1305_init_push(state: ByteArray, header: ByteArray, k: ByteArray): Int
@@ -51,6 +59,17 @@ interface Sodium : Library {
     const val XWING_SS = 32
     const val XWING_SEED = 32
     const val XWING_ENC_SEED = 64
+    // crypto_sign_ed25519_*BYTES
+    const val ED_PK = 32
+    const val ED_SK = 64
+    const val ED_SIG = 64
+    const val ED_SEED = 32
+    // crypto_pqsign_mldsa44_*BYTES (libsodium 1.0.23)
+    const val MLDSA_PK = 1312
+    const val MLDSA_SK = 2560
+    const val MLDSA_SIG = 2420
+    const val MLDSA_SEED = 32
+    const val MLDSA_CTX_MAX = 255
     val lib: Sodium by lazy {
       Native.load("sodium", Sodium::class.java).also { check(it.sodium_init() >= 0) { "sodium_init failed" } }
     }

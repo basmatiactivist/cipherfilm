@@ -347,6 +347,51 @@ class CfNativeModule : Module() {
         sk.fill(0) // the bridge's copy of the secret key; JavaScript keeps its own
       }
     }
+    // the account's signing key, Ed25519 + ML-DSA-44 (docs/SHARING.md section 2.2): seeds derived from the master key
+    Function("crypto_sign_seed_keypair") { seed: ByteArray ->
+      if (seed.size != Sodium.ED_SEED) throw SodiumFailed("sign_seed_keypair")
+      val pk = ByteArray(Sodium.ED_PK); val sk = ByteArray(Sodium.ED_SK)
+      try {
+        check(na.crypto_sign_seed_keypair(pk, sk, seed), "sign_seed_keypair")
+        mapOf("publicKey" to pk, "privateKey" to sk) // handed to JavaScript, which wipes its copy
+      } finally {
+        seed.fill(0) // the bridge's copy of the seed
+      }
+    }
+    Function("crypto_sign_detached") { m: ByteArray, sk: ByteArray ->
+      try {
+        if (sk.size != Sodium.ED_SK) throw SodiumFailed("sign_detached")
+        ByteArray(Sodium.ED_SIG).also { check(na.crypto_sign_detached(it, null, m, len(m), sk), "sign_detached") }
+      } finally {
+        sk.fill(0)
+      }
+    }
+    Function("crypto_sign_verify_detached") { sig: ByteArray, m: ByteArray, pk: ByteArray ->
+      if (sig.size != Sodium.ED_SIG || pk.size != Sodium.ED_PK) throw SodiumFailed("sign_verify_detached")
+      na.crypto_sign_verify_detached(sig, m, len(m), pk) == 0
+    }
+    Function("crypto_pqsign_mldsa44_seed_keypair") { seed: ByteArray ->
+      if (seed.size != Sodium.MLDSA_SEED) throw SodiumFailed("mldsa44_seed_keypair")
+      val pk = ByteArray(Sodium.MLDSA_PK); val sk = ByteArray(Sodium.MLDSA_SK)
+      try {
+        check(na.crypto_pqsign_mldsa44_seed_keypair(pk, sk, seed), "mldsa44_seed_keypair")
+        mapOf("publicKey" to pk, "privateKey" to sk)
+      } finally {
+        seed.fill(0)
+      }
+    }
+    Function("crypto_pqsign_mldsa44_detached_ctx") { m: ByteArray, ctx: ByteArray, sk: ByteArray ->
+      try {
+        if (sk.size != Sodium.MLDSA_SK || ctx.size > Sodium.MLDSA_CTX_MAX) throw SodiumFailed("mldsa44_detached_ctx")
+        ByteArray(Sodium.MLDSA_SIG).also { check(na.crypto_pqsign_mldsa44_detached_ctx(it, null, m, len(m), ctx, n(ctx.size), sk), "mldsa44_detached_ctx") }
+      } finally {
+        sk.fill(0)
+      }
+    }
+    Function("crypto_pqsign_mldsa44_verify_detached_ctx") { sig: ByteArray, m: ByteArray, ctx: ByteArray, pk: ByteArray ->
+      if (sig.size != Sodium.MLDSA_SIG || pk.size != Sodium.MLDSA_PK || ctx.size > Sodium.MLDSA_CTX_MAX) throw SodiumFailed("mldsa44_verify_detached_ctx")
+      na.crypto_pqsign_mldsa44_verify_detached_ctx(sig, m, len(m), ctx, n(ctx.size), pk) == 0
+    }
     Function("crypto_scalarmult_base") { n: ByteArray ->
       if (n.size != 32) throw SodiumFailed("scalarmult_base")
       ByteArray(32).also { check(na.crypto_scalarmult_base(it, n), "scalarmult_base") }

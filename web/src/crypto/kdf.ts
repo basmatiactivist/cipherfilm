@@ -17,6 +17,15 @@ export const CTX = {
   prfWrap: "PRFWRAP1",
   kemSeed: "KEMSEED1",
   sealedV3: "SEALEDV3",
+  // sharing (docs/SHARING.md section 2.1)
+  signEd: "SIGNED25", // master key, id 1: the Ed25519 seed of the account's signing key
+  signMl: "SIGNMLDS", // master key, id 1: the ML-DSA-44 seed of the account's signing key
+  contacts: "CONTACTS", // master key, id 0: the contacts document
+  shareName: "SHARENAM", // share key, id = epoch: the share's name
+  shareMeta: "SHAREMET", // item key, id 0: the shared copy of an item's metadata
+  linkLookup: "LINKLOOK", // link secret, id 1: the link's lookup value
+  linkKey: "LINKKEY1", // link secret, id 1: the link key's base
+  linkAuth: "LINKAUTH", // link key, id 1: the link's access proof
 } as const;
 
 export interface KdfParams {
@@ -39,6 +48,7 @@ export function newKdfParams(s: Sodium, ops: number = DEFAULT_KDF.ops, mem: numb
   return { alg: "argon2id13", v: 1, ops, mem, salt: b64(s, s.randombytes_buf(SALT_BYTES)) };
 }
 
+/** id: 0 to 2**31 - 1 as a plain number (libsodium.js takes larger ids only as BigInt; no caller needs one). */
 export function subkey(s: Sodium, key: Uint8Array, ctx: string, id: number): Uint8Array {
   return s.crypto_kdf_derive_from_key(32, id, ctx, key);
 }

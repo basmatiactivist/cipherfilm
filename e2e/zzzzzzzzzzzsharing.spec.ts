@@ -13,6 +13,8 @@ const ALBUM = "Summer";
 async function newPage(browser: Browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
+  // the sharing rules (web/src/share/safetyui.tsx) come once per account before the first share, accept or link
+  await page.addLocatorHandler(page.locator("dialog.rulesdlg").getByRole("button", { name: "I agree" }), (b) => b.click());
   page.on("pageerror", (e) => console.log("[pageerror]", e.message));
   return { ctx, page };
 }

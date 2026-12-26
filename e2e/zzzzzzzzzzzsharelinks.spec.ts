@@ -18,6 +18,8 @@ const png = readFileSync(join(__dirname, "fixtures/sample.png"));
 async function newPage(browser: Browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
+  // the sharing rules (web/src/share/safetyui.tsx) come once per account before the first share, accept or link
+  await page.addLocatorHandler(page.locator("dialog.rulesdlg").getByRole("button", { name: "I agree" }), (b) => b.click());
   page.on("pageerror", (e) => console.log("[pageerror]", e.message));
   return { ctx, page };
 }
@@ -68,7 +70,8 @@ async function makeLink(page: Page, opts: { days?: string; password?: string; na
     await dlg.getByLabel("Password", { exact: true }).fill(opts.password);
   }
   await dlg.getByRole("button", { name: "Make link" }).click();
-  const url = await dlg.getByLabel("Link").inputValue({ timeout: 30_000 });
+  await expect(dlg.getByLabel("Link")).toHaveValue(/\/s#/, { timeout: 30_000 }); // an assertion, so the rules handler runs
+  const url = await dlg.getByLabel("Link").inputValue();
   expect(url).toMatch(/\/s#[A-Za-z0-9_-]{43}$/);
   await dlg.getByRole("button", { name: "Close" }).click();
   await page.locator(".selbar").getByRole("button", { name: "Done" }).click().catch(() => {});

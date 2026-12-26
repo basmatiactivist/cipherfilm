@@ -1,0 +1,1 @@
+Shared albums and links: share an album with people on your server, or by a link with an optional password, end-to-end encrypted and post-quantum safe. Places stay out unless you include them. Block or report people. Notifications never name a file. A Free up space prompt after backup. Note: update every phone; apps older than 2.15 can no longer back up.

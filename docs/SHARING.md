@@ -469,7 +469,9 @@ the same layout.
 ### 4.3 Expiry and revoking
 
 - **Expiry:** optional, chosen when the link is made (1 day, 7 days, 30 days, never). The server refuses an expired
-  link and its sessions and deletes it at the next janitor run. To change the expiry, make a new link.
+  link and its sessions and deletes it at the next janitor run. An expired album link is deleted earlier, before
+  photos are added, someone is invited, a link is made or the owner's share list is answered, so `needs_rotation`
+  (§3.8) holds from the moment it expired. To change the expiry, make a new link.
 - **Revoke:** `DELETE /api/shares/{id}/links/{link_id}` deletes the link and ends its sessions at once. For an album
   link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`. A selection link's share is
   deleted with its last link.

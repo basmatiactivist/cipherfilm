@@ -425,6 +425,9 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		b, _ := json.Marshal(req.KDF)
 		kdf = string(b)
 	}
+	if idRe.MatchString(r.PathValue("id")) {
+		a.expireAlbumLinks(r.PathValue("id"))
+	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -439,7 +442,7 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		sharingOff(w)
 		return
 	}
-	if sh.NeedsRot {
+	if sh.NeedsRot || a.expiredLinkIn(tx, sh) {
 		writeJSON(w, 409, map[string]string{"error": "make the new key first", "code": "needs_rotation"})
 		return
 	}
@@ -546,9 +549,29 @@ func (a *App) revokeLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 
 // pruneLinks deletes expired links (their sessions are refused already); a selection whose last link expired goes
 // with it. An album link's deletion makes a new epoch due (trigger).
-func (a *App) pruneLinks() {
+func (a *App) pruneLinks() { a.pruneLinksWhere("") }
+
+// expireAlbumLinks deletes the album's expired links now, before something is added to it, someone invited or a link
+// made, and before its owner's device is told whether a new key is due: an expired link's holder lost access when it
+// expired, so a new epoch is due from then (trigger), not only once the hourly janitor got to it.
+func (a *App) expireAlbumLinks(shareID string) { a.pruneLinksWhere(shareID) }
+
+// expiredLinkIn: the album has a link that has expired but is not deleted yet (expireAlbumLinks ran just before the
+// caller's transaction; this catches one that expired in between). Treated as a new key due.
+func (a *App) expiredLinkIn(q queryRower, sh *shareRow) bool {
+	var n int
+	return sh.Kind == "album" && q.QueryRow(`SELECT COUNT(*) FROM share_links WHERE share_id=? AND expires_at<>0 AND expires_at<=?`,
+		sh.ID, a.now().Unix()).Scan(&n) == nil && n > 0
+}
+
+// pruneLinksWhere is pruneLinks for every share, or (shareID) for that album only.
+func (a *App) pruneLinksWhere(shareID string) {
 	now := a.now().Unix()
-	rows, err := a.db.Query(`SELECT l.id, l.share_id, s.kind FROM share_links l JOIN shares s ON s.id=l.share_id WHERE l.expires_at<>0 AND l.expires_at<=?`, now)
+	q, args := `SELECT l.id, l.share_id, s.kind FROM share_links l JOIN shares s ON s.id=l.share_id WHERE l.expires_at<>0 AND l.expires_at<=?`, []any{now}
+	if shareID != "" {
+		q, args = q+` AND l.share_id=? AND s.kind='album'`, append(args, shareID)
+	}
+	rows, err := a.db.Query(q, args...)
 	if err != nil {
 		return
 	}

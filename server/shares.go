@@ -556,6 +556,22 @@ func roleName(role int) string {
 
 // listShares answers every share the caller owns or is a member of (invited or joined), §6.2.
 func (a *App) listShares(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	// the owner's device learns from needs_rotation that a new key is due, also for a link that expired since the
+	// janitor last ran
+	var expired []string
+	if er, err := a.db.Query(`SELECT DISTINCT l.share_id FROM share_links l JOIN shares s ON s.id=l.share_id
+		WHERE s.owner_id=? AND s.kind='album' AND l.expires_at<>0 AND l.expires_at<=?`, u.ID, a.now().Unix()); err == nil {
+		for er.Next() {
+			var id string
+			if er.Scan(&id) == nil {
+				expired = append(expired, id)
+			}
+		}
+		er.Close()
+	}
+	for _, id := range expired {
+		a.expireAlbumLinks(id)
+	}
 	rows, err := a.db.Query(`SELECT `+shareCols+` FROM shares WHERE owner_id=? OR id IN (SELECT share_id FROM share_members WHERE user_id=?) ORDER BY created_at, id`, u.ID, u.ID)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -830,6 +846,9 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 400, "invalid request")
 		return
 	}
+	if idRe.MatchString(r.PathValue("id")) {
+		a.expireAlbumLinks(r.PathValue("id"))
+	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -848,7 +867,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		sharingOff(w)
 		return
 	}
-	if sh.NeedsRot {
+	if sh.NeedsRot || a.expiredLinkIn(tx, sh) {
 		writeJSON(w, 409, map[string]string{"error": "make the new key first", "code": "needs_rotation"})
 		return
 	}
@@ -1257,6 +1276,7 @@ func (a *App) addShareItems(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	defer release()
+	a.expireAlbumLinks(sh.ID)
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -1278,7 +1298,7 @@ func (a *App) addShareItems(w http.ResponseWriter, r *http.Request, u *user, s *
 	}
 	// someone lost access and still holds the current key: nothing new goes in under it until the owner's new epoch
 	// (as for invitations and links)
-	if cur.NeedsRot {
+	if cur.NeedsRot || a.expiredLinkIn(tx, cur) {
 		writeJSON(w, 409, map[string]string{"error": "the album's key is being renewed; try again after", "code": "needs_rotation"})
 		return
 	}

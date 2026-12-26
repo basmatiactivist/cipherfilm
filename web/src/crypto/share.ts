@@ -181,12 +181,23 @@ export function sharedMetaOf(meta: Record<string, unknown>, includePlaces: boole
 }
 
 /**
- * May members fetch the original file (section 3.6)? The original can carry the place (EXIF, a video's location
- * atom), thumbnails and previews don't. 1: yes; 0: no, members get the preview (an image with a place, places not
- * included); "ask": a video with a place, places not included (its preview is a still): the person decides.
+ * Whether the item's original file can carry a place: its metadata has one, or had one before the person removed or
+ * changed it (the values before an edit, `orig`, keep it: the file itself still holds it). The web and Android ask this.
  */
-export function origFor(meta: { gps?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
-  if (includePlaces || meta.gps == null) return 1;
+export function fileHasPlace(meta: { gps?: unknown; orig?: unknown } | null | undefined): boolean {
+  if (!meta) return false;
+  if (meta.gps != null) return true;
+  return !!(meta.orig && typeof meta.orig === "object" && (meta.orig as { gps?: unknown }).gps != null);
+}
+
+/**
+ * May members fetch the original file (section 3.6)? The original can carry the place (EXIF, a video's location
+ * atom), thumbnails and previews don't; "remove place" changes only the metadata, so a place removed counts too
+ * (fileHasPlace). 1: yes; 0: no, members get the preview (an image with a place, places not included); "ask": a video
+ * with a place, places not included (its preview is a still): the person decides.
+ */
+export function origFor(meta: { gps?: unknown; orig?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
+  if (includePlaces || !fileHasPlace(meta)) return 1;
   return kind === "video" ? "ask" : 0;
 }
 

@@ -4,7 +4,7 @@
 // aren't included (members get the preview), and a video with a place asks.
 import { File, Paths } from "expo-file-system";
 import { b64, getSodium, type Sodium } from "@crypto/sodium";
-import { encryptSharedMeta, origFor, sharedMetaOf, wrapShareItemKey } from "@crypto/share";
+import { encryptSharedMeta, fileHasPlace as fileHasPlaceOf, origFor, sharedMetaOf, wrapShareItemKey } from "@crypto/share";
 import { api, ApiError } from "./api";
 import { currentUnlock, type Unlock } from "./unlock";
 import type { Item } from "./library";
@@ -30,12 +30,9 @@ export function setIncludePlacesPref(on: boolean) {
 
 // ---- the plan ----
 
-/** Whether the item's file can carry a place: its metadata has one, or had one before the person changed it. */
-export function fileHasPlace(meta: Item["meta"]): boolean {
-  if (!meta) return false;
-  if (meta.gps) return true;
-  return !!(meta.orig && typeof meta.orig === "object" && (meta.orig as { gps?: unknown }).gps);
-}
+/** Whether the item's file can carry a place: its metadata has one, or had one before the person changed it (the
+ *  shared rule of web/src/crypto/share.ts, which origFor asks too). */
+export const fileHasPlace = (meta: Item["meta"]): boolean => fileHasPlaceOf(meta as { gps?: unknown; orig?: unknown } | undefined);
 
 export interface Plan {
   /** added as planned: orig 1 (the original for members) or 0 (the preview) */
@@ -53,7 +50,7 @@ export function planAdd(items: Item[], includePlaces: boolean, myItems: (it: Ite
   const plan: Plan = { rows: [], ask: [], withheld: 0, skipped: 0 };
   for (const it of items) {
     if (it.broken || it.stale || !it.meta || !it.itemKey || it.share || !myItems(it) || it.meta.locked || inShare.has(it.id)) { plan.skipped++; continue; }
-    const o = origFor({ gps: fileHasPlace(it.meta) ? true : undefined }, includePlaces, it.kind);
+    const o = origFor(it.meta as { gps?: unknown; orig?: unknown }, includePlaces, it.kind);
     if (o === "ask") plan.ask.push(it);
     else { plan.rows.push({ item: it, orig: o }); if (o === 0) plan.withheld++; }
   }

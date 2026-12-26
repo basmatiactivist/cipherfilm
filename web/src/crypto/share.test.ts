@@ -9,7 +9,7 @@ import { kemKeyPair } from "./sealed";
 import { fingerprint, sign, signingKeys, SIGN_LABEL, ED_SIG_LEN } from "./sign";
 import {
   buildRoster, checkRoster, decodeRoster, decryptShareName, decryptSharedMeta, encodeRoster, encryptShareName, encryptSharedMeta,
-  GRANT_LEN, hash32, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, unwrapShareItemKey,
+  GRANT_LEN, fileHasPlace, hash32, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type Roster,
 } from "./share";
 
@@ -113,6 +113,16 @@ describe("shared metadata", () => {
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "image")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "other")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "video")).toBe("ask");
+  });
+
+  test("a place removed (kept in the values before the edit) still counts: the original file holds it", () => {
+    expect(fileHasPlace({ orig: { gps: { lat: 1, lon: 2 } } })).toBe(true);
+    expect(fileHasPlace({ orig: { gps: null } })).toBe(false);
+    expect(fileHasPlace({ orig: { name: "x" } })).toBe(false);
+    expect(fileHasPlace(undefined)).toBe(false);
+    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, false, "image")).toBe(0);
+    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, false, "video")).toBe("ask");
+    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, true, "image")).toBe(1);
   });
 
   test("round trip under the item key, bound to share and item; decrypting drops fields outside the list again", () => {

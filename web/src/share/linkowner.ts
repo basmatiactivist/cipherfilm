@@ -171,7 +171,7 @@ export async function ownerLinkKey(s: Sodium, link: { id: string; has_password: 
 export function shareRowFor(s: Sodium, it: Item, shareKey: Uint8Array, shareId: string, epoch: number, includePlaces: boolean) {
   if (!it.itemKey || !it.meta || it.broken) throw new Error("bad item");
   const meta = it.meta as unknown as Record<string, unknown>;
-  const o = origFor(meta as { gps?: unknown }, includePlaces, it.kind);
+  const o = origFor(meta as { gps?: unknown; orig?: unknown }, includePlaces, it.kind);
   return {
     id: it.id,
     key_wrap: b64(s, wrapShareItemKey(s, it.itemKey, shareKey, shareId, epoch, it.id)),

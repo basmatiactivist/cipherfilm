@@ -9,8 +9,9 @@ Play's User Data policy requires the privacy policy to cover **the app**, not ju
 on the listing ("Cipherfilm"), a privacy contact, which data the app accesses, collects, uses and shares, how it is
 protected, and how long it is kept and how to delete it. It must be labelled as a privacy policy, be public HTML,
 and be linked inside the app. The current page covers the website and has only a two-sentence section "The app
-itself". It must stay consistent with the Data safety answers in `console-answers.md` (only the sign-in e-mail
-address is declared as collected; photos, videos and location are exempt because they are end-to-end encrypted).
+itself". It must stay consistent with the Data safety answers in `console-answers.md` (declared as collected: the sign-in
+e-mail address, with sharing whom one shares with (Contacts), and, with the optional map, approximate location;
+photos, videos and the places in them are exempt because they are end-to-end encrypted).
 
 ## Changes
 
@@ -44,7 +45,7 @@ address is declared as collected; photos, videos and location are exempt because
   <li><strong>Location stored in your photos</strong> (EXIF GPS data): read together with the photo and encrypted with it. The app asks for no location permission and has no access to your phone's current location.</li>
   <li><strong>Files you share to Cipherfilm</strong> from other apps: uploaded to your library, encrypted.</li>
   <li><strong>Fingerprint or face unlock</strong>: handled entirely by Android. The app never receives biometric data; it only learns whether unlocking succeeded, and then releases its key from the phone's secure hardware.</li>
-  <li><strong>Notifications</strong>: to show backup and upload progress, and security notices (a new sign-in to your account, changes to two-step sign-in). For security notices the app asks your own server about every 15 minutes; no push service is used. None of these notifications shows on the lock screen.</li>
+  <li><strong>Notifications</strong>: to show backup and upload progress (never a file's name), security notices (a new sign-in to your account, changes to two-step sign-in) and sharing notices (an invitation, someone joining or leaving an album; never a name, e-mail address or album name). For these notices the app asks your own server about every 15 minutes; no push service is used. None of these notifications shows its content on the lock screen.</li>
   <li><strong>Network</strong>: to your server; once to Hugging Face to download the search models; and, only if you turn the map on, to the map service (below); only over HTTPS.</li>
 </ul>
 <p id="models">Search by content and faces runs on your phone, with open models that the app downloads once from Hugging Face, the public site where they are published, after it asked you (it says what, how big, and that they come from the site named here). Turning search off deletes them. Hugging Face sees your phone's IP address and that it downloaded these public files, nothing else: no account, photo or search. Nothing is sent anywhere to be analysed.</p>
@@ -55,6 +56,9 @@ address is declared as collected; photos, videos and location are exempt because
 <h3>What is encrypted before it leaves your phone</h3>
 <p>Photos, videos, thumbnails, file names, dates taken, places, camera details, album names, names of people, the search index and the list of faces are encrypted on your device (XChaCha20-Poly1305, with keys that only your password or your recovery key can open). The server stores them but cannot read them, and neither can we. Your password and your recovery key never leave your device.</p>
 
+<h3 id="sharing">Sharing</h3>
+<p>You can share an album with people who have an account on the same server, or share an album or a few photos by link. The photos and the album's name stay end-to-end encrypted: the album's key goes only to the people you share with, and a link's key is only in the link itself. Places are left out unless you choose to include them. What you share can be seen, downloaded and passed on by the people you share it with. You can block a person and report a person or an album; a report goes to your server's administrators (with a reason and an optional note, never photos), not to us.</p>
+
 <h3>What your server can see</h3>
 <p>To run your account, the server you sign in to necessarily stores some data it can read:</p>
 <ul>
@@ -62,6 +66,7 @@ address is declared as collected; photos, videos and location are exempt because
   <li>whether you are an administrator, when your account was created and when you last signed in,</li>
   <li>how many photos and videos you have, roughly how big they are, and when they were uploaded or deleted,</li>
   <li>how many albums you have and which items are in which, and which items are favourites,</li>
+  <li>if you share: with whom you share which album, their roles, who added which photo and when, your share links (when made and opened, whether they have a password or an expiry), whom you blocked, and reports you sent or that name you (with their note); the administrators see sharing events in the activity log,</li>
   <li>a short label for each signed-in device (the phone's maker and model, followed by "(Android app)"; never the name you gave the phone), so you can sign one out, and when it last finished an upload (only that time, not what it uploaded),</li>
   <li>how long a device may go unused before it is signed out (7, 14 or 30 days),</li>
   <li>if you turn on two-step sign-in: that it is on, the authenticator app's secret (stored encrypted), your passkeys' public keys and names, and the unused recovery codes as keyed hashes,</li>
@@ -71,7 +76,7 @@ address is declared as collected; photos, videos and location are exempt because
 <p>Your IP address is used only briefly in memory to limit sign-in attempts; the server writes no request logs. The administrator of your server is responsible for that server and its backups. We have no access to it.</p>
 
 <h3>What the apps don't do</h3>
-<p>No ads, no analytics, no tracking, no crash reporting, no advertising ID, and no data shared with or sold to anyone. The apps contain no third-party SDK that sends data elsewhere.</p>
+<p>No ads, no analytics, no tracking, no crash reporting, no advertising ID, and no data shared with or sold to anyone (other than what you choose to share with other people). The apps contain no third-party SDK that sends data elsewhere.</p>
 
 <h3>How long data is kept, and how to delete it</h3>
 <p>Your data stays on your server until you delete it. Deleted items go to the trash and are permanently removed after 30 days, or at once when you empty the trash. You can delete your account with all its photos, videos, albums and search data at any time: in the Android app under Account → Delete account, in the web app, or by asking your server's administrator. Copies in the administrator's server backups are kept, encrypted, until the administrator's backup retention removes them. Details: <a href="/delete-account">Delete your Cipherfilm account</a>.</p>
@@ -100,7 +105,7 @@ Addition to **"Your rights"** (EN):
   <li><strong>Ortsangaben in Ihren Fotos</strong> (EXIF-GPS-Daten): werden mit dem Foto gelesen und mit ihm verschlüsselt. Auf den aktuellen Standort Ihres Handys hat die App keinen Zugriff.</li>
   <li><strong>Dateien, die Sie aus anderen Apps mit Cipherfilm teilen</strong>: werden verschlüsselt in Ihre Bibliothek hochgeladen.</li>
   <li><strong>Entsperren mit Fingerabdruck oder Gesicht</strong>: erledigt Android vollständig. Die App erhält keine biometrischen Daten; sie erfährt nur, ob das Entsperren geklappt hat, und gibt dann ihren Schlüssel aus der sicheren Hardware des Handys frei.</li>
-  <li><strong>Benachrichtigungen</strong>: um den Fortschritt von Backup und Uploads anzuzeigen, und für Sicherheitsmitteilungen (eine neue Anmeldung bei Ihrem Konto, Änderungen an der Anmeldung in zwei Schritten). Dafür fragt die App etwa alle 15 Minuten Ihren eigenen Server; kein Push-Dienst wird verwendet, und auf dem Sperrbildschirm erscheinen sie nie.</li>
+  <li><strong>Benachrichtigungen</strong>: um den Fortschritt von Backup und Uploads anzuzeigen (nie mit einem Dateinamen), für Sicherheitsmitteilungen (eine neue Anmeldung bei Ihrem Konto, Änderungen an der Anmeldung in zwei Schritten) und für Mitteilungen zu geteilten Alben (eine Einladung, jemand tritt bei oder verlässt ein Album; nie mit Name, E-Mail-Adresse oder Albumname). Dafür fragt die App etwa alle 15 Minuten Ihren eigenen Server; kein Push-Dienst wird verwendet, und auf dem Sperrbildschirm zeigen sie nie ihren Inhalt.</li>
   <li><strong>Netzwerk</strong>: zu Ihrem Server; einmalig zu Hugging Face, um die Suchmodelle zu laden; und nur wenn Sie die Karte einschalten, zum Kartendienst (unten); nur über HTTPS.</li>
 </ul>
 <p id="models">Die Suche nach Inhalten und Gesichtern läuft auf Ihrem Handy, mit offenen Modellen, die die App einmalig von Hugging Face lädt, der öffentlichen Website, auf der sie veröffentlicht sind, nachdem sie Sie gefragt hat (sie sagt, was, wie groß und dass sie von der hier genannten Website kommen). Wenn Sie die Suche ausschalten, werden sie gelöscht. Hugging Face sieht die IP-Adresse Ihres Handys und dass es diese öffentlichen Dateien geladen hat, sonst nichts: kein Konto, kein Foto, keine Suche. Nichts wird zur Analyse irgendwohin geschickt.</p>
@@ -111,6 +116,9 @@ Addition to **"Your rights"** (EN):
 <h3>Was verschlüsselt wird, bevor es Ihr Handy verlässt</h3>
 <p>Fotos, Videos, Vorschaubilder, Dateinamen, Aufnahmedaten, Orte, Kameradaten, Albumnamen, Namen von Personen, der Suchindex und die Liste der Gesichter werden auf Ihrem Gerät verschlüsselt (XChaCha20-Poly1305, mit Schlüsseln, die nur Ihr Passwort oder Ihr Wiederherstellungsschlüssel öffnet). Der Server speichert sie, kann sie aber nicht lesen, und wir auch nicht. Ihr Passwort und Ihr Wiederherstellungsschlüssel verlassen Ihr Gerät nie.</p>
 
+<h3 id="sharing">Teilen</h3>
+<p>Sie können ein Album mit Personen teilen, die ein Konto auf demselben Server haben, oder ein Album oder einige Fotos per Link teilen. Die Fotos und der Albumname bleiben Ende-zu-Ende-verschlüsselt: Der Schlüssel des Albums geht nur an die Personen, mit denen Sie teilen, und der Schlüssel eines Links steht nur im Link selbst. Orte bleiben weg, außer Sie nehmen sie ausdrücklich mit. Was Sie teilen, können die Empfänger ansehen, herunterladen und weitergeben. Sie können eine Person blockieren und eine Person oder ein Album melden; eine Meldung geht an die Administratoren Ihres Servers (mit Grund und optionaler Notiz, nie mit Fotos), nicht an uns.</p>
+
 <h3>Was Ihr Server sieht</h3>
 <p>Um Ihr Konto zu führen, speichert der Server, bei dem Sie sich anmelden, zwangsläufig einige Daten lesbar:</p>
 <ul>
@@ -118,6 +126,7 @@ Addition to **"Your rights"** (EN):
   <li>ob Sie Administrator sind, wann Ihr Konto angelegt wurde und wann Sie sich zuletzt angemeldet haben,</li>
   <li>wie viele Fotos und Videos Sie haben, ungefähr wie groß sie sind und wann sie hochgeladen oder gelöscht wurden,</li>
   <li>wie viele Alben Sie haben, was in welchem liegt und welche Einträge Favoriten sind,</li>
+  <li>wenn Sie teilen: mit wem Sie welches Album teilen, deren Rollen, wer welches Foto wann hinzugefügt hat, Ihre Links (wann erstellt und geöffnet, ob mit Passwort oder Ablaufdatum), wen Sie blockiert haben und Meldungen, die Sie gesendet haben oder die Sie nennen (mit ihrer Notiz); die Administratoren sehen Ereignisse zum Teilen im Aktivitätsprotokoll,</li>
   <li>eine kurze Bezeichnung für jedes angemeldete Gerät (Hersteller und Modell des Handys, gefolgt von „(Android app)“; nie der Name, den Sie dem Handy gegeben haben), damit Sie es abmelden können, und wann es zuletzt einen Upload abgeschlossen hat (nur diese Zeit, nicht was hochgeladen wurde),</li>
   <li>wie lange ein Gerät unbenutzt bleiben darf, bevor es abgemeldet wird (7, 14 oder 30 Tage),</li>
   <li>wenn Sie die Anmeldung in zwei Schritten einschalten: dass sie an ist, das Geheimnis der Authenticator-App (verschlüsselt gespeichert), die öffentlichen Schlüssel und Namen Ihrer Passkeys und die unbenutzten Wiederherstellungscodes als verschlüsselte Prüfwerte,</li>
@@ -127,7 +136,7 @@ Addition to **"Your rights"** (EN):
 <p>Ihre IP-Adresse wird nur kurz im Arbeitsspeicher verwendet, um Anmeldeversuche zu begrenzen; der Server schreibt keine Zugriffsprotokolle. Für diesen Server und seine Backups ist sein Administrator verantwortlich. Wir haben keinen Zugriff darauf.</p>
 
 <h3>Was die Apps nicht tun</h3>
-<p>Keine Werbung, keine Statistik, kein Tracking, keine Absturzberichte, keine Werbe-ID, und keine Daten werden an andere weitergegeben oder verkauft. Die Apps enthalten kein Drittanbieter-SDK, das Daten anderswohin schickt.</p>
+<p>Keine Werbung, keine Statistik, kein Tracking, keine Absturzberichte, keine Werbe-ID, und keine Daten werden an andere weitergegeben oder verkauft (außer was Sie selbst mit anderen Personen teilen). Die Apps enthalten kein Drittanbieter-SDK, das Daten anderswohin schickt.</p>
 
 <h3>Wie lange Daten bleiben und wie Sie sie löschen</h3>
 <p>Ihre Daten bleiben auf Ihrem Server, bis Sie sie löschen. Gelöschte Einträge kommen in den Papierkorb und werden nach 30 Tagen endgültig entfernt, oder sofort, wenn Sie den Papierkorb leeren. Ihr Konto mit allen Fotos, Videos, Alben und Suchdaten können Sie jederzeit löschen: in der Android-App unter Account → Delete account, in der Web-App oder über den Administrator Ihres Servers. Kopien in den Server-Backups des Administrators bleiben verschlüsselt erhalten, bis seine Aufbewahrungsfrist sie entfernt. Einzelheiten: <a href="/de/konto-loeschen">Cipherfilm-Konto löschen</a>.</p>

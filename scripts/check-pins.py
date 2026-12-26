@@ -3,8 +3,8 @@
 
 Every pin here is a version or a digest written into a script or a workflow, not into a manifest Dependabot reads:
 libsodium of the Android app, the NDK, Caddy's Cloudflare module, the images the release and the image scan run, the
-backup scripts' alpine, the Go and Node versions of the workflows, and the Expo SDK. Prints one line per pin that
-should move and, with --json FILE, writes them for .github/workflows/pins.yml, which keeps one issue per pin.
+backup scripts' alpine, the Go and Node versions of the workflows, the Expo SDK and govulncheck. Prints one line per
+pin that should move and, with --json FILE, writes them for .github/workflows/pins.yml, which keeps one issue per pin.
 
 A newer release counts only once it has been out for COOLDOWN_DAYS, the same wait as .github/dependabot.yml.
 Reads only public metadata (no downloads of the releases themselves); GH_TOKEN raises GitHub's rate limit.
@@ -215,8 +215,26 @@ def expo():
               "the Gradle pin in android.yml and android-deps.yml, and a test on a phone.")
 
 
+# govulncheck, run with go run at a fixed version (govulncheck.yml, the Makefile): Dependabot can't see it
+def govulncheck():
+    wf = ".github/workflows/govulncheck.yml"
+    cur = one(r"golang\.org/x/vuln/cmd/govulncheck@(v[\d.]+)", read(wf), wf).group(1)
+    mk = one(r"golang\.org/x/vuln/cmd/govulncheck@(v[\d.]+)", read("Makefile"), "Makefile").group(1)
+    if mk != cur:
+        found("govulncheck-match", "govulncheck in the Makefile differs from govulncheck.yml", "Makefile", mk, cur,
+              "Use govulncheck.yml's version in the Makefile's govulncheck target.")
+    body, _ = fetch("https://proxy.golang.org/golang.org/x/vuln/@latest")
+    meta = json.loads(body)
+    latest = meta["Version"]
+    when = datetime.datetime.fromisoformat(meta["Time"].replace("Z", "+00:00"))
+    if vkey(latest) > vkey(cur) and aged(when):
+        found("govulncheck", f"govulncheck {latest}", wf, cur, latest,
+              "Set the version in .github/workflows/govulncheck.yml and the Makefile's govulncheck target.")
+
+
 for name, fn in [("libsodium", libsodium), ("ndk", ndk), ("caddy-dns", caddy_dns), ("images", images),
-                 ("dockerfile", matches_dockerfile), ("expo", expo)]:
+                 ("dockerfile", matches_dockerfile), ("expo", expo),
+                 ("govulncheck", govulncheck)]:
     check(name, fn)
 
 for f in findings:

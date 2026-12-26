@@ -1,0 +1,54 @@
+name: Fuzz
+# Once a week, every Go fuzz target of the server and the two command-line tools for 3 minutes each
+# (scripts/fuzz.sh; locally: make fuzz). `go test` in CI only runs the seeds; this explores beyond them. A failing input
+# fails the run and is kept as the artifact fuzz-<module> (the new files under testdata/fuzz/): copy it into the same
+# path, fix the bug, and commit the input with the fix so it stays a regression test. A failed scheduled run is
+# reported by GitHub's notification for failed workflows; nothing is written to the repository.
+on:
+  schedule:
+    - cron: "17 3 * * 0"  # Sundays, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      fuzztime: { type: string, default: "3m", description: "time per fuzz target (Go duration, e.g. 30s, 3m)" }
+permissions:
+  contents: read
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [server, tools/decrypt, tools/upload]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "1.27", cache: false }
+      - name: Fuzz every target
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '3m' }}
+          MODULE: ${{ matrix.module }}
+        run: |
+          mkdir -p server/static
+          scripts/fuzz.sh -t "$FUZZTIME" "$MODULE"
+      - name: Collect the failing inputs
+        if: failure()
+        id: inputs
+        env:
+          MODULE: ${{ matrix.module }}
+        # only what this run wrote (untracked files), with their paths in the repository
+        run: |
+          mkdir -p "$RUNNER_TEMP/failing"
+          git ls-files --others --exclude-standard -- "$MODULE" | grep '/testdata/fuzz/' > "$RUNNER_TEMP/new.txt" || true
+          if [ -s "$RUNNER_TEMP/new.txt" ]; then
+            tar -cf - -T "$RUNNER_TEMP/new.txt" | tar -xf - -C "$RUNNER_TEMP/failing"
+            echo "name=fuzz-$(echo "$MODULE" | tr / -)" >> "$GITHUB_OUTPUT"
+            { echo "### Failing fuzz inputs ($MODULE)"; sed 's/^/- /' "$RUNNER_TEMP/new.txt"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.inputs.outputs.name != ''
+        with: { name: "${{ steps.inputs.outputs.name }}", path: "${{ runner.temp }}/failing", retention-days: 30 }

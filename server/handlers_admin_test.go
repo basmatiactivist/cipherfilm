@@ -192,7 +192,7 @@ func TestConcurrentInviteAcceptsDoNotStallTheServer(t *testing.T) {
 			t.Fatalf("accept %d: %d", i, c)
 		}
 	}
-	if d := time.Since(start); d > 4*time.Second {
+	if d := time.Since(start); d > 4*time.Second*raceSlowdown {
 		t.Fatalf("8 concurrent invite accepts took %v: the connection pool is starving", d)
 	}
 }

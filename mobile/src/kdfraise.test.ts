@@ -60,6 +60,34 @@ describe("raising weak password settings at sign-in", () => {
     expect([...keys.kek, ...keys.raiseKek]).toEqual([0, 0, 0, 0]);
   });
 
+  it("a server of 2.15.0 refuses the raise's fields: the same sign-in again without them", async () => {
+    const s = await import("./session");
+    srv.answers.push(() => { throw new ApiError(400, "invalid request"); }, () => bundle);
+    expect(await s.login("a@x.org", "pw")).toBeNull();
+    expect(srv.calls.slice(1)).toEqual([
+      { path: "/api/auth/login", body: { email: "a@x.org", auth: "AUTH2", new_kdf: { ops: 3 }, new_auth: "AUTH3" } },
+      { path: "/api/auth/login", body: { email: "a@x.org", auth: "AUTH2" } },
+    ]);
+    expect(s.session().phase).toBe("unlocked");
+    expect(s.session().me!.kdf).toEqual(weak);
+    expect([...keys.kek, ...keys.raiseKek]).toEqual([0, 0, 0, 0]);
+  });
+
+  it("a wrong password (401) is not sent again", async () => {
+    const s = await import("./session");
+    srv.answers.push(() => { throw new ApiError(401, "wrong e-mail or password"); });
+    await expect(s.login("a@x.org", "pw")).rejects.toThrow();
+    expect(paths().filter((p) => p === "/api/auth/login")).toHaveLength(1);
+  });
+
+  it("a 400 without a raise is not retried", async () => {
+    keys.weak = false;
+    const s = await import("./session");
+    srv.answers.push(() => { throw new ApiError(400, "invalid request"); });
+    await expect(s.login("a@x.org", "pw")).rejects.toThrow();
+    expect(paths().filter((p) => p === "/api/auth/login")).toHaveLength(1);
+  });
+
   it("no raise left open (an older server): nothing more is sent", async () => {
     const s = await import("./session");
     srv.answers.push(() => bundle);

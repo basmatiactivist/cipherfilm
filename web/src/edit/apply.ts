@@ -8,6 +8,7 @@ import { fetchOriginal, writable, writeMeta, type Item } from "../items";
 import { decodeImage, PREVIEW_PX, THUMB_PX, type Decoded, type ItemMeta } from "../media";
 import { drawPlan, normEdit, sameEdit, versionName, withPicture, type Edit } from "./edit";
 import { retagJpeg, withExif } from "./exif";
+import { stripJpegMeta } from "../jpegmeta";
 
 /** The largest photo that is edited in the browser (it is decoded whole). */
 export const EDIT_LIMIT = 200 * 1024 * 1024;
@@ -46,7 +47,7 @@ export async function canvasJpeg(c: HTMLCanvasElement, quality: number): Promise
   const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", quality));
   c.width = c.height = 0;
   if (!blob) throw new Error("Couldn't draw the edited photo.");
-  return new Uint8Array(await blob.arrayBuffer());
+  return stripJpegMeta(new Uint8Array(await blob.arrayBuffer())); // a full-size copy gets its date and place after (withExif)
 }
 
 const tooOld = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 405)

@@ -1,3 +1,4 @@
+import { stripJpegMeta } from "./jpegmeta";
 import type { Edit, Orig } from "./edit/edit";
 import { fileVideoLocation } from "./places/videoLocation";
 
@@ -155,7 +156,7 @@ export async function toJpeg(d: Decoded, maxPx: number, quality: number): Promis
   const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", quality));
   c.width = c.height = 0;
   if (!blob) throw new Error("could not create a thumbnail");
-  return new Uint8Array(await blob.arrayBuffer());
+  return stripJpegMeta(new Uint8Array(await blob.arrayBuffer())); // nothing of the original's metadata (jpegmeta.ts)
 }
 
 /**

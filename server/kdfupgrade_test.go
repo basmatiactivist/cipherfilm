@@ -101,8 +101,9 @@ func TestSignInRaisesWeakPasswordHash(t *testing.T) {
 	}
 }
 
-// The raise is never a way around the sign-in's proof: with a wrong password nothing is left open; a raise that isn't
-// stronger (equal, weaker in one part, out of range, malformed) is not left open and the sign-in goes on without it; a
+// The raise is never a way around the sign-in's proof: with a wrong password nothing is left open; a raise to other
+// settings than exactly the default where the account is weaker (equal, weaker, beyond the default, out of range,
+// malformed) is not left open and the sign-in goes on without it; a
 // session can't finish a raise it wasn't given, nor one with another proof than its sign-in sent.
 func TestPasswordHashRaiseNeedsTheSignInsProof(t *testing.T) {
 	e := newEnv(t)
@@ -114,6 +115,10 @@ func TestPasswordHashRaiseNeedsTheSignInsProof(t *testing.T) {
 	k := func(ops, mem int) map[string]any { return with(defaultKDF(), "ops", ops, "mem", mem) }
 	for name, nk := range map[string]map[string]any{
 		"same":         k(2, 32<<20),
+		"beyond":       k(10, 1<<30),
+		"more time":    k(4, 64<<20),
+		"more memory":  k(3, 128<<20),
+		"memory only":  k(2, 64<<20),
 		"less memory":  k(4, 16<<20),
 		"less time":    k(1, 128<<20),
 		"out of range": k(11, 64<<20),
@@ -247,4 +252,42 @@ func TestPasswordHashRaiseLosesToAPasswordChange(t *testing.T) {
 	if raises(e) != 0 {
 		t.Fatal("raise stored")
 	}
+}
+
+// A raise goes only to the default where the account is weaker: a stronger part is kept, nothing beyond is taken.
+func TestPasswordHashRaiseGoesExactlyToTheDefault(t *testing.T) {
+	e := newEnv(t)
+	c := e.client()
+	b := with(bundle(), "kdf", with(weakKDF(), "ops", 4), "setup_token", e.knownSetupToken(), "email", "admin@x.org")
+	if code, out := c.do("POST", "/api/setup", b, false); code != 201 {
+		t.Fatalf("setup: %d %v", code, out)
+	}
+	for name, want := range map[string]bool{"default": false, "kept ops": true} {
+		nk := defaultKDF()
+		if want {
+			nk = with(nk, "ops", 4)
+		}
+		_, out := e.client().do("POST", "/api/auth/login", raiseLogin(b["auth"], nk, rb(32)), false)
+		if (out["kdf_upgrade"] == true) != want {
+			t.Fatalf("%s: %v", name, out)
+		}
+	}
+}
+
+// A raise opened by a sign-in without a second step isn't finished once two-step sign-in was turned on meanwhile.
+func TestPasswordHashRaiseStopsWhenTwoStepWasTurnedOn(t *testing.T) {
+	e := newEnv(t)
+	e.pinClock()
+	_, ab := e.weakAdmin()
+	na := rb(32)
+	c := e.client()
+	if _, out := c.do("POST", "/api/auth/login", raiseLogin(ab["auth"], defaultKDF(), na), false); out["kdf_upgrade"] != true {
+		t.Fatalf("sign-in: %v", out)
+	}
+	e.enable2FA(c, ab)
+	before := mustUser(t, e)
+	if code, _ := c.do("POST", "/api/auth/kdf-upgrade", map[string]any{"new_auth": na, "new_wrapped_master_pw": rb(wrappedLen)}, true); code != 409 {
+		t.Fatalf("finished after two-step was turned on: %d", code)
+	}
+	unchanged(t, e, before, "two-step turned on")
 }

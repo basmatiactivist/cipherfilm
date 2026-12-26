@@ -12,7 +12,7 @@ Decided in PLAN.md: Go + SQLite server, Preact + TypeScript + Vite client, libso
 
 ## Users
 
-The admin (the owner, technical) plus a small circle of family members and friends the admin invites. Mixed tech comfort. Used about equally on phones and on desktop. Each person has a fully private library; there is no sharing between users in v1.
+The admin (the owner, technical) plus a small circle of family members and friends the admin invites. Mixed tech comfort. Used about equally on phones and on desktop. Each person has a fully private library; since 2.16.0 albums can be shared with people on the same server, and albums or a few photos by link (docs/SHARING.md).
 
 ## Product Purpose
 
@@ -28,7 +28,7 @@ Runs behind any HTTPS reverse proxy the operator picks: a public site, or privat
 
 ## Capabilities and Constraints
 
-Setup and auth flows: one-time first-admin setup (token printed in container logs), invite acceptance, login, recovery with the recovery key, password change. Recovery key is shown once with copy, download and print and an "I've saved it" confirmation. Built since: chunked upload, timeline by capture date, albums, favorites, lightbox, video, ZIP download, trash (30 days), admin user management, devices, on-device search and people (computed by the Android app), account self-deletion, two-step sign-in with passkeys, a map, On this day, trips and year recaps, turning and cropping, archive and locked folder, and a storage and backup overview.
+Setup and auth flows: one-time first-admin setup (token printed in container logs), invite acceptance, login, recovery with the recovery key, password change. Recovery key is shown once with copy, download and print and an "I've saved it" confirmation. Built since: chunked upload, timeline by capture date, albums, favorites, lightbox, video, ZIP download, trash (30 days), admin user management, devices, on-device search and people (computed by the Android app), account self-deletion, two-step sign-in with passkeys, a map, On this day, trips and year recaps, turning and cropping, archive and locked folder, a storage and backup overview, duplicates, Free up space on Android, and shared albums and share links with block, report and sharing rules.
 Constraints: crypto APIs need a secure context; no inline scripts or third-party origins; no custom crypto; the UI must say plainly that lost password plus lost recovery key means lost data.
 
 ## Brand Commitments

@@ -67,7 +67,9 @@ too.
   open them. Places stay private unless you include them (a photo with a place then goes without its original). Keys
   go to members sealed with X-Wing, every change is signed by the album's owner with Ed25519 and ML-DSA-44 together,
   and each person's key is pinned at first contact, with a safety code to compare. Removing someone or revoking an
-  album link gives the album a new key. On the web and Android ([docs/SHARING.md](docs/SHARING.md)).
+  album link gives the album a new key. Block a person, or report a person or an album to your server's
+  administrators, who can turn sharing off for the server or for one account. On the web and Android
+  ([docs/SHARING.md](docs/SHARING.md)).
 - **Search and people, on your device.** Find photos by content, by the text in them and with filters in the same
   query ("dog beach May 2025 Anna Rome"), and group faces into people, with one open CLIP model (LAION's ViT-B/32,
   MIT), open face models and a small open text model (PP-OCR, Apache 2.0) that run locally. A search by content lists
@@ -95,7 +97,8 @@ too.
 - **Duplicates and similar photos.** Find photos uploaded twice and bursts of nearly the same shot, worked out on
   your device, and move the extras to the trash (web and Android).
 - **Locks itself.** Fingerprint unlock, automatic lock after a time you choose or when the screen turns off, and
-  shake to lock and close. On Android, screenshots and the recent-apps preview are blocked unless you allow them.
+  shake to lock and close. On Android, screenshots and the recent-apps preview are blocked unless you allow them. On
+  the web, a reload asks for the password again unless you switch on "Stay unlocked when this tab reloads".
 - **Sign in with passkey.** Optional: a passkey you add under Account signs you in and
   unlocks your photos without the password, on the web and Android. Whoever can use the passkey can open
   the library, so a synced passkey is as safe as the account it syncs with
@@ -226,7 +229,7 @@ Don't rely on it where losing or leaking the data would be catastrophic, and kee
 
 ## Reporting problems
 
-Every app has a "Report a problem" entry: Account on Android (under About) and the account menu on the web. It opens
+Every app has a "Report a problem" entry: Account on Android (under Help and about) and the account menu on the web. It opens
 the [issue form](https://github.com/basmatiactivist/cipherfilm/issues/new/choose) on GitHub in your browser. Before that it shows the details it would fill in (app version, system and model, the
 server's version) and lets you continue without them. The app sends nothing itself; you see every field on GitHub
 before posting. Issues are public, so leave out your server address, e-mails and names. Security problems go

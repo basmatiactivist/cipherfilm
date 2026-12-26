@@ -131,6 +131,27 @@ describe("a share's checks before anything is shown (section 2.7, the accept flo
 });
 
 describe("first-sight pins only after the checks (TOFU)", () => {
+  it("a share that fails its checks pins no one; one that passes pins the owner and the signed members only", () => {
+    const owner = account(1, "o@example.test"), member = account(2, "m@example.test"), mallory = account(3, "x@example.test"), other = account(4, "m2@example.test");
+    const key = newShareKey(s);
+    const raw = invitedShare(owner, member, "add", key);
+    // signed by someone else: nothing pinned, the owner neither
+    const forged = invitedShare(mallory, member, "add", key);
+    expect(openShare(ctxOf(member), { ...raw, roster: forged.roster, roster_sig: forged.roster_sig }).pins).toEqual([]);
+    // rolled back below what this phone saw
+    expect(openShare(ctxOf(member, emptyContacts(), 5), raw).pins).toEqual([]);
+    // someone the server lists whom the roster doesn't name: never pinned
+    const extra = openShare(ctxOf(member), { ...raw, members: [...raw.members, { ...mallory.keys, state: "joined", role: "add" }] });
+    expect(extra.share.problem).toBeUndefined();
+    expect(extra.pins.map((p) => p.userId)).toEqual([owner.id]);
+    // the owner's view: the signed member with the signed key is pinned, the same id under another key is not
+    const mine: RawShare = { ...raw, state: "owner", key: b64(s, wrapOwnShareKey(s, key, owner.master, SHARE, 1)) };
+    expect(openShare(ctxOf(owner), mine).pins.map((p) => p.userId)).toEqual([member.id]);
+    const swapped = openShare(ctxOf(owner), { ...mine, members: [{ ...other.keys, user_id: member.id, state: "joined", role: "add" }] });
+    expect(swapped.share.members[0].status).toBe("unverified");
+    expect(swapped.pins).toEqual([]);
+  });
+
   it("\"Mark as compared\" on someone not pinned yet pins them as compared; a pinned key is marked", () => {
     expect(compareStep({ pin: "new" })).toBe("pin");
     expect(compareStep({ pin: "changed" })).toBe("pin");

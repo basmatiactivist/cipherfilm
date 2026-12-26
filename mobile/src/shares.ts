@@ -99,25 +99,24 @@ export interface Ctx {
 }
 
 /** One share as the server lists it, checked (section 2.7) and opened. Never throws: a share that doesn't check out
- *  comes back with its problem and without a key. `pins`: identities seen for the first time, to pin (TOFU). */
+ *  comes back with its problem, without a key and without pins. `pins`: identities seen for the first time, to pin
+ *  (TOFU), only once everything checked out: the owner, and each member the owner signed whose current key is the one
+ *  signed (as the web's openShare). */
 export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity[] } {
   const { s } = c;
   const mine = raw.state === "owner";
   const owner: Person = mine
     ? { identity: { userId: c.me.id, email: c.me.email, sigPubkey: c.sigPk, kemPubkey: new Uint8Array(0), fp: c.fp }, pin: "same", compared: true }
     : personOf(s, c.doc, raw.owner);
-  const pins: Identity[] = [];
-  if (!mine && owner.pin === "new" && owner.identity) pins.push(owner.identity);
   const listed = new Map(raw.members.map((m) => [m.user_id, m]));
   const people = new Map(raw.members.map((m) => [m.user_id, personOf(s, c.doc, m)]));
-  for (const p of people.values()) if (p.pin === "new" && p.identity) pins.push(p.identity);
   const base: Share = {
     id: raw.id, kind: raw.kind, state: raw.state, role: mine ? "owner" : raw.role, canAdd: false, frozen: !!raw.frozen, epoch: raw.epoch,
     needsRotation: !!raw.needs_rotation, name: "", ownerId: raw.owner.user_id, ownerEmail: mine ? c.me.email : owner.identity?.email ?? normEmail(raw.owner.email),
     owner, members: [], links: (raw.links ?? []).map(linkView), itemCount: raw.item_count, createdAt: raw.created_at, raw,
   };
-  if (!mine && owner.pin === "changed") return { share: { ...base, problem: "owner_changed" }, pins };
-  if (!owner.identity || owner.pin === "bad") return { share: { ...base, problem: "unverified" }, pins };
+  if (!mine && owner.pin === "changed") return { share: { ...base, problem: "owner_changed" }, pins: [] };
+  if (!owner.identity || owner.pin === "bad") return { share: { ...base, problem: "unverified" }, pins: [] };
   try {
     const grant = mine ? undefined : unb64(s, raw.key);
     // the members' current, verified keys; one not the pinned key counts as unverified (an all-zero fingerprint)
@@ -142,10 +141,18 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
     const role = view.role === "owner" ? "owner" : roleName(view.role);
     // a member's own role is the signed one (the server's word only narrows it)
     const canAdd = raw.can_add && (role === "owner" || role === "add") && raw.state !== "invited";
+    // everything checked out: the people seen for the first time are pinned now, the owner and the signed members
+    // whose key is the one the owner signed (never someone only the server lists, nor a key the roster doesn't name)
+    const pins: Identity[] = [];
+    if (!mine && owner.pin === "new") pins.push(owner.identity);
+    for (const m of view.members) {
+      const p = people.get(m.userId);
+      if (m.userId !== c.me.id && m.status === "ok" && listed.has(m.userId) && p?.pin === "new" && p.identity) pins.push(p.identity);
+    }
     return { share: { ...base, role, canAdd, name, members, key, roster: view.roster }, pins };
   } catch (e) {
     if (!(e instanceof RosterError)) console.warn(`Cipherfilm: shared album ${raw.id} couldn't be opened`);
-    return { share: { ...base, problem: "unverified" }, pins };
+    return { share: { ...base, problem: "unverified" }, pins: [] };
   }
 }
 

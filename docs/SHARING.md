@@ -422,7 +422,7 @@ K_L        = crypto_generichash(32, "cipherfilm link password v1" ‖ pw, key = 
 pw         = crypto_pwhash(32, NFC(password), salt(16), ops = 3, mem = 64 MiB, ARGON2ID13)
 access     = KDF(K_L, "LINKAUTH", 1)                                   server stores SHA-256(access)
 wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ‖ ":" ‖ epoch)    73 B, the only key the server gives out
-owner copy = wrap(f, masterKey, "wrap/link/own", link_id)              so the owner can copy the link again later
+owner copy = wrap(f ‖ K_L, masterKey, "wrap/link/own", link_id)        105 B; the owner copies the link again and re-wraps at a new epoch
 ```
 
 The devices check a link's `kdf` against the sign-in range (ops 2–10, 32 MiB–1 GiB, a 16-byte salt) before running
@@ -435,7 +435,8 @@ How opening works:
    password, else `{salt, ops, mem}`), or 404 for a link that doesn't exist, expired or was revoked (one answer for
    all three).
 2. With a password, the page asks for it and runs Argon2id in the kdf worker (the sumo build, as at sign-in).
-3. `POST /api/link/open {lookup, access}` → a link session token and the share (epoch, name, wrapped key, counts).
+3. `POST /api/link/open {lookup, access}` → a link session token and the share (id, epoch, name, wrapped key, counts;
+   the id because the name's and every item key's wrap bind it).
    A wrong `access` is 403 and counts toward the limits (§4.4).
 4. The page unwraps `K_S` with `K_L`, then works like a member's view, read-only.
 
@@ -444,8 +445,14 @@ lacks `f`; someone with only the link lacks the password and can't even get the 
 Every guess goes through `/api/link/open`, which is rate-limited. The server itself holds the salt and the wrapped key
 and could guess offline, but needs `f` for that, which it never sees.
 
-The owner copy lets the owner's devices show "Copy link" again, and lets the owner's device re-wrap `K_S` for the link
-at a new epoch. It is under the master key: only the owner can read it.
+The owner copy lets the owner's devices show "Copy link" again (`f`), and lets the owner's device re-wrap `K_S` for
+the link at a new epoch (`K_L`). It is under the master key: only the owner can read it. It holds the final link key
+`K_L`, not the password: a link with a password needs the password's Argon2id output to make `K_L`, and no device keeps
+the password, so without `K_L` in the owner copy such a link couldn't get a new album key. `K_L` gives no more than the
+link and its password together already do (it opens the wrapped key, and `access` comes from it), and only the owner's
+master key opens it. The first form of the owner copy, `f` alone (73 B), is still read (the server takes 73 or 105
+bytes): for a link without a password `K_L` comes from `f`; a link with a password in that form can't get a new key
+and is revoked first at a rotation (the owner is told how many). The web app makes only the 105-byte form.
 
 ### 4.3 Expiry and revoking
 
@@ -455,6 +462,10 @@ at a new epoch. It is under the master key: only the owner can read it.
   link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`. A selection link's share is
   deleted with its last link.
 - Stopping sharing, deleting the album, or deleting the account deletes all its links.
+- **A new epoch and links:** the owner's device opens each link's owner copy and wraps `K_S'` under its `K_L`, with
+  or without a password, without asking anyone (`web/src/share/rotate.ts`; `ownerLinkKey` in
+  `web/src/share/linkowner.ts` is the same for the shared-album rotation's `setLinkKeyForEpoch`). The link's address
+  and password stay the same.
 
 ### 4.4 Server rules for link endpoints
 
@@ -482,8 +493,9 @@ at a new epoch. It is under the master key: only the owner can read it.
 ### 4.5 The link page
 
 The same web app, route `/s` (served like `/passkey`: the static handler already answers unknown paths with
-`index.html`). `route()` in web/src/main.tsx branches on `/s` **before** `auth.loadSession()` and never calls it: the
-page loads a lazy chunk `web/src/share/linkview.tsx` and never touches the account:
+`index.html`). The page's entry, `web/src/boot.ts`, picks `/s` before any of the account's code is loaded (as built:
+`main.tsx`'s own imports run start-up code that reads and clears storage, `keep.ts` for one, so a branch inside
+`route()` would come too late); it loads the chunk `web/src/share/linkview.tsx` and never touches the account:
 
 - no `/api/me`, no session lookup, no live updates; every request with `credentials: "omit"`;
 - no IndexedDB, `localStorage`, `sessionStorage` or encrypted caches; everything in memory, dropped at close;
@@ -649,7 +661,7 @@ else 404.
 | Route | Body → answer |
 |---|---|
 | `POST /api/link/params` | `{lookup}` → `{link_id, kdf}` or 404 |
-| `POST /api/link/open` | `{lookup, access}` → `{token, expires_in, share: {kind, epoch, name_enc, wrapped_key, item_count, expires_at}}`; 403 wrong, 429 limited |
+| `POST /api/link/open` | `{lookup, access}` → `{token, expires_in, share: {id, kind, epoch, name_enc, wrapped_key, item_count, expires_at}}`; 403 wrong, 429 limited |
 | `GET /api/link/items` | `?after=` → `{items: [...§4.4 fields], next}` |
 | `POST /api/link/thumbs` | as `/api/items/thumbs` |
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
@@ -965,7 +977,7 @@ Made by `web/src/crypto/vectors.gen.test.ts` (fixed seeds, fixed nonces and the 
 for `xwing.json`). Contents: a master key → `sig_pubkey` and `fp`; an identity payload and signature; a roster payload
 (bytes) and signature; a safety code for two fingerprints; a grant; an owner copy; an item key wrap; a share name; a
 shared metadata blob; link values for one `f` without and with a password (small fixed Argon2 settings within range for
-the test) → lookup, `K_L`, access, wrapped key, owner copy. Checked by web (vitest, byte-exact), Go (`tools/decrypt`
+the test) → lookup, `K_L`, access, wrapped key, owner copy in both forms (`f`, `f ‖ K_L`). Checked by web (vitest, byte-exact), Go (`tools/decrypt`
 and `tools/upload` tests: verify both signature halves with `crypto/ed25519` and `crypto/mldsa`, open grant with Go's
 X-Wing, unwrap everything, and reject flipped bits, wrong ids, wrong epochs, wrong labels, wrong context) and Android
 (a jest test through the native shim that the same seeds give the same public keys and that the signatures verify).
@@ -1079,6 +1091,20 @@ Deviations and limits:
 Files: `web/src/crypto/link.ts` (from WP2), `web/src/share/linkview.tsx`, `web/src/main.tsx` (`/s` route before
 session), `web/src/sw.ts` (link token, base path), link management UI, i18n.
 Done: flow 6; the storage-spy test; CSP unchanged (server static test).
+
+**Done (2026-12-26).** The link page (`web/src/boot.ts`, `web/src/share/linkview.tsx`, `linkclient.ts`,
+`linkmedia.ts`), the owner's links (`web/src/share/linkowner.ts`, `links.tsx`: album and selection links with
+expiry and password, copy, list under Account › Shared links, revoke), a rotation driver for the new epoch after a
+revoke (`web/src/share/rotate.ts`; members' grants to the X-Wing key of an identity statement that verifies under
+the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/link/` segments, `credentials:
+"omit"`, a per-tab `forget`). Server: `POST /api/link/open` also answers the share's id (needed for the ADs); a static
+test that `/s` gets the app's headers unchanged; a link's owner copy holds `f ‖ K_L` (105 B, §4.2), so links with a
+password get the new key at a rotation too (server takes 73 or 105 bytes; vectors `owner_copy_kl`; the Go tools read
+both). For WP3's shared-album UI: `setLinkKeyForEpoch(ownerLinkKey)` and `setLinksPanel(linksPanel)` (`links.tsx`,
+`AlbumLinksPanel` inline). Open: photos in the
+trash at a rotation can't be re-wrapped from the owner's device (the list hides them, the commit names them missing);
+an album made a share for its link doesn't pick up photos added to the album later until WP4's add path and repair
+(§9) run. e2e flow 6: `e2e/zzzzzzzzzzzsharelinks.spec.ts` (written, run centrally).
 
 **WP6 — Docs and e2e**
 Files: `docs/THREAT_MODEL.md` (§10), `docs/CRYPTO.md` (if not done in WP2), `docs/TOOLS.md`, README (Features,

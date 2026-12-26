@@ -723,3 +723,23 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .lbstill img { max-width: 100%; max-height: calc(100% - 3em); object-fit: contain; }
 .lbmsg { color: #fff; font-size: var(--text-small); }
 .switchrow { margin-top: var(--space-5); }
+/* share links (docs/SHARING.md section 4): the link page /s, and the owner's links dialog */
+.linkpage { max-width: 1280px; }
+.linkhead { flex-wrap: wrap; justify-content: space-between; }
+.linkhead .small { margin: 2px 0 0; }
+.linkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--space-1); margin: 0 0 var(--space-6); padding: 0; list-style: none; }
+.linkgrid .tile { width: 100%; height: auto; aspect-ratio: 1; }
+.linkthumb, .linkthumb img, .linkthumb .ph { display: block; width: 100%; height: 100%; object-fit: cover; }
+.linkthumb .ph { display: grid; place-items: center; color: var(--faint); }
+.linkfoot { margin: var(--space-8) 0 0; text-align: center; }
+.lbnote { margin: 0; color: var(--stage-muted); }
+@media (max-width: 600px) { .linkgrid { grid-template-columns: repeat(3, 1fr); gap: 2px; } }
+.linksdlg { width: min(640px, calc(100vw - 24px)); }
+.linklist ul { margin: 0 0 var(--space-3); padding: 0; list-style: none; }
+.linklist li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--rule); }
+.linklist li .row { margin: 0; }
+.linkinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.linkinfo .warntext { color: var(--danger); font-weight: 600; }
+.newlink { max-width: 420px; margin-top: var(--space-4); }
+.linkspanel { margin-top: var(--space-6); }
+.linkspanel h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); }

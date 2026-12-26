@@ -129,6 +129,7 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
   const linkOut = (f: Uint8Array, id: string, kl: Uint8Array, wrapped: Uint8Array, n: number) => ({
     f: hex(f), link_id: id, url: ln.linkUrl(s, "https://photos.example.org", f), lookup: hex(ln.linkLookup(s, f)), base: hex(subkey(s, f, CTX.linkKey, 1)),
     k_l: hex(kl), access: hex(ln.linkAccess(s, kl)), wrapped_key: b(wrapped), owner_copy: b(ln.wrapLinkOwnerCopy(s, f, master, id, nonce(n))),
+    owner_copy_kl: b(ln.wrapLinkOwnerCopy(s, f, master, id, nonce(n + 0x10), kl)),
   });
   const share = {
     share_id: shareId, owner_id: ownerId, epoch, share_key: hex(shareKey),

@@ -179,11 +179,23 @@ func openLinkKey(blob, kl []byte, linkID string, epoch uint32) ([]byte, error) {
 	return openKey32(blob, kl, "wrap/link/key", epochAD(linkID, epoch))
 }
 
-func openLinkOwnerCopy(blob, master []byte, linkID string) ([]byte, error) {
+// openLinkOwnerCopy opens a link's owner copy and returns f; kl is K_L in the f || K_L form, nil in the first
+// (f alone).
+func openLinkOwnerCopy(blob, master []byte, linkID string) (f, kl []byte, err error) {
 	if shareIDs(linkID) != nil {
-		return nil, errors.New("bad id")
+		return nil, nil, errors.New("bad id")
 	}
-	return openKey32(blob, master, "wrap/link/own", linkID)
+	pt, err := open(blob, master, "wrap/link/own", linkID)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch len(pt) {
+	case 32:
+		return pt, nil, nil
+	case 64:
+		return pt[:32], pt[32:], nil
+	}
+	return nil, nil, errors.New("bad link secret length")
 }
 
 // ---- the roster (section 2.7, with the member's role of section 16) ----

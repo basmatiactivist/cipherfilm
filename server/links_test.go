@@ -26,7 +26,12 @@ func (m *mShare) makeLinkCode(pw bool, expires int64) (int, *testLink) {
 	n.seq++
 	wrapped := rb(wrappedLen)
 	n.links[l.id] = &mLink{wrapped: wrapped, expires: expires, pw: pw}
-	body := with(n.signed(), "id", l.id, "lookup", l.lookup, "access", l.access, "wrapped_key", wrapped, "owner_copy", rb(wrappedLen), "expires_at", expires)
+	// the owner copy: f || K_L (what the web app makes), or f alone, the first form, still taken
+	ownerCopy := rb(wrappedLen)
+	if pw {
+		ownerCopy = rb(ownerCopyLen)
+	}
+	body := with(n.signed(), "id", l.id, "lookup", l.lookup, "access", l.access, "wrapped_key", wrapped, "owner_copy", ownerCopy, "expires_at", expires)
 	if pw {
 		body["kdf"] = map[string]any{"salt": rb(16), "ops": 3, "mem": 64 << 20}
 	}
@@ -163,7 +168,7 @@ func TestLinkOpenAndWhatItShows(t *testing.T) {
 	}
 	h, opened := e.openLink(anon, l)
 	sh := opened["share"].(map[string]any)
-	if keysOf(opened) != "expires_in,share,token" || keysOf(sh) != "epoch,expires_at,item_count,kind,name_enc,wrapped_key" ||
+	if keysOf(opened) != "expires_in,share,token" || keysOf(sh) != "epoch,expires_at,id,item_count,kind,name_enc,wrapped_key" || sh["id"] != m.id ||
 		sh["item_count"] != float64(2) || sh["wrapped_key"] != m.links[l.id].wrapped || sh["name_enc"] != m.name {
 		t.Fatalf("open: %v", opened)
 	}
@@ -421,11 +426,12 @@ func TestOnlyTheOwnerMakesLinks(t *testing.T) {
 	}
 	// bad requests: kdf out of range, expiry in the past or too far, short values
 	for name, kv := range map[string][]any{
-		"weak kdf":  {"kdf", map[string]any{"salt": rb(16), "ops": 1, "mem": 1 << 20}},
-		"past":      {"expires_at", time.Now().Add(-time.Hour).Unix()},
-		"far":       {"expires_at", time.Now().Add(500 * 24 * time.Hour).Unix()},
-		"short key": {"wrapped_key", rb(20)},
-		"lookup":    {"lookup", rb(16)},
+		"weak kdf":   {"kdf", map[string]any{"salt": rb(16), "ops": 1, "mem": 1 << 20}},
+		"past":       {"expires_at", time.Now().Add(-time.Hour).Unix()},
+		"far":        {"expires_at", time.Now().Add(500 * 24 * time.Hour).Unix()},
+		"short key":  {"wrapped_key", rb(20)},
+		"lookup":     {"lookup", rb(16)},
+		"owner copy": {"owner_copy", rb(wrappedLen + 1)},
 	} {
 		if code, _ := owner.c.do("POST", m.path("/links"), with(body, kv...), true); code != 400 {
 			t.Fatalf("%s: %d", name, code)

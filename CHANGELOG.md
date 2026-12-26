@@ -16,7 +16,11 @@ version into the GitHub release notes, so a release cannot be published without 
   view and add photos. Invitations wait under Albums until accepted. Places are left out unless you include them, and
   then photos with a place go without their original file. Compare a safety code to be sure a key is the person's;
   a key that changes stops sharing with them until you compare again. Removing someone gives the album a new key.
-  Administrators can turn sharing off for the server or for one account. Links come later.
+  Administrators can turn sharing off for the server or for one account.
+- Web: share an album or a few photos by link with people who have no account, with an optional expiry and
+  password; the key is only in the link, so the server can't open them. Copy, list (Account › Shared links) and
+  revoke your links; the link page shows the photos, a viewer and downloads (docs/SHARING.md section 4). Revoking an
+  album link gives the album a new key; its other links, those with a password too, keep working.
 
 ### Changed
 - libsodium 1.0.23 on the web (libsodium.js 0.9.0) and in the Android app, with its post-quantum signatures

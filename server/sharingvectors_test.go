@@ -54,12 +54,13 @@ type sharingVec struct {
 		} `json:"roster"`
 	} `json:"share"`
 	Link map[string]struct {
-		LinkID     string   `json:"link_id"`
-		Lookup     string   `json:"lookup"`
-		Access     string   `json:"access"`
-		WrappedKey string   `json:"wrapped_key"`
-		OwnerCopy  string   `json:"owner_copy"`
-		KDF        *linkKDF `json:"kdf"`
+		LinkID      string   `json:"link_id"`
+		Lookup      string   `json:"lookup"`
+		Access      string   `json:"access"`
+		WrappedKey  string   `json:"wrapped_key"`
+		OwnerCopy   string   `json:"owner_copy"`
+		OwnerCopyKL string   `json:"owner_copy_kl"`
+		KDF         *linkKDF `json:"kdf"`
 	} `json:"link"`
 }
 
@@ -201,7 +202,7 @@ func TestSharingVectorsLengths(t *testing.T) {
 		if digest32(lookup) == "" || digest32(access) == "" || digest32(lookup) == digest32(access) {
 			t.Fatalf("%s: lookup/access", name)
 		}
-		if checkLen(l.WrappedKey, wrappedLen) != nil || checkLen(l.OwnerCopy, wrappedLen) != nil {
+		if checkLen(l.WrappedKey, wrappedLen) != nil || checkLen(l.OwnerCopy, wrappedLen) != nil || checkLen(l.OwnerCopyKL, ownerCopyLen) != nil {
 			t.Fatalf("%s: link wrap lengths", name)
 		}
 		if l.KDF != nil && !l.KDF.valid() {

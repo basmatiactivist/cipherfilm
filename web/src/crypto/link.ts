@@ -15,7 +15,7 @@ import { MAX_EPOCH } from "./share";
 //                pw = Argon2id(32, NFC(password), salt(16), ops, mem)   with one
 //   access     = KDF(K_L, "LINKAUTH", 1)
 //   wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ":" epoch)
-//   owner copy = wrap(f, master, "wrap/link/own", link_id)
+//   owner copy = wrap(f || K_L, master, "wrap/link/own", link_id)   (f alone in the first, 73-byte form)
 // Shared by the web app and Android (@crypto/link).
 
 export const LINK_SECRET_LEN = 32;
@@ -112,18 +112,55 @@ export function openLinkKey(s: Sodium, blob: Uint8Array, linkKey: Uint8Array, li
   return k;
 }
 
-/** f under the owner's master key, so the owner's devices can copy the link again and re-wrap at a new epoch. */
-export function wrapLinkOwnerCopy(s: Sodium, f: Uint8Array, masterKey: Uint8Array, linkId: string, nonce?: Uint8Array): Uint8Array {
+/** The owner's copy of a link: 1 + 24 + 64 + 16 bytes, f || K_L under the master key (the 73-byte form holds f alone). */
+export const LINK_OWNER_COPY_LEN = 105;
+
+/**
+ * The owner's copy of a link, under the master key, so the owner's devices can copy the link again (f) and re-wrap the
+ * share key for it at a new epoch (K_L). With linkKey: f || K_L, the form every link is made with: a link with a
+ * password needs K_L, which only f and the password make, and no device keeps the password. Without: f alone (73
+ * bytes), the first form (the vectors; good for a link without a password only). The password itself is never stored.
+ */
+export function wrapLinkOwnerCopy(s: Sodium, f: Uint8Array, masterKey: Uint8Array, linkId: string, nonce?: Uint8Array, linkKey?: Uint8Array): Uint8Array {
   checkSecret(f);
   id16(linkId);
-  return seal(s, f, masterKey, LINK_LABEL.own, linkId, nonce);
+  if (!linkKey) return seal(s, f, masterKey, LINK_LABEL.own, linkId, nonce);
+  if (linkKey.length !== 32) throw new Error("bad link key");
+  const pt = new Uint8Array(64);
+  pt.set(f);
+  pt.set(linkKey, 32);
+  try {
+    return seal(s, pt, masterKey, LINK_LABEL.own, linkId, nonce);
+  } finally {
+    s.memzero(pt);
+  }
 }
 
+/** f and K_L from the owner's copy. The 73-byte form has no K_L: it is made from f, which is right only for a link
+ *  without a password; for one with a password that form throws (the link must be made again). */
+export function openLinkOwnerKeys(s: Sodium, blob: Uint8Array, masterKey: Uint8Array, linkId: string, hasPassword: boolean): { f: Uint8Array; linkKey: Uint8Array } {
+  id16(linkId);
+  const pt = open(s, blob, masterKey, LINK_LABEL.own, linkId);
+  try {
+    if (pt.length === 64) return { f: pt.slice(0, 32), linkKey: pt.slice(32) };
+    checkSecret(pt);
+    if (hasPassword) throw new Error("this link's owner copy has no link key");
+    return { f: pt.slice(), linkKey: linkKeyFrom(s, pt) };
+  } finally {
+    s.memzero(pt);
+  }
+}
+
+/** f alone from the owner's copy (either form). */
 export function openLinkOwnerCopy(s: Sodium, blob: Uint8Array, masterKey: Uint8Array, linkId: string): Uint8Array {
   id16(linkId);
-  const f = open(s, blob, masterKey, LINK_LABEL.own, linkId);
-  checkSecret(f);
-  return f;
+  const pt = open(s, blob, masterKey, LINK_LABEL.own, linkId);
+  try {
+    if (pt.length !== 32 && pt.length !== 64) throw new Error("bad link secret");
+    return pt.slice(0, 32);
+  } finally {
+    s.memzero(pt);
+  }
 }
 
 /** https://<server>/s#<base64url(f)>: 43 characters after the '#'. origin without a trailing slash. */

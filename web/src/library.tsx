@@ -21,6 +21,7 @@ import { DRAG_TYPE, Mods, Timeline, Tile } from "./grid";
 import { ContextMenu, MenuItem } from "./ctxmenu";
 import { ShortcutsHelp } from "./shortcuts";
 import { ReportDialog } from "./reportdialog";
+import type { LinkTarget } from "./share/links";
 import { Field, KeepButton, Submit, fmtGB, useAction } from "./components";
 import { Icon, IconName, Logo } from "./icons";
 import { checkSession, loadUsage } from "./auth";
@@ -53,6 +54,8 @@ const Admin = lazy(() => import("./screens").then((m) => m.Admin));
 const Story = lazy(() => import("./memories/storyplayer").then((m) => m.Story), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.ReviewStory), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const Duplicates = lazy(() => import("./cleanup/ui").then((m) => m.Duplicates));
+// share links (docs/SHARING.md section 4): the owner's dialog, for an album or the selection
+const LinksDialog = lazy(() => import("./share/links").then((m) => m.LinksDialog), () => null);
 
 /** after: what happens once the file is in the library (an upload into a shared album adds it there; share/ui.tsx) */
 interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void> }
@@ -310,6 +313,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [moving, setMoving] = useState("");
   // the selection bar's further actions (archive, locked folder): a menu, so the bar stays one row on a phone
   const [selMore, setSelMore] = useState<{ x: number; y: number } | null>(null);
+  const [linksFor, setLinksFor] = useState<LinkTarget | null>(null);
   const move = (ids: string[], to: Folder, undo = true) => guard(async () => {
     const list = ids.map((id) => allById.get(id)).filter((i): i is Item => !!i);
     if (!list.length) return;
@@ -667,6 +671,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       return [
         { label: "Open album", icon: "albums", run: () => go({ n: "album", id: al.id }) },
         ...(inAlbum.length ? [{ label: "Download as ZIP", icon: "download", run: () => zip(inAlbum, al.name) } as MenuItem] : []),
+        { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "album", album: { id: al.id, name: al.name }, items: inAlbum }) },
       ];
     }
     const ids = selected.has(ctx.id) ? [...selected] : [ctx.id];
@@ -1000,7 +1005,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {view.n === "album" && !album && albumsLoaded && <p>This album no longer exists. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>}
           {view.n === "album" && album && (
             <>
-              <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)}
+              <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)} onLinks={() => setLinksFor({ kind: "album", album: { id: album.id, name: album.name }, items: shown })}
                 share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id }); }} />}
                 onRename={(n) => setAlbums((x) => x.map((a) => (a.id === album.id ? { ...a, name: n } : a)))}
                 onDeleted={() => { setAlbums((x) => x.filter((a) => a.id !== album.id)); go({ n: "albums" }); }} setError={setError} />
@@ -1075,7 +1080,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
         { label: "Move to locked folder", icon: "lock", run: () => move([...selected], "locked") },
         // on a phone the bar has no room for Download as well: it is here then
         ...(narrow ? [{ label: "Download as ZIP", icon: "download", run: () => zip(pickedItems(), "Cipherfilm") } as MenuItem] : []),
+        { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "selection", items: pickedItems() }) },
       ]} />}
+      {linksFor && <LinksDialog target={linksFor} onClose={() => setLinksFor(null)} />}
       {ctx && libraryView && <ContextMenu x={ctx.x} y={ctx.y} title={ctx.kind === "album" ? "Album actions" : "Photo actions"} items={ctxItems()} onClose={() => setCtx(null)} />}
       {addShared && (
         <AddDialog share={addShared.share} items={addShared.items} onClose={() => setAddShared(null)}
@@ -1268,7 +1275,7 @@ function AlbumPicker(p: { albums: Album[]; others: Share[]; onOther: (s: Share) 
   );
 }
 
-function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void; share?: any }) {
+function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onLinks: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void; share?: any }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(p.album.name);
   const [confirm, setConfirm] = useState(false);
@@ -1287,6 +1294,7 @@ function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onRena
             <button class="btn secondary small" onClick={() => setEditing(true)}><Icon name="edit" size={18} />Rename</button>
             {p.share}
             {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
+            <button class="btn secondary small" onClick={p.onLinks}><Icon name="link" size={18} />Share by link…</button>
             <button class="btn secondary small" onClick={() => setConfirm(true)}><Icon name="trash" size={18} />Delete album…</button>
           </div>
         </>

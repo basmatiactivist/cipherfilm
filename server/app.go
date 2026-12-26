@@ -151,6 +151,10 @@ func newApp(dataDir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	params, err := paramsSetting(os.Getenv("AUTH_PARAMS_PER_SOURCE"))
+	if err != nil {
+		return nil, err
+	}
 	dummy, _ := hashSecret(b64.EncodeToString(randBytes(32)))
 	a := &App{
 		db: db, dataDir: dataDir, secret: secret, dummyHash: dummy,
@@ -178,7 +182,7 @@ func newApp(dataDir string) (*App, error) {
 		waOpen:     newChallengeStore(),
 		sigProof:   newChallengeStore(),
 		pkBegin:    newSourceLimiter(15*time.Minute, 300),
-		paramsIP:   newSourceLimiter(15*time.Minute, paramsPerSource),
+		paramsIP:   newSourceLimiter(15*time.Minute, params),
 		now:        time.Now,
 		reserved:   map[string]int64{},
 		lists:      map[string]chan struct{}{},

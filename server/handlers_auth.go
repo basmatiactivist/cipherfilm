@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -175,14 +176,30 @@ func (a *App) fakeParams(email string) kdfParams {
 }
 
 // paramsPerSource: answers of /api/auth/params per source per 15 minutes (a browser it knows for the account isn't
-// counted: knownDevice). Every sign-in asks once; more is someone trying addresses.
-const paramsPerSource = 60
+// counted: knownDevice; IPv6 sources grouped by /64, limiterIP). Every sign-in from a new browser asks once, and many
+// people can come from one address (an office, a carrier's NAT, a proxy without TRUST_PROXY): 300 lets one address
+// sign in a new browser every 3 seconds and still keeps someone trying addresses at 1200 an hour.
+// AUTH_PARAMS_PER_SOURCE sets another number (paramsSetting).
+const paramsPerSource = 300
+
+// paramsSetting reads AUTH_PARAMS_PER_SOURCE: empty for paramsPerSource, else a whole number from 10 to 100000.
+func paramsSetting(v string) (int, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return paramsPerSource, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 10 || n > 100000 {
+		return 0, fmt.Errorf("AUTH_PARAMS_PER_SOURCE: a whole number from 10 to 100000, not %q", v)
+	}
+	return n, nil
+}
 
 // authParams tells a client the settings to derive the password's proof with, before it signs in. An unknown address
 // gets settings made up from it (fakeParams), always the same, and real ones go out in exactly the same form (decoded
 // and encoded again, whatever the stored text looks like), so the answer alone doesn't tell whether an account
 // exists. Settings an account has that differ from the default, or a salt that changes with a new password, still
-// would, to someone who asks often: so each source gets paramsPerSource answers per 15 minutes.
+// would, to someone who asks often: so each source gets paramsPerSource answers per 15 minutes, the same for known and
+// unknown addresses (a refusal says nothing either).
 func (a *App) authParams(w http.ResponseWriter, r *http.Request) {
 	email, ok := normEmail(r.URL.Query().Get("email"))
 	if !ok {

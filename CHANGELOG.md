@@ -49,7 +49,8 @@ version into the GitHub release notes, so a release cannot be published without 
   copy that still opens, the server's or the device's; it starts empty only when neither opens.
 - Choosing a longer time before unused devices are signed out no longer lets back in a device that was already signed
   out. An expired album link now makes the album's new key due at once.
-- Sign-in: the address check before sign-in is limited per source, passkey sign-in can no longer be blocked by
+- Sign-in: the address check before sign-in is limited per source (300 per 15 minutes, so many people behind one
+  address still sign in; `AUTH_PARAMS_PER_SOURCE` changes it), passkey sign-in can no longer be blocked by
   filling the server's open challenges, and a browser signed out from another device can't stay a known one.
 - Tailnet with your own name: updating now rebuilds Caddy (`docker compose up -d --build`, docs/TAILNET.md).
 - Changing your password in the browser now also gives you a new recovery key, shown before the change is saved; the

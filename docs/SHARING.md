@@ -723,10 +723,12 @@ unknown topic makes an old-style client load nothing.
 
 ### 6.5 Activity log
 
-In the self-service part of the log (kept apart from the administrative events): "shared an album with {email}",
-"removed {email} from a shared album", "left a shared album of {email}", "joined a shared album of {email}", "stopped
-sharing an album", "made a share link", "revoked a share link", "changed their sharing key" (the step-up replacement
-of §2.3). Never names, never counts of photos.
+In a sharing part of the log of its own (kept apart from the administrative events and from people's sign-in changes,
+each trimmed to its own newest 500, so making and revoking links again and again pushes out neither): "shared an album
+with {email}", "removed {email} from a shared album", "left a shared album of {email}", "joined a shared album of
+{email}", "stopped sharing an album", "made a share link", "revoked a share link". "changed their sharing key" (the
+step-up replacement of §2.3) goes with the sign-in changes. In both parts people write, one account keeps at most its
+newest 100 entries. Never names, never counts of photos.
 
 ---
 

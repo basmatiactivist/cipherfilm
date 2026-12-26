@@ -21,7 +21,7 @@ import (
 // changing the password, disabling or deleting the account check it at once. Every stream costs a connection and a
 // goroutine, so there are only so many per session, per account and in all; one more is refused with 429.
 
-type topic uint8
+type topic uint16
 
 const (
 	tItems topic = 1 << iota
@@ -29,14 +29,16 @@ const (
 	tAlbums
 	tPeople
 	tIndex
-	tNotices // a notice for the person's devices (notices.go)
-	tReviews // the custom reviews document
+	tNotices  // a notice for the person's devices (notices.go)
+	tReviews  // the custom reviews document
+	tShares   // a shared album the account owns or is in (shares.go)
+	tContacts // the contacts document (sharing keys pinned)
 )
 
 var topicNames = []struct {
 	t topic
 	n string
-}{{tItems, "items"}, {tTrash, "trash"}, {tAlbums, "albums"}, {tPeople, "people"}, {tIndex, "index"}, {tNotices, "notices"}, {tReviews, "reviews"}}
+}{{tItems, "items"}, {tTrash, "trash"}, {tAlbums, "albums"}, {tPeople, "people"}, {tIndex, "index"}, {tNotices, "notices"}, {tReviews, "reviews"}, {tShares, "shares"}, {tContacts, "contacts"}}
 
 func (t topic) names() []string {
 	out := []string{}

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Button, Text } from "react-native-paper";
-import { markPersonCompared, pinPerson, safetyCodeWith, type Person } from "./contacts";
+import { compareStep, markPersonCompared, pinPerson, safetyCodeWith, type Person } from "./contacts";
 import { Problem, useAppTheme } from "./ui";
 import { busyIcon } from "./Loader";
 import { t } from "./i18n";
@@ -22,7 +22,8 @@ export function SafetyCode({ person, email, onChanged }: { person: Person; email
   const mark = async () => {
     setBusy(true); setError(undefined);
     try {
-      if (changed) await pinPerson(person.identity!, true); else await markPersonCompared(person.identity!);
+      // a key not pinned yet is pinned as compared (as the web's pinContact(id, true)); a pinned one is marked
+      if (compareStep(person) === "pin") await pinPerson(person.identity!, true); else await markPersonCompared(person.identity!);
       onChanged?.();
     } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
   };

@@ -20,7 +20,8 @@ import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL } from "@crypto/sign";
 import { kemKeyPair } from "@crypto/sealed";
 import { checkRoster, decodeRoster, decryptSharedMeta, encryptShareName, hash32, newShareKey, openGrant, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
-import { emptyContacts, pin, verifyIdentity, type ContactsDoc, type PublicKeys } from "@crypto/contacts";
+import { emptyContacts, markCompared, pin, verifyIdentity, type ContactsDoc, type PublicKeys } from "@crypto/contacts";
+import { compareStep } from "./contacts";
 import { linkKey, linkKeyFrom, newLinkKdf, openLinkKey, openLinkOwnerKeys, wrapLinkKey, wrapLinkOwnerCopy } from "@crypto/link";
 import { openShare, signRoster, baseOf, type Ctx, type RawShare } from "./shares";
 import { fileHasPlace, planAdd, shareRow } from "./shareAdd";
@@ -126,6 +127,17 @@ describe("a share's checks before anything is shown (section 2.7, the accept flo
     // the server now hands out another key for the member: not the one the owner signed
     const swapped = openShare(ctxOf(owner), { ...mine, members: [{ ...other.keys, user_id: member.id, state: "joined", role: "view" }] }).share;
     expect(swapped.members[0].status).toBe("unverified");
+  });
+});
+
+describe("first-sight pins only after the checks (TOFU)", () => {
+  it("\"Mark as compared\" on someone not pinned yet pins them as compared; a pinned key is marked", () => {
+    expect(compareStep({ pin: "new" })).toBe("pin");
+    expect(compareStep({ pin: "changed" })).toBe("pin");
+    expect(compareStep({ pin: "same" })).toBe("mark");
+    // why: marking a key that isn't pinned is refused (the raw English error the button showed)
+    const a = account(7, "a@example.test");
+    expect(() => markCompared(s, emptyContacts(), verifyIdentity(s, a.keys)!)).toThrow();
   });
 });
 

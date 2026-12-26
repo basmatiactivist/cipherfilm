@@ -156,6 +156,10 @@ export async function pinPerson(id: Identity, compared = false): Promise<void> {
   });
 }
 
+/** What "Mark as compared" (or "Trust the new key") does for a person: a key not pinned yet, or a changed one, is
+ *  pinned as compared; only a key already pinned is marked (markCompared refuses any other). */
+export const compareStep = (p: Pick<Person, "pin">): "pin" | "mark" => (p.pin === "changed" || p.pin === "new" ? "pin" : "mark");
+
 /** "Mark as compared" for someone whose key is the pinned one. */
 export async function markPersonCompared(id: Identity): Promise<void> {
   const s = await getSodium();

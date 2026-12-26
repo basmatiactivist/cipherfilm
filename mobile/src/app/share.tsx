@@ -85,22 +85,22 @@ export default function ShareScreen() {
     const results = new Map<string, boolean>();
     let stoppedByLock = false; // the app locked meanwhile (also after waiting as long as a lock may for the uploads)
     // one notification for all of them, held from the first file to the last (not started again for each file), and
-    // updated with the file, n of m and the bytes of all together
+    // updated with n of m and the bytes of all together (never a file name, notifyText.ts)
     const totalBytes = list.reduce((a, j) => a + Math.max(1, j.file.size), 0);
     const doneBytes = new Map<string, number>();
     const overall = () => [...doneBytes.values()].reduce((a, b) => a + b, 0) / totalBytes;
     let started = 0;
-    keepRunning("upload", list.length === 1 ? t("Uploading to Cipherfilm") : tn(list.length, "Uploading {n} file", "Uploading {n} files"), list[0]?.file.name ?? "");
+    keepRunning("upload", list.length === 1 ? t("Uploading to Cipherfilm") : tn(list.length, "Uploading {n} file", "Uploading {n} files"), "");
     const worker = async () => {
       for (let j = queue.shift(); j; j = queue.shift()) {
         const job = j;
         patch(job.file.uri, { state: "working" });
-        showUploads(++started, list.length, job.file.name, overall(), true);
+        showUploads(++started, list.length, overall(), true);
         try {
           await uploadShared(job.file, (done) => {
             patch(job.file.uri, { done });
             doneBytes.set(job.file.uri, done);
-            showUploads(started, list.length, job.file.name, overall());
+            showUploads(started, list.length, overall());
           }, signal.current);
           patch(job.file.uri, { state: "done", done: job.file.size });
           doneBytes.set(job.file.uri, Math.max(1, job.file.size));

@@ -99,7 +99,6 @@ export const deBackup: Record<string, string> = {
   "Sign in to Cipherfilm to continue.": "Melden Sie sich bei Cipherfilm an, um fortzufahren.",
   "Signed in with another account. Turn backup on again for this one.": "Mit einem anderen Konto angemeldet. Schalten Sie das Backup für dieses Konto erneut ein.",
   "Your storage on the server is full.": "Ihr Speicher auf dem Server ist voll.",
-  "{name} · waiting for the server…": "{name} · Warten auf den Server…",
   "Cipherfilm stopped while reading this file": "Cipherfilm wurde beim Lesen dieser Datei beendet",
   "A large video is waiting": "Ein großes Video wartet",
   "{n} large videos are waiting": "{n} große Videos warten",
@@ -108,7 +107,9 @@ export const deBackup: Record<string, string> = {
   "{n} photo or video backed up.": "{n} Foto oder Video gesichert.",
   "{n} photos and videos backed up.": "{n} Fotos und Videos gesichert.",
   "{n} couldn't be backed up.": "{n} nicht gesichert.",
-  "Stopped: {problem}": "Angehalten: {problem}",
+  "Stopped. Open Cipherfilm › Backup to see why.": "Angehalten. Öffnen Sie Cipherfilm › Backup, um den Grund zu sehen.",
+  "{pct} % done": "{pct} % fertig",
+  "Waiting for the server…": "Warten auf den Server…",
   "Backup incomplete": "Backup unvollständig",
   "Backup done": "Backup fertig",
 

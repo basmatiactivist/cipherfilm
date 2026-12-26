@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Security
+- Android: notifications never name a file any more, not even once the phone is unlocked: the backup and upload
+  progress shows how far and how fast, and a stopped backup points to the Backup screen for the reason. On the
+  lock screen they still show nothing at all; where Android redacts, only "Cipherfilm".
+
 ## [2.15.0] - 2026-12-22
 
 ### Security

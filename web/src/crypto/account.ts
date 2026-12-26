@@ -4,6 +4,7 @@ import { CTX, DEFAULT_KDF, KdfParams, newKdfParams, subkey } from "./kdf";
 import { deriveAsync } from "./kdf-async";
 import { LABEL, open, seal } from "./wrap";
 import { keyToWords, wordsToKey } from "./recovery";
+import { kemKeyPair } from "./sealed";
 
 /** Wire format shared with the server. The server never sees anything that can decrypt. */
 export interface KeyBundle {
@@ -14,6 +15,9 @@ export interface KeyBundle {
   wrapped_privkey: string;
   pubkey: string;
   recovery_verifier: string;
+  /** The account's X-Wing public key, computed from the master key (crypto/sealed.ts): a new account has it from the
+   *  start, so the phone's background backup seals to it (version 3) at once. */
+  kem_pubkey?: string;
 }
 
 export interface NewAccount {
@@ -37,6 +41,7 @@ export async function createAccount(s: Sodium, email: string, password: string, 
   const recoveryKey = s.randombytes_buf(32);
   const { recAuth, recWrap } = recoveryParts(s, recoveryKey);
   const kp = s.crypto_box_keypair();
+  const kem = kemKeyPair(s, masterKey);
   const bundle: KeyBundle = {
     kdf,
     auth: b64(s, authKey),
@@ -45,9 +50,10 @@ export async function createAccount(s: Sodium, email: string, password: string, 
     wrapped_privkey: b64(s, seal(s, kp.privateKey, masterKey, LABEL.privkey, owner)),
     pubkey: b64(s, kp.publicKey),
     recovery_verifier: b64(s, recAuth),
+    kem_pubkey: b64(s, kem.pk),
   };
   const recoveryWords = await keyToWords(recoveryKey);
-  for (const k of [authKey, kek, recoveryKey, recWrap, kp.privateKey]) s.memzero(k);
+  for (const k of [authKey, kek, recoveryKey, recWrap, kp.privateKey, kem.sk]) s.memzero(k);
   return { bundle, masterKey, recoveryWords };
 }
 

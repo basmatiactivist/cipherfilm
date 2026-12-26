@@ -45,9 +45,15 @@ describe("the account's X-Wing public key", () => {
     expect(puts).toHaveLength(1);
   });
 
-  it("a failure is quiet", async () => {
+  it("a failure is quiet, and tried again at the next unlock of the same session", async () => {
     answer = 400;
     await expect(syncKemPubkey(me(undefined), master)).resolves.toBeUndefined();
     expect(puts).toHaveLength(1);
+    // without it the phone's background backup writes nothing: the next unlock tries again, not only the next session
+    answer = 204;
+    await syncKemPubkey(me(undefined), master);
+    expect(puts).toHaveLength(2);
+    await syncKemPubkey(me(undefined), master);
+    expect(puts).toHaveLength(2); // done: once per session again
   });
 });

@@ -467,3 +467,35 @@ func TestNewVersion2BlobsAreRefused(t *testing.T) {
 		t.Fatalf("rewrap of a stored v2 key: %d %v", code, out)
 	}
 }
+
+// A new account can bring its X-Wing public key with its key bundle (setup, invite), so the phone's background
+// backup has one to seal to from the start; it is optional, and must have the right size.
+func TestNewAccountBringsItsKEMPubkey(t *testing.T) {
+	e := newEnv(t)
+	pk := rb(kemPubkeyLen)
+	c := e.client()
+	if code, out := c.do("POST", "/api/setup", with(bundle(), "setup_token", e.knownSetupToken(), "email", "admin@x.org", "kem_pubkey", pk), false); code != 201 || out["kem_pubkey"] != pk {
+		t.Fatalf("setup: %d %v", code, out["kem_pubkey"])
+	}
+	if _, out := c.do("GET", "/api/me", nil, false); out["kem_pubkey"] != pk {
+		t.Fatalf("me after setup: %v", out["kem_pubkey"])
+	}
+	// an invite: of the wrong size refused (and the invite still usable), else kept
+	tok := e.invite(c, "bob@x.org")
+	if code, _ := e.client().do("POST", "/api/invites/"+tok+"/accept", with(bundle(), "kem_pubkey", rb(32)), false); code != 400 {
+		t.Fatalf("short kem_pubkey: %d", code)
+	}
+	bob := e.client()
+	pk2 := rb(kemPubkeyLen)
+	if code, out := bob.do("POST", "/api/invites/"+tok+"/accept", with(bundle(), "kem_pubkey", pk2), false); code != 201 {
+		t.Fatalf("accept: %d %v", code, out)
+	}
+	if _, out := bob.do("GET", "/api/me", nil, false); out["kem_pubkey"] != pk2 {
+		t.Fatalf("me after accept: %v", out["kem_pubkey"])
+	}
+	// without it, as older clients send: "" until a client sets it
+	carol, _ := e.acceptInvite(e.invite(c, "carol@x.org"))
+	if _, out := carol.do("GET", "/api/me", nil, false); out["kem_pubkey"] != "" {
+		t.Fatalf("carol: %v", out["kem_pubkey"])
+	}
+}

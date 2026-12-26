@@ -550,8 +550,8 @@ func insertUser(ctx context.Context, tx *sql.Tx, email, role string, userQuota i
 	if role == "user" {
 		quota = userQuota
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO users(id,email,role,kdf,auth_hash,pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,quota_bytes,created_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, id, email, role, b.KDF.json(), ah, b.Pubkey, b.WrappedMasterPW, b.WrappedMasterRecovery, b.WrappedPrivkey, rh, quota, now.Unix())
+	_, err = tx.ExecContext(ctx, `INSERT INTO users(id,email,role,kdf,auth_hash,pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,quota_bytes,created_at,kem_pubkey)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, email, role, b.KDF.json(), ah, b.Pubkey, b.WrappedMasterPW, b.WrappedMasterRecovery, b.WrappedPrivkey, rh, quota, now.Unix(), b.KEMPubkey)
 	return id, err
 }
 

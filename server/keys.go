@@ -175,6 +175,10 @@ type keyBundle struct {
 	WrappedPrivkey        string    `json:"wrapped_privkey"`
 	Pubkey                string    `json:"pubkey"`
 	RecoveryVerifier      string    `json:"recovery_verifier"`
+	// the account's X-Wing public key, computed from the new master key (docs/CRYPTO.md section 3): sent by current
+	// clients so a new account has one from the start and the phone's background backup can seal to it at once;
+	// optional (older clients set it after their first unlock, PUT /api/me/kem-pubkey)
+	KEMPubkey string `json:"kem_pubkey,omitempty"`
 }
 
 func (b keyBundle) validate() error {
@@ -191,6 +195,9 @@ func (b keyBundle) validate() error {
 		if err := checkLen(f.v, f.n); err != nil {
 			return err
 		}
+	}
+	if b.KEMPubkey != "" {
+		return checkLen(b.KEMPubkey, kemPubkeyLen)
 	}
 	return nil
 }

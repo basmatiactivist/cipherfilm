@@ -39,7 +39,7 @@ describe("no version 2 writer", () => {
     // make test-web mounts web/ alone; the CI web job and a full checkout check mobile/src too
     for (const dir of ["web/src", "mobile/src"].filter((d) => existsSync(join(root, d)))) {
       for (const f of files(join(root, dir))) {
-        const rel = f.slice(root.length + 1);
+        const rel = dir + f.slice(join(root, dir).length); // as in a full checkout, also when web/ is mounted alone
         const code = readFileSync(f, "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
         if (/v2fixture/.test(code) || (!ALLOWED.has(rel) && /crypto_box_seal\s*\(/.test(code))) found.push(rel);
       }

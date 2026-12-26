@@ -12,6 +12,7 @@ import { clearPlayer } from "./player";
 import { clearUploadMemory, forgetDecrypted } from "./items";
 import { forgetAlbums } from "./albums";
 import { forgetShares } from "./shares";
+import { forgetStanding } from "./share/safety";
 import { forgetContacts } from "./contacts";
 import { forgetSigning } from "./sigkey";
 import { forgetKept } from "./keep";
@@ -45,6 +46,7 @@ function forgetKeys(shared = true) {
   forgetDecrypted();
   forgetAlbums();
   forgetShares();
+  forgetStanding();
   forgetContacts();
   forgetSigning();
   clearCaches(shared);

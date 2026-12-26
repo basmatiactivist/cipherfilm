@@ -23,6 +23,8 @@ import {
   accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, placesDefault, planAdd, rememberPlaces,
   removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
 } from "../shares";
+import { blockedInvite, RulesDeclined, unlessDeclined, withRules } from "./safety";
+import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
 
 const Lightbox = lazy(() => import("../lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
@@ -54,7 +56,7 @@ export function useShares(): { shares: Share[] | null; error: string; reload: ()
 
 // ---- dialogs ----
 
-function Dialog(p: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
+export function Dialog(p: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
   const dlg = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -97,34 +99,13 @@ export function Invitations(p: { shares: Share[]; onOpen: (id: string) => void; 
   const [busyId, setBusy] = useState("");
   const [error, setError] = useState("");
   if (!list.length) return null;
-  const act = async (s: Share, f: () => Promise<void>) => { setBusy(s.id); setError(""); try { await f(); } catch (e) { setError(msg(e)); } finally { setBusy(""); } };
+  const act = async (s: Share, f: () => Promise<void>) => { setBusy(s.id); setError(""); try { await unlessDeclined(f); } catch (e) { setError(msg(e)); } finally { setBusy(""); } };
   return (
     <section class="panel invitations" aria-labelledby="inv-share-h">
       <h2 id="inv-share-h"><Icon name="bell" />{list.length === 1 ? "An invitation" : "Invitations"}</h2>
       <ErrorLine text={error} />
       <ul class="people">
-        {list.map((s) => (
-          <li key={s.id} class="person">
-            <span class="avatar" aria-hidden="true">{s.owner.email.slice(0, 1).toUpperCase()}</span>
-            <div class="pmain">
-              {s.problem === "unverified" ? (
-                <p class="warning small" role="alert">An invitation from <strong class="email">{s.owner.email}</strong> couldn't be verified: it may not come from them. Decline it, and ask them another way.</p>
-              ) : s.problem === "changed_key" ? (
-                <p class="warning small" role="alert"><strong class="email">{s.owner.email}</strong>'s sharing key has changed since you last shared. Compare your safety code before you accept.</p>
-              ) : (
-                <>
-                  <strong dir="auto">“{s.name}”</strong>
-                  <span class="small"><span class="email">{s.owner.email}</span> invited you. {roleText(s.role)}.{s.owner.compared ? " Safety code compared." : ""}</span>
-                </>
-              )}
-            </div>
-            <div class="pactions">
-              {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={() => setComparing(s)}><Icon name="shield" size={18} />Compare safety code</button>}
-              {!s.problem && <button class="btn small" disabled={busyId === s.id} onClick={() => act(s, async () => { await accept(s); p.setNote(`You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
-              <button class="btn secondary small" disabled={busyId === s.id} onClick={() => act(s, async () => { await leave(s); p.setNote("Invitation declined."); })}><Icon name="x" size={18} />Decline</button>
-            </div>
-          </li>
-        ))}
+        {list.map((s) => <InvitationRow key={s.id} s={s} busy={busyId === s.id} act={act} onCompare={() => setComparing(s)} onOpen={p.onOpen} setNote={p.setNote} />)}
       </ul>
       {comparing?.owner.id && (
         <Dialog title="Safety code" onClose={() => setComparing(null)}>
@@ -132,6 +113,36 @@ export function Invitations(p: { shares: Share[]; onOpen: (id: string) => void; 
         </Dialog>
       )}
     </section>
+  );
+}
+
+function InvitationRow(p: { s: Share; busy: boolean; act: (s: Share, f: () => Promise<void>) => Promise<void>; onCompare: () => void; onOpen: (id: string) => void; setNote: (t: string) => void }) {
+  const { s } = p;
+  // blocking the person declines their invitation (the server does it, as a decline): it leaves the list
+  const safety = usePersonSafety({ userId: s.owner.userId, email: s.owner.email, shareId: s.id, setNote: p.setNote, onBlocked: () => { void loadShares(); } });
+  return (
+    <li class="person">
+      <span class="avatar" aria-hidden="true">{s.owner.email.slice(0, 1).toUpperCase()}</span>
+      <div class="pmain">
+        {s.problem === "unverified" ? (
+          <p class="warning small" role="alert">An invitation from <strong class="email">{s.owner.email}</strong> couldn't be verified: it may not come from them. Decline it, and ask them another way.</p>
+        ) : s.problem === "changed_key" ? (
+          <p class="warning small" role="alert"><strong class="email">{s.owner.email}</strong>'s sharing key has changed since you last shared. Compare your safety code before you accept.</p>
+        ) : (
+          <>
+            <strong dir="auto">“{s.name}”</strong>
+            <span class="small"><span class="email">{s.owner.email}</span> invited you. {roleText(s.role)}.{s.owner.compared ? " Safety code compared." : ""}</span>
+          </>
+        )}
+        {safety.panel}
+      </div>
+      <div class="pactions">
+        {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Compare safety code</button>}
+        {!s.problem && <button class="btn small" disabled={p.busy} onClick={() => p.act(s, async () => { await withRules(() => accept(s)); p.setNote(`You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
+        <button class="btn secondary small" disabled={p.busy} onClick={() => p.act(s, async () => { await leave(s); p.setNote("Invitation declined."); })}><Icon name="x" size={18} />Decline</button>
+        {safety.buttons}
+      </div>
+    </li>
   );
 }
 
@@ -222,12 +233,20 @@ function LibraryPicker(p: { library: Item[]; exclude: Set<string>; onPick: (item
 
 // ---- the owner's people panel ----
 
-function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, changed: boolean) => void; onChanged: () => void; setNote: (t: string) => void; added: number }) {
+/** What to offer after blocking someone in an album: a block takes no one out of it. */
+function afterBlock(share: Share, email: string, removeThem: () => void, onLeft: () => void, setNote: (t: string) => void): AfterBlock {
+  return share.state === "owner"
+    ? { label: "Remove from this album", text: `Blocking doesn't take ${email} out of this album. Remove them to stop them seeing it.`, run: async () => removeThem() }
+    : { label: "Leave this album", text: `Blocking doesn't take ${email} out of this album. Leave it to stop seeing what they add.`, run: async () => { await leave(share); setNote(`You left “${share.name}”.`); onLeft(); } };
+}
+
+function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, changed: boolean) => void; onChanged: () => void; setNote: (t: string) => void; added: number; onLeft: () => void }) {
   const { m, share } = p;
   const owner = share.state === "owner";
   const [confirm, setConfirm] = useState(false);
   const [progress, setProgress] = useState("");
   const { busy, error, run } = useAction();
+  const safety = usePersonSafety({ userId: m.userId, email: m.email, shareId: share.id, setNote: p.setNote, after: m.state === "left" ? undefined : afterBlock(share, m.email, () => setConfirm(true), p.onLeft, p.setNote) });
   return (
     <li class="person">
       <span class="avatar" aria-hidden="true">{m.email.slice(0, 1).toUpperCase()}</span>
@@ -257,6 +276,7 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
           </div>
         )}
         {!confirm && <ErrorLine text={error} />}
+        {!m.self && !confirm && safety.panel}
       </div>
       <div class="pactions">
         {!m.self && m.id && <button class="btn secondary small" onClick={() => p.onCompare(m.id!, m.status === "changed")}><Icon name="shield" size={18} />Safety code<span class="sr"> with {m.email}</span></button>}
@@ -270,6 +290,7 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
           </label>
         )}
         {owner && !m.self && m.state !== "left" && !confirm && <button class="btn secondary small warn" onClick={() => setConfirm(true)}><Icon name="x" size={18} />Remove…<span class="sr"> {m.email}</span></button>}
+        {!m.self && !confirm && safety.buttons}
       </div>
     </li>
   );
@@ -281,7 +302,8 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
   const [role, setRoleV] = useState<Role>(ROLE.view);
   const [found, setFound] = useState<{ id: Identity; state: "new" | "same" | "changed" } | null>(null);
   const { busy, error, run } = useAction();
-  const look = () => run(async () => {
+  const look = () => run(() => unlessDeclined(async () => {
+    await withRules(async () => {}); // the rules before anything is shared
     let k: PublicKeys;
     try {
       k = await api<PublicKeys>("GET", `/api/users/lookup?email=${encodeURIComponent(email.trim())}`);
@@ -294,7 +316,7 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
     const c = await checkIdentity(k);
     if (!c) throw new Error("This account's keys couldn't be verified. Nothing was shared.");
     setFound({ id: c.id, state: c.state });
-  });
+  }));
   if (found) {
     return (
       <div class="inviteconfirm">
@@ -303,11 +325,14 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
           <>
             <ErrorLine text={error} />
             <div class="row">
-              <button class="btn" disabled={busy} onClick={() => run(async () => {
+              <button class="btn" disabled={busy} onClick={() => run(() => unlessDeclined(async () => {
                 await pinContact(found.id);
-                await invite(p.share, found.id, role);
+                try { await withRules(() => invite(p.share, found.id, role)); } catch (e) {
+                  if (blockedInvite(e)) throw new Error("You blocked this person. Unblock them in Account › Sharing first.");
+                  throw e;
+                }
                 p.setNote(`${found.id.email} was invited.`); setFound(null); setEmail(""); p.onInvited();
-              })}>Invite {found.id.email} ({roleText(role).toLowerCase()})</button>
+              }))}>Invite {found.id.email} ({roleText(role).toLowerCase()})</button>
               <button class="btn secondary" onClick={() => setFound(null)}>Cancel</button>
             </div>
             <p class="small">Comparing the code is optional, but it's the only way to be sure the key belongs to them.</p>
@@ -332,8 +357,28 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
   );
 }
 
+/** The owner's line in the people of an album; for a member, with Report… and Block… */
+function OwnerRow(p: { share: Share; onCompare: () => void; setNote: (t: string) => void; onLeft: () => void }) {
+  const { share } = p;
+  const owner = share.state === "owner";
+  const safety = usePersonSafety({ userId: share.owner.userId, email: share.owner.email, shareId: share.id, setNote: p.setNote, after: afterBlock(share, share.owner.email, () => {}, p.onLeft, p.setNote) });
+  return (
+    <li class="person">
+      <span class="avatar" aria-hidden="true">{share.owner.email.slice(0, 1).toUpperCase()}</span>
+      <div class="pmain">
+        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{share.owner.compared && <span class="small">Safety code compared</span>}</span>
+        {!owner && safety.panel}
+      </div>
+      <div class="pactions">
+        {!owner && share.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Safety code</button>}
+        {!owner && safety.buttons}
+      </div>
+    </li>
+  );
+}
+
 /** The people of a shared album: the owner invites, changes roles and removes; a member sees who is in it. */
-export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => void; setNote: (t: string) => void }) {
+export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => void; setNote: (t: string) => void; onLeft?: () => void }) {
   const [comparing, setComparing] = useState<{ id: Identity; changed: boolean } | null>(null);
   const [, tick] = useState(0);
   const share = sharesNow()?.find((x) => x.id === p.share.id) ?? p.share;
@@ -358,12 +403,8 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
             </div>
           )}
           <ul class="people">
-            <li class="person">
-              <span class="avatar" aria-hidden="true">{share.owner.email.slice(0, 1).toUpperCase()}</span>
-              <div class="pmain"><strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{share.owner.compared && <span class="small">Safety code compared</span>}</span></div>
-              <div class="pactions">{!owner && share.owner.id && <button class="btn secondary small" onClick={() => setComparing({ id: share.owner.id!, changed: false })}><Icon name="shield" size={18} />Safety code</button>}</div>
-            </li>
-            {share.members.map((m) => <MemberRow key={m.userId} share={share} m={m} added={addedBy.get(m.userId) ?? 0} onCompare={(id, changed) => setComparing({ id, changed })} onChanged={() => {}} setNote={p.setNote} />)}
+            <OwnerRow share={share} onCompare={() => setComparing({ id: share.owner.id!, changed: false })} setNote={p.setNote} onLeft={() => { p.onClose(); p.onLeft?.(); }} />
+            {share.members.map((m) => <MemberRow key={m.userId} share={share} m={m} added={addedBy.get(m.userId) ?? 0} onCompare={(id, changed) => setComparing({ id, changed })} onChanged={() => {}} setNote={p.setNote} onLeft={() => { p.onClose(); p.onLeft?.(); }} />)}
           </ul>
           {share.unsigned.length > 0 && <p class="warning small">The server lists {plural(share.unsigned.length, "account")} as {share.unsigned.length === 1 ? "a member" : "members"} that the owner never added. {share.unsigned.length === 1 ? "It gets" : "They get"} nothing from this device.</p>}
           {owner && !share.frozen && !pending && (<><h3>Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} /></>)}
@@ -402,6 +443,7 @@ export function SharedAlbum(p: SharedAlbumProps) {
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState<{ items: Item[] } | { uploads: true } | null>(null);
   const [confirm, setConfirm] = useState<"leave" | "stop" | "delete" | null>(null);
+  const [reporting, setReporting] = useState<"form" | "blocked" | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(share.name);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -469,7 +511,16 @@ export function SharedAlbum(p: SharedAlbumProps) {
               {owner && <button class="btn secondary small" onClick={() => setConfirm("stop")}><Icon name="slash" size={18} />Stop sharing…</button>}
               {owner && <button class="btn secondary small" onClick={() => setConfirm("delete")}><Icon name="trash" size={18} />Delete album…</button>}
               {!owner && <button class="btn secondary small" onClick={() => setConfirm("leave")}><Icon name="logout" size={18} />Leave album…</button>}
+              {!owner && !reporting && <button class="btn secondary small" onClick={() => setReporting("form")}><Icon name="flag" size={18} />Report album…</button>}
             </div>
+            {reporting === "form" && <ReportForm userId={share.owner.userId} email={share.owner.email} shareId={share.id} onCancel={() => setReporting(null)}
+              onDone={(alsoBlocked) => { p.setNote(alsoBlocked ? `Sent to the administrators of this server. ${share.owner.email} is blocked.` : "Sent to the administrators of this server."); setReporting(alsoBlocked ? "blocked" : null); }} />}
+            {reporting === "blocked" && (
+              <div class="choice safetybox" role="status">
+                <p>Blocking doesn't take you out of this album. Leave it to stop seeing what {share.owner.email} adds.</p>
+                <div class="row"><button class="btn secondary small" onClick={() => { setReporting(null); setConfirm("leave"); }}>Leave this album…</button><button class="btn secondary small" onClick={() => setReporting(null)}>Not now</button></div>
+              </div>
+            )}
             {!confirm && <ErrorLine text={error} />}
           </>
         )}
@@ -504,7 +555,7 @@ export function SharedAlbum(p: SharedAlbumProps) {
           addedBy={(it) => (it.addedBy === self ? "You" : emails.get(it.addedBy ?? "") ?? "A former member")}
           canAct={canRemove} action={{ label: "Remove from album", icon: "x", run: removeOne }} />
       )}
-      {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} />}
+      {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} onLeft={p.onLeft} />}
       {picking && p.library && <LibraryPicker library={p.library} exclude={inShare} onClose={() => setPicking(false)} onPick={(list) => { setPicking(false); setAdding({ items: list }); }} />}
       {adding && "items" in adding && <AddDialog share={share} items={adding.items} onClose={() => setAdding(null)} onDone={async ({ plan, places }) => { await added(plan, places); setAdding(null); }} />}
       {adding && "uploads" in adding && <AddDialog share={share} items={[]} uploads={{ videos: true }} onClose={() => setAdding(null)} onDone={async ({ places, videos }) => { uploadChoice.current = { places, videos }; setAdding(null); fileInput.current?.click(); }} />}
@@ -522,18 +573,18 @@ export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds
   const start = async (plan?: AddPlan, places = false) => {
     setBusy(true);
     try {
-      const sh = await createShare(p.album);
+      const sh = await withRules(() => createShare(p.album));
       if (plan?.add.length) await addPlanned(sh, plan, places);
       // a video left out leaves the album: the album and the share are one list
       for (const v of plan?.leftOut ?? []) await removeFromAlbum(p.album.id, v.id).catch(() => {});
       p.onShared(sh);
-    } catch (e) { p.setError(msg(e)); } finally { setBusy(false); setAsking(false); }
+    } catch (e) { if (!(e instanceof RulesDeclined)) p.setError(msg(e)); } finally { setBusy(false); setAsking(false); }
   };
   const draft = useMemo<Share>(() => ({ id: p.album.id, name: p.album.name } as Share), [p.album]);
   if (!sharingOn()) return null;
   return (
     <>
-      <button class="btn secondary small" disabled={busy} onClick={() => (inAlbum.length ? setAsking(true) : start())}><Icon name="users" size={18} />{busy ? "Sharing…" : "Share…"}</button>
+      <button class="btn secondary small" disabled={busy} onClick={() => void unlessDeclined(async () => { await withRules(async () => {}); if (inAlbum.length) setAsking(true); else await start(); }).catch((e) => p.setError(msg(e)))}><Icon name="users" size={18} />{busy ? "Sharing…" : "Share…"}</button>
       {asking && <AddDialog share={draft} items={inAlbum} onClose={() => setAsking(false)} onDone={async ({ plan, places }) => { await start(plan, places); }} />}
     </>
   );

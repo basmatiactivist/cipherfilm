@@ -22,6 +22,7 @@ import { type SecondStep, stepFields } from "./twofactor";
 import { forgetKemSync, syncKemPubkey } from "./kem";
 import { forgetSigning, syncSigKey } from "./sigkey";
 import { forgetShares, forgetShareDevice } from "./shares";
+import { forgetStanding } from "./share/safety";
 import { forgetContacts } from "./contacts";
 
 /** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
@@ -410,6 +411,7 @@ export function forgetLocal(): void {
   forgetKemSync();
   forgetSigning(true);
   forgetShares();
+  forgetStanding();
   forgetContacts();
   // what was read and whether the map was agreed to, per account: their keys name the account
   try {

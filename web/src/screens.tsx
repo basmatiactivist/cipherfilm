@@ -23,6 +23,8 @@ import * as tf from "./twofactor";
 import * as pk from "./passkeys";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unusedDevices } from "./devices";
 import { SharedLinksPanel } from "./share/links";
+import { AdminReports, reasonLabel } from "./share/adminreports";
+import { BlockedList, RulesSummary } from "./share/safetyui";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 import { onSigState, replaceSigKey, sigState } from "./sigkey";
 import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
@@ -956,6 +958,8 @@ function SharingPanel({ open }: { open?: boolean }) {
       {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
       <p>Your sharing fingerprint. People who share with you can compare the safety code shown next to your name with theirs.</p>
       <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
+      <RulesSummary />
+      <BlockedList />
       <h3>Contacts</h3>
       <ErrorLine text={err} />
       {list.length === 0 ? <p class="small">No one yet. People you share with, or who share with you, show up here.</p> : (
@@ -1062,6 +1066,10 @@ function describe(a: AuditEntry, myEmail: string): { icon: IconName; text: any; 
     case "made new recovery codes": return { icon: "key", text: <>{who} made new recovery codes for two-step sign-in</> };
     case "made a new recovery key": return { icon: "key", text: <>{who} made a new recovery key</> };
     case "strengthened the password hash": return { icon: "key", text: <>{who}'s password is now stored more strongly</> };
+    case "reported someone": return { icon: "flag", text: <>{who} reported {t}{a.detail ? <span class="small"> ({reasonLabel(a.detail)})</span> : null}</>, warn: true };
+    case "dismissed a report about": return { icon: "check", text: <>{who} dismissed a report about {t}</> };
+    case "turned sharing off": return { icon: "users", text: <>{who} turned off sharing {a.target ? <>for {t}</> : "on this server"}{a.detail === "report" ? " after a report" : ""}</>, warn: true };
+    case "turned sharing on": return { icon: "users", text: <>{who} turned on sharing {a.target ? <>for {t}</> : "on this server"}</> };
     case "signed out every device": return { icon: "logout", text: <>{who} signed out every device of {t}{a.detail ? ", and they delete what they keep" : ""}</>, warn: !!a.detail };
   }
   return { icon: "info", text: <>{who} {a.action}{a.target ? <> · {t}</> : null}{a.detail ? <span class="small"> ({a.detail})</span> : null}</> };
@@ -1073,7 +1081,7 @@ const ago = (ts: number): string => {
   return d <= 0 ? "active today" : d === 1 ? "active yesterday" : `active ${d} days ago`;
 };
 
-export function Admin({ section }: { section: "users" | "storage" | "defaults" | "server" | "activity" }) {
+export function Admin({ section }: { section: "users" | "reports" | "storage" | "defaults" | "server" | "activity" }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<AdminInvite[]>([]);
   const [email, setEmail] = useState("");
@@ -1207,6 +1215,7 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
         </ul>
       </section>
       </>)}
+      {section === "reports" && <AdminReports />}
       {section === "storage" && <AdminStorage />}
       {section === "defaults" && <DefaultLimit current={defaultQuota} onSaved={changed} />}
       {section === "server" && (

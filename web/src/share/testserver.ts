@@ -225,7 +225,7 @@ export class TestServer {
     }
     if (p[0] === "thumbs" && method === "POST") {
       const parts: number[] = [];
-      for (const id of body.ids as string[]) {
+      for (const id of body.item_ids as string[]) {
         const t = visible(id) ? this.blobs.get(id)!.thumb : undefined;
         const n = t ? t.length : 0xffffffff;
         parts.push((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);

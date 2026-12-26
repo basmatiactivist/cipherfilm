@@ -187,7 +187,7 @@ async function bytes(path: string, link: OpenedLink, init: { method?: string; bo
 }
 
 /** Many thumbnails' ciphertext in one request, as the library does (thumbbatch.ts splits the answer). */
-export const thumbsRaw = (link: OpenedLink, ids: string[]): Promise<Uint8Array> => bytes("/api/link/thumbs", link, { method: "POST", body: { ids } });
+export const thumbsRaw = (link: OpenedLink, ids: string[]): Promise<Uint8Array> => bytes("/api/link/thumbs", link, { method: "POST", body: { item_ids: ids } });
 
 /** One thumbnail's ciphertext (the batcher's fallback). */
 export const thumbRaw = (link: OpenedLink, id: string): Promise<Uint8Array> => {

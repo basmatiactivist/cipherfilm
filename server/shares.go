@@ -219,6 +219,9 @@ func migrateSharing(db *sql.DB) error {
 			return err
 		}
 	}
+	if err := migrateSafety(db); err != nil { // blocks, reports, the accepted sharing rules (safety.go)
+		return err
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -254,6 +257,7 @@ func (a *App) shareRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/shares/{id}/rotate/commit", a.auth(false, a.rotateCommit))
 	m.HandleFunc("POST /api/shares/{id}/links", a.auth(false, a.createLink))
 	m.HandleFunc("DELETE /api/shares/{id}/links/{lid}", a.auth(false, a.revokeLink))
+	a.safetyRoutes(m)
 }
 
 // readJSONMax is readJSON with a larger body cap, for the share requests that carry many rows or a roster.
@@ -572,7 +576,9 @@ func (a *App) listShares(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	for _, id := range expired {
 		a.expireAlbumLinks(id)
 	}
-	rows, err := a.db.Query(`SELECT `+shareCols+` FROM shares WHERE owner_id=? OR id IN (SELECT share_id FROM share_members WHERE user_id=?) ORDER BY created_at, id`, u.ID, u.ID)
+	// an invitation from someone the caller blocked is kept but not shown (safety.go)
+	rows, err := a.db.Query(`SELECT `+shareCols+` FROM shares WHERE owner_id=? OR id IN (SELECT m.share_id FROM share_members m JOIN shares s ON s.id=m.share_id
+		WHERE m.user_id=? AND `+notBlockedOwner+`) ORDER BY created_at, id`, u.ID, u.ID)
 	if err != nil {
 		fail(w, 500, "server error")
 		return
@@ -687,6 +693,9 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	if !a.sharingFor(u.ID) {
 		sharingOff(w)
+		return
+	}
+	if a.needRules(w, a.db, u.ID) {
 		return
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
@@ -867,6 +876,9 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		sharingOff(w)
 		return
 	}
+	if a.needRules(w, tx, u.ID) {
+		return
+	}
 	if sh.NeedsRot || a.expiredLinkIn(tx, sh) {
 		writeJSON(w, 409, map[string]string{"error": "make the new key first", "code": "needs_rotation"})
 		return
@@ -876,6 +888,11 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if req.UserID == u.ID || tx.QueryRow(`SELECT email, sig_pubkey, kem_pubkey, sharing_off FROM users WHERE id=? AND status='active'`, req.UserID).
 		Scan(&email, &sigPub, &kem, &off) != nil || sigPub == "" || kem == "" || off != 0 {
 		fail(w, 404, "not found")
+		return
+	}
+	// the owner blocked this person: said to the owner only (the blocked person learns nothing)
+	if a.blocked(tx, u.ID, req.UserID) {
+		writeJSON(w, 409, map[string]string{"error": "you blocked this person; unblock them first", "code": "blocked"})
 		return
 	}
 	var n int
@@ -893,7 +910,8 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 400, "this person is in too many shared albums")
 		return
 	}
-	if tx.QueryRow(`SELECT COUNT(*) FROM share_members WHERE user_id=? AND state='invited'`, req.UserID).Scan(&n); n >= maxPendingInvites {
+	// invitations from people the invitee blocked don't take their slots (they are kept unseen, safety.go)
+	if tx.QueryRow(`SELECT COUNT(*) FROM share_members m JOIN shares s ON s.id=m.share_id WHERE m.user_id=? AND m.state='invited' AND `+notBlockedOwner, req.UserID).Scan(&n); n >= maxPendingInvites {
 		fail(w, 400, "this person has too many open invitations")
 		return
 	}
@@ -948,12 +966,15 @@ func (a *App) acceptShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	if !ok {
 		return
 	}
-	if state != asInvited {
+	if state != asInvited || a.blocked(a.db, u.ID, sh.Owner) {
 		fail(w, 404, "not found")
 		return
 	}
 	if !a.shareOpen(sh) || !a.sharingFor(u.ID) {
 		sharingOff(w)
+		return
+	}
+	if a.needRules(w, a.db, u.ID) {
 		return
 	}
 	// open invitations don't count toward maxMemberships (inviteMember), so the cap is kept here

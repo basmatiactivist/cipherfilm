@@ -83,6 +83,7 @@ type App struct {
 	live       *hub                     // the open live-update streams (events.go)
 	lookups    *limiter                 // account lookups for sharing, per session (sharekeys.go)
 	invites    *limiter                 // share invitations sent, per account, per hour (shares.go inviteMember)
+	reports    *limiter                 // reports sent, per account, per day (safety.go)
 	linkOpens  *limiter                 // share-link params and opens, per source (links.go)
 	linkWrong  *limiter                 // wrong share-link access proofs, per link, 15 minutes
 	linkWrongD *limiter                 // the same, per day
@@ -185,6 +186,7 @@ func newApp(dataDir string) (*App, error) {
 		live:       newHub(time.Now()),
 		lookups:    newLimiter(15*time.Minute, lookupsPerWindow),
 		invites:    newLimiter(time.Hour, invitesPerHour),
+		reports:    newLimiter(24*time.Hour, reportsPerDay),
 		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
 		linkWrong:  newLimiter(linkOpenWindow, linkWrongShort),
 		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),

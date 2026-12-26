@@ -114,7 +114,7 @@ const ownSignIn = `action IN ('signed out a device','signed out other devices','
 	'strengthened the password hash','changed their sharing key')`
 
 const ownSharing = `action IN ('shared an album with','removed someone from a shared album','left a shared album of','joined a shared album of','stopped sharing an album',
-	'made a share link','revoked a share link')`
+	'made a share link','revoked a share link','reported someone')`
 
 // selfService matches the entries people write about their own account (both of their parts).
 const selfService = `(` + ownSignIn + ` OR ` + ownSharing + `)`

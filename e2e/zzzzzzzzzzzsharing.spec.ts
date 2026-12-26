@@ -288,6 +288,7 @@ test.describe.serial("shared albums", () => {
     await openShared(sam.page);
     await sam.page.getByRole("button", { name: "People" }).click();
     await expect(sam.page.locator(".person", { hasText: UMA }).getByText(/Key not verified|Key changed/)).toBeVisible();
+    await sam.page.unrouteAll({ behavior: "ignoreErrors" }); // the app keeps polling /api/shares: a changed answer still in flight would fail at close
     await sam.ctx.close();
   });
 });

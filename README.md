@@ -54,10 +54,20 @@ too.
 - **Automatic backup from Android.** New photos in the folders you choose are encrypted and uploaded in the background.
   The backup never holds your master key: it seals each new photo to your account's public key, so it can add photos
   but never read any.
-- **Post-quantum.** What is sealed to that public key (the background backup and the search index) uses X-Wing,
-  X25519 together with ML-KEM-768, so a copy of the server's data kept until quantum computers exist can't open it.
+- **Post-quantum.** What is sealed to a public key (the background backup, the search index and the Android app's
+  passkey step through the browser) uses X-Wing, X25519 together with ML-KEM-768, so a copy of the server's data kept
+  until quantum computers exist can't open it. Nothing kept is sealed with X25519 alone any more (the server refuses
+  it), and what an earlier version sealed that way is sealed again; only the one-time, five-minute check that a device
+  holds the account's key, before it publishes a key, still uses X25519 (nothing a recording could reveal later).
   Everything else is symmetric encryption (XChaCha20-Poly1305, Argon2id), which quantum computers don't break
   ([docs/CRYPTO.md](docs/CRYPTO.md) §3, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
+- **Shared albums and links, post-quantum.** Share an album with people on your server by e-mail: they can view, or
+  view and add their own photos, after accepting the invitation. Or share an album or a few photos by link with
+  people who have no account, with an optional expiry and password; the key is only in the link, so the server can't
+  open them. Places stay private unless you include them (a photo with a place then goes without its original). Keys
+  go to members sealed with X-Wing, every change is signed by the album's owner with Ed25519 and ML-DSA-44 together,
+  and each person's key is pinned at first contact, with a safety code to compare. Removing someone or revoking an
+  album link gives the album a new key. On the web and Android ([docs/SHARING.md](docs/SHARING.md)).
 - **Search and people, on your device.** Find photos by content, by the text in them and with filters in the same
   query ("dog beach May 2025 Anna Rome"), and group faces into people, with one open CLIP model (LAION's ViT-B/32,
   MIT), open face models and a small open text model (PP-OCR, Apache 2.0) that run locally. A search by content lists
@@ -81,7 +91,7 @@ too.
   fingerprint or password each time it opens. Which folder a photo is in is encrypted with its other details, so the
   server isn't told; it can guess some of it from which photos a device fetches ([docs/EDITING.md](docs/EDITING.md)).
 - **Free up space.** Remove photos from the phone once they are in Cipherfilm (ones this phone backed up, or added with
-  the Upload button or the web).
+  the Upload button or the web). After a backup the app suggests it with a quiet card, at most once a week.
 - **Duplicates and similar photos.** Find photos uploaded twice and bursts of nearly the same shot, worked out on
   your device, and move the extras to the trash (web and Android).
 - **Locks itself.** Fingerprint unlock, automatic lock after a time you choose or when the screen turns off, and
@@ -158,8 +168,8 @@ search, faces ─► run locally ─► encrypted index ───► stores it, 
 ```
 
 Each item has its own key, wrapped by your master key. The server sees who has an account, how many items they have,
-their sizes, whether each is a photo, a video or another file, upload times and when each device last uploaded, and
-nothing of what they contain. The full design is in
+their sizes, whether each is a photo, a video or another file, upload times and when each device last uploaded, who
+shares albums with whom, and nothing of what they contain. The full design is in
 [docs/CRYPTO.md](docs/CRYPTO.md). What the server still learns, and what a web app can't protect you from (whoever
 controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
@@ -167,7 +177,14 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
 
 - Young software, written with the help of AI agents. Several rounds of AI-agent source audits found and fixed issues
   ([SECURITY.md](SECURITY.md)), but there has been **no independent human security review**.
-- No sharing between people. Two-step sign-in uses authenticator-app codes (TOTP), which the server must be able to
+- Sharing has limits ([docs/SHARING.md](docs/SHARING.md) §3.9, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)):
+  removing someone or revoking a link can't take back what they already saw or downloaded. The server learns who
+  shares with whom (every administrator sees it in the activity log), how many photos and when, and that an e-mail
+  has an account here; not names, photos or places. A key the server swaps at the very first contact is caught only
+  if the two of you compare the safety code; a member working together with the server can read the full details and
+  originals of what is shared with them. A link page is the app's JavaScript from your server, like everything else.
+  Sharing works only between people on the same server, both with this version's apps.
+- Two-step sign-in uses authenticator-app codes (TOTP), which the server must be able to
   check: whoever runs the server could make codes (it could also serve altered web code, see the threat model).
   Passkeys of two-step sign-in are only a second step after the password. A sign-in passkey can replace the
   password because it keeps its own copy of the key, opened by the passkey (PRF), so it needs a passkey provider that
@@ -176,8 +193,14 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   in the browser.
 - No server-side thumbnails or transcoding (the server can't see the content). iPhone HEVC videos don't play in every
   browser.
-- Not everything is post-quantum yet: items an earlier version's backup sealed on a phone that is no longer used, the
-  one-time key of the Android passkey hand-off to the browser, and TLS, which is up to your reverse proxy.
+- Post-quantum only as far as the app goes: HTTPS (TLS) is up to your reverse proxy (the `cipherfilm` command-line
+  tool uses TLS 1.3 only and offers a post-quantum key exchange). A copy of the server's data taken before an earlier
+  version's X25519-only items were sealed again stays as open to a future quantum computer as it was. The one-time
+  check before a device publishes the account's keys is sealed with X25519 alone (a live five-minute proof that keeps
+  nothing secret, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)). Two signatures
+  stay classical, because the platforms offer nothing else yet: the Android app's own signature (RSA or EC) and the
+  signatures of passkeys. That is accepted: a signature hides nothing a recording could reveal later, so forging one
+  would take a quantum computer at the time of the attack ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
 - Not tested at large scale (tens of thousands of photos).
 
 Don't rely on it where losing or leaking the data would be catastrophic, and keep your own backups.
@@ -192,12 +215,13 @@ Don't rely on it where losing or leaking the data would be catastrophic, and kee
 | [SERVER-HARDENING.md](docs/SERVER-HARDENING.md) | preparing a fresh VPS before Cipherfilm goes on it |
 | [MIGRATION.md](docs/MIGRATION.md) | moving the server to another machine |
 | [SERVER-COMMANDS.md](docs/SERVER-COMMANDS.md) | manage accounts from the command line |
-| [TOOLS.md](docs/TOOLS.md) | bulk upload, decrypt without the app, run it on a Mac |
+| [TOOLS.md](docs/TOOLS.md) | bulk upload and export, decrypt without the app, run it on a Mac |
 | [CRYPTO.md](docs/CRYPTO.md) · [THREAT_MODEL.md](docs/THREAT_MODEL.md) | the encryption and what it does and doesn't protect |
 | [SEARCH.md](docs/SEARCH.md) · [MODELS.md](docs/MODELS.md) | on-device search and the models it uses |
 | [MAP.md](docs/MAP.md) | the map, place names, and using your own map server |
 | [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, the archive and the locked folder |
 | [MEMORIES.md](docs/MEMORIES.md) | On this day, trips and year recaps |
+| [SHARING.md](docs/SHARING.md) | shared albums and share links: how they work, keys and signatures, limits |
 | [RELEASING.md](docs/RELEASING.md) | how releases are built and signed |
 
 ## Reporting problems

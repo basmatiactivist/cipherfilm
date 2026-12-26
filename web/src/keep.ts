@@ -12,7 +12,30 @@
 // named after it, which the browser lets go when the page goes away; a key found without its lock is deleted only
 // when it is still without one RELOAD_MS later, so the page a reload is bringing up can take it first). Non-extractable stops this origin's scripts from
 // reading the AES key out; it doesn't stop the browser from writing it into the profile on disk.
-const DB = "cf-keep", STORE = "k", SLOT = "cf.mk", LOCK = "cf-keep:";
+// All of this only when "Stay unlocked when this tab reloads" is on under Account (off unless chosen, for this browser
+// only, nothing about it reaches the server). Off: nothing is kept, a reload asks for the password, and whatever an
+// earlier page or version kept is deleted at once.
+const DB = "cf-keep", STORE = "k", SLOT = "cf.mk", LOCK = "cf-keep:", SETTING = "cf-keep-reload";
+
+// ---- the setting ----
+
+const subs = new Set<() => void>();
+/** Whether this browser keeps the master key for a reload (localStorage, every account in it; off unless chosen). */
+export function keepOn(): boolean {
+  try { return localStorage.getItem(SETTING) === "1"; } catch { return false; }
+}
+/** Switches staying unlocked across a reload on or off for this browser. Off deletes what is kept, in every tab. The
+ *  caller keeps the open master key again when switched on (auth.setStayUnlocked). */
+export function setKeepOn(on: boolean): void {
+  try { if (on) localStorage.setItem(SETTING, "1"); else localStorage.removeItem(SETTING); } catch { /* storage off: stays off */ }
+  if (!on) void forgetKeptForGood();
+  subs.forEach((f) => f());
+}
+/** Called when the setting changes, here or in another tab. */
+export function onKeepChange(f: () => void): () => void {
+  subs.add(f);
+  return () => { subs.delete(f); };
+}
 
 /** One tab's AES key, the account whose master key it encrypts, and since when no open page has held it (sweep). */
 export interface KeptRecord { k: CryptoKey; u: string; gone?: number }
@@ -130,6 +153,7 @@ function drop(k: Kept): void {
  *  A page that keeps nothing (yet) leaves the slot alone: it may be the one the page before wrote, not yet taken by a
  *  page still starting (keptKey waits for the server), and lock and keptKey remove it themselves. */
 export function onPageHide(): void {
+  if (!keepOn()) { try { sessionStorage.removeItem(SLOT); } catch { /* nothing kept */ } return; }
   if (!kept) return;
   try {
     sessionStorage.setItem(SLOT, JSON.stringify({ u: kept.u, id: kept.id, iv: kept.iv, ct: kept.ct, t: Date.now() }));
@@ -143,10 +167,26 @@ export function onPageShow(persisted: boolean): void {
 if (typeof addEventListener === "function") {
   addEventListener("pagehide", () => onPageHide());
   addEventListener("pageshow", (e) => onPageShow((e as PageTransitionEvent).persisted));
+  // switched off in another tab: this one forgets its key too (the other tab already deleted every AES key)
+  addEventListener("storage", (e) => {
+    const k = (e as StorageEvent).key;
+    if (k !== SETTING && k !== null) return;
+    if (!keepOn()) forgetKept();
+    subs.forEach((f) => f());
+  });
+  dropIfOff();
+}
+/** A page starting with the setting off deletes what an earlier page or version of the app kept (an update from a
+ *  version that kept it without asking, or a switch-off while another tab was reloading). */
+export function dropIfOff(): void {
+  if (keepOn()) return;
+  try { sessionStorage.removeItem(SLOT); } catch { /* nothing kept */ }
+  void store.clear().catch(() => {});
 }
 
 /** Remembers the master key for a reload of this tab (best effort: without IndexedDB the password is asked again). */
 export async function keepKey(userId: string, master: Uint8Array): Promise<void> {
+  if (!keepOn()) return;
   const started = generation;
   let id = "", release = () => {};
   try {
@@ -157,7 +197,7 @@ export async function keepKey(userId: string, master: Uint8Array): Promise<void>
     await store.put(id, { k, u: userId });
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: ad(userId) }, k, new Uint8Array(master)));
-    if (generation !== started) { drop({ id, u: userId, iv: "", ct: "", release }); return; }
+    if (generation !== started || !keepOn()) { drop({ id, u: userId, iv: "", ct: "", release }); return; }
     const prev = kept;
     kept = { id, u: userId, iv: b64(iv), ct: b64(ct), release };
     if (prev) drop(prev);
@@ -179,6 +219,7 @@ export async function keptKey(userId: string): Promise<Uint8Array | null> {
   } catch { v = null; }
   const id = v && typeof v.id === "string" && ID.test(v.id) ? v.id : "";
   try {
+    if (!keepOn()) return null;
     if (!v || !id || v.u !== userId || typeof v.iv !== "string" || typeof v.ct !== "string") return null;
     if (!freshReload(navType(), typeof v.t === "number" ? v.t : undefined, Date.now())) return null;
     const r = await store.get(id);

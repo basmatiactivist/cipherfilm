@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/hmac"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,9 +25,11 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/auth/logout", a.auth(false, a.logout))
 	m.HandleFunc("GET /api/me", a.auth(false, a.me))
 	m.HandleFunc("POST /api/auth/password", a.auth(false, a.changePassword))
+	m.HandleFunc("POST /api/auth/kdf-upgrade", a.auth(false, a.finishRaise))
 	m.HandleFunc("DELETE /api/me", a.auth(false, a.deleteMe))
 	m.HandleFunc("POST /api/auth/recovery-key", a.auth(false, a.newRecoveryKey))
 	m.HandleFunc("GET /api/me/usage", a.auth(false, a.usage))
+	m.HandleFunc("POST /api/me/kem-pubkey/challenge", a.auth(false, a.kemPubkeyChallenge))
 	m.HandleFunc("PUT /api/me/kem-pubkey", a.auth(false, a.putKEMPubkey))
 	m.HandleFunc("POST /api/auth/recover/start", a.recoverStart)
 	m.HandleFunc("POST /api/auth/recover/passkey", a.recoverPasskeyBegin)
@@ -42,6 +46,9 @@ func (a *App) routes() http.Handler {
 	a.twoFactorRoutes(m)
 	a.passkeyRoutes(m)
 	a.noticeRoutes(m)
+	a.shareKeyRoutes(m)
+	a.shareRoutes(m)
+	a.linkRoutes(m)
 	m.HandleFunc("GET /api/admin/users", a.auth(true, a.adminListUsers))
 	m.HandleFunc("DELETE /api/admin/invites/{id}", a.auth(true, a.adminRevokeInvite))
 	m.HandleFunc("PATCH /api/admin/settings", a.auth(true, a.adminPatchSettings))
@@ -77,6 +84,14 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 		"server_version":    version,     // shown in the apps' settings
 		"two_factor":        u.twoFactor(),
 		"idle_days":         idleDays(u.IdleDays), // devices unused this many days are signed out
+		// a signed-in Android app of the account is older than 2.15.0 or doesn't say its version: the clients then
+		// don't seal leftover item keys again with version 3, which such an app can't open (appversion.go)
+		"old_android_apps": a.oldAndroidApps(u.ID),
+		// sharing (docs/SHARING.md): the account's published signing key and identity statement ("" until a client set
+		// them), and whether sharing is on for it; their presence says the server can share
+		"sig_pubkey":   u.SigPubkey,
+		"identity_sig": u.IdentitySig,
+		"sharing":      a.sharingFor(u.ID),
 	}
 	if a.mapConf != nil {
 		b["map"] = a.mapConf // the base map's styles; absent when the operator turned the map off
@@ -162,13 +177,50 @@ func (a *App) fakeParams(email string) kdfParams {
 	return kdfParams{Alg: "argon2id13", V: 1, Ops: 3, Mem: 64 << 20, Salt: b64.EncodeToString(hmacSum(a.secret, "fakesalt|"+email)[:16])}
 }
 
+// paramsPerSource: answers of /api/auth/params per source per 15 minutes (a browser it knows for the account isn't
+// counted: knownDevice; IPv6 sources grouped by /64, limiterIP). Every sign-in from a new browser asks once, and many
+// people can come from one address (an office, a carrier's NAT, a proxy without TRUST_PROXY): 300 lets one address
+// sign in a new browser every 3 seconds and still keeps someone trying addresses at 1200 an hour.
+// AUTH_PARAMS_PER_SOURCE sets another number (paramsSetting).
+const paramsPerSource = 300
+
+// paramsSetting reads AUTH_PARAMS_PER_SOURCE: empty for paramsPerSource, else a whole number from 10 to 100000.
+func paramsSetting(v string) (int, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return paramsPerSource, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 10 || n > 100000 {
+		return 0, fmt.Errorf("AUTH_PARAMS_PER_SOURCE: a whole number from 10 to 100000, not %q", v)
+	}
+	return n, nil
+}
+
+// authParams tells a client the settings to derive the password's proof with, before it signs in. An unknown address
+// gets settings made up from it (fakeParams), always the same, and real ones go out in exactly the same form (decoded
+// and encoded again, whatever the stored text looks like), so the answer alone doesn't tell whether an account
+// exists. Settings an account has that differ from the default, or a salt that changes with a new password, still
+// would, to someone who asks often: so each source gets paramsPerSource answers per 15 minutes, the same for known and
+// unknown addresses (a refusal says nothing either).
 func (a *App) authParams(w http.ResponseWriter, r *http.Request) {
 	email, ok := normEmail(r.URL.Query().Get("email"))
 	if !ok {
 		fail(w, 400, "invalid request")
 		return
 	}
-	if u, err := a.userByEmail(email); err == nil {
+	u, err := a.userByEmail(email)
+	if err != nil || !a.knownDevice(r, u) {
+		if !a.paramsIP.take(limiterIP(a.clientIP(r))) {
+			fail(w, 429, "too many attempts, try later")
+			return
+		}
+	}
+	if err == nil {
+		var k kdfParams
+		if json.Unmarshal([]byte(u.KDF), &k) == nil {
+			writeJSON(w, 200, k)
+			return
+		}
 		writeJSON(w, 200, json.RawMessage(u.KDF))
 		return
 	}
@@ -178,6 +230,10 @@ func (a *App) authParams(w http.ResponseWriter, r *http.Request) {
 type loginReq struct {
 	Email string `json:"email"`
 	Auth  string `json:"auth"`
+	// optional: stronger settings for the password hash, and the proof derived with them from the same password, sent
+	// by the client when the account's are below the default (kdfupgrade.go)
+	NewKDF  *kdfParams `json:"new_kdf"`
+	NewAuth string     `json:"new_auth"`
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
@@ -237,9 +293,12 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at.success()
+	// a raise of the password hash's settings sent with it goes on with the sign-in: left open for the session it
+	// starts, at once or, with two-step sign-in, once the second step is right (kdfupgrade.go)
+	up := raiseFor(u, req.NewKDF, req.NewAuth)
 	// two-step sign-in: no session and none of the account's keys yet, only a token for the code step (twofactor.go)
 	if u.twoFactor() {
-		a.startPending(w, r, u)
+		a.startPending(w, r, u, up)
 		return
 	}
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
@@ -252,7 +311,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.noticeSignIn(u, ss, r)
-	writeJSON(w, 200, a.sessionBundle(u, ss))
+	writeJSON(w, 200, a.openRaise(a.sessionBundle(u, ss), up, ss))
 }
 
 // failBusy answers a credential check that could not get its turn (or whose client has gone).
@@ -272,25 +331,101 @@ func (a *App) me(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	writeJSON(w, 200, a.sessionBundle(u, s))
 }
 
-// putKEMPubkey stores the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3). The clients derive the
-// key pair from the master key and set the public key when it is missing or differs from the one they compute, so a
-// stored one may be overwritten; the server cannot check it against the master key it never sees.
+// kemPubkeyChallenge is sigPubkeyChallenge's twin for the X-Wing key: a fresh secret sealed to the account's X25519
+// key, which only a device holding the master key opens, answered by the next PUT /api/me/kem-pubkey of the session.
+func (a *App) kemPubkeyChallenge(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	a.possessionChallenge(w, u, s, a.kemProof)
+}
+
+type kemPubkeyReq struct {
+	KEMPubkey   string          `json:"kem_pubkey"`
+	Possession  string          `json:"possession"` // the answer to POST /api/me/kem-pubkey/challenge
+	CurrentAuth string          `json:"current_auth"`
+	Code        string          `json:"code"`
+	Passkey     json.RawMessage `json:"passkey"`
+}
+
+// putKEMPubkey stores the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3), which the phone's
+// background backup and search indexer seal to and the identity statement signs. The clients derive the key pair from
+// the master key and set the public key when it is missing or differs from the one they compute; the server can't
+// check it against the master key it never sees. So a session alone never sets it: the device answers a challenge
+// only the account's X25519 private key opens (kemPubkeyChallenge), for this very key, or, to replace one, gives the
+// password and, with two-step sign-in, the second step, as a password change does. A stolen session alone can't put
+// in a key of its own that the backup would then seal new photos to. The same key again changes nothing and takes
+// the session alone (an older app setting it at unlock); a key that comes with the account at registration needs
+// nothing more either. A 2.15.0 app sends no answer: refused (403 possession), it tries again at its next unlock.
 func (a *App) putKEMPubkey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	var req struct {
-		KEMPubkey string `json:"kem_pubkey"`
-	}
+	var req kemPubkeyReq
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if checkLen(req.KEMPubkey, kemPubkeyLen) != nil {
+	kp, err := b64.DecodeString(req.KEMPubkey)
+	if err != nil || len(kp) != kemPubkeyLen {
 		fail(w, 400, "invalid request")
 		return
 	}
-	if _, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=?`, req.KEMPubkey, u.ID); err != nil {
+	if req.KEMPubkey == u.KEMPubkey {
+		noContent(w)
+		return
+	}
+	if req.Possession != "" {
+		ch := a.kemProof.take(s.IDHash, a.now())
+		got, err := b64.DecodeString(req.Possession)
+		if ch == nil || ch.userID != u.ID || err != nil || !hmac.Equal(got, possessionMACFor(labelKEMPossession, ch.secret, u.ID, kp)) {
+			writeJSON(w, 403, map[string]string{"error": "this device couldn't show it holds your account's key; try again", "code": "possession"})
+			return
+		}
+		// only over what was read: a change that ran meanwhile isn't undone
+		res, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=? AND kem_pubkey=? AND status='active'`, req.KEMPubkey, u.ID, u.KEMPubkey)
+		if rowsAffected(res, err) != 1 {
+			fail(w, 409, "your account changed meanwhile; try again")
+			return
+		}
+		a.keyReplaced(u, u.KEMPubkey != "")
+		noContent(w)
+		return
+	}
+	if req.CurrentAuth == "" {
+		writeJSON(w, 403, map[string]string{"error": "this device couldn't show it holds your account's key; try again", "code": "possession"})
+		return
+	}
+	at, ok := reserve(slot{a.loginAcct, "kemkey|" + s.IDHash, true})
+	if !ok {
+		fail(w, 429, "too many attempts, try later")
+		return
+	}
+	if !a.proofOK(w, r, u, s, at, req.CurrentAuth) {
+		return
+	}
+	if !a.stepUp(w, r, u, s, req.Code, req.Passkey) {
+		return
+	}
+	checked := u.twoFactor()
+	res, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=? AND auth_hash=? AND status='active' AND kem_pubkey=? AND (? OR `+noSecondStep+`)`,
+		req.KEMPubkey, u.ID, u.AuthHash, u.KEMPubkey, checked)
+	if err != nil {
 		fail(w, 500, "server error")
 		return
 	}
+	if rowsAffected(res, nil) != 1 {
+		if !stepUpLate(w, a.db, u.ID, checked) {
+			fail(w, 409, "your account changed meanwhile; try again")
+		}
+		return
+	}
+	at.success()
+	a.keyReplaced(u, u.KEMPubkey != "")
 	noContent(w)
+}
+
+// keyReplaced: a stored X-Wing key was replaced (not set the first time): the people the account shares with load
+// its keys again (its identity statement signs the X-Wing key).
+func (a *App) keyReplaced(u *user, replaced bool) {
+	if !replaced {
+		return
+	}
+	a.changed(u.ID, tShares)
+	a.pingSharesOf(u.ID)
 }
 
 // ---- password change ----
@@ -298,12 +433,16 @@ func (a *App) putKEMPubkey(w http.ResponseWriter, r *http.Request, u *user, s *s
 // The password change, the recovery key's rotation and deleting the account take, with two-step sign-in on, a second
 // step as well (stepUp): a code (authenticator or recovery) or a passkey's answer to POST /api/me/2fa/passkey.
 type changeReq struct {
-	CurrentAuth        string          `json:"current_auth"`
-	NewAuth            string          `json:"new_auth"`
-	NewKDF             kdfParams       `json:"new_kdf"`
-	NewWrappedMasterPW string          `json:"new_wrapped_master_pw"`
-	Code               string          `json:"code"`
-	Passkey            json.RawMessage `json:"passkey"`
+	CurrentAuth        string    `json:"current_auth"`
+	NewAuth            string    `json:"new_auth"`
+	NewKDF             kdfParams `json:"new_kdf"`
+	NewWrappedMasterPW string    `json:"new_wrapped_master_pw"`
+	// a new recovery key made with the change (both or neither): the master key wrapped under it and its verifier.
+	// Older clients (2.15.0 and before) send neither: their change keeps the recovery key as it is.
+	NewWrappedMasterRec string          `json:"new_wrapped_master_recovery"`
+	NewRecoveryVerifier string          `json:"new_recovery_verifier"`
+	Code                string          `json:"code"`
+	Passkey             json.RawMessage `json:"passkey"`
 }
 
 func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s *session) {
@@ -319,7 +458,9 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	if !a.proofOK(w, r, u, s, at, req.CurrentAuth) {
 		return
 	}
-	if req.NewKDF.validate() != nil || checkLen(req.NewAuth, 32) != nil || checkLen(req.NewWrappedMasterPW, wrappedLen) != nil {
+	newKey := req.NewWrappedMasterRec != "" || req.NewRecoveryVerifier != ""
+	if req.NewKDF.validate() != nil || checkLen(req.NewAuth, 32) != nil || checkLen(req.NewWrappedMasterPW, wrappedLen) != nil ||
+		(newKey && (checkLen(req.NewWrappedMasterRec, wrappedLen) != nil || checkLen(req.NewRecoveryVerifier, 32) != nil)) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -331,6 +472,13 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		fail(w, 400, "invalid request")
 		return
 	}
+	var rh string
+	if newKey {
+		if rh, err = hashSecret(req.NewRecoveryVerifier); err != nil {
+			fail(w, 400, "invalid request")
+			return
+		}
+	}
 	// the other devices learn they were signed out on purpose and delete what they keep (as from Account › Devices)
 	others := a.toRevoke(`user_id=? AND id_hash<>?`, u.ID, s.IDHash)
 	tx, err := a.db.BeginTx(r.Context(), nil)
@@ -339,8 +487,8 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	defer tx.Rollback()
-	// a recovery key made from another session is not replaced by a password change (the client can't make a new one
-	// without asking the person to keep it): whoever made it could use it to take the account back
+	// a recovery key made from another session outlasts a password change that brings no new one (an older client,
+	// 2.15.0 and before): whoever made it could use it to take the account back
 	var keyBy, keyOn string
 	if err := tx.QueryRow(`SELECT recovery_made_by, recovery_made_on FROM users WHERE id=?`, u.ID).Scan(&keyBy, &keyOn); err != nil {
 		fail(w, 500, "server error")
@@ -362,6 +510,14 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		}
 		return
 	}
+	// the new recovery key, with the password: the old key stops working, and the new one is this device's
+	if newKey {
+		if _, err := tx.Exec(`UPDATE users SET wrapped_master_recovery=?, recovery_hash=?, recovery_made_by=?, recovery_made_on=? WHERE id=?`,
+			req.NewWrappedMasterRec, rh, s.Pub, deviceName(r), u.ID); err != nil {
+			fail(w, 500, "server error")
+			return
+		}
+	}
 	// sign out every other session
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=? AND id_hash<>?`, u.ID, s.IDHash); err != nil {
 		fail(w, 500, "server error")
@@ -373,7 +529,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	}
 	at.success()
 	a.revokeLater(others)
-	a.revokeTickets(u.ID)
+	a.revokeTickets(u.ID)                              // recoveries opened with the old recovery key, or for the old password, end
 	a.dropInvitesOf(u.ID, `created_session<>?`, s.Pub) // the other sessions just ended
 	// the pending sign-ins were issued for the old password. The account's code count stays: the session changing the
 	// password may be the one guessing codes, and must not get a fresh budget with every change it makes
@@ -382,13 +538,20 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	if nu, err := a.userByID(u.ID); err == nil {
 		a.setDevice(w, nu) // the old device cookie is bound to the old password hash
 	}
-	// so this device, the only one still signed in, is told again (whether or not it saw or dismissed the first notice)
-	// where the recovery key that still works was made, and the person can make a new one if that wasn't them
-	elsewhere := keyBy != "" && keyBy != s.Pub
+	if newKey {
+		// as for a new recovery key on its own (newRecoveryKey): in the activity log, and told to the account's devices
+		a.audit(u.Email, "made a new recovery key", u.Email, "")
+		a.factorNotice(u, s, r, noticeRecoveryKey)
+	}
+	// without a new key: so this device, the only one still signed in, is told again (whether or not it saw or
+	// dismissed the first notice) where the recovery key that still works was made, and the person can make a new one
+	// if that wasn't them
+	elsewhere := !newKey && keyBy != "" && keyBy != s.Pub
 	if elsewhere {
 		a.notify(u.ID, noticeRecoveryKey, keyOn, keyBy)
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true, "recovery_key_elsewhere": elsewhere})
+	// recovery_key_replaced: the new recovery key was stored (an older server leaves it out: it kept the old key)
+	writeJSON(w, 200, map[string]bool{"ok": true, "recovery_key_elsewhere": elsewhere, "recovery_key_replaced": newKey})
 }
 
 // ---- deleting one's own account ----

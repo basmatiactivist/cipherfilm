@@ -1,4 +1,4 @@
-import { getBytes, postForBytes } from "./api";
+import { fetchFile, fetchThumbs, srcOf, type ItemSource } from "./source";
 import { getSodium } from "./crypto/sodium";
 import { decryptPreview, decryptThumb } from "./crypto/item";
 import type { Item } from "./items";
@@ -48,14 +48,25 @@ async function limited<T>(fn: () => Promise<T>, wanted: () => boolean): Promise<
   try { return await fn(); } finally { active--; waiters.pop()?.(); } // newest request first: what is on screen now
 }
 
-// thumbnails go out many to a request; one at a time against an older server
-const batcher = new ThumbBatcher((ids) => postForBytes("/api/items/thumbs", { item_ids: ids }), (id, wanted) => limited(() => getBytes(`/api/items/${id}/thumb`), wanted));
+// thumbnails go out many to a request; one at a time against an older server. One batcher per source (source.ts):
+// the library's, and each shared album's
+const batchers = new Map<string, ThumbBatcher>();
+function batcherOf(src: ItemSource): ThumbBatcher {
+  let b = batchers.get(src.thumbs);
+  if (!b) {
+    b = new ThumbBatcher((ids) => fetchThumbs(src, ids), (id, wanted) => limited(() => fetchFile(src, `${src.files}/${id}/thumb`), wanted));
+    batchers.set(src.thumbs, b);
+  }
+  return b;
+}
 
-// cached by item and picture version: a turned or cropped photo has new ones (edit/edit.ts pictureKey)
+// cached by source, item and picture version: a turned or cropped photo has new ones (edit/edit.ts pictureKey); a
+// shared album's copy is kept apart from the library's (docs/SHARING.md §7.2: keyed by share and item)
 // a stale item (crypto/metaVersion.ts) is handled as a locked one (edit/folders.ts asLocked)
-type Pic = Pick<Item, "id" | "meta" | "stale">;
-export const cachedThumb = (it: Pic) => (asLocked(it) ? lockedPics.get("t" + pictureKey(it.id, it.meta)) : thumbs.get(pictureKey(it.id, it.meta)));
-export const cachedPreview = (it: Pic) => (asLocked(it) ? lockedPics.get("p" + pictureKey(it.id, it.meta)) : previews.get(pictureKey(it.id, it.meta)));
+type Pic = Pick<Item, "id" | "meta" | "stale" | "src">;
+const picOf = (it: Pic) => srcOf(it).key + pictureKey(it.id, it.meta);
+export const cachedThumb = (it: Pic) => (asLocked(it) ? lockedPics.get("t" + picOf(it)) : thumbs.get(picOf(it)));
+export const cachedPreview = (it: Pic) => (asLocked(it) ? lockedPics.get("p" + picOf(it)) : previews.get(picOf(it)));
 
 // The encrypted thumbnails and previews, exactly as the server sends them, are kept in the browser's Cache Storage, so
 // the next visit shows the grid, and paging back in the lightbox shows the photo, without downloading it again. They
@@ -128,8 +139,10 @@ async function store(kind: "thumb" | "preview", id: string, ct: Uint8Array, gen:
 }
 
 function load(kind: "thumb" | "preview", shared: UrlCache, it: Item, wanted?: () => boolean): Promise<string> {
-  const pic = pictureKey(it.id, it.meta);
+  const src = srcOf(it);
+  const pic = picOf(it);
   const locked = asLocked(it);
+  const keep = !locked && src.keep;
   const cache = locked ? lockedPics : shared;
   const memKey = locked ? kind[0] + pic : pic;
   const hit = cache.get(memKey);
@@ -143,14 +156,14 @@ function load(kind: "thumb" | "preview", shared: UrlCache, it: Item, wanted?: ()
       const s = await getSodium();
       const open = (ct: Uint8Array) => (kind === "thumb" ? decryptThumb : decryptPreview)(s, ct, it.itemKey!, it.id);
       let plain: Uint8Array | null = null;
-      const kept = locked ? null : await stored(kind, pic);
+      const kept = keep ? await stored(kind, pic) : null;
       if (kept) try { plain = open(kept); } catch { /* damaged copy: fetched again */ }
       if (!plain) {
         const ct = kind === "thumb"
-          ? await batcher.get(it.id, () => gen === generation && (wanted ?? (() => (interest.get(asked) ?? 0) > 0))())
-          : await limited(() => getBytes(`/api/items/${it.id}/preview`), () => gen === generation);
+          ? await batcherOf(src).get(it.id, () => gen === generation && (wanted ?? (() => (interest.get(asked) ?? 0) > 0))())
+          : await limited(() => fetchFile(src, `${src.files}/${it.id}/preview`), () => gen === generation);
         plain = open(ct); // only verified ciphertext is kept
-        if (gen === generation && !locked) void store(kind, pic, ct, gen);
+        if (gen === generation && keep) void store(kind, pic, ct, gen);
       }
       if (gen !== generation || (locked && lgen !== lockedGen)) throw new Error("cancelled");
       const url = URL.createObjectURL(new Blob([plain as BlobPart], { type: "image/jpeg" }));
@@ -163,6 +176,14 @@ function load(kind: "thumb" | "preview", shared: UrlCache, it: Item, wanted?: ()
 }
 
 export const thumbUrl = (it: Item) => load("thumb", thumbs, it);
+
+/** The preview's decrypted JPEG (a shared photo without its original is downloaded as it; docs/SHARING.md §3.6). */
+export async function previewBytes(it: Item): Promise<Uint8Array> {
+  if (!it.has_preview || !it.itemKey) throw new Error("This photo has no preview to download.");
+  const s = await getSodium();
+  const src = srcOf(it);
+  return decryptPreview(s, await fetchFile(src, `${src.files}/${it.id}/preview`), it.itemKey, it.id);
+}
 export const previewUrl = (it: Item) => load("preview", previews, it);
 
 /** The thumbnails fetched ahead in this tab whatever their folder (the locked and stale ones', which are never kept). */
@@ -183,7 +204,7 @@ export function prefetchThumbs(items: Item[]) {
     if (!asLocked(it)) { load("thumb", thumbs, it, () => true).catch(() => {}); continue; }
     if (ahead.has(it.id)) continue;
     ahead.add(it.id);
-    batcher.get(it.id, () => gen === generation).then((ct) => ct.fill(0), () => ahead.delete(it.id));
+    batcherOf(srcOf(it)).get(it.id, () => gen === generation).then((ct) => ct.fill(0), () => ahead.delete(it.id));
   }
 }
 /** The locked folder's pictures leave memory: when the folder is left. */
@@ -195,16 +216,16 @@ export function forgetLocked() {
 
 /** Items that move into the locked folder: their pictures leave this tab's memory and Cache Storage, so nothing of
  *  them stays on this device outside the folder. `meta` as it was before the move (the stored copies' names). */
-export async function dropStored(items: Pick<Item, "id" | "meta">[]): Promise<void> {
+export async function dropStored(items: Pick<Item, "id" | "meta" | "src">[]): Promise<void> {
   for (const it of items) {
-    const pic = pictureKey(it.id, it.meta);
+    const pic = picOf(it);
     thumbs.drop(pic); previews.drop(pic);
   }
   if (typeof caches === "undefined") return;
   try {
     const [t, p, m] = await Promise.all([box("thumb"), box("preview"), previewIndex()]);
     for (const it of items) {
-      const pic = pictureKey(it.id, it.meta);
+      const pic = picOf(it);
       await t.delete(storedUrl("thumb", pic));
       await p.delete(storedUrl("preview", pic));
       if (m.delete(pic)) saveSoon(m);

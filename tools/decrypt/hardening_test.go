@@ -184,8 +184,8 @@ func TestNamesThatFoldTogetherGetTheirOwnFile(t *testing.T) {
 		{"Ångström.jpg", "ångström.jpg"},     // Angstrom sign and å
 	} {
 		used := map[string]bool{}
-		first := freeName(filepath.Join(dir, pair[0]), a, used)
-		second := freeName(filepath.Join(dir, pair[1]), b, used)
+		first := freeName(filepath.Join(dir, pair[0]), a, used, nil)
+		second := freeName(filepath.Join(dir, pair[1]), b, used, nil)
 		if first != filepath.Join(dir, pair[0]) {
 			t.Fatalf("%q: the first item was renamed to %q", pair[0], first)
 		}
@@ -195,17 +195,17 @@ func TestNamesThatFoldTogetherGetTheirOwnFile(t *testing.T) {
 	}
 	// names that are really different keep their own name
 	used := map[string]bool{}
-	freeName(filepath.Join(dir, "a.jpg"), a, used)
-	if got := freeName(filepath.Join(dir, "b.jpg"), b, used); got != filepath.Join(dir, "b.jpg") {
+	freeName(filepath.Join(dir, "a.jpg"), a, used, nil)
+	if got := freeName(filepath.Join(dir, "b.jpg"), b, used, nil); got != filepath.Join(dir, "b.jpg") {
 		t.Fatalf("got %q", got)
 	}
 	// nor may an item's temp file land on an earlier item's file
 	used = map[string]bool{}
-	freeName(filepath.Join(dir, "x.jpg.partial"), a, used)
-	if got := freeName(filepath.Join(dir, "ſ.JPG"), b, used); got != filepath.Join(dir, "ſ.JPG") {
+	freeName(filepath.Join(dir, "x.jpg.partial"), a, used, nil)
+	if got := freeName(filepath.Join(dir, "ſ.JPG"), b, used, nil); got != filepath.Join(dir, "ſ.JPG") {
 		t.Fatalf("got %q", got)
 	}
-	if got := freeName(filepath.Join(dir, "X.JPG"), b, used); got != filepath.Join(dir, "X-bbbbbb.JPG") {
+	if got := freeName(filepath.Join(dir, "X.JPG"), b, used, nil); got != filepath.Join(dir, "X-bbbbbb.JPG") {
 		t.Fatalf("got %q", got)
 	}
 }

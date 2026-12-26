@@ -33,14 +33,15 @@ BEGIN ` + splitChange("OLD", "-") + splitChange("NEW", "+") + ` END`,
 	`CREATE TRIGGER split_items_del AFTER DELETE ON items BEGIN ` + splitChange("OLD", "-") + ` END`,
 	`CREATE TRIGGER usage_items_ins AFTER INSERT ON items WHEN NEW.stored_bytes<>0
 BEGIN UPDATE users SET used_bytes=used_bytes+NEW.stored_bytes WHERE id=NEW.user_id; END`,
-	`CREATE TRIGGER usage_items_upd AFTER UPDATE OF stored_bytes,user_id ON items
-WHEN OLD.stored_bytes IS NOT NEW.stored_bytes OR OLD.user_id IS NOT NEW.user_id
+	// items.share_bytes is what the item's rows in shares take (shares.go keeps it): counted with the item
+	`CREATE TRIGGER usage_items_upd AFTER UPDATE OF stored_bytes,user_id,share_bytes ON items
+WHEN OLD.stored_bytes IS NOT NEW.stored_bytes OR OLD.user_id IS NOT NEW.user_id OR OLD.share_bytes IS NOT NEW.share_bytes
 BEGIN
-  UPDATE users SET used_bytes=used_bytes-OLD.stored_bytes WHERE id=OLD.user_id;
-  UPDATE users SET used_bytes=used_bytes+NEW.stored_bytes WHERE id=NEW.user_id;
+  UPDATE users SET used_bytes=used_bytes-OLD.stored_bytes-OLD.share_bytes WHERE id=OLD.user_id;
+  UPDATE users SET used_bytes=used_bytes+NEW.stored_bytes+NEW.share_bytes WHERE id=NEW.user_id;
 END`,
-	`CREATE TRIGGER usage_items_del AFTER DELETE ON items WHEN OLD.stored_bytes<>0
-BEGIN UPDATE users SET used_bytes=used_bytes-OLD.stored_bytes WHERE id=OLD.user_id; END`,
+	`CREATE TRIGGER usage_items_del AFTER DELETE ON items WHEN OLD.stored_bytes<>0 OR OLD.share_bytes<>0
+BEGIN UPDATE users SET used_bytes=used_bytes-OLD.stored_bytes-OLD.share_bytes WHERE id=OLD.user_id; END`,
 	`CREATE TRIGGER usage_index_ins AFTER INSERT ON item_index
 BEGIN UPDATE users SET used_bytes=used_bytes+LENGTH(NEW.data_enc) WHERE id=NEW.user_id; END`,
 	`CREATE TRIGGER usage_index_upd AFTER UPDATE OF data_enc,user_id ON item_index
@@ -59,6 +60,14 @@ BEGIN
 END`,
 	`CREATE TRIGGER usage_blobs_del AFTER DELETE ON user_blobs
 BEGIN UPDATE users SET used_bytes=used_bytes-LENGTH(OLD.data_enc) WHERE id=OLD.user_id; END`,
+}
+
+// itemShareBytesSQL is what the share rows of the item row "items" take, summed from the rows.
+const itemShareBytesSQL = `(SELECT COALESCE(SUM(LENGTH(si.key_wrap)+LENGTH(si.meta_enc)+COALESCE(LENGTH(si.next_wrap),0)),0) FROM share_items si WHERE si.item_id=items.id)`
+
+// shareRowBytes is what a share row (r: NEW, OLD or an alias) costs its item's owner.
+func shareRowBytes(r string) string {
+	return `(LENGTH(` + r + `.key_wrap)+LENGTH(` + r + `.meta_enc)+COALESCE(LENGTH(` + r + `.next_wrap),0))`
 }
 
 // The storage overview's split (storage.go) is kept the same way, in users.split_*: what an item's files take by its
@@ -120,6 +129,10 @@ func migrateUsage(db *sql.DB) error {
 		if _, err := tx.Exec(q); err != nil {
 			return err
 		}
+	}
+	// each item's share rows (shares.go keeps items.share_bytes) from the rows themselves, before the full sums
+	if _, err := tx.Exec(`UPDATE items SET share_bytes=` + itemShareBytesSQL + ` WHERE share_bytes IS NOT ` + itemShareBytesSQL); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`UPDATE users SET used_bytes=` + usedBytesSQL("users.id")); err != nil {
 		return err

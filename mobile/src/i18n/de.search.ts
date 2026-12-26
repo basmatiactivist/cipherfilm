@@ -189,4 +189,5 @@ export const deSearch: Record<string, string> = {
   "Since {year}": "Seit {year}",
   "Until {year}": "Bis {year}",
   "Remove {name}": "{name} entfernen",
+  "Indexing paused: the server doesn't support the newer encryption.": "Indexieren pausiert: Der Server unterstützt die neuere Verschlüsselung nicht.",
 };

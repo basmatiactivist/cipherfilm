@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -376,10 +377,165 @@ func carryAccounts(tx *sql.Tx) error {
 			}
 		}
 	}
+	if err := carrySharing(tx); err != nil {
+		return err
+	}
+	if err := carrySafety(tx); err != nil { // blocks, reports, accepted sharing rules (safety.go)
+		return err
+	}
 	for _, e := range disabled {
 		fmt.Println("stays disabled (disabled or deleted after the backup):", e)
 	}
 	return nil
+}
+
+// carrySharing takes over from the replaced database the sharing as it is there, as carryAccounts does for sign-in:
+// a restore brings photos back, not access. Shares stopped or deleted since stay gone. Every share both databases
+// have is the replaced database's, whole: its epoch, key copies, name, signed roster with its seq, change number,
+// memberships (state, role, grant), links and rows; only rows of photos the restored library doesn't have, and
+// memberships of accounts it doesn't have, are left out. The roster is a statement the owner signed over the share's
+// epoch, members with their roles and grants, and links: the server can't sign one, so the only roster that fits a
+// share is the one signed with that very state, and the replaced database's is also the newest one every device saw
+// (the backup's would be a rollback to them, and could name a member removed since, or a role taken back). So a
+// membership is never stronger than the replaced database's (joined there stays joined, invited stays invited, ended
+// stays ended) and a role never higher. A share whose roster or epoch changed since the backup, that left something
+// of the replaced database's out, or that waited for a new key there, gets a new key (needs_rotation): the owner's
+// next unlock signs a roster above every one seen. The administrator's sharing switches, for the server and for each
+// account, and the sharing keys people set since are the replaced database's too. Only from a replaced database that
+// had sharing (docs/SHARING.md, "Restoring a backup").
+func carrySharing(tx *sql.Tx) error {
+	var tables, cols int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('shares','share_members','share_links','share_items')`).Scan(&tables); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('sharing_off','sig_pubkey','identity_sig')`).Scan(&cols); err != nil {
+		return err
+	}
+	if tables != 4 || cols != 3 {
+		return nil
+	}
+	for _, q := range []string{
+		// the switches: as the administrator left them (also turned on again since)
+		`UPDATE main.users SET sharing_off=p.sharing_off FROM prev.users p WHERE p.id=users.id`,
+		`DELETE FROM main.settings WHERE key='` + settingSharingOff + `' AND NOT EXISTS (SELECT 1 FROM prev.settings WHERE key='` + settingSharingOff + `')`,
+		`INSERT INTO main.settings(key,value) SELECT key,value FROM prev.settings WHERE key='` + settingSharingOff + `'
+			ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		// a sharing key replaced since (a lost or exposed one) must not come back
+		`UPDATE main.users SET sig_pubkey=p.sig_pubkey, identity_sig=p.identity_sig FROM prev.users p WHERE p.id=users.id AND p.sig_pubkey<>''`,
+		// shares stopped or deleted since (their members, links and rows go by the cascade)
+		`DELETE FROM main.shares WHERE id NOT IN (SELECT id FROM prev.shares)`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	// the shares that get a new key: changed since the backup, waiting for one there, or not carried whole
+	due, err := queryIDs(tx, `SELECT m.id FROM main.shares m JOIN prev.shares p ON p.id=m.id
+		WHERE p.needs_rotation<>0 OR p.seq<>m.seq OR p.epoch<>m.epoch
+		OR EXISTS (SELECT 1 FROM prev.share_members pm WHERE pm.share_id=m.id AND pm.user_id NOT IN (SELECT id FROM main.users))`)
+	if err != nil {
+		return err
+	}
+	// every share left is in both: the replaced database's state of it, whole
+	shareCols, err := commonCols(tx, "shares", "epoch", "next_epoch", "rotation_id", "name_enc", "owner_wrap", "roster", "roster_sig", "seq")
+	if err != nil {
+		return err
+	}
+	set := make([]string, len(shareCols))
+	for i, c := range shareCols {
+		set[i] = c + "=p." + c
+	}
+	if _, err := tx.Exec(`UPDATE main.shares SET ` + strings.Join(set, ",") + ` FROM prev.shares p WHERE p.id=shares.id`); err != nil {
+		return err
+	}
+	for _, t := range []struct{ table, where string }{
+		{"share_members", `share_id IN (SELECT id FROM main.shares) AND user_id IN (SELECT id FROM main.users)`},
+		{"share_links", `share_id IN (SELECT id FROM main.shares)`},
+		{"share_items", `share_id IN (SELECT id FROM main.shares) AND item_id IN (SELECT id FROM main.items)`},
+	} {
+		cs, err := commonCols(tx, t.table)
+		if err != nil {
+			return err
+		}
+		var keep []string
+		for _, c := range cs {
+			if c != "rev" { // a row's change number is the share's, given by the trigger as it goes in
+				keep = append(keep, c)
+			}
+		}
+		list := strings.Join(keep, ",")
+		if _, err := tx.Exec(`DELETE FROM main.` + t.table); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO main.` + t.table + `(` + list + `) SELECT ` + list + ` FROM prev.` + t.table + ` WHERE ` + t.where); err != nil {
+			return err
+		}
+	}
+	// the change numbers: never below the replaced database's (the cursors start a new sync epoch anyway, so the
+	// tombstones of the swap above are of no use); the new keys due, and only those (the swap's deletes set it on all)
+	for _, q := range []string{
+		`UPDATE main.shares SET rev=MAX(shares.rev, p.rev) FROM prev.shares p WHERE p.id=shares.id`,
+		`DELETE FROM main.share_tombstones`,
+		`UPDATE main.shares SET tomb_floor=rev, needs_rotation=0`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	for _, id := range due {
+		if _, err := tx.Exec(`UPDATE main.shares SET needs_rotation=1 WHERE id=?`, id); err != nil {
+			return err
+		}
+	}
+	// the sharing notices name the other person (actor); older replaced databases have none
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('notices','prev') WHERE name='actor'`).Scan(&cols); err != nil {
+		return err
+	}
+	if cols == 1 {
+		if _, err := tx.Exec(`UPDATE main.notices SET actor=p.actor FROM prev.notices p WHERE p.id=notices.id AND p.user_id=notices.user_id`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commonCols lists the columns of a table that both the restored database and the replaced one have (a replaced
+// database of an older version may lack some: those keep the restored schema's default), in the restored one's order;
+// only of `only`, if given.
+func commonCols(tx *sql.Tx, table string, only ...string) ([]string, error) {
+	rows, err := tx.Query(`SELECT m.name FROM pragma_table_info(?,'main') m WHERE m.name IN (SELECT name FROM pragma_table_info(?,'prev')) ORDER BY m.cid`, table, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		if len(only) == 0 || slices.Contains(only, c) {
+			out = append(out, c)
+		}
+	}
+	return out, rows.Err()
+}
+
+func queryIDs(tx *sql.Tx, q string) ([]string, error) {
+	rows, err := tx.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // checkSnapshot opens a freshly written snapshot on its own and runs SQLite's integrity check on it. Read-only and

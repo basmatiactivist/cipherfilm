@@ -108,9 +108,10 @@ export async function runBackgroundIndex(): Promise<number> {
     if (me.user.id !== st.userId) return 0;
     to.csrf = me.csrf;
     const s = await getSodium();
-    // version 3 once the X-Wing key is pinned, never version 2 again after that: nothing is indexed then
-    const sealTo = backgroundSealTo(s, unb64(s, st.pubkey), st.kemPubkey, me);
-    if (!sealTo) { console.log("search index (background): the server no longer offers version 3 entries"); return 0; }
+    // only version 3, to the pinned X-Wing key; without one (the next unlock pins it) or with a server that can't take
+    // version 3, nothing is indexed here, never version 2: the app's own indexer says why while it is open
+    const sealTo = backgroundSealTo(s, st.kemPubkey, me);
+    if (typeof sealTo === "string") { console.log(`search index (background): paused, no version 3 (${sealTo})`); return 0; }
     const media = await N.phoneMedia();
     const todo: { id: string; uri: string; video: boolean }[] = [];
     for (const m of media.reverse()) { // newest first

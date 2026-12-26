@@ -1,0 +1,600 @@
+// Shared albums on screen (docs/SHARING.md §3, §7.2): invitations, the albums others share with this account, a shared
+// album's page (its photos, adding, leaving, the owner's people panel), the safety code, and the question before
+// photos go in (places off by default, §3.6). The store is shares.ts; the people's keys are pinned in contacts.ts.
+// Links (WP5) plug in through setLinksPanel: the owner's people panel shows them in their own section.
+import type { ComponentChildren, VNode } from "preact";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { api, ApiError } from "../api";
+import { Icon } from "../icons";
+import { Loading } from "../loader";
+import { lazy } from "../lazy";
+import { ErrorLine, Field, KeepButton, Submit, useAction } from "../components";
+import { Timeline } from "../grid";
+import { loadItems, type Item } from "../items";
+import { mainGrid } from "../edit/folders";
+import { downloadItems } from "../downloads";
+import { addToAlbum, removeFromAlbum, deleteAlbum, renameAlbum } from "../albums";
+import { mem } from "../state";
+import { onSigState, sigState } from "../sigkey";
+import { ROLE, type Role } from "../crypto/share";
+import type { Identity, PublicKeys } from "../crypto/contacts";
+import { checkIdentity, pinContact, safetyCodeWith } from "../contacts";
+import {
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, placesDefault, planAdd, rememberPlaces,
+  removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
+} from "../shares";
+import { blockedInvite, RulesDeclined, unlessDeclined, withRules } from "./safety";
+import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
+
+const Lightbox = lazy(() => import("../lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
+const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
+const roleText = (r: Role | "owner" | "view" | "add") => (r === "owner" ? "Owner" : r === ROLE.add || r === "add" ? "Can view and add" : "Can view");
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+/** The album's links in the owner's people panel (links.tsx, loaded when the panel opens: linksPanel's shape). */
+const AlbumLinksPanel = lazy(() => import("./links").then((m) => m.AlbumLinksPanel), () => <Loading inline label="Loading links…" />);
+let linksPanel: ((share: Share, done: () => void) => VNode) | null = (share, done) => <AlbumLinksPanel album={{ id: share.id, name: share.name }} onChanged={done} />;
+/** Another links section (tests, or none: null). */
+export function setLinksPanel(f: typeof linksPanel) { linksPanel = f; }
+
+/** Whether the server has sharing (an older one doesn't send /api/me's "sharing"), and it is on for the account. */
+export const sharingHere = () => mem.me?.sharing !== undefined;
+export const sharingOn = () => mem.me?.sharing === true;
+
+/** The shares, kept current: loaded on first use and when another device changes them ("shares" live update). */
+export function useShares(): { shares: Share[] | null; error: string; reload: () => Promise<void> } {
+  const [shares, setShares] = useState<Share[] | null>(() => sharesNow());
+  const [error, setError] = useState("");
+  const reload = () => (sharingHere() ? loadShares().then(() => setError(""), (e) => setError(msg(e))) : Promise.resolve());
+  useEffect(() => {
+    const off = onShares(() => setShares(sharesNow()));
+    if (!sharesNow()) void reload();
+    return off;
+  }, []);
+  return { shares, error, reload };
+}
+
+// ---- dialogs ----
+
+export function Dialog(p: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
+  const dlg = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dlg.current!.showModal();
+    return () => setTimeout(() => { if (opener?.isConnected) opener.focus(); });
+  }, []);
+  return (
+    <dialog ref={dlg} class={"helpdlg sharedlg" + (p.wide ? " wide" : "")} aria-label={p.title} onCancel={(e) => { e.preventDefault(); p.onClose(); }}>
+      <div class="helphead"><h2><Icon name="users" />{p.title}</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
+      {p.children}
+    </dialog>
+  );
+}
+
+/** The safety code with one person (§2.6): the same 30 digits on both screens when no one is in between. */
+export function SafetyCode(p: { id: Identity; changed?: boolean; onDone: (compared: boolean) => void }) {
+  const [code, setCode] = useState<string[] | null>(null);
+  const { busy, error, run } = useAction();
+  useEffect(() => { safetyCodeWith(p.id.fp).then(setCode, () => setCode([])); }, [p.id.userId]);
+  return (
+    <div class="safety">
+      {p.changed && <p class="warning" role="alert"><strong>{p.id.email}'s sharing key has changed.</strong> That happens when they reset their account with the recovery key, or when someone is pretending to be them. Nothing is shared with them until you compare the code below.</p>}
+      <p>Compare this code with <strong class="email">{p.id.email}</strong>, in person or on a call. When it's the same on both screens, no one is in between.</p>
+      {code === null ? <Loading inline label="Working out the code…" /> : <p class="safetycode" aria-label="Safety code">{code.map((g, i) => <span key={i}>{g}</span>)}</p>}
+      <ErrorLine text={error} />
+      <div class="row">
+        <button class="btn" disabled={busy || !code?.length} onClick={() => run(async () => { await pinContact(p.id, true); p.onDone(true); })}>The codes match</button>
+        <button class="btn secondary" onClick={() => p.onDone(false)}>{p.changed ? "Not now" : "Close"}</button>
+      </div>
+      {p.changed && <p class="small">If the codes don't match, don't share anything with this account and tell the person another way.</p>}
+    </div>
+  );
+}
+
+// ---- invitations ----
+
+export function Invitations(p: { shares: Share[]; onOpen: (id: string) => void; setNote: (t: string) => void }) {
+  const list = p.shares.filter((s) => s.state === "invited");
+  const [comparing, setComparing] = useState<Share | null>(null);
+  const [busyId, setBusy] = useState("");
+  const [error, setError] = useState("");
+  if (!list.length) return null;
+  const act = async (s: Share, f: () => Promise<void>) => { setBusy(s.id); setError(""); try { await unlessDeclined(f); } catch (e) { setError(msg(e)); } finally { setBusy(""); } };
+  return (
+    <section class="panel invitations" aria-labelledby="inv-share-h">
+      <h2 id="inv-share-h"><Icon name="bell" />{list.length === 1 ? "An invitation" : "Invitations"}</h2>
+      <ErrorLine text={error} />
+      <ul class="people">
+        {list.map((s) => <InvitationRow key={s.id} s={s} busy={busyId === s.id} act={act} onCompare={() => setComparing(s)} onOpen={p.onOpen} setNote={p.setNote} />)}
+      </ul>
+      {comparing?.owner.id && (
+        <Dialog title="Safety code" onClose={() => setComparing(null)}>
+          <SafetyCode id={comparing.owner.id} changed={comparing.problem === "changed_key"} onDone={(ok) => { setComparing(null); if (ok) void loadShares(); }} />
+        </Dialog>
+      )}
+    </section>
+  );
+}
+
+function InvitationRow(p: { s: Share; busy: boolean; act: (s: Share, f: () => Promise<void>) => Promise<void>; onCompare: () => void; onOpen: (id: string) => void; setNote: (t: string) => void }) {
+  const { s } = p;
+  // blocking the person declines their invitation (the server does it, as a decline): it leaves the list
+  const safety = usePersonSafety({ userId: s.owner.userId, email: s.owner.email, shareId: s.id, setNote: p.setNote, onBlocked: () => { void loadShares(); } });
+  return (
+    <li class="person">
+      <span class="avatar" aria-hidden="true">{s.owner.email.slice(0, 1).toUpperCase()}</span>
+      <div class="pmain">
+        {s.problem === "unverified" ? (
+          <p class="warning small" role="alert">An invitation from <strong class="email">{s.owner.email}</strong> couldn't be verified: it may not come from them. Decline it, and ask them another way.</p>
+        ) : s.problem === "changed_key" ? (
+          <p class="warning small" role="alert"><strong class="email">{s.owner.email}</strong>'s sharing key has changed since you last shared. Compare your safety code before you accept.</p>
+        ) : (
+          <>
+            <strong dir="auto">“{s.name}”</strong>
+            <span class="small"><span class="email">{s.owner.email}</span> invited you. {roleText(s.role)}.{s.owner.compared ? " Safety code compared." : ""}</span>
+          </>
+        )}
+        {safety.panel}
+      </div>
+      <div class="pactions">
+        {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Compare safety code</button>}
+        {!s.problem && <button class="btn small" disabled={p.busy} onClick={() => p.act(s, async () => { await withRules(() => accept(s)); p.setNote(`You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
+        <button class="btn secondary small" disabled={p.busy} onClick={() => p.act(s, async () => { await leave(s); p.setNote("Invitation declined."); })}><Icon name="x" size={18} />Decline</button>
+        {safety.buttons}
+      </div>
+    </li>
+  );
+}
+
+/** The albums others share with this account (joined), as cards. */
+export function SharedWithMe(p: { shares: Share[]; onOpen: (id: string) => void }) {
+  const list = p.shares.filter((s) => s.state === "joined");
+  if (!list.length) return null;
+  return (
+    <section aria-labelledby="shared-h">
+      <h2 class="sethead" id="shared-h">Shared with you</h2>
+      <ul class="albums" aria-label="Shared with you">
+        {list.map((s) => (
+          <li key={s.id}>
+            <button class="albumcard" onClick={() => p.onOpen(s.id)}>
+              <span class="cover"><span class="ph" aria-hidden="true"><Icon name="users" size={28} /></span></span>
+              <span class="aname" dir="auto">{s.problem ? "Album that couldn't be verified" : s.name}</span>
+              <span class="small">{s.problem ? s.owner.email : `${s.owner.email} · ${plural(s.itemCount, "item")}`}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// ---- adding photos ----
+
+/** The question before own photos go into a shared album (§3.6): places off by default (remembered in this browser),
+ *  what that means for the originals, and for videos whose file holds a place, share or leave out. */
+export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: boolean }; onDone: (r: { plan: AddPlan; places: boolean; videos: "share" | "leave" }) => Promise<void>; onClose: () => void }) {
+  const [places, setPlaces] = useState(placesDefault);
+  const [videos, setVideos] = useState<"share" | "leave">("leave");
+  const plan = useMemo(() => planAdd(p.items, places, videos), [p.items, places, videos]);
+  const { busy, error, run } = useAction();
+  const n = p.uploads ? 0 : plan.add.length;
+  const askVideos = !places && (p.uploads ? p.uploads.videos : plan.videosWithPlace > 0);
+  return (
+    <Dialog title={`Add to “${p.share.name}”`} onClose={p.onClose}>
+      <p>{p.uploads ? "New photos are encrypted here, added to your library, and then to this album." : `${plural(n, "photo")} will be added.`} Everyone in the album can see them.</p>
+      <label class="check">
+        <input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />
+        <span><strong>Include places</strong><span class="small"> Where each photo was taken. Off: the album shows no places.</span></span>
+      </label>
+      {!places && !p.uploads && plan.withoutOriginal > 0 && <p class="hint">{plural(plan.withoutOriginal, "photo")} with a place {plan.withoutOriginal === 1 ? "is" : "are"} shared without {plan.withoutOriginal === 1 ? "its" : "their"} original file: the place is written in the file itself. Members see and download a full-size copy without it.</p>}
+      {!places && p.uploads && <p class="hint">Photos with a place are shared without their original file, since the place is written in the file itself. Members see and download a full-size copy without it.</p>}
+      {askVideos && (
+        <fieldset class="choice">
+          <legend>{p.uploads ? "Videos with a place" : `${plural(plan.videosWithPlace, "video")} that may hold a place`}</legend>
+          <p class="small">A video's place is written in the video file (an older video may hold one the app doesn't show yet), and a video can't be shared without its file.</p>
+          <label class="check"><input type="radio" name="vids" checked={videos === "share"} onChange={() => setVideos("share")} /><span>Share {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} anyway, with the place</span></label>
+          <label class="check"><input type="radio" name="vids" checked={videos === "leave"} onChange={() => setVideos("leave")} /><span>Leave {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} out</span></label>
+        </fieldset>
+      )}
+      {!p.uploads && plan.skipped > 0 && <p class="small">{plural(plan.skipped, "item")} can't be added: locked, unreadable, or not yours.</p>}
+      <ErrorLine text={error} />
+      <div class="row">
+        <button class="btn" disabled={busy || (!p.uploads && n === 0)} onClick={() => run(async () => { rememberPlaces(places); await p.onDone({ plan, places, videos }); })}>{busy ? "Adding…" : p.uploads ? "Choose files" : "Add"}</button>
+        <button class="btn secondary" onClick={p.onClose}>Cancel</button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Adds as planned, and, in the owner's own album, to the album too (a video left out stays out of both). */
+export async function addToShared(share: Share, plan: AddPlan, places: boolean): Promise<number> {
+  const n = await addPlanned(share, plan, places);
+  if (share.state === "owner" && n) await addToAlbum(share.id, plan.add.map((a) => a.it.id));
+  return n;
+}
+
+/** Picks own photos from the library for a shared album. */
+function LibraryPicker(p: { library: Item[]; exclude: Set<string>; onPick: (items: Item[]) => void; onClose: () => void }) {
+  const list = useMemo(() => mainGrid(p.library).filter((i) => !i.broken && !p.exclude.has(i.id)), [p.library, p.exclude]);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  return (
+    <Dialog title="Choose from your library" wide onClose={p.onClose}>
+      {list.length === 0 ? <p>Everything in your library is in this album already.</p> : (
+        <div class="pickgrid"><Timeline items={list} selectMode selected={sel} onToggle={(id) => toggle(id)} onOpen={(id) => toggle(id)} /></div>
+      )}
+      <div class="row">
+        <button class="btn" disabled={!sel.size} onClick={() => p.onPick(list.filter((i) => sel.has(i.id)))}>{sel.size ? `Next (${sel.size})` : "Next"}</button>
+        <button class="btn secondary" onClick={p.onClose}>Cancel</button>
+      </div>
+    </Dialog>
+  );
+}
+
+// ---- the owner's people panel ----
+
+/** What to offer after blocking someone in an album: a block takes no one out of it. */
+function afterBlock(share: Share, email: string, removeThem: () => void, onLeft: () => void, setNote: (t: string) => void): AfterBlock {
+  return share.state === "owner"
+    ? { label: "Remove from this album", text: `Blocking doesn't take ${email} out of this album. Remove them to stop them seeing it.`, run: async () => removeThem() }
+    : { label: "Leave this album", text: `Blocking doesn't take ${email} out of this album. Leave it to stop seeing what they add.`, run: async () => { await leave(share); setNote(`You left “${share.name}”.`); onLeft(); } };
+}
+
+function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, changed: boolean) => void; onChanged: () => void; setNote: (t: string) => void; added: number; onLeft: () => void }) {
+  const { m, share } = p;
+  const owner = share.state === "owner";
+  const [confirm, setConfirm] = useState(false);
+  const [progress, setProgress] = useState("");
+  const { busy, error, run } = useAction();
+  const safety = usePersonSafety({ userId: m.userId, email: m.email, shareId: share.id, setNote: p.setNote, after: m.state === "left" ? undefined : afterBlock(share, m.email, () => setConfirm(true), p.onLeft, p.setNote) });
+  return (
+    <li class="person">
+      <span class="avatar" aria-hidden="true">{m.email.slice(0, 1).toUpperCase()}</span>
+      <div class="pmain">
+        <strong class="email">{m.email}{m.self ? " (you)" : ""}</strong>
+        <span class="pmeta">
+          <span class="pill">{roleText(m.role)}</span>
+          {m.state === "invited" && <span class="pill invited">Invited</span>}
+          {m.state === "left" && <span class="pill disabled">Left</span>}
+          {m.status === "unverified" && <span class="pill disabled">Key not verified</span>}
+          {m.status === "changed" && <span class="pill disabled">Key changed</span>}
+          {m.compared && <span class="small">Safety code compared</span>}
+        </span>
+        {m.status === "changed" && <p class="warning small">Their sharing key isn't the one you shared with. Compare the safety code; to share with the new key, remove them and invite them again.</p>}
+        {confirm && (
+          <div class="warning" role="alertdialog" aria-label={`Remove ${m.email}?`}>
+            <p><strong>Remove {m.email}?</strong> {p.added ? `${m.email}'s ${plural(p.added, "photo")} will leave the album. ` : ""}{m.email} keeps anything they already downloaded. The album gets a new key, so they can't open anything added later.</p>
+            <ErrorLine text={error} />
+            {progress && <p class="small" role="status">{progress}</p>}
+            <div class="row">
+              <button class="btn danger small" disabled={busy} onClick={() => run(async () => {
+                await removeMember(share, m.userId, (d, t) => setProgress(`Making the album's new key: ${d} of ${t}…`));
+                p.setNote(`${m.email} was removed.`); setConfirm(false); p.onChanged();
+              })}>Remove</button>
+              <KeepButton label="Keep" onClick={() => setConfirm(false)} />
+            </div>
+          </div>
+        )}
+        {!confirm && <ErrorLine text={error} />}
+        {!m.self && !confirm && safety.panel}
+      </div>
+      <div class="pactions">
+        {!m.self && m.id && <button class="btn secondary small" onClick={() => p.onCompare(m.id!, m.status === "changed")}><Icon name="shield" size={18} />Safety code<span class="sr"> with {m.email}</span></button>}
+        {owner && !m.self && m.state !== "left" && !confirm && (
+          <label class="selectwrap small">
+            <span class="sr">Role of {m.email}</span>
+            <select value={String(m.role)} disabled={busy} onChange={(e) => run(async () => { await setRole(share, m.userId, Number((e.target as HTMLSelectElement).value) as Role); p.onChanged(); })}>
+              <option value={String(ROLE.view)}>Can view</option>
+              <option value={String(ROLE.add)}>Can view and add</option>
+            </select>
+          </label>
+        )}
+        {owner && !m.self && m.state !== "left" && !confirm && <button class="btn secondary small warn" onClick={() => setConfirm(true)}><Icon name="x" size={18} />Remove…<span class="sr"> {m.email}</span></button>}
+        {!m.self && !confirm && m.state !== "invited" && safety.buttons /* someone only invited did nothing to block or report (server/safety.go related) */}
+      </div>
+    </li>
+  );
+}
+
+/** Looks a person up by e-mail and checks their identity; then the invitation, with their safety code at hand. */
+function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: string) => void }) {
+  const [email, setEmail] = useState("");
+  const [role, setRoleV] = useState<Role>(ROLE.view);
+  const [found, setFound] = useState<{ id: Identity; state: "new" | "same" | "changed" } | null>(null);
+  const { busy, error, run } = useAction();
+  const look = () => run(() => unlessDeclined(async () => {
+    await withRules(async () => {}); // the rules before anything is shared
+    let k: PublicKeys;
+    try {
+      k = await api<PublicKeys>("GET", `/api/users/lookup?email=${encodeURIComponent(email.trim())}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) throw new Error("There's no account with this e-mail on this server, or it can't share yet (it needs to sign in with a current app once).");
+      if (e instanceof ApiError && e.code === "sharing_off") throw new Error("Sharing is turned off for this account or the other one.");
+      throw e;
+    }
+    if (k.user_id === mem.me!.user.id) throw new Error("That's you.");
+    const c = await checkIdentity(k);
+    if (!c) throw new Error("This account's keys couldn't be verified. Nothing was shared.");
+    setFound({ id: c.id, state: c.state });
+  }));
+  if (found) {
+    return (
+      <div class="inviteconfirm">
+        <SafetyCode id={found.id} changed={found.state === "changed"} onDone={(ok) => { if (found.state === "changed" && !ok) setFound(null); else if (found.state === "changed") setFound({ ...found, state: "same" }); }} />
+        {found.state !== "changed" && (
+          <>
+            <ErrorLine text={error} />
+            <div class="row">
+              <button class="btn" disabled={busy} onClick={() => run(() => unlessDeclined(async () => {
+                await pinContact(found.id);
+                try { await withRules(() => invite(p.share, found.id, role)); } catch (e) {
+                  if (blockedInvite(e)) throw new Error("You blocked this person. Unblock them in Account › Sharing first.");
+                  throw e;
+                }
+                p.setNote(`${found.id.email} was invited.`); setFound(null); setEmail(""); p.onInvited();
+              }))}>Invite {found.id.email} ({roleText(role).toLowerCase()})</button>
+              <button class="btn secondary" onClick={() => setFound(null)}>Cancel</button>
+            </div>
+            <p class="small">Comparing the code is optional, but it's the only way to be sure the key belongs to them.</p>
+          </>
+        )}
+      </div>
+    );
+  }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); look(); }}>
+      <Field label="Their e-mail" id="share-invite-email" type="email" value={email} onInput={setEmail} autocomplete="off" hint="They need an account on this server." />
+      <div class="field">
+        <label for="share-invite-role">They can</label>
+        <select id="share-invite-role" value={String(role)} onChange={(e) => setRoleV(Number((e.target as HTMLSelectElement).value) as Role)}>
+          <option value={String(ROLE.view)}>View</option>
+          <option value={String(ROLE.add)}>View and add photos</option>
+        </select>
+      </div>
+      <ErrorLine text={error} />
+      <Submit busy={busy} label="Next" busyLabel="Looking up…" />
+    </form>
+  );
+}
+
+/** The owner's line in the people of an album; for a member, with Report… and Block… */
+function OwnerRow(p: { share: Share; onCompare: () => void; setNote: (t: string) => void; onLeft: () => void }) {
+  const { share } = p;
+  const owner = share.state === "owner";
+  const safety = usePersonSafety({ userId: share.owner.userId, email: share.owner.email, shareId: share.id, setNote: p.setNote, after: afterBlock(share, share.owner.email, () => {}, p.onLeft, p.setNote) });
+  return (
+    <li class="person">
+      <span class="avatar" aria-hidden="true">{share.owner.email.slice(0, 1).toUpperCase()}</span>
+      <div class="pmain">
+        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{share.owner.compared && <span class="small">Safety code compared</span>}</span>
+        {!owner && safety.panel}
+      </div>
+      <div class="pactions">
+        {!owner && share.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Safety code</button>}
+        {!owner && safety.buttons}
+      </div>
+    </li>
+  );
+}
+
+/** The people of a shared album: the owner invites, changes roles and removes; a member sees who is in it. */
+export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => void; setNote: (t: string) => void; onLeft?: () => void }) {
+  const [comparing, setComparing] = useState<{ id: Identity; changed: boolean } | null>(null);
+  const [, tick] = useState(0);
+  const share = sharesNow()?.find((x) => x.id === p.share.id) ?? p.share;
+  useEffect(() => onShares(() => tick((n) => n + 1)), []);
+  const owner = share.state === "owner";
+  const addedBy = useMemo(() => { const m = new Map<string, number>(); for (const i of p.items) if (i.addedBy) m.set(i.addedBy, (m.get(i.addedBy) ?? 0) + 1); return m; }, [p.items]);
+  const [rotating, setRotating] = useState("");
+  const [rotError, setRotError] = useState("");
+  const pending = owner && (share.needsRotation || share.nextEpoch);
+  return (
+    <Dialog title={owner ? "People" : "In this album"} onClose={p.onClose}>
+      {comparing ? (
+        <SafetyCode id={comparing.id} changed={comparing.changed} onDone={(ok) => { setComparing(null); if (ok) void loadShares(); }} />
+      ) : (
+        <>
+          {pending && (
+            <div class="warning small" role="alert">
+              <p>Someone lost access to this album. It needs a new key before anyone can be invited.</p>
+              {rotating && <p role="status">{rotating}</p>}
+              <ErrorLine text={rotError} />
+              <button class="btn small" disabled={!!rotating} onClick={async () => { setRotError(""); setRotating("Making the new key…"); try { const r = await rotate(share, (d, t) => setRotating(`Making the new key: ${d} of ${t}…`)); if (r.droppedLinks) p.setNote(`The album has a new key. ${plural(r.droppedLinks, "link with a password")} made by an older version had to be revoked; make ${r.droppedLinks === 1 ? "it" : "them"} again if needed.`); else if (r.droppedRows) p.setNote(`The album has a new key. ${plural(r.droppedRows, "photo")} that couldn't be opened ${r.droppedRows === 1 ? "was" : "were"} taken out of it.`); } catch (e) { setRotError(msg(e)); } finally { setRotating(""); } }}>Make the new key</button>
+            </div>
+          )}
+          <ul class="people">
+            <OwnerRow share={share} onCompare={() => setComparing({ id: share.owner.id!, changed: false })} setNote={p.setNote} onLeft={() => { p.onClose(); p.onLeft?.(); }} />
+            {share.members.map((m) => <MemberRow key={m.userId} share={share} m={m} added={addedBy.get(m.userId) ?? 0} onCompare={(id, changed) => setComparing({ id, changed })} onChanged={() => {}} setNote={p.setNote} onLeft={() => { p.onClose(); p.onLeft?.(); }} />)}
+          </ul>
+          {share.unsigned.length > 0 && <p class="warning small">The server lists {plural(share.unsigned.length, "account")} as {share.unsigned.length === 1 ? "a member" : "members"} that the owner never added. {share.unsigned.length === 1 ? "It gets" : "They get"} nothing from this device.</p>}
+          {owner && !share.frozen && !pending && (<><h3>Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} /></>)}
+          {owner && share.frozen && <p class="small">Sharing is turned off on this server, so no one can be invited.</p>}
+          {owner && linksPanel && share.kind === "album" && linksPanel(share, () => {})}
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+// ---- a shared album's page ----
+
+export interface SharedAlbumProps {
+  share: Share;
+  /** the account's own library (what can be added from) */
+  library: Item[] | null;
+  /** the owner's own album with the same id (its photos as the server lists them) */
+  album?: { itemIds: string[] };
+  /** uploads new files into the library, then calls added with each new item's id */
+  upload: (files: File[], added: (id: string) => Promise<void>) => void;
+  onLeft: () => void;
+  /** the owner's own album with the same id: renamed or deleted with the share */
+  onAlbumChanged: () => void;
+  setNote: (t: string) => void;
+  setError: (t: string) => void;
+}
+
+export function SharedAlbum(p: SharedAlbumProps) {
+  const share = p.share;
+  const owner = share.state === "owner";
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [loadErr, setLoadErr] = useState("");
+  const [lb, setLb] = useState<number | null>(null);
+  const [people, setPeople] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [adding, setAdding] = useState<{ items: Item[] } | { uploads: true } | null>(null);
+  const [confirm, setConfirm] = useState<"leave" | "stop" | "delete" | null>(null);
+  const [reporting, setReporting] = useState<"form" | "blocked" | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(share.name);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploadChoice = useRef<{ places: boolean; videos: "share" | "leave" } | null>(null);
+  const { busy, error, run } = useAction();
+  const self = mem.me!.user.id;
+  const refresh = () => loadShareItems(share).then((l) => { setItems(l); setLoadErr(""); }, (e) => setLoadErr(msg(e)));
+  useEffect(() => { setItems(null); void refresh(); }, [share.id, share.epoch]);
+  useEffect(() => onShares(() => { void refresh(); }), [share.id]);
+  const emails = useMemo(() => new Map<string, string>([[share.owner.userId, share.owner.email], ...share.members.map((m) => [m.userId, m.email] as [string, string])]), [share]);
+  const shown = useMemo(() => (items ?? []).filter((i) => !i.broken), [items]);
+  const inShare = useMemo(() => new Set((items ?? []).map((i) => i.id)), [items]);
+  // own album photos not in the share (an older app put them in the album): offered, never added without asking
+  const missing = useMemo(() => (items && p.library && p.album ? missingFromShare(share, p.album, p.library, items) : []), [items, p.library, p.album, share]);
+  const canRemove = (it: Item) => owner || it.addedBy === self;
+  const removeOne = async (it: Item) => {
+    await removeFromShare(share, it.id);
+    if (owner) await removeFromAlbum(share.id, it.id).catch(() => {}); // the owner's album and the share stay one list
+    await refresh();
+    setLb(null);
+    p.setNote("Removed from the album. It's still in its owner's library.");
+  };
+  const added = async (plan: AddPlan, places: boolean) => {
+    let n: number;
+    try { n = await addToShared(share, plan, places); } catch (e) {
+      if (e instanceof KeyRenewing) { p.setNote(e.message); return; } // a wait, not an error
+      throw e;
+    }
+    await refresh();
+    p.setNote(n ? `Added ${plural(n, "photo")} to “${share.name}”.` : "Nothing was added.");
+    if (owner) p.onAlbumChanged();
+  };
+  const onFiles = (files: File[]) => {
+    const choice = uploadChoice.current ?? { places: false, videos: "leave" as const };
+    p.upload(files, async (id) => {
+      const it = (await loadItems()).items.find((i) => i.id === id);
+      if (!it) return;
+      const plan = planAdd([it], choice.places, choice.videos);
+      if (plan.add.length) await added(plan, choice.places);
+      else if (plan.leftOut.length) p.setNote(`${it.meta?.name ?? "A video"} is in your library, not in the album: its file holds a place.`);
+    });
+  };
+  return (
+    <>
+      <header class="albumhead sharehead">
+        {renaming ? (
+          <form class="inline" onSubmit={(e) => { e.preventDefault(); run(async () => { const n = await renameAlbum(share.id, name); await renameShare(share, n); p.onAlbumChanged(); setRenaming(false); }); }}>
+            <Field label="Album name" id="rename-shared" value={name} onInput={setName} autocomplete="off" autofocus />
+            <ErrorLine text={error} />
+            <div class="row"><Submit busy={busy} label="Save name" busyLabel="Saving…" /><button type="button" class="btn secondary" onClick={() => { setRenaming(false); setName(share.name); }}>Cancel</button></div>
+          </form>
+        ) : (
+          <>
+            <p class="small sharedby"><Icon name="users" size={16} />{owner ? (share.members.length ? `Shared with ${plural(share.members.length, "person", "people")}` : "Shared, no one invited yet") : `Shared by ${share.owner.email}`} · {roleText(share.role)}</p>
+            {share.frozen && <p class="hint">Sharing is turned off on this server: the album can be viewed, but nothing can be added.</p>}
+            {missing.length > 0 && (
+              <p class="hint">{plural(missing.length, "photo")} of your album {missing.length === 1 ? "isn't" : "aren't"} shared yet. <button class="link" onClick={() => setAdding({ items: missing })}>Review and add</button></p>
+            )}
+            <div class="row">
+              <button class="btn secondary small" onClick={() => setPeople(true)}><Icon name="users" size={18} />{owner ? "People" : "Who's in it"}</button>
+              {share.canAdd && <button class="btn small" onClick={() => setPicking(true)}><Icon name="plus" size={18} />Add from library</button>}
+              {share.canAdd && <button class="btn secondary small" onClick={() => setAdding({ uploads: true })}><Icon name="upload" size={18} />Upload</button>}
+              {shown.length > 0 && <button class="btn secondary small" onClick={() => run(async () => { await downloadItems(shown, share.name); p.setNote("Download starting."); })}><Icon name="download" size={18} />Download as ZIP</button>}
+              {owner && <button class="btn secondary small" onClick={() => setRenaming(true)}><Icon name="edit" size={18} />Rename</button>}
+              {owner && <button class="btn secondary small" onClick={() => setConfirm("stop")}><Icon name="slash" size={18} />Stop sharing…</button>}
+              {owner && <button class="btn secondary small" onClick={() => setConfirm("delete")}><Icon name="trash" size={18} />Delete album…</button>}
+              {!owner && <button class="btn secondary small" onClick={() => setConfirm("leave")}><Icon name="logout" size={18} />Leave album…</button>}
+              {!owner && !reporting && <button class="btn secondary small" onClick={() => setReporting("form")}><Icon name="flag" size={18} />Report album…</button>}
+            </div>
+            {reporting === "form" && <ReportForm userId={share.owner.userId} email={share.owner.email} shareId={share.id} onCancel={() => setReporting(null)}
+              onDone={(alsoBlocked) => { p.setNote(alsoBlocked ? `Sent to the administrators of this server. ${share.owner.email} is blocked.` : "Sent to the administrators of this server."); setReporting(alsoBlocked ? "blocked" : null); }} />}
+            {reporting === "blocked" && (
+              <div class="choice safetybox" role="status">
+                <p>Blocking doesn't take you out of this album. Leave it to stop seeing what {share.owner.email} adds.</p>
+                <div class="row"><button class="btn secondary small" onClick={() => { setReporting(null); setConfirm("leave"); }}>Leave this album…</button><button class="btn secondary small" onClick={() => setReporting(null)}>Not now</button></div>
+              </div>
+            )}
+            {!confirm && <ErrorLine text={error} />}
+          </>
+        )}
+        {confirm && (
+          <div class="warning" role="alertdialog" aria-label="Confirm">
+            {confirm === "leave" && <p><strong>Leave “{share.name}”?</strong> The photos you added leave the album too. They stay in your library.</p>}
+            {confirm === "stop" && <p><strong>Stop sharing “{share.name}”?</strong> Members lose the album. Their photos stay in their libraries. It stays here as your private album.</p>}
+            {confirm === "delete" && <p><strong>Delete “{share.name}”?</strong> Members will lose this album. Their photos stay in their libraries. Your photos stay in your library.</p>}
+            <ErrorLine text={error} />
+            <div class="row">
+              <button class="btn danger small" disabled={busy} onClick={() => run(async () => {
+                if (confirm === "leave") { await leave(share); p.setNote(`You left “${share.name}”.`); p.onLeft(); return; }
+                await stopSharing(share);
+                if (confirm === "delete") { await deleteAlbum(share.id); p.setNote("Album deleted."); p.onLeft(); }
+                else p.setNote("Sharing stopped.");
+                p.onAlbumChanged();
+              })}>{confirm === "leave" ? "Leave" : confirm === "stop" ? "Stop sharing" : "Delete album"}</button>
+              <KeepButton label="Keep" onClick={() => setConfirm(null)} />
+            </div>
+          </div>
+        )}
+      </header>
+      {loadErr && <p class="error" role="alert">{loadErr} <button class="link" onClick={() => void refresh()}>Try again</button></p>}
+      {!items && !loadErr ? <Loading label="Opening the album…" /> : shown.length === 0 && !loadErr ? (
+        <section class="panel empty"><span class="emptyicon"><Icon name="users" size={32} /></span><h2>Nothing in this album yet</h2><p>{share.canAdd ? "Add photos from your library or upload new ones. Places are left out unless you include them." : "Photos show up here when they are added."}</p></section>
+      ) : (
+        <Timeline items={shown} selectMode={false} selected={new Set()} onToggle={() => {}} onOpen={(id) => setLb(shown.findIndex((i) => i.id === id))} />
+      )}
+      {(items?.length ?? 0) > shown.length && <p class="small">{plural((items?.length ?? 0) - shown.length, "item")} in this album couldn't be opened.</p>}
+      {lb !== null && shown[lb] && (
+        <Lightbox items={shown} index={lb} onIndex={setLb} onClose={() => setLb(null)}
+          addedBy={(it) => (it.addedBy === self ? "You" : emails.get(it.addedBy ?? "") ?? "A former member")}
+          canAct={canRemove} action={{ label: "Remove from album", icon: "x", run: removeOne }} />
+      )}
+      {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} onLeft={p.onLeft} />}
+      {picking && p.library && <LibraryPicker library={p.library} exclude={inShare} onClose={() => setPicking(false)} onPick={(list) => { setPicking(false); setAdding({ items: list }); }} />}
+      {adding && "items" in adding && <AddDialog share={share} items={adding.items} onClose={() => setAdding(null)} onDone={async ({ plan, places }) => { await added(plan, places); setAdding(null); }} />}
+      {adding && "uploads" in adding && <AddDialog share={share} items={[]} uploads={{ videos: true }} onClose={() => setAdding(null)} onDone={async ({ places, videos }) => { uploadChoice.current = { places, videos }; setAdding(null); fileInput.current?.click(); }} />}
+      <input ref={fileInput} type="file" multiple accept="image/*,video/*,.heic,.heif" hidden onChange={(e) => { const f = Array.from((e.target as HTMLInputElement).files ?? []); (e.target as HTMLInputElement).value = ""; if (f.length) onFiles(f); }} />
+    </>
+  );
+}
+
+/** "Share…" on an own album that isn't shared yet: makes the share and adds what the album holds (places off by
+ *  default, as asked), then opens the people panel. */
+export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds: string[] }; library: Item[]; onShared: (s: Share) => void; setError: (t: string) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const inAlbum = useMemo(() => { const ids = new Set(p.album.itemIds); return p.library.filter((i) => ids.has(i.id)); }, [p.album, p.library]);
+  const start = async (plan?: AddPlan, places = false) => {
+    setBusy(true);
+    try {
+      const sh = await withRules(() => createShare(p.album));
+      if (plan?.add.length) await addPlanned(sh, plan, places);
+      // a video left out leaves the album: the album and the share are one list
+      for (const v of plan?.leftOut ?? []) await removeFromAlbum(p.album.id, v.id).catch(() => {});
+      p.onShared(sh);
+    } catch (e) { if (!(e instanceof RulesDeclined)) p.setError(msg(e)); } finally { setBusy(false); setAsking(false); }
+  };
+  const draft = useMemo<Share>(() => ({ id: p.album.id, name: p.album.name } as Share), [p.album]);
+  if (!sharingOn()) return null;
+  return (
+    <>
+      <button class="btn secondary small" disabled={busy} onClick={() => void unlessDeclined(async () => { await withRules(async () => {}); if (inAlbum.length) setAsking(true); else await start(); }).catch((e) => p.setError(msg(e)))}><Icon name="users" size={18} />{busy ? "Sharing…" : "Share…"}</button>
+      {asking && <AddDialog share={draft} items={inAlbum} onClose={() => setAsking(false)} onDone={async ({ plan, places }) => { await start(plan, places); }} />}
+    </>
+  );
+}
+
+/** The server's copy of this account's signing key isn't the one its devices make (sigkey.ts): said on the albums
+ *  page, where sharing happens; Account › Sharing puts the right one back. */
+export function SigKeyWarning(p: { onOpen: () => void }) {
+  const [state, setState] = useState(sigState());
+  useEffect(() => onSigState(() => setState(sigState())), []);
+  if (state !== "mismatch") return null;
+  return <p class="warning small" role="alert">Your sharing key on the server isn't the one your devices make. Don't share until you've put yours back. <button class="link" onClick={p.onOpen}>Open Account › Sharing</button></p>;
+}

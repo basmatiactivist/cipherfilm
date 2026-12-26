@@ -53,6 +53,14 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   crypto_kem_xwing_enc(pk: Bytes): { ciphertext: Bytes; sharedSecret: Bytes };
   crypto_kem_xwing_enc_deterministic(pk: Bytes, seed: Bytes): { ciphertext: Bytes; sharedSecret: Bytes };
   crypto_kem_xwing_dec(ct: Bytes, sk: Bytes): Bytes;
+  // the account's signing key, Ed25519 + ML-DSA-44 (docs/SHARING.md section 2.2): Ed25519 pk 32, sk 64, sig 64, seed
+  // 32; ML-DSA-44 pk 1312, sk 2560, sig 2420, seed 32, context at most 255 bytes
+  crypto_sign_seed_keypair(seed: Bytes): { publicKey: Bytes; privateKey: Bytes };
+  crypto_sign_detached(m: Bytes, sk: Bytes): Bytes;
+  crypto_sign_verify_detached(sig: Bytes, m: Bytes, pk: Bytes): boolean;
+  crypto_pqsign_mldsa44_seed_keypair(seed: Bytes): { publicKey: Bytes; privateKey: Bytes };
+  crypto_pqsign_mldsa44_detached_ctx(m: Bytes, ctx: Bytes, sk: Bytes): Bytes;
+  crypto_pqsign_mldsa44_verify_detached_ctx(sig: Bytes, m: Bytes, ctx: Bytes, pk: Bytes): boolean;
   aead_encrypt(m: Bytes, ad: Bytes | null, nonce: Bytes, key: Bytes): Bytes;
   aead_decrypt(c: Bytes, ad: Bytes | null, nonce: Bytes, key: Bytes): Bytes;
   ss_init_push(key: Bytes): { state: Bytes; header: Bytes };
@@ -161,6 +169,8 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
 
   // videos: the player decrypts in memory, see android/.../VideoVault.kt
   videoSource(server: string, id: string, key: Bytes, size: number, count: number): void;
+  /** a shared album's video (segments through /api/shares/{share}/items/…); absent in an app built before sharing */
+  videoSourceShared?(server: string, share: string, id: string, key: Bytes, size: number, count: number): void;
   forgetVideos(): void;
   // thumbnails: fetched, decrypted and shown natively, see android/.../Thumbs.kt; JS names only the item
   thumbsSetup(server: string, csrf: string, dir: string | null): void;

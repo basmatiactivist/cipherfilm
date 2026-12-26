@@ -45,7 +45,7 @@ func TestNamesSharedWithTheExport(t *testing.T) {
 		used := map[string]bool{}
 		var got []string
 		for i, r := range c.Rels {
-			got = append(got, filepath.ToSlash(freeName(filepath.FromSlash(r), c.IDs[i], used)))
+			got = append(got, filepath.ToSlash(freeName(filepath.FromSlash(r), c.IDs[i], used, nil)))
 		}
 		sort.Strings(got)
 		want := append([]string{}, c.Want...)

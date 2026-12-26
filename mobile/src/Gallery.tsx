@@ -17,6 +17,13 @@ import { prepareShare, saveItems } from "./outbox";
 import { setViewerList } from "./viewerList";
 import { moveTo, type Folder } from "./moveFolder";
 import { deleteForever, lockedThumbUri } from "./lockedFolder";
+import { sharedThumbUri } from "./shareItems";
+import { ensureShares } from "./sharesStore";
+import type { Share } from "./shares";
+import { ShareAddDialog } from "./ShareAddDialog";
+import { LinkDialog } from "./LinkDialog";
+import { sharingAllowed } from "./sigkey";
+import { session } from "./session";
 import { radius, text } from "./tokens";
 import { Loading } from "./Loader";
 import { Veil } from "./veil";
@@ -64,6 +71,9 @@ interface Props {
   /** the archive (its selection offers Unarchive) or the locked folder (Share, Save, Move out, Delete forever; its
    *  thumbnails decrypted into memory only, lockedFolder.ts) */
   folder?: "archive" | "locked";
+  /** a shared album's photos (shareItems.ts): thumbnails decrypted into memory, the viewer inside the share, and the
+   *  selection offers Share, Save to phone and the extra action (Take out) only */
+  shared?: string;
 }
 
 /** What a move says: how many moved, and how many couldn't (partly failed). */
@@ -88,7 +98,7 @@ const Row = memo(function Row(p: { row: Item[]; size: number; selecting: boolean
 /** What the first load of each place says. */
 const opening = (within: string): string | undefined => ({ search: t("Searching…"), trash: t("Opening the trash…"), person: t("Loading people…") } as Record<string, string>)[within];
 
-export function Gallery({ items, error, loading, onRefresh, header, top, empty, bottom = 0, fab, nav, extraAction, actions, album, flat, split, footer, within, folder }: Props) {
+export function Gallery({ items, error, loading, onRefresh, header, top, empty, bottom = 0, fab, nav, extraAction, actions, album, flat, split, footer, within, folder, shared }: Props) {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -184,10 +194,10 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   const press = useCallback((it: Item) => {
     if (live.current.selected.size || actions) toggle(it);
     else if (!it.broken) {
-      if (within || folder) setViewerList((live.current.items ?? []).map((i) => i.id));
-      router.push({ pathname: "/photo/[id]", params: album ? { id: it.id, album } : within || folder ? { id: it.id, within: folder ?? within } : { id: it.id } });
+      if (within || folder || shared) setViewerList((live.current.items ?? []).map((i) => i.id));
+      router.push({ pathname: "/photo/[id]", params: shared ? { id: it.id, shared } : album ? { id: it.id, album } : within || folder ? { id: it.id, within: folder ?? within } : { id: it.id } });
     }
-  }, [toggle, album, actions, within, folder]);
+  }, [toggle, album, actions, within, folder, shared]);
 
   const picked = () => (items ?? []).filter((i) => selected.has(i.id) && !i.broken);
   const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>) => {
@@ -259,12 +269,17 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
     },
   };
 
-  const intoAlbum = (a: Album) => run(t("Adding to the album"), async () => {
+  // a shared album: through the add dialog (places, originals); the owner's own album gets them in its share too
+  const [toShare, setToShare] = useState<{ share: Share; items: Item[] } | null>(null);
+  const [linkFor, setLinkFor] = useState<Item[] | null>(null);
+  const intoAlbum = (a: Album, sh?: Share) => run(t("Adding to the album"), async () => {
     setAlbumPicker(false);
-    const ids = picked().map((i) => i.id);
-    await addToAlbum(a.id, ids);
+    const list = picked();
+    const ids = list.map((i) => i.id);
+    if (!sh || sh.state === "owner") await addToAlbum(a.id, ids);
     setSelected(new Set());
     refreshAlbums();
+    if (sh && sh.canAdd) { setToShare({ share: sh, items: list }); return; }
     return tn(ids.length, "Added {n} item to {album}.", "Added {n} items to {album}.", { album: a.name });
   });
 
@@ -307,7 +322,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
         refreshControl={<RefreshControl refreshing={loading && !!items} onRefresh={onRefresh} enabled={!selecting} colors={[th.colors.primary]} progressBackgroundColor={th.colors.elevation.level1} />}
         renderSectionHeader={({ section }) => (section.heading ? <>{split?.heading}</> : section.title ?<Text style={[st.day, text.heading]}>{section.title}</Text> : <View style={{ height: 8 }} />)}
         renderItem={({ item: row }) => (
-          <Row row={row} size={size} selecting={selecting} sel={row.map((it) => (selected.has(it.id) ? "1" : "0")).join("")} onPress={press} onLongPress={hold} onShown={shown} thumb={locked ? lockedThumbUri : undefined} />
+          <Row row={row} size={size} selecting={selecting} sel={row.map((it) => (selected.has(it.id) ? "1" : "0")).join("")} onPress={press} onLongPress={hold} onShown={shown} thumb={locked ? lockedThumbUri : shared ? sharedThumbUri : undefined} />
         )}
         ListHeaderComponent={error || top ? <>{error ? <View style={{ paddingTop: 8 }}><Problem>{error}</Problem></View> : null}{top}</> : undefined}
         ListFooterComponent={footer ? <>{footer}</> : undefined}
@@ -327,7 +342,13 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
           <View style={st.actions}>
             {actions ? actions.map((a) => (
               <Action key={a.label} icon={a.icon} label={a.label} onPress={() => (a.confirm ? setAsking(a) : runAction(a))} />
-            )) : locked ? (
+            )) : shared ? (
+              <>
+                <Action icon="share" label={t("Share")} onPress={share} />
+                <Action icon="download" label={t("Save to phone")} onPress={save} />
+                {extraAction && extra ? <Action icon={extraAction.icon} label={extraAction.label} onPress={extra} /> : null}
+              </>
+            ) : locked ? (
               <>
                 <Action icon="share" label={t("Share")} onPress={share} />
                 <Action icon="download" label={t("Save to phone")} onPress={save} />
@@ -356,6 +377,9 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
           </Dialog.Content>
         </Dialog>
         <AlbumPicker visible={albumPicker} onDismiss={() => setAlbumPicker(false)} onPick={intoAlbum} />
+        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => { setLinkFor(null); setSelected(new Set()); }} onNote={(m) => setNote({ text: m })} />
+        <ShareAddDialog visible={!!toShare} share={toShare?.share ?? null} items={toShare?.items ?? []} onDismiss={() => setToShare(null)}
+          onDone={(m) => { setToShare(null); setNote({ text: m }); }} />
         <Dialog visible={more} onDismiss={() => setMore(false)}>
           <Dialog.Title>{tn(selected.size, "{n} item", "{n} items")}</Dialog.Title>
           <Dialog.Content style={{ paddingHorizontal: 0 }}>
@@ -372,6 +396,11 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
             )}
             <List.Item title={t("Move to locked folder")} description={t("Shown only in the locked folder, after your fingerprint or screen lock. Nothing of it is kept on this phone.")} descriptionNumberOfLines={5} onPress={() => move("locked")}
               left={() => <View style={st.moreIcon}><Icon name="lock" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
+            {sharingAllowed(session().me) ? (
+              <List.Item title={t("Make a link")} description={t("Anyone with the link can view these photos, without an account. End-to-end encrypted.")} descriptionNumberOfLines={4}
+                onPress={() => { setMore(false); setLinkFor(picked()); }}
+                left={() => <View style={st.moreIcon}><Icon name="share" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
+            ) : null}
           </Dialog.Content>
           <Dialog.Actions><Button onPress={() => setMore(false)}>{t("Cancel")}</Button></Dialog.Actions>
         </Dialog>
@@ -407,16 +436,21 @@ function Action({ icon, label, onPress }: { icon: IconName; label: string; onPre
   );
 }
 
-export function AlbumPicker({ visible, onDismiss, onPick }: { visible: boolean; onDismiss: () => void; onPick: (a: Album) => void }) {
+export function AlbumPicker({ visible, onDismiss, onPick }: { visible: boolean; onDismiss: () => void; onPick: (a: Album, share?: Share) => void }) {
   const th = useAppTheme();
   const [albums, setAlbums] = useState<Album[] | null>(null);
+  const [shares, setShares] = useState<Share[]>([]);
   const [name, setName] = useState("");
   const [error, setError] = useState<string>();
   useEffect(() => {
     if (!visible) return;
     setAlbums(null); setName(""); setError(undefined);
     loadAlbums().then((a) => setAlbums(a.filter((x) => !x.broken).sort((x, y) => x.name.localeCompare(y.name))), (e) => setError((e as Error).message));
+    // the shared albums this account may add to (its own are among its albums above)
+    ensureShares().then((l) => setShares(l), () => setShares([]));
   }, [visible]);
+  const sharedOf = (id: string) => shares.find((x) => x.id === id && x.state === "owner" && !x.problem);
+  const others = shares.filter((x) => x.kind === "album" && x.state === "joined" && x.canAdd && !x.problem);
   // what the album shows: never locked items (nor what is in the trash), though the album still holds them
   const live = useMemo(() => new Set(libraryItems().map((i) => i.id)), [albums]);
   const shownCount = (a: Album) => a.itemIds.filter((id) => live.has(id)).length;
@@ -430,10 +464,18 @@ export function AlbumPicker({ visible, onDismiss, onPick }: { visible: boolean; 
         <ScrollView>
           {error ? <View style={{ paddingHorizontal: 24 }}><Problem>{error}</Problem></View> : null}
           {!albums && !error ? <Loading inline label={t("Loading albums…")} style={{ margin: 24 }} /> : null}
-          {albums?.map((a) => (
-            <List.Item key={a.id} title={a.name} description={tn(shownCount(a), "{n} item", "{n} items")} onPress={() => onPick(a)}
-              left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="folderPlus" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
-          ))}
+          {albums?.map((a) => {
+            const sh = sharedOf(a.id);
+            return (
+              <List.Item key={a.id} title={a.name} description={tn(shownCount(a), "{n} item", "{n} items") + (sh ? ` · ${t("Shared")}` : "")} onPress={() => onPick(a, sh)}
+                left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name={sh ? "users" : "folderPlus"} color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
+            );
+          })}
+          {albums && others.length ? <List.Subheader>{t("Shared with you")}</List.Subheader> : null}
+          {albums ? others.map((x) => (
+            <List.Item key={x.id} title={x.name} description={t("From {email}", { email: x.ownerEmail })} onPress={() => onPick({ id: x.id, name: x.name, itemIds: [] }, x)}
+              left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="users" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
+          )) : null}
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingVertical: 12 }}>
             <TextInput mode="outlined" outlineStyle={{ borderRadius: radius.control }} dense label={t("New album")} value={name} onChangeText={setName} style={{ flex: 1 }} onSubmitEditing={() => name.trim() && create()} />
             <Button mode="contained" onPress={create} disabled={!name.trim()}>{t("Create")}</Button>

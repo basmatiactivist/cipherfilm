@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -43,6 +44,16 @@ const (
 	unlockPerSource = 20               // of them from one source (limiterIP)
 	errNoUnlockMsg  = "that passkey is a second step only: sign in with your password, or add a passkey under Sign in with passkey"
 )
+
+// challengeSource is the source key of the open passwordless sign-ins: limiterIP's, but an IPv6 /64 widened to its /48.
+func challengeSource(ip string) string {
+	if p, err := netip.ParsePrefix(ip); err == nil && p.Addr().Is6() && p.Bits() > 48 {
+		if q, err := p.Addr().Prefix(48); err == nil {
+			return q.String()
+		}
+	}
+	return ip
+}
 
 func (a *App) signinPasskeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/auth/passkey/begin", a.unlockLoginBegin)
@@ -428,19 +439,16 @@ func (a *App) unlockLoginBegin(w http.ResponseWriter, r *http.Request) {
 		failNoRP(w)
 		return
 	}
-	if a.waLogin.live(a.now()) >= unlockPending {
-		failBusy(w)
-		return
-	}
 	opts, sd, err := rp.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired), prfInputs())
 	if err != nil {
 		fail(w, 500, "server error")
 		return
 	}
-	// at most unlockPerSource open ones per source (a newer one replaces its oldest), so a few sources can't fill the
-	// server's store and keep everyone else from signing in with a passkey
+	// at most unlockPerSource open ones per source (a newer one replaces its oldest), and a full store makes room by
+	// taking from the source that holds the most, so many sources can't fill it and keep everyone else from signing in
+	// with a passkey. An IPv6 source counts by its /48 here: a /64 is cheap, and a /48 holds 65,536 of them.
 	tok := randToken()
-	if !a.waLogin.putFrom(sha256hex(tok), &waChallenge{sd: *sd, rpID: rp.Config.RPID, source: ip, expires: a.now().Add(waTTL)}, a.now(), unlockPending, unlockPerSource) {
+	if !a.waLogin.putFrom(sha256hex(tok), &waChallenge{sd: *sd, rpID: rp.Config.RPID, source: challengeSource(ip), expires: a.now().Add(waTTL)}, a.now(), unlockPending, unlockPerSource) {
 		failBusy(w)
 		return
 	}

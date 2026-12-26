@@ -296,17 +296,29 @@ func TestListsComeInPages(t *testing.T) {
 	}
 }
 
+// The backup's version-3 key (X-Wing) and a version-1 key are taken; a new version-2 key (X25519 alone) is refused with
+// a code the app can show, and so is any other key of that length, and a version-3-sized key of another version.
 func TestFinalizeTakesAnItemKeySealedByTheBackup(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.setupAdmin("admin@x.org")
 	for _, tc := range []struct {
-		n    int
+		key  string
 		want int
-	}{{sealedItemKeyLen, 200}, {sealedItemKeyLen + 1, 400}, {60, 400}} {
+		code string
+	}{
+		{keyOf(3, sealedV3ItemKeyLen), 200, ""}, {keyOf(1, wrappedLen), 200, ""},
+		{keyOf(2, sealedItemKeyLen), 400, "sealed_v2_retired"}, {keyOf(2, sealedV3ItemKeyLen), 400, "sealed_v2_retired"},
+		{keyOf(4, sealedItemKeyLen), 400, ""}, {keyOf(1, sealedV3ItemKeyLen), 400, ""},
+		{keyOf(3, sealedV3ItemKeyLen+1), 400, ""}, {rb(60), 400, ""},
+	} {
 		id := e.newItem(admin, 10)
 		admin.put("/api/items/"+id+"/segments/0", randBytes(int(cipherLen(10))))
-		if code, _ := admin.do("POST", "/api/items/"+id+"/finalize", map[string]any{"wrapped_item_key": rb(tc.n), "meta_enc": rb(80)}, true); code != tc.want {
-			t.Errorf("key of %d bytes: %d, want %d", tc.n, code, tc.want)
+		code, out := admin.do("POST", "/api/items/"+id+"/finalize", map[string]any{"wrapped_item_key": tc.key, "meta_enc": rb(80)}, true)
+		if code != tc.want || (tc.code != "" && out["code"] != tc.code) {
+			t.Errorf("key %q...: %d %v, want %d %s", tc.key[:8], code, out, tc.want, tc.code)
+		}
+		if code != 200 && storedKey(e, id) != "" {
+			t.Errorf("a refused finalize stored the key")
 		}
 	}
 }

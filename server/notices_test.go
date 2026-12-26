@@ -245,7 +245,7 @@ func TestPasswordChangeTellsOfARecoveryKeyMadeElsewhere(t *testing.T) {
 	nb := bundle()
 	code, out := owner.do("POST", "/api/auth/password", map[string]any{"current_auth": ab["auth"], "new_auth": nb["auth"],
 		"new_kdf": nb["kdf"], "new_wrapped_master_pw": nb["wrapped_master_pw"]}, true)
-	if code != 200 || out["recovery_key_elsewhere"] != true {
+	if code != 200 || out["recovery_key_elsewhere"] != true || out["recovery_key_replaced"] != false {
 		t.Fatalf("password change: %d %v", code, out)
 	}
 	if k := shownKinds(t, owner); len(k) != 1 || k[0] != noticeRecoveryKey {

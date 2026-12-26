@@ -66,6 +66,14 @@ describe("account lifecycle", () => {
     expect(() => unlockMasterKey(s, EMAIL, wrong.kek, acc.bundle.wrapped_master_pw)).toThrow();
   });
 
+  test("a new account's bundle carries its X-Wing public key, the one computed from the master key", async () => {
+    const { kemKeyPair } = await import("./sealed");
+    const acc = await createAccount(s, EMAIL, "pw-pw-pw-pw-pw", fast());
+    const kp = kemKeyPair(s, acc.masterKey);
+    expect(acc.bundle.kem_pubkey).toBe(s.to_base64(kp.pk, s.base64_variants.URLSAFE_NO_PADDING));
+    expect(s.from_base64(acc.bundle.kem_pubkey!, s.base64_variants.URLSAFE_NO_PADDING).length).toBe(1216);
+  });
+
   test("auth key and KEK are independent", async () => {
     const acc = await createAccount(s, EMAIL, "pw-pw-pw-pw-pw", fast());
     const { kek } = await loginProof(s, "pw-pw-pw-pw-pw", acc.bundle.kdf);
@@ -236,7 +244,8 @@ describe("recovery key rotation", () => {
 
 describe("item keys sealed by the background backup", () => {
   test("open with the account key pair, only for their own item", async () => {
-    const { accountKeyPair, openSealedItemKey, sealItemKey, unwrapAnyItemKey, wrapItemKey, SEALED_ITEM_KEY_LEN } = await import("./item");
+    const { accountKeyPair, openSealedItemKey, unwrapAnyItemKey, wrapItemKey, SEALED_ITEM_KEY_LEN } = await import("./item");
+    const { sealItemKey } = await import("./v2fixture");
     const { createAccount } = await import("./account");
     const { newKdfParams } = await import("./kdf");
     const s = await getSodium();
@@ -263,7 +272,8 @@ describe("item keys sealed by the background backup", () => {
 describe("search index", () => {
   test("entries are sealed to the account and bound to their item; the people list to the account", async () => {
     const { accountKeyPair } = await import("./item");
-    const { openIndexEntry, sealIndexEntry, encryptPeople, decryptPeople } = await import("./search");
+    const { openIndexEntry, encryptPeople, decryptPeople } = await import("./search");
+    const { sealIndexEntry } = await import("./v2fixture");
     const s = await getSodium();
     const acct = await createAccount(s, "a@b.org", "pw pw pw pw", newKdfParams(s, 2, 32 * 1024 * 1024));
     const pk = unb64(s, acct.bundle.pubkey);
@@ -303,7 +313,8 @@ describe("search index", () => {
 describe("text in photos (docs/SEARCH.md)", () => {
   test("the text takes the same room whatever it says; entries without it still open", async () => {
     const { accountKeyPair } = await import("./item");
-    const { openIndexEntry, sealIndexEntry, textSlot, entryText, OCR_TAG, TEXT_BYTES } = await import("./search");
+    const { openIndexEntry, textSlot, entryText, OCR_TAG, TEXT_BYTES } = await import("./search");
+    const { sealIndexEntry } = await import("./v2fixture");
     const s = await getSodium();
     const acct = await createAccount(s, "a@b.org", "pw pw pw pw", newKdfParams(s, 2, 32 * 1024 * 1024));
     const pk = unb64(s, acct.bundle.pubkey);

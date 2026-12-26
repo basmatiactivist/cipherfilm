@@ -30,7 +30,9 @@ services:
     security_opt: ["no-new-privileges:true"]
   caddy:
     build: ./deploy/tailnet/domain
-    image: cipherfilm-caddy:2.11.8
+    # the tag is the Dockerfile's Caddy version (scripts/check-pins.py checks it), so a new base gets a new tag and
+    # `docker compose up -d --build` (docs/TAILNET.md, Updating) builds it instead of keeping the old local image
+    image: cipherfilm-caddy:2.11.9
     restart: unless-stopped
     network_mode: service:tailscale
     depends_on:

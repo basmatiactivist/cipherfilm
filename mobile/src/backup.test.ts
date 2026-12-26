@@ -43,6 +43,7 @@ vi.mock("./search/settings", () => ({ loadSettings: async () => ({ enabled: fals
 vi.mock("@crypto/account", () => ({
   normEmail: (e: string) => e.trim().toLowerCase(),
   loginProof: async () => ({ auth: "proof", kek: new Uint8Array(32) }),
+  loginProofs: async () => ({ auth: "proof", kek: new Uint8Array(32), raise: null }),
   unlockMasterKey: () => new Uint8Array(32).fill(1),
 }));
 // what the notification showed: [title, text, ongoing]
@@ -74,7 +75,7 @@ const srv = vi.hoisted(() => ({
   hook: (_method: string, _path: string, _who: string): Response | void | Promise<Response | void> => {},
   items: 0,
   wraps: [] as string[], // the wrapped item keys sent with finalize
-  kem: false, // the server knows version 3: its bundle has kem_pubkey
+  kem: true, // the server knows version 3: its bundle has kem_pubkey
 }));
 vi.mock("expo/fetch", () => ({
   fetch: async (url: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
@@ -111,19 +112,23 @@ async function load() {
   const { getSodium, b64 } = await import("@crypto/sodium");
   const s = await getSodium();
   const pubkey = b64(s, s.crypto_box_keypair().publicKey);
+  const { kemKeyPair } = await import("@crypto/sealed");
+  KEM_PK = b64(s, kemKeyPair(s, new Uint8Array(32).fill(5)).pk);
   return { session, backup, api, pubkey };
 }
+/** The X-Wing key the backup has pinned (crypto/sealed3.ts): every 2.15+ app pins one at unlock. */
+let KEM_PK = "";
 
 const SERVER = "https://a.test";
 const photos = (n: number) => Array.from({ length: n }, (_, k) => ({ id: k + 1, uri: `content://m/${k + 1}`, name: `IMG_${k + 1}.jpg`, size: 10, mime: "image/jpeg" }));
-const config = (pubkey: string, server = SERVER) => ({ enabled: true, server, userId: "alice", email: "alice@x.test", pubkey, wifiOnly: false, chargingOnly: false, includeExisting: true, folders: { cam: { name: "Camera", after: 0 } } });
+const config = (pubkey: string, server = SERVER) => ({ enabled: true, server, userId: "alice", email: "alice@x.test", pubkey, kemPubkey: KEM_PK as string | undefined, wifiOnly: false, chargingOnly: false, includeExisting: true, folders: { cam: { name: "Camera", after: 0 } } });
 
 describe("automatic backup", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     store.clear(); files.clear();
     store.set("cf.server", SERVER);
-    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], kem: false });
+    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], kem: true });
     notes.length = 0;
     media.splice(0, media.length, ...photos(3));
   });
@@ -185,59 +190,62 @@ describe("automatic backup", () => {
     expect((await backup.loadStatus()).problem).toBeUndefined();
   });
 
-  it("seals new item keys with version 3 once the X-Wing key is pinned, and never with version 2 again after that", async () => {
+  it("seals new item keys only with version 3, to the pinned X-Wing key; without one, paused with the reason, never version 2", async () => {
     const { session, backup } = await load();
     const { getSodium, b64, unb64 } = await import("@crypto/sodium");
     const { kemKeyPair } = await import("@crypto/sealed");
     const s = await getSodium();
     const x = s.crypto_box_keypair();
     const kem = kemKeyPair(s, new Uint8Array(32).fill(5));
-    srv.kem = true;
     await session.start();
-    // turned on by a version before version 3: X25519 only
-    await backup.saveConfig(config(b64(s, x.publicKey)));
+    // turned on by a version before version 3 (no X-Wing key pinned): nothing is uploaded until the next unlock pins it
+    await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: undefined });
     media.splice(0, media.length, ...photos(1));
     let run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97]]);
-    // the next unlock pinned the X-Wing key (postQuantum.ts): from now on version 3, which the X-Wing pair opens
+    expect(srv.wraps).toEqual([]);
+    expect(srv.log.filter((l) => l.startsWith("create") || l.startsWith("finalize"))).toEqual([]);
+    expect((await backup.loadStatus()).problem).toBe("Open Cipherfilm and unlock it once to finish setting up the newer encryption. Backup is paused until then.");
+    // the next unlock pinned the X-Wing key (postQuantum.ts): version 3, which the X-Wing pair opens
     await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: b64(s, kem.pk), folders: { cam: { name: "Camera", after: 0 } } });
-    media.splice(0, media.length, ...photos(2).slice(1));
     run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps).toHaveLength(2);
-    const w = unb64(s, srv.wraps[1]);
+    expect(srv.wraps).toHaveLength(1);
+    const w = unb64(s, srv.wraps[0]);
     expect([w[0], w.length]).toEqual([3, 1209]);
     const { openSealedItemKeyV3 } = await import("@crypto/item");
-    expect(openSealedItemKeyV3(s, w, kem, "2".padStart(32, "0")).length).toBe(32);
+    expect(openSealedItemKeyV3(s, w, kem, "1".padStart(32, "0")).length).toBe(32);
+    expect((await backup.loadStatus()).problem).toBeUndefined();
     // the server's /api/me drops kem_pubkey (one that wants version 2 again, or rolled back): nothing is uploaded,
     // the backup says why, and the pin stays
     srv.kem = false;
     await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: b64(s, kem.pk), folders: { cam: { name: "Camera", after: 0 } } });
-    media.splice(0, media.length, ...photos(3).slice(2));
+    media.splice(0, media.length, ...photos(2).slice(1));
     srv.log = [];
     run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps).toHaveLength(2);
+    expect(srv.wraps).toHaveLength(1);
     expect(srv.log.filter((l) => l.startsWith("create") || l.startsWith("finalize"))).toEqual([]);
-    expect((await backup.loadStatus()).problem).toBe("The server no longer supports the newer encryption. Backup paused until it does again.");
+    expect((await backup.loadStatus()).problem).toBe("The server doesn't support the newer encryption. Backup is paused until it does.");
     expect((await backup.loadConfig())!.kemPubkey).toBe(b64(s, kem.pk));
   });
 
-  it("with a server from before version 3 and nothing pinned, version 2 as before", async () => {
+  it("with a server from before version 3 and nothing pinned: paused, never version 2", async () => {
     const { session, backup } = await load();
-    const { getSodium, b64, unb64 } = await import("@crypto/sodium");
+    const { getSodium, b64 } = await import("@crypto/sodium");
     const s = await getSodium();
+    srv.kem = false;
     await session.start();
-    await backup.saveConfig(config(b64(s, s.crypto_box_keypair().publicKey)));
+    await backup.saveConfig({ ...config(b64(s, s.crypto_box_keypair().publicKey)), kemPubkey: undefined });
     media.splice(0, media.length, ...photos(1));
     const run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97]]);
+    expect(srv.wraps).toEqual([]);
+    expect((await backup.loadStatus()).problem).toBe("The server doesn't support the newer encryption. Backup is paused until it does.");
   });
 
   it("an empty file (0 bytes) is skipped at once and named, and the files after it are backed up", async () => {
@@ -455,15 +463,30 @@ describe("automatic backup", () => {
     expect(JSON.parse(files.get("/doc/backup/known.json")!).prints).toHaveLength(srv.log.filter((l) => l.startsWith("finalize")).length);
   });
 
-  it("shows one notification that follows the files, then one summary", async () => {
+  it("shows one notification that follows the run, then one summary, without file names", async () => {
     const { session, backup, pubkey } = await load();
     await session.start();
     await backup.saveConfig(config(pubkey));
     await backup.runBackup("app");
     const ongoing = notes.filter((n) => n[2]);
     expect(ongoing.map((n) => n[0])).toEqual(["Backing up 1 of 3", "Backing up 2 of 3", "Backing up 3 of 3"]);
-    expect(ongoing.map((n) => n[1])).toEqual(["IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg"]);
+    // how far, never which file: a notification never names one (notifyText.ts)
+    for (const n of ongoing) expect(n[1]).toMatch(/^\d+ % done/);
+    expect(JSON.stringify(notes)).not.toMatch(/IMG_/);
     expect(notes.filter((n) => !n[2])).toEqual([["Backup done", "3 photos and videos backed up.", false]]);
+  });
+
+  it("counts what it backed up for the free-up-space suggestion, as a number only", async () => {
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig(config(pubkey));
+    await backup.runBackup("app");
+    const saved = files.get("/doc/free-space-offer.json")!;
+    expect(JSON.parse(saved)).toMatchObject({ pending: 3, fresh: 3 });
+    expect(saved).not.toMatch(/IMG_|content:/);
+    // nothing new: no change
+    await backup.runBackup("app");
+    expect(JSON.parse(files.get("/doc/free-space-offer.json")!).pending).toBe(3);
   });
 
   // The reported case: with three files under way the notification said 23, then 20, then 23 again, as each file's
@@ -517,7 +540,9 @@ describe("automatic backup", () => {
     const { backup } = await load();
     expect(backup.backupSummary(0, 0, "Waiting for Wi-Fi.")).toBeNull();
     expect(backup.backupSummary(1, 0)).toEqual({ title: "Backup done", text: "1 photo or video backed up." });
-    expect(backup.backupSummary(4, 2, "Your storage on the server is full.")).toEqual({ title: "Backup incomplete", text: "4 photos and videos backed up. 2 couldn't be backed up. Stopped: Your storage on the server is full." });
+    expect(backup.backupSummary(4, 2, "Your storage on the server is full.")).toEqual({ title: "Backup incomplete", text: "4 photos and videos backed up. 2 couldn't be backed up. Stopped. Open Cipherfilm › Backup to see why." });
+    // a problem can name a file, or be any error's message: the notification never says it (the Backup screen does)
+    expect(JSON.stringify(backup.backupSummary(1, 1, "IMG_2041.jpg: the server didn't answer"))).not.toContain("IMG_2041");
   });
 
   it("uploads several files at once, and finishes them all", async () => {

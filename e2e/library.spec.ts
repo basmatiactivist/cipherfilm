@@ -1,6 +1,6 @@
 import { expect, Page, test, Browser } from "@playwright/test";
 import { pw } from "./creds";
-import { openMenuItem } from "./nav";
+import { openMenuItem, stayUnlockedOnReload } from "./nav";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,6 +15,7 @@ const MARKER_EXIF = "SECRET-EXIF-c20d44";
 
 async function newPage(browser: Browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, acceptDownloads: true });
+  await stayUnlockedOnReload(ctx);
   const page = await ctx.newPage();
   page.on("console", (m) => { if (m.type() === "warning" || m.type() === "error") console.log("[browser]", m.text()); });
   return { ctx, page };
@@ -128,7 +129,7 @@ test.describe.serial("library", () => {
     expect(kept.filter((k) => k.plain)).toEqual([]);
 
     // survives a reload
-    await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
+    await page.reload(); // stays unlocked: switched on for this browser (newPage), the tab keeps the key (web/src/keep.ts)
     await expect(page.locator("button.tile")).toHaveCount(4, { timeout: 30_000 });
 
     mkdirSync("test-results", { recursive: true });

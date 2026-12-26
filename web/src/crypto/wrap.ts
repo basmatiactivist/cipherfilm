@@ -9,9 +9,11 @@ function adFor(s: Sodium, label: string, owner: string): Uint8Array {
   return s.from_string(label + "\0" + owner);
 }
 
-/** version(1) || nonce(24) || XChaCha20-Poly1305(plaintext, ad = label \0 owner) */
-export function seal(s: Sodium, plaintext: Uint8Array, key: Uint8Array, label: string, owner: string): Uint8Array {
-  const nonce = s.randombytes_buf(NONCE);
+/** version(1) || nonce(24) || XChaCha20-Poly1305(plaintext, ad = label \0 owner). A fixed nonce only for the test
+ *  vectors (crypto/vectors.gen.test.ts); everything else takes a random one. */
+export function seal(s: Sodium, plaintext: Uint8Array, key: Uint8Array, label: string, owner: string, fixedNonce?: Uint8Array): Uint8Array {
+  if (fixedNonce && fixedNonce.length !== NONCE) throw new Error("bad nonce");
+  const nonce = fixedNonce ?? s.randombytes_buf(NONCE);
   const ct = s.crypto_aead_xchacha20poly1305_ietf_encrypt(plaintext, adFor(s, label, owner), null, nonce, key);
   const out = new Uint8Array(1 + NONCE + ct.length);
   out[0] = VERSION;

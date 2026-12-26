@@ -53,16 +53,11 @@ export function textSlot(text: string): string {
 /** The text an entry holds, or "" (none found, or an entry from before text in photos). */
 export const entryText = (e: IndexEntry): string => (e.t ?? "").trim();
 
-export function sealIndexEntry(s: Sodium, entry: IndexEntry, pubkey: Uint8Array, itemId: string): Uint8Array {
-  const pt = indexPlaintext(s, entry, itemId);
-  const c = s.crypto_box_seal(pt, pubkey);
-  const out = new Uint8Array(1 + c.length);
-  out[0] = VERSION;
-  out.set(c, 1);
-  return out;
-}
+// Version 2 (VERSION ‖ crypto_box_seal to the X25519 key) is only read: no app writes it any more (docs/CRYPTO.md
+// section 3), and the server refuses a new one. The writer is kept for tests only (v2fixture.ts).
 
-function indexPlaintext(s: Sodium, entry: IndexEntry, itemId: string): Uint8Array {
+/** The plaintext of an index entry, either version: the item id, then the padded JSON. */
+export function indexPlaintext(s: Sodium, entry: IndexEntry, itemId: string): Uint8Array {
   const json = s.pad(s.from_string(JSON.stringify(entry)), PAD);
   const id = s.from_hex(itemId);
   if (id.length !== 16) throw new Error("bad item id");

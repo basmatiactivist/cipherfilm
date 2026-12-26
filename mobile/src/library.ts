@@ -8,8 +8,10 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, decryptMeta, decryptPreview, decryptThumb, encryptMeta, kemKeyPair, unwrapAnyItemKey, type KemPair, type KeyPair } from "@crypto/item";
-import { SEALED_V2, serverHasKem } from "./crypto/sealed3";
-import { kickRewrap, noteSealedV2 } from "./rewrap";
+import { SEALED_V2, SEALED_V3, serverHasKem } from "./crypto/sealed3";
+/** The first byte of an item key wrapped with the master key (@crypto/wrap): only the owner's own devices make one. */
+const WRAPPED_V1 = 1;
+import { kickRewrap, noteSealedV2, noteSealedV3 } from "./rewrap";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, csrfToken, getBytes, postForBytes, server } from "./api";
@@ -28,6 +30,8 @@ import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
 export interface ItemMeta {
   name: string; mime: string; size: number; lastModified: number; capture_ts: number;
   width?: number; height?: number; duration?: number; make?: string; model?: string; gps?: { lat: number; lon: number };
+  /** videos: the file was read for its location at upload (web/src/media.ts); older ones lack it */
+  gps_read?: true;
   /** turned and cropped (@edit/edit); the encrypted original stays as it was */
   edit?: Edit;
   /** the date and place before the person changed them */
@@ -77,7 +81,16 @@ export interface Item {
   trashed_at?: number;
   purge_at?: number;
   favorite?: boolean;
+  /** a photo of a shared album (shareItems.ts): its key opened with the share's key, its metadata the shared copy
+   *  (no place unless the person adding included places), its files under /api/shares/{id}/items/…; the original
+   *  only where `orig` (else members get the preview) */
+  share?: SharedFrom;
 }
+
+export interface SharedFrom { id: string; orig: boolean; addedBy: string; addedAt: number; own: boolean; metaEnc: string }
+
+export { itemBase } from "./itemPath";
+import { itemBase } from "./itemPath";
 
 // what was decrypted already, by id: the server's list after the cached one (and every reload after an upload)
 // decrypts only what is new or changed instead of the whole library again; dropped at every lock and sign-out
@@ -130,12 +143,17 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     it.base = metaDigest(x.meta_enc);
     const wrapped = unb64(s, x.wrapped_item_key);
     it.itemKey = unwrapAnyItemKey(s, wrapped, master, pair, x.id, kem);
-    // sealed to X25519 alone: moved under the master key (rewrap.ts), if this phone uploaded it and the server can
-    if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey);
     it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id));
     if (it.meta.size !== it.size) throw new Error("size mismatch");
+    // sealed to X25519 alone, and the key opened the metadata: moved off X25519 (rewrap.ts) where the server can, under
+    // the master key if this phone uploaded it, else sealed again to the X-Wing key
+    // sealed as version 3 by this phone's own background backup: under the master key too (rewrap.ts checks it is)
+    if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
+    else if (rewrap && wrapped[0] === SEALED_V3) noteSealedV3(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
     it.kind = kindOf(it.meta);
-    if (hw && !hw.check(x.id, metaVersion(it.meta), it.base)) {
+    // an item whose key is only sealed to a public key may have been added by anyone holding it: its entry is one of
+    // those that make room in the version store (@crypto/metaVersion), so such items can't crowd out the rest
+    if (hw && !hw.check(x.id, metaVersion(it.meta), it.base, wrapped[0] !== WRAPPED_V1)) {
       // an older version of the metadata than seen before, or another copy at the version seen: the server handed out
       // a copy it kept (a removed place back, an edit undone, out of the locked folder) or one made from an older copy.
       // The one decrypted since the last lock stays; without it the item is stale (handled as locked, never changed).
@@ -370,6 +388,18 @@ async function limited<T>(fn: () => Promise<T>, wanted: () => boolean): Promise<
 
 // thumbnails for search go out many to a request; one at a time against an older server (the grid's: Thumbs.kt)
 const batcher = new ThumbBatcher((ids) => postForBytes("/api/items/thumbs", { item_ids: ids }), (id, wanted) => limited(() => getBytes(`/api/items/${id}/thumb`), wanted));
+// a shared album's thumbnails, the same way through the share (shareItems.ts); dropped at every lock
+let shareBatchers = new Map<string, ThumbBatcher>();
+function thumbsOf(it: Item): ThumbBatcher {
+  if (!it.share) return batcher;
+  const sid = it.share.id;
+  let b = shareBatchers.get(sid);
+  if (!b) {
+    b = new ThumbBatcher((ids) => postForBytes(`/api/shares/${sid}/thumbs`, { item_ids: ids }), (id, wanted) => limited(() => getBytes(itemBase({ id, share: it.share }) + "/thumb"), wanted));
+    shareBatchers.set(sid, b);
+  }
+  return b;
+}
 
 /** The decrypted JPEG of a thumbnail or preview (the caller zeroes it); the verified ciphertext is kept in the cache,
  *  except for locked items: theirs is neither read from nor written to it (nothing of the locked folder on disk). */
@@ -380,11 +410,12 @@ async function plainBytes(kind: "thumb" | "preview", it: Item, wanted: () => boo
     return (kind === "thumb" ? decryptThumb : decryptPreview)(s, ct, it.itemKey!, it.id);
   };
   const dir = userDir();
-  const f = dir && ID.test(it.id) && !asLocked(it) ? new File(dir, `${kind}-${it.id}`) : null;
+  // a shared album's photos aren't kept on this phone (the cache folder holds the library's own)
+  const f = dir && ID.test(it.id) && !asLocked(it) && !it.share ? new File(dir, `${kind}-${it.id}`) : null;
   if (f?.exists) {
     try { return open(await f.bytes()); } catch { if (session().masterKey) try { f.delete(); } catch { /* damaged copy, fetched again */ } }
   }
-  const ct = kind === "thumb" ? await batcher.get(it.id, wanted) : await limited(() => getBytes(`/api/items/${it.id}/preview`), wanted);
+  const ct = kind === "thumb" ? await thumbsOf(it).get(it.id, wanted) : await limited(() => getBytes(`${itemBase(it)}/preview`), wanted);
   const plain = open(ct); // only verified ciphertext is kept
   if (f) await keep(f, ct);
   return plain;
@@ -400,7 +431,7 @@ export const thumbBytes = (it: Item) => (it.itemKey && it.has_thumb ? plainBytes
 /** The viewer's sharp picture, as a data: URI; the newest dozen stay in memory (not those of locked items: the viewer
  *  page that shows one holds the only copy, gone with it). */
 export function previewUri(it: Item): Promise<string> {
-  const key = pictureKey(it.id, it.meta); // a new version after an edit
+  const key = pictureKey(it.id, it.meta) + (it.share ? `@${it.share.id}` : ""); // a new version after an edit
   const keep = !asLocked(it);
   const hit = keep ? previews.get(key) : undefined;
   if (hit) return Promise.resolve(hit);
@@ -436,7 +467,7 @@ export function prefetchThumbs(items: Item[]) {
     batcher.get(it.id, () => !!session().masterKey).then((ct) => ct.fill(0), () => ahead.delete(it.id));
   }
 }
-export function clearImages() { previews.clear(); inflight.clear(); N.thumbsClearImages(); }
+export function clearImages() { previews.clear(); inflight.clear(); shareBatchers = new Map(); N.thumbsClearImages(); }
 
 /** The item's metadata changed on another device after the copy here was decrypted: the change was not written. */
 export class MetaChanged extends Error {
@@ -488,11 +519,18 @@ export async function writeMeta(it: Item, meta: ItemMeta, u: Unlock = currentUnl
   }
   hw.wrote(it.id, next.mv!, metaDigest(enc));
   hw.flush();
+  // the item's shared copies follow (docs/SHARING.md section 3.6); a failure is repaired at the next unlock
+  if (session().me && "sig_pubkey" in session().me!) {
+    const key = it.itemKey!.slice();
+    const prev = it.meta;
+    void import("./sharesUpkeep").then((m) => m.ownMetaChanged(it.id, next, key, prev)).catch(() => {}).finally(() => key.fill(0));
+  }
 }
 
-/** An item key moved from version 2 to version 1 (rewrap.ts): the records kept here (list.json) and the item in
- *  memory carry the new wrapped key, so it isn't moved again at the next start, and it counts at once as made by the
- *  owner's devices (ownUploads.ts matchable), as it did as this phone's own upload. */
+/** An item key moved from version 2 (rewrap.ts): the records kept here (list.json) and the item in memory carry the
+ *  new wrapped key, so it isn't moved again at the next start. A version 1 one (this phone's own upload) counts at once
+ *  as made by the owner's devices (ownUploads.ts matchable), as it did as this phone's own upload; a version 3 one is
+ *  sealed to a public key as before and counts as nothing more than it did. */
 export function rewrapped(id: string, wrapped: string) {
   const r = records.get(id);
   if (r) { records.set(id, { ...r, wrapped_item_key: wrapped }); dirty = true; saveList(false); }

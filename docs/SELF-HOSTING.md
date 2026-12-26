@@ -130,7 +130,10 @@ every session (an older backup would revive revoked ones), so invites made from 
 after the backup is taken over from the replaced data: devices signed out since, changed passwords and recovery keys,
 two-step sign-in turned on or off, passkeys and new recovery codes (and the notices for the devices), the sign-outs
 owed to devices left unused and the idle limit each person chose,
-roles, storage limits (and the default one for new people), explicit search, and disabled or deleted accounts (those stay disabled; their e-mail addresses are printed). This applies only
+roles, storage limits (and the default one for new people), explicit search, and disabled or deleted accounts (those stay disabled; their e-mail addresses are printed).
+Sharing that was taken away since stays so: shares stopped, members removed or gone, links revoked or expired and
+photos taken out of a share (those albums get a new key at the owner's next unlock), and sharing turned off or on for the
+server or an account, and sharing keys people replaced. This applies only
 when the replaced data is from the same server (the same `secret`).
 
 If the last step (`after-restore`) fails, the script stops with the app stopped: the replaced data stays in
@@ -172,6 +175,7 @@ lost device, turn off someone's two-step sign-in, make an invite link, status). 
 | `TRUST_PROXY` | `.env` | `1` | trust the last `X-Forwarded-For` entry from exactly one proxy; `0` for a chain, a Cloudflare Tunnel or Tailscale Serve |
 | `TRUST_TAILSCALE_HEADERS` | `.env` | `0` | `1` behind Tailscale Serve with `TRUST_PROXY=0`: requests from loopback are limited per tailnet user (`Tailscale-User-Login`) instead of all as `127.0.0.1`. Only when Serve is the only thing reaching the app on loopback |
 | `TRUSTED_PROXIES` | `.env` | empty (loopback and private networks) | addresses or CIDRs whose `X-Forwarded-For` is believed, comma-separated |
+| `AUTH_PARAMS_PER_SOURCE` | `.env` | `300` | answers of `GET /api/auth/params` (asked once by each sign-in from a new browser) per source address per 15 minutes, 10 to 100000; raise it if many people sign in from one address and get "too many attempts" (docs/THREAT_MODEL.md) |
 | `MAP_STYLE` | `.env` | empty (OpenFreeMap, VersaTiles as fallback) | the map tab's base map: `off`, or `LIGHT_STYLE_URL DARK_STYLE_URL` (your own MapLibre styles over https); photo locations never leave the devices, the tile server only sees which map areas are viewed ([docs/MAP.md](MAP.md); your own map server: [Your own map tiles](MAP.md#your-own-map-tiles)) |
 | `ANDROID_APP_CERTS` | `.env` | the official app's release key | SHA-256 fingerprints of the Android app signing certificates whose passkey requests are accepted (as `keytool -list -v` or Play Console › App integrity show them, with or without colons; comma-separated), and listed in `/.well-known/assetlinks.json`; `none` for no app. Add your own key for a self-built app, or the debug key of a test build |
 | `ANDROID_APP_PACKAGES` | `.env` | `app.cipherfilm` | the Android packages listed in `/.well-known/assetlinks.json` (`app.cipherfilm.test` for a test build) |

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/nacl/box"
 )
 
 type env struct {
@@ -53,7 +56,8 @@ type client struct {
 	e    *env
 	c    *http.Client
 	csrf string
-	host string // the name the requests reach the server by (Host), when not the test server's address
+	host string            // the name the requests reach the server by (Host), when not the test server's address
+	hdr  map[string]string // extra headers on every request (an app's X-CF-Device, X-CF-App)
 }
 
 func (e *env) client() *client {
@@ -79,6 +83,9 @@ func (c *client) do(method, path string, body any, csrf bool) (int, map[string]a
 	if csrf && c.csrf != "" {
 		req.Header.Set("X-CSRF-Token", c.csrf)
 	}
+	for k, v := range c.hdr {
+		req.Header.Set(k, v)
+	}
 	resp, err := c.c.Do(req)
 	if err != nil {
 		c.e.t.Fatal(err)
@@ -92,13 +99,31 @@ func (c *client) do(method, path string, body any, csrf bool) (int, map[string]a
 	return resp.StatusCode, out
 }
 
-func rb(n int) string { return b64.EncodeToString(randBytes(n)) }
+// rb is n random bytes as base64, never starting with 0x02: such a blob reads as sealed to X25519 alone (version 2),
+// which the server no longer takes as a new item key or index entry (keys.go sealedV2)
+func rb(n int) string {
+	b := randBytes(n)
+	if n > 0 && b[0] == 0x02 {
+		b[0] = 0x01
+	}
+	return b64.EncodeToString(b)
+}
+
+// accountKeys: the X25519 private key of each account key pair bundle made, by its public key (as a client keeps it
+// under the master key), for the tests that answer a possession challenge (sharekeys.go).
+var accountKeys sync.Map
 
 func bundle() map[string]any {
+	pub, priv, err := box.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	pk := b64.EncodeToString(pub[:])
+	accountKeys.Store(pk, priv)
 	return map[string]any{
 		"kdf":  map[string]any{"alg": "argon2id13", "v": 1, "ops": 3, "mem": 64 << 20, "salt": rb(16)},
 		"auth": rb(32), "wrapped_master_pw": rb(wrappedLen), "wrapped_master_recovery": rb(wrappedLen),
-		"wrapped_privkey": rb(wrappedLen), "pubkey": rb(32), "recovery_verifier": rb(32),
+		"wrapped_privkey": rb(wrappedLen), "pubkey": pk, "recovery_verifier": rb(32),
 	}
 }
 

@@ -6,8 +6,9 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { getSodium, Sodium, unb64 } from "./sodium";
 import { CTX, subkey } from "./kdf";
 import { kemKeyPair, openV3, sealV3, SEALED_LABEL, SEALED_V3 } from "./sealed";
-import { openSealedItemKeyV3, sealItemKey, sealItemKeyV3, SEALED_V3_ITEM_KEY_LEN, unwrapAnyItemKey, wrapItemKey } from "./item";
-import { openIndexEntry, sealIndexEntry, sealIndexEntryV3 } from "./search";
+import { openSealedItemKeyV3, sealItemKeyV3, SEALED_V3_ITEM_KEY_LEN, unwrapAnyItemKey, wrapItemKey } from "./item";
+import { openIndexEntry, sealIndexEntryV3 } from "./search";
+import { sealIndexEntry, sealItemKey } from "./v2fixture";
 
 const v = JSON.parse(readFileSync(new URL("../../../tools/decrypt/testdata/xwing.json", import.meta.url), "utf8"));
 const hex = (u: Uint8Array) => Buffer.from(u).toString("hex");

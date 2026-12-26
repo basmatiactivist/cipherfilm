@@ -7,10 +7,122 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-26
+
+**Before updating the server:** update every Android app of your accounts to 2.16.0 (at least 2.15.0). The server now
+refuses photos and index entries sealed the old way, so Android apps older than 2.15.0 can no longer back up.
+
+### Added
+- Android: after a backup or an upload from the phone, Photos and the Backup screen suggest Free up space with a
+  quiet card, because photos left in the phone's gallery aren't protected by Cipherfilm. Not now hides it for a
+  week; it can be turned off for good (docs/SEARCH.md).
+- Android: the auto-lock choice says that "Immediately" or locking when the screen turns off protects best.
+- Shared albums, on the web and Android (docs/SHARING.md). Share an album with people on the same server by e-mail;
+  each can view it, or view it and add their own photos. Invitations wait under Albums until accepted, after the app
+  checked who sent them. Places are left out unless you include them, and then photos with a place go without their
+  original file. Compare a safety code to be sure a key is the person's; a key that changes stops sharing with them
+  until you compare again. Removing someone gives the album a new key. Administrators can turn sharing off for the
+  server or for one account. Keys go to members post-quantum (X-Wing), and every change is signed with Ed25519 and
+  ML-DSA-44 together.
+- Share links, on the web and Android: share an album or a few photos with people who have no account, with an
+  optional expiry and password; the key is only in the link, so the server can't open them. Copy (on Android: share)
+  a link again, list your links (Account › Shared links on the web, Account › Sharing on Android) and revoke them.
+  The link page shows the photos, a viewer and downloads, and leaves an account signed in in the same browser
+  untouched. Revoking an album link gives the album a new key; its other links, those with a password too, keep
+  working.
+
+- Safety for sharing, on the web and Android (docs/SHARING.md section 17). Before the first share, invitation or link,
+  a short screen with the sharing rules, accepted once. Block a person from an invitation or an album's people: their
+  invitations and notices no longer reach you, and they aren't told; Account › Sharing lists whom you blocked, with
+  Unblock. Report a person or an album to the administrators of your server, with a reason and a short note (never
+  photos); administrators find reports under Administration › Reports and can dismiss them or turn sharing off for the
+  account.
+
+### Changed
+- libsodium 1.0.23 on the web (libsodium.js 0.9.0) and in the Android app, with its post-quantum signatures
+  (ML-DSA-44), which sharing's signatures use (docs/SHARING.md section 11).
+- The administrators' activity log also lists sharing: who shares an album with whom, joins, leaves or is removed,
+  and links made and revoked (never album names or photos). What the server learns from sharing is in
+  docs/THREAT_MODEL.md. Sharing works only between people whose apps are this version, on a server of this version.
+
 ### Security
+- Sharing notices from other people are kept apart from sign-in and two-step notices, so many invitations can't push
+  those out or hide them; one person causes at most 10 sharing notices an hour. Open invitations have their own limits
+  (100 per person, 20 from one owner, 100 sent per hour) and no longer use up someone's 200 shared-album places.
+- Admin › Activity: sharing actions have their own part of the log, so making and revoking links can't push out
+  people's sign-in changes; "password stored more strongly" now counts with people's own changes.
+- Restoring a backup no longer brings back sharing that was taken away since: stopped shares, removed members,
+  revoked or expired links and photos taken out of an album stay gone, and the sharing switches stay as they are now.
+- Restoring a backup onto the same server keeps each shared album as it is now: who is in it, invited or joined, with
+  which role, its links and its signed member list, so no one comes back joined or with a role taken back, and the
+  devices don't refuse the album as an older copy. An album that changed since gets a new key at the owner's next
+  unlock (docs/SHARING.md).
+- Setting or replacing your account's post-quantum key on the server now takes proof that the device holds your
+  account's key (or, to replace it, your password and second step), so a stolen session alone can't put in a key the
+  phone's backup would seal new photos to. Apps of 2.15.0 and before can no longer set it; update them.
+- Sharing: "Start a new list" (Account › Sharing) keeps the trusted keys and what was seen of each album from the
+  copy that still opens, the server's or the device's; it starts empty only when neither opens.
+- Choosing a longer time before unused devices are signed out no longer lets back in a device that was already signed
+  out. An expired album link now makes the album's new key due at once.
+- Sign-in: the address check before sign-in is limited per source (300 per 15 minutes, so many people behind one
+  address still sign in; `AUTH_PARAMS_PER_SOURCE` changes it), passkey sign-in can no longer be blocked by
+  filling the server's open challenges, and a browser signed out from another device can't stay a known one.
+- Tailnet with your own name: updating now rebuilds Caddy (`docker compose up -d --build`, docs/TAILNET.md).
+- Changing your password in the browser now also gives you a new recovery key, shown before the change is saved; the
+  old recovery key stops working, also one someone else made (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Accounts whose password is stored with weaker settings than new accounts get have them raised at the next sign-in
+  with the password, on the web and on Android; nothing changes for the person (docs/CRYPTO.md).
+- Web: a reload now asks for the password again, unless you switch on "Stay unlocked when this tab reloads" under
+  Account › Reload (this browser only). It is off after the update also if a reload kept you unlocked before; what the
+  browser had kept for that is deleted (docs/CRYPTO.md §6).
+- Post-quantum for the rest: the Android app's passkey step through the browser now seals the passkey's secret to a
+  one-time X-Wing key (an app or server from before still uses the older key until both are updated), and photos an
+  earlier version's backup sealed on a phone that is no longer used are sealed again with X-Wing by any unlocked web
+  or Android app of the account, once they are 90 days old (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Android: photos the phone's background backup sealed with X-Wing are moved under your master key when the app is
+  unlocked on that phone, as its other uploads are, so the web can change them too (docs/CRYPTO.md).
+- Update every Android app of your account (older phones too): photos are sealed again only while no signed-in
+  Android app is older than this version, because apps before 2.15.0 can't open them. Sign out a phone you no longer
+  use (Account › Devices) so it doesn't hold this back.
+- Android: notifications never name a file any more, not even once the phone is unlocked: the backup and upload
+  progress shows how far and how fast, and a stopped backup points to the Backup screen for the reason. On the
+  lock screen they still show nothing at all; where Android redacts, only "Cipherfilm".
+- Web: changes (a date, a place, a crop, the archive or the locked folder) are no longer written into a photo whose
+  key is only sealed to the account's public key, as the Android app already refused: anyone with that key could have
+  added it. Change such a photo on the device that uploaded it (docs/THREAT_MODEL.md).
+- Post-quantum only: nothing is sealed with X25519 alone any more. The Android background backup and search
+  indexer pause, and say why, until the phone has the account's post-quantum key (open the app once) and the server
+  takes it; the server refuses new photos and index entries sealed the old way, so Android apps before 2.15.0 must be
+  updated to back up. New accounts get their post-quantum key at once. Photos sealed before still open
+  (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Android: search no longer writes index entries sealed the old way when the server reports another account id.
+- Command-line tool: TLS 1.3 only, with the post-quantum key exchange first (docs/TOOLS.md).
+- The passkey step through the browser keeps its older one-time key for 2.15.0 apps and servers in this release
+  only; the next release removes it.
+- `cipherfilm-decrypt`: an output folder inside the data folder is refused, folder links inside it are never
+  followed, and no file already there is replaced, also not through a Windows short name (docs/TOOLS.md).
+- Web and Android: photos a server could add itself can no longer fill the list of metadata versions a device
+  remembers, and a device always records its own edits, so a later edit can't be undone that way (docs/THREAT_MODEL.md).
+- Web: browser notifications no longer show the device, time or person of a notice, only to open Cipherfilm, since
+  a locked screen may show them; the details stay in the bell.
+- Web: a passkey the Android app has made through the server's /passkey page is saved under the name "Cipherfilm",
+  never one from the link, only for an account id of the server's form, and the page warns before it saves one.
 - More automatic checks of the code: CodeQL now also reads the Android app's native Kotlin code, the Go tests run
   with the race detector, every change is checked for known vulnerabilities in the Go code's dependencies
   (govulncheck), and the parsers of the server and the command-line tools are fuzzed every week.
+- Shared albums and links: a photo or video whose place or date you changed or removed never goes with its original
+  file, also when you change it after sharing, since the file still holds the old value. Older videos that were
+  never read for a place are asked about when places are left out. Photos an older app put into a shared album are
+  offered on the album's screen instead of being added on their own (docs/SHARING.md §3.6).
+- Sharing stops, with the reason under Account › Sharing, when your list of trusted keys is missing on the server or
+  can't be read, instead of starting again from no one: signing in again on the same device, or on a new one for an
+  account that shares, no longer lets the server treat everyone as met for the first time. "Start a new list" is
+  there for a list that is really gone. A new account under the e-mail of someone you share with asks you to compare
+  the safety code again, and the newest member list of each shared album is remembered with your account, so a new
+  device also refuses an older one (docs/SHARING.md §2.6).
+- A stolen session alone can no longer publish the first sharing key of an account that never shared, which people
+  sharing with it would have trusted: the device must show it holds the account's private key, invisibly, at unlock
+  (docs/SHARING.md §2.3).
 
 ## [2.15.0] - 2026-12-22
 

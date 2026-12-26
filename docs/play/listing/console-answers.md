@@ -103,14 +103,14 @@ Questions for that category:
 | Language (profanity, crude humour) | No | |
 | Controlled substances (drugs, alcohol, tobacco) | No | |
 | Gambling, simulated gambling, real-money betting | No | |
-| Does the app natively allow users to interact or exchange content with other users (chat, sharing images, voice)? | **No** | Each account's library is private. There is no sharing between users, no comments, no messaging. "Share to Cipherfilm" uploads from the phone into the user's own library only. |
-| Does the app share the user's current physical location with other users? | No | Location is read only from photo EXIF, encrypted on the device, and never shown to other users. The optional map (docs/MAP.md) loads map images from OpenFreeMap: see Data safety, Approximate location. |
+| Does the app natively allow users to interact or exchange content with other users (chat, sharing images, voice)? | **Yes** (changed with shared albums and share links) | People can share albums with other accounts on the same self-hosted server, and share an album or a few photos by link. There is no chat, no comments, no public feed and no discovery of strangers: one invites a person by their e-mail on the same server, and an invitation shows nothing until it is accepted. Safeguards for the User Generated Content policy (docs/SHARING.md §17): sharing rules accepted once per account before the first share, invitation or link (no illegal content, nothing that sexualises minors, no harassment; the administrator can turn sharing off and sees reports; the person is responsible for what they share); Block a person (their invitations and notices no longer reach the blocker; they aren't told); Report a person or an album, in the app. Content is end-to-end encrypted on servers the users or their administrator run; the developer can't see it and runs no service. So reports go to **that server's administrators**, who see them under Administration › Reports and can turn sharing off for an account. |
+| Does the app share the user's current physical location with other users? | No | The app never reads the phone's current location: it requests no location permission. Places exist only as the place a photo was taken, in the photo's own metadata, encrypted on the device. Photos added to a shared album or a link go **without their places by default**; a person can choose "Include places" for an add, which shares where those photos were taken (past places, chosen per photo set), never where the person is. The optional map (docs/MAP.md) loads map images from OpenFreeMap: see Data safety, Approximate location. |
 | Does the app allow users to purchase digital goods? | No | Free, no in-app purchases. |
 | Does the app contain any swastikas or other hate symbols? (some questionnaire versions) | No | |
 | Is the app a web browser or search engine / provides unrestricted internet access? | No | It connects only to the one server the user signs in to, and once to Hugging Face to download the open search models. "Search" is a local search of the user's own photos. |
 | Is this a news or educational product? (if asked) | No | |
 
-Expected result: ESRB Everyone, PEGI 3, USK 0, IARC 3+, ClassInd L.
+Expected result: the same ages as before (ESRB Everyone, PEGI 3, USK 0, IARC 3+, ClassInd L), with the interactive element "Users Interact" added for the sharing answer. Answer the questionnaire again when the version with sharing goes to Play; the rating is redone from the new answers.
 
 ### 4.5 Target audience and content
 

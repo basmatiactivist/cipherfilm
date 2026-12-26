@@ -1,5 +1,6 @@
 import { expect, Page, test } from "@playwright/test";
 import { pw } from "./creds";
+import { stayUnlockedOnReload } from "./nav";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -19,6 +20,7 @@ async function firstThumb(page: Page): Promise<number> {
 test("load benchmark: first thumbnails and lightbox paging", async ({ browser }) => {
   test.setTimeout(600_000);
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+  await stayUnlockedOnReload(ctx);
   const page = await ctx.newPage();
   await page.goto("/");
   const setup = page.getByRole("heading", { name: "Set up Cipherfilm" });

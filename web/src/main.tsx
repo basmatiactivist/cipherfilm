@@ -11,6 +11,10 @@ import { clearPeople } from "./people/people";
 import { clearPlayer } from "./player";
 import { clearUploadMemory, forgetDecrypted } from "./items";
 import { forgetAlbums } from "./albums";
+import { forgetShares } from "./shares";
+import { forgetStanding } from "./share/safety";
+import { forgetContacts } from "./contacts";
+import { forgetSigning } from "./sigkey";
 import { forgetKept } from "./keep";
 import { Card } from "./components";
 import { Logo } from "./icons";
@@ -41,6 +45,10 @@ function forgetKeys(shared = true) {
   forgetKept(); // a lock asks for the password again, also after a reload
   forgetDecrypted();
   forgetAlbums();
+  forgetShares();
+  forgetStanding();
+  forgetContacts();
+  forgetSigning();
   clearCaches(shared);
   clearPeople();
   clearReviews();

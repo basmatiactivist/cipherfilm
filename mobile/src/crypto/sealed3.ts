@@ -9,6 +9,8 @@ import { sealIndexEntryV3, type IndexEntry } from "@crypto/search";
 
 /** The first byte of a wrapped item key or an index entry sealed to the X25519 key alone (only read, and sealed again). */
 export const SEALED_V2 = 2;
+/** The first byte of one sealed to the X-Wing key (version 3): what the background backup writes. */
+export const SEALED_V3 = 3;
 
 /** Whether the server knows version 3: the account bundle it sent has the kem_pubkey field at all (even ""). An older
  *  server has no such field, and refuses version 3 item keys (1209 bytes) at finalize. */

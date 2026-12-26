@@ -8,10 +8,10 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, decryptMeta, decryptPreview, decryptThumb, encryptMeta, kemKeyPair, unwrapAnyItemKey, type KemPair, type KeyPair } from "@crypto/item";
-import { SEALED_V2, serverHasKem } from "./crypto/sealed3";
+import { SEALED_V2, SEALED_V3, serverHasKem } from "./crypto/sealed3";
 /** The first byte of an item key wrapped with the master key (@crypto/wrap): only the owner's own devices make one. */
 const WRAPPED_V1 = 1;
-import { kickRewrap, noteSealedV2 } from "./rewrap";
+import { kickRewrap, noteSealedV2, noteSealedV3 } from "./rewrap";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, csrfToken, getBytes, postForBytes, server } from "./api";
@@ -147,7 +147,9 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     if (it.meta.size !== it.size) throw new Error("size mismatch");
     // sealed to X25519 alone, and the key opened the metadata: moved off X25519 (rewrap.ts) where the server can, under
     // the master key if this phone uploaded it, else sealed again to the X-Wing key
+    // sealed as version 3 by this phone's own background backup: under the master key too (rewrap.ts checks it is)
     if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
+    else if (rewrap && wrapped[0] === SEALED_V3) noteSealedV3(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
     it.kind = kindOf(it.meta);
     // an item whose key is only sealed to a public key may have been added by anyone holding it: its entry is one of
     // those that make room in the version store (@crypto/metaVersion), so such items can't crowd out the rest

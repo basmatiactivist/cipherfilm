@@ -63,6 +63,8 @@ version into the GitHub release notes, so a release cannot be published without 
   one-time X-Wing key (an app or server from before still uses the older key until both are updated), and photos an
   earlier version's backup sealed on a phone that is no longer used are sealed again with X-Wing by any unlocked web
   or Android app of the account, once they are 90 days old (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Android: photos the phone's background backup sealed with X-Wing are moved under your master key when the app is
+  unlocked on that phone, as its other uploads are, so the web can change them too (docs/CRYPTO.md).
 - Update every Android app of your account (older phones too): photos are sealed again only while no signed-in
   Android app is older than this version, because apps before 2.15.0 can't open them. Sign out a phone you no longer
   use (Account › Devices) so it doesn't hold this back.

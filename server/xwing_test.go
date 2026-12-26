@@ -229,13 +229,24 @@ func TestRewrapReplacesASealedKey(t *testing.T) {
 		t.Fatalf("change list after rewrap: %v", r.raw)
 	}
 
-	// only a version-2 key is replaced: not a version-1 key (again), nor a version-3 one
+	// a version-1 key is never replaced (again); a version-3 one only by version 1 (the uploading phone's own upload),
+	// never by another version 3
 	if code, out := rewrap(admin, id, keyOf(1, wrappedLen), true); code != 409 || out["error"] != "not_sealed" {
 		t.Fatalf("second rewrap: %d %v", code, out)
 	}
-	v3 := e.readyItemWithKey(admin, xwingVectors(t)["wrapped_item_key"])
-	if code, out := rewrap(admin, v3, newKey, true); code != 409 || out["code"] != "not_sealed" {
-		t.Fatalf("rewrap of a v3 key: %d %v", code, out)
+	v3key := xwingVectors(t)["wrapped_item_key"]
+	v3 := e.readyItemWithKey(admin, v3key)
+	if code, out := rewrap(admin, v3, keyOf(3, sealedV3ItemKeyLen), true); code != 409 || out["code"] != "not_sealed" {
+		t.Fatalf("v3 by v3: %d %v", code, out)
+	}
+	if storedKey(e, v3) != v3key {
+		t.Fatal("a refused rewrap changed the v3 key")
+	}
+	if code, out := rewrap(admin, v3, newKey, true); code != 204 {
+		t.Fatalf("v3 by v1: %d %v", code, out)
+	}
+	if storedKey(e, v3) != newKey {
+		t.Fatal("the v3 key wasn't replaced by version 1")
 	}
 	// nor an unfinished upload's
 	up := e.newItem(admin, 10)
@@ -290,14 +301,21 @@ func TestRewrapToVersion3(t *testing.T) {
 	if !same(r.items, id) || r.raw["items"].([]any)[0].(map[string]any)["wrapped_item_key"] != v3 {
 		t.Fatalf("change list after rewrap: %v", r.raw)
 	}
-	// a version-3 key is never replaced again: not by version 1 (the uploading phone, later), nor by another version 3
-	for _, k := range []string{keyOf(1, wrappedLen), keyOf(3, sealedV3ItemKeyLen)} {
-		if code, out := rewrap(bob, id, k); code != 409 || out["code"] != "not_sealed" {
-			t.Fatalf("after v3: %d %v", code, out)
-		}
+	// a version-3 key is never sealed again as version 3; only version 1 (the uploading phone's own) replaces it
+	if code, out := rewrap(bob, id, keyOf(3, sealedV3ItemKeyLen)); code != 409 || out["code"] != "not_sealed" {
+		t.Fatalf("v3 after v3: %d %v", code, out)
 	}
 	if storedKey(e, id) != v3 {
 		t.Fatal("the v3 key was replaced")
+	}
+	// version 1 is smaller: the storage counted goes down by the difference
+	e.app.db.QueryRow(`SELECT stored_bytes FROM items WHERE id=?`, id).Scan(&before)
+	if code, out := rewrap(bob, id, keyOf(1, wrappedLen)); code != 204 {
+		t.Fatalf("v1 after v3: %d %v", code, out)
+	}
+	e.app.db.QueryRow(`SELECT stored_bytes FROM items WHERE id=?`, id).Scan(&after)
+	if after != before-int64(len(v3)-len(keyOf(1, wrappedLen))) {
+		t.Fatalf("stored bytes v3 -> v1: %d -> %d", before, after)
 	}
 }
 

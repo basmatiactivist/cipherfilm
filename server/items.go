@@ -759,12 +759,14 @@ func (a *App) putMeta(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 // rewrapRead runs between reading the stored key and replacing it: the tests change the key there.
 var rewrapRead = func() {}
 
-// rewrapItemKey replaces an item key sealed with version 2 (X25519 alone) by the same key in a form that doesn't rest on
-// X25519 alone (docs/CRYPTO.md, sealed blobs version 3): wrapped again under the master key (version 1), which the
-// uploading phone sends for its own uploads, or sealed again to the account's X-Wing key (version 3), which any
-// unlocked client of the owner sends for the rest. The client checked that the new key opens to the same item key; the
-// server can't, and so only ever lets a version-2 key be replaced, never another kind, and only by a version-1 or a
-// version-3 key. The change is made only if the key is still the one read here (a concurrent change, such as another
+// rewrapItemKey replaces an item key sealed to a public key by the same key in another form (docs/CRYPTO.md, sealed
+// blobs version 3): one sealed with version 2 (X25519 alone) by the same key wrapped again under the master key
+// (version 1), which the uploading phone sends for its own uploads, or sealed again to the account's X-Wing key
+// (version 3), which any unlocked client of the owner sends for the rest; one sealed with version 3 (the phone's
+// background backup) only by version 1, which the uploading phone sends for its own uploads, so they don't stay
+// sealed ones. The client checked that the new key opens to the same item key; the server can't, and so only ever
+// lets a version-2 key be replaced by a version-1 or a version-3 key, and a version-3 key by a version-1 key: never a
+// version-1 key, never anything by version 2, never version 3 by version 3. The change is made only if the key is still the one read here (a concurrent change, such as another
 // device moving the same key first, answers 409), and reaches the other devices like any other (items_rev_upd). A
 // version-3 key is larger: it counts toward the storage limit as at finalize (413 when it would go over).
 func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
@@ -793,7 +795,7 @@ func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	rewrapRead()
-	if cur, err := b64.DecodeString(old); err != nil || len(cur) == 0 || cur[0] != 0x02 {
+	if cur, err := b64.DecodeString(old); err != nil || len(cur) == 0 || !(cur[0] == 0x02 || (cur[0] == 0x03 && nk[0] == 0x01)) {
 		writeJSON(w, 409, map[string]string{"error": "not_sealed", "code": "not_sealed"})
 		return
 	}

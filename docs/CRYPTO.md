@@ -87,11 +87,15 @@ whatever user id it reports. The server refuses a new version-2 item key at fina
 (`400`, code `sealed_v2_retired`), so an older app (before 2.15.0) can no longer add X25519-only blobs either; it has
 to be updated. Version-2 blobs already stored are kept, listed and served, and `rewrap` still replaces them.
 
-Existing version-2 blobs are moved off X25519 (`POST /api/items/{id}/rewrap`, which only ever replaces a version-2 key,
-by a version-1 or a version-3 key, and only if it is still the one the server read; web/src/crypto/reseal.ts):
+Existing version-2 blobs are moved off X25519 (`POST /api/items/{id}/rewrap`, which replaces a version-2 key by a
+version-1 or a version-3 key, and a version-3 key only by a version-1 key, never anything by version 2 and never a
+version-1 key, and only if it is still the one the server read; web/src/crypto/reseal.ts):
 
 - An item key that the phone's own-upload record proves it uploaded is wrapped again by that phone under the master
-  key as version 1 (mobile/src/rewrap.ts).
+  key as version 1 (mobile/src/rewrap.ts), version 2 or version 3: the phone's background backup seals its uploads
+  as version 3 (it has no master key), and once the app is unlocked they become version 1 like the uploads of the
+  owner's other devices, so the web edits them and their metadata versions aren't among those that make room in the
+  version store.
 - Any other version-2 item key is sealed again to the account's X-Wing key as version 3 by any unlocked web or
   Android client of the owner (web/src/rewrap.ts, mobile/src/rewrap.ts), with the key pair computed from the master
   key (never the server's copy of `kem_pubkey`), so items from a phone that is no longer used don't stay X25519-only.

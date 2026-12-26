@@ -1,7 +1,11 @@
 // Item keys of version 2 (sealed to the account's X25519 key alone by the background backup) are moved off X25519 when
 // the unlocked app meets them (docs/CRYPTO.md section 3, "Sealed blobs, version 3"), with POST /api/items/{id}/rewrap
-// (the server only ever replaces a version 2 key, by a version 1 or a version 3 key). This phone's own uploads
-// (ownUploads.ts provablyOwn) are wrapped again under the master key as version 1, as made by the owner's devices; any
+// (the server replaces a version 2 key by a version 1 or a version 3 key, a version 3 key only by a version 1 key). This
+// phone's own uploads (ownUploads.ts provablyOwn) are wrapped again under the master key as version 1, as made by the
+// owner's devices: those sealed as version 2 by an earlier backup, and those its background backup sealed as version 3
+// (it has no master key), which would otherwise stay sealed ones for good (the web doesn't edit them, and their
+// metadata versions are among those that make room in the version store). A version 3 key that isn't this phone's
+// own stays as it is. Any
 // other one, once older than RESEAL_AFTER_S (left that long to the phone that uploaded it), is sealed again to the
 // account's X-Wing key as version 3: a version 2 key may have been made by anyone holding the public key, the server
 // included, so it must not become a version 1 key here, but it needn't stay X25519-only either (@crypto/reseal). Either
@@ -16,7 +20,7 @@ import { api, ApiError } from "./api";
 import { onWipe, session } from "./session";
 import { noteOwnUpload, provablyOwn } from "./ownUploads";
 
-interface Job { id: string; wrapped: string; key: Uint8Array; createdAt: number }
+interface Job { id: string; wrapped: string; key: Uint8Array; createdAt: number; v3?: boolean }
 
 const queue = new Map<string, Job>();
 const seen = new Set<string>(); // queued or tried in this unlock
@@ -39,6 +43,14 @@ export function noteSealedV2(id: string, wrappedB64: string, itemKey: Uint8Array
   if (givenUp || seen.has(id) || itemKey.length !== 32) return;
   seen.add(id);
   queue.set(id, { id, wrapped: wrappedB64, key: itemKey.slice(), createdAt });
+}
+
+/** An opened item key whose wrapped form is version 3 (and which opened the item's metadata): queued once per unlock,
+ *  moved to version 1 only if it is this phone's own upload with the very key it sent (provablyOwn), else left alone. */
+export function noteSealedV3(id: string, wrappedB64: string, itemKey: Uint8Array, createdAt: number) {
+  if (givenUp || seen.has(id) || itemKey.length !== 32) return;
+  seen.add(id);
+  queue.set(id, { id, wrapped: wrappedB64, key: itemKey.slice(), createdAt, v3: true });
 }
 
 /** Works through the queue in the background; the same promise while it runs. `done` hears of every key moved. */
@@ -66,6 +78,7 @@ async function drain(mine: number) {
         queue.delete(j.id);
         try {
           const mine1 = own.has(j.id);
+          if (j.v3 && !mine1) continue; // version 3 already: only this phone's own upload goes on, to version 1
           // not this phone's: version 3, once the phone that uploaded it had its time (and the server takes it)
           // and never while an Android app of the account too old to open version 3 is signed in (old_android_apps)
           if (!mine1 && (noV3 || !noOldReaders(session().me) || !resealDue(j.createdAt))) continue;

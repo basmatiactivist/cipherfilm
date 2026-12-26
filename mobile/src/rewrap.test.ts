@@ -38,7 +38,7 @@ vi.mock("./api", () => {
 import { getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { kemKeyPair, openSealedItemKeyV3, unwrapItemKey } from "@crypto/item";
 import { RESEAL_AFTER_S } from "@crypto/reseal";
-import { kickRewrap, noteSealedV2, rewrapState, REWRAP_MAX_FAILURES, REWRAP_MAX_MISSING } from "./rewrap";
+import { kickRewrap, noteSealedV2, noteSealedV3, rewrapState, REWRAP_MAX_FAILURES, REWRAP_MAX_MISSING } from "./rewrap";
 
 const id = (n: number) => n.toString(16).padStart(32, "0");
 let s: Sodium;
@@ -82,6 +82,23 @@ describe("moving version 2 item keys under the master key", () => {
     // still this phone's own (with the new wrapped key), and the library hears of it
     expect(st.noted).toEqual(st.posts);
     expect(done).toEqual(st.posts.map((p) => [p.id, p.wrapped]));
+  });
+
+  it("this phone's own background uploads sealed as version 3 go to version 1; another version 3 key stays", async () => {
+    st.own = new Set([id(1)]);
+    st.oldApps = true; // version 1 never waits for older Android apps
+    for (const n of [1, 2]) {
+      const k = s.randombytes_buf(32);
+      keys.set(id(n), k.slice());
+      noteSealedV3(id(n), `v3-${n}`, k, aged()); // old enough that a version 2 key would be sealed again
+    }
+    await drain();
+    expect(st.posts.map((p) => p.id)).toEqual([id(1)]);
+    const w = unb64(s, st.posts[0].wrapped);
+    expect(w[0]).toBe(1);
+    expect(s.memcmp(unwrapItemKey(s, w, st.master!, id(1)), keys.get(id(1))!)).toBe(true);
+    expect(st.noted).toEqual(st.posts); // still this phone's own, with the version 1 key
+    expect(rewrapState().queued).toEqual([]);
   });
 
   it("never an item this phone can't show it uploaded", async () => {

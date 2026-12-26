@@ -332,6 +332,13 @@ describe("a new epoch (section 3.8) and links (section 4.2)", () => {
     const old = openShare(ctxOf(owner), { ...mine, links: [link(l1, f1, null, false), link(l2, f2, null, true)] }).share;
     expect(unkeptLinksOf(s, owner.master, old)).toEqual([l2]);
     expect(() => nextEpochParts(s, owner.unlock, old, next, 2)).toThrow();
+    // the server calls that password link one without a password: it is still revoked, and never wrapped under f alone
+    const lying = openShare(ctxOf(owner), { ...mine, links: [link(l1, f1, null, false), { ...link(l2, f2, null, true), has_password: false }] }).share;
+    expect(unkeptLinksOf(s, owner.master, lying)).toEqual([l2]);
+    expect(() => nextEpochParts(s, owner.unlock, lying, next, 2)).toThrow();
+    // nor with its key kept: the server's flag differs from the signed one
+    const lying2 = openShare(ctxOf(owner), { ...mine, links: [link(l1, f1, null, false), { ...link(l2, f2, kl2, true), has_password: false }] }).share;
+    expect(() => nextEpochParts(s, owner.unlock, lying2, next, 2)).toThrow();
   });
 
   it("a member whose key isn't the signed one stops the new epoch (no grant to a swapped key)", async () => {

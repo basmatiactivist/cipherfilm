@@ -50,8 +50,12 @@ export async function allRows(id: string): Promise<RawShareItem[]> {
 /** The links a new epoch can't keep: password links whose owner copy holds f alone (made before the owner copy held
  *  the link key, or by an app that doesn't write it). Their key needs the password, which no device keeps: revoked. */
 export function unkeptLinksOf(s: Sodium, master: Uint8Array, sh: Share): string[] {
+  const signed = baseOf(sh).links;
   return (sh.raw.links ?? []).filter((l) => {
-    if (!l.has_password) return false;
+    // whether a link has a password is what the owner signed, never the server's flag (a link it calls passwordless
+    // would otherwise get the new key under f alone)
+    const entry = signed.find((x) => x.linkId === l.id);
+    if (!entry || !entry.hasPassword) return false;
     try {
       const c = openOwnerCopy(s, unb64(s, l.owner_copy), master, l.id);
       s.memzero(c.f);
@@ -80,11 +84,12 @@ export function nextEpochParts(s: Sodium, u: Unlock, sh: Share, newKey: Uint8Arr
   const rlinks: RosterLink[] = [];
   for (const raw of sh.raw.links ?? []) {
     const entry = b.links.find((l) => l.linkId === raw.id);
-    if (!entry) throw new Error(t("The album's links changed meanwhile. Try again."));
+    // the link as the owner signed it (password, expiry): the server's word for either changes nothing (web: rotateOnce)
+    if (!entry || entry.hasPassword !== !!raw.has_password || entry.expiresAt !== raw.expires_at) throw new Error(t("The album's links changed meanwhile. Try again."));
     const c = openOwnerCopy(s, unb64(s, raw.owner_copy), u.masterKey, raw.id);
     const f = c.f;
     // a password link: the key kept in the owner's copy; without a password: made again from f
-    if (raw.has_password && !c.linkKey) { s.memzero(f); throw new Error(t("The album's links changed meanwhile. Try again.")); }
+    if (entry.hasPassword && !c.linkKey) { s.memzero(f); throw new Error(t("The album's links changed meanwhile. Try again.")); }
     const kl = c.linkKey ?? linkKeyFrom(s, f);
     try {
       const w = wrapLinkKey(s, newKey, kl, raw.id, epoch);

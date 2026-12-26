@@ -110,6 +110,7 @@ func (u *user) twoFactor() bool { return u.TOTPSecret != "" || u.Passkeys > 0 }
 // Pub names a session in the device list (the cookie's hash stays on the server).
 type session struct {
 	IDHash, UserID, CSRF, Pub string
+	AppVersion                string // what the Android app said it is (X-CF-App), "" for anything else or an older app
 	Created                   int64 // when this device signed in
 	renewed                   bool  // its expiry moved forward: the cookie is sent again with the new lifetime
 }
@@ -365,6 +366,7 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 			setSessionCookie(w, c.Value, s.Created+int64(sessionAbs.Seconds())-a.now().Unix())
 		}
 		a.refreshDevice(w, r, u)
+		a.noteAppVersion(r, s)
 		if admin && u.Role != "admin" {
 			fail(w, http.StatusNotFound, "not found")
 			return
@@ -381,9 +383,9 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 	var last, exp int64
 	var created int64
 	var idleDays int
-	err := a.db.QueryRow(`SELECT id_hash,user_id,csrf,pub,created_at,last_seen,expires_at,
+	err := a.db.QueryRow(`SELECT id_hash,user_id,csrf,pub,app_version,created_at,last_seen,expires_at,
 		COALESCE((SELECT device_idle_days FROM users WHERE id=sessions.user_id),0) FROM sessions WHERE id_hash=?`, h).
-		Scan(&s.IDHash, &s.UserID, &s.CSRF, &s.Pub, &created, &last, &exp, &idleDays)
+		Scan(&s.IDHash, &s.UserID, &s.CSRF, &s.Pub, &s.AppVersion, &created, &last, &exp, &idleDays)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -444,9 +446,9 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID, authH
 	}
 	// with authHash, the session is only created if the password that was just checked is still the account's: a
 	// password change or recovery that ran during the check has already ended every session and must end this one too
-	res, err := a.db.Exec(`INSERT INTO sessions(id_hash,user_id,csrf,created_at,last_seen,expires_at,pub,device) SELECT ?,?,?,?,?,?,?,?
+	res, err := a.db.Exec(`INSERT INTO sessions(id_hash,user_id,csrf,created_at,last_seen,expires_at,pub,device,app_version) SELECT ?,?,?,?,?,?,?,?,?
 		WHERE ? = '' OR EXISTS (SELECT 1 FROM users WHERE id=? AND auth_hash=? AND status='active')`,
-		sha256hex(tok), userID, csrf, now.Unix(), now.Unix(), now.Add(sessionIdle).Unix(), pub, deviceName(r), authHash, userID, authHash)
+		sha256hex(tok), userID, csrf, now.Unix(), now.Unix(), now.Add(sessionIdle).Unix(), pub, deviceName(r), appVersion(r), authHash, userID, authHash)
 	if err != nil {
 		return
 	}

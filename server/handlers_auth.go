@@ -77,6 +77,9 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 		"server_version":    version,     // shown in the apps' settings
 		"two_factor":        u.twoFactor(),
 		"idle_days":         idleDays(u.IdleDays), // devices unused this many days are signed out
+		// a signed-in Android app of the account is older than 2.15.0 or doesn't say its version: the clients then
+		// don't seal leftover item keys again with version 3, which such an app can't open (appversion.go)
+		"old_android_apps": a.oldAndroidApps(u.ID),
 	}
 	if a.mapConf != nil {
 		b["map"] = a.mapConf // the base map's styles; absent when the operator turned the map off

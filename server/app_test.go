@@ -54,6 +54,7 @@ type client struct {
 	c    *http.Client
 	csrf string
 	host string // the name the requests reach the server by (Host), when not the test server's address
+	hdr  map[string]string // extra headers on every request (an app's X-CF-Device, X-CF-App)
 }
 
 func (e *env) client() *client {
@@ -78,6 +79,9 @@ func (c *client) do(method, path string, body any, csrf bool) (int, map[string]a
 	}
 	if csrf && c.csrf != "" {
 		req.Header.Set("X-CSRF-Token", c.csrf)
+	}
+	for k, v := range c.hdr {
+		req.Header.Set(k, v)
 	}
 	resp, err := c.c.Do(req)
 	if err != nil {

@@ -20,6 +20,21 @@ const DEVICE = (() => {
   return `${name.replace(/[^\x20-\x7e]/g, "").slice(0, 60)} (Android app)`;
 })();
 
+/** This app's version ("2.16.0"), sent with every request (X-CF-App): the server tells the account's devices whether
+ *  any of its Android apps is too old to open version 3 item keys (server/appversion.go). Only a version, nothing else;
+ *  "" (not sent) for anything that doesn't read as one. */
+export const cleanVersion = (v: unknown): string =>
+  typeof v === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}[0-9A-Za-z.+-]{0,20}$/.test(v) ? v : "";
+let appVersion: string | undefined;
+const appVersionNow = (): string => {
+  if (appVersion === undefined) {
+    try { appVersion = cleanVersion((require("../modules/cf-native/src/CfNativeModule").default as { appVersion(): { name: string } }).appVersion().name); } catch { appVersion = ""; }
+  }
+  return appVersion;
+};
+/** For the unit tests (plain Node has no native module): the version the app says it is. */
+export function setAppVersionForTests(v: string) { appVersion = cleanVersion(v); }
+
 export class ApiError extends Error {
   /** for logs: what the network layer said (a timeout, a refused connection), never shown as the message */
   constructor(public status: number, message: string, public detail = "", public code = "", public body: unknown = null) {
@@ -83,7 +98,7 @@ function ended(res: Response, path: string, to: Remote) {
 }
 
 export async function api<T = any>(method: string, path: string, body?: unknown, to: Remote = here()): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json", "X-CF-Device": DEVICE };
+  const headers: Record<string, string> = { Accept: "application/json", "X-CF-Device": DEVICE, ...(appVersionNow() ? { "X-CF-App": appVersionNow() } : {}) };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET" && to.csrf) headers["X-CSRF-Token"] = to.csrf;
   if (method === "GET" && to.background) headers["X-CF-Background"] = "1";

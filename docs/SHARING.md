@@ -491,9 +491,10 @@ the same layout.
 - **Never sent:** e-mails, user ids, the owner's or members' identities, who added a photo, the roster, item rows'
   `added_at` order beyond what the list needs, quota, anything from `/api/me`. The item list carries only `id`,
   `kind`, `size`, `segment_count`, `has_thumb`, `has_preview`, `orig`, `key_wrap`, `meta_enc`.
-- **Sessions:** in memory (random 256 bits, stored as SHA-256), 12 hours, at most 20 per link and 200 for all the links of one
-  account's shares (the oldest of those goes), and 1,000 in all (then the oldest of the account with the most goes, so
-  one account's links can't push everyone else's out); a restart ends them (the page opens the link again by itself, with the password asked again if it has one).
+- **Sessions:** in memory (random 256 bits, stored as SHA-256), 12 hours, at most 20 per link and 200 for all the
+  links of one account's shares (the oldest of those goes), and 1,000 in all (then the oldest of the account with the
+  most goes, so one account's links can't push everyone else's out); a restart ends them (the page opens the link
+  again by itself, with the password asked again if it has one).
 - **Rate limits** (limiter.go buckets): `params` and `open` 30 per source per 15 minutes; wrong `access` 10 per link
   per 15 minutes and 50 per link per day (then the link answers 429 for everyone until the window passes; the owner
   sees "Someone tried many wrong passwords" on the link). Data endpoints: 600 requests per link session per minute,

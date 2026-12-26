@@ -23,6 +23,7 @@ import (
 const (
 	linkSessionTTL     = 12 * time.Hour
 	linkSessInAll      = 1000
+	linkSessPerOwner   = 200 // of all the links of one account's shares
 	linkSessPer        = 20
 	linkOpenWindow     = 15 * time.Minute
 	linkOpensPerSource = 30 // params and open, per source per 15 minutes
@@ -38,8 +39,8 @@ const (
 var linkLists = make(chan struct{}, 4)
 
 type linkSession struct {
-	linkID, shareID string
-	created         time.Time
+	linkID, shareID, ownerID string
+	created                  time.Time
 }
 
 // linkHub holds the link sessions, in memory: a restart ends them (the page opens the link again by itself).
@@ -50,9 +51,11 @@ type linkHub struct {
 
 func newLinkHub() *linkHub { return &linkHub{m: map[string]*linkSession{}} }
 
-// add starts a session and returns its token. Beyond linkSessPer for the link, or linkSessInAll in all, the
-// oldest goes (expired ones first): a holder reloading the page makes a new session every time.
-func (h *linkHub) add(linkID, shareID string, now time.Time) string {
+// add starts a session and returns its token. Beyond linkSessPer for the link, or linkSessPerOwner for the share's
+// owner, the oldest of those goes (expired ones first): a holder reloading the page makes a new session every time.
+// Beyond linkSessInAll in all, the oldest of the owner with the most sessions goes: one account's links can't push
+// everyone else's out.
+func (h *linkHub) add(linkID, shareID, ownerID string, now time.Time) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for k, s := range h.m {
@@ -61,9 +64,20 @@ func (h *linkHub) add(linkID, shareID string, now time.Time) string {
 		}
 	}
 	h.evict(func(s *linkSession) bool { return s.linkID == linkID }, linkSessPer-1)
-	h.evict(func(*linkSession) bool { return true }, linkSessInAll-1)
+	h.evict(func(s *linkSession) bool { return s.ownerID == ownerID }, linkSessPerOwner-1)
+	for len(h.m) >= linkSessInAll {
+		per := map[string]int{}
+		top := ownerID
+		for _, s := range h.m {
+			per[s.ownerID]++
+			if per[s.ownerID] > per[top] {
+				top = s.ownerID
+			}
+		}
+		h.evict(func(s *linkSession) bool { return s.ownerID == top }, per[top]-1)
+	}
 	tok := randToken()
-	h.m[sha256hex(tok)] = &linkSession{linkID: linkID, shareID: shareID, created: now}
+	h.m[sha256hex(tok)] = &linkSession{linkID: linkID, shareID: shareID, ownerID: ownerID, created: now}
 	return tok
 }
 
@@ -246,7 +260,7 @@ func (a *App) linkOpen(w http.ResponseWriter, r *http.Request) {
 	a.db.Exec(`UPDATE share_links SET opens=opens+1, last_used_at=? WHERE id=?`, now.Unix(), l.ID)
 	var count int64
 	a.db.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND i.state='ready' AND i.trashed_at IS NULL`, sh.ID).Scan(&count)
-	tok := a.linkSess.add(l.ID, l.ShareID, now)
+	tok := a.linkSess.add(l.ID, l.ShareID, sh.Owner, now)
 	// the share's id goes with it: the name's and every item key's wrap bind it (docs/CRYPTO.md, Sharing), so the page
 	// can't open anything without it; it says nothing about any account
 	writeJSON(w, 200, map[string]any{"token": tok, "expires_in": int64(linkSessionTTL.Seconds()), "share": map[string]any{

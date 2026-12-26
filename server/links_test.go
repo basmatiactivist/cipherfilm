@@ -375,6 +375,51 @@ func TestLinkSourceLimit(t *testing.T) {
 	}
 }
 
+// One account's many links (50 links of 20 sessions each would fill the server) push out only its own sessions.
+func TestLinkSessionsCappedPerOwner(t *testing.T) {
+	hub := newLinkHub()
+	now := time.Now()
+	heavy, light := randID(), randID()
+	var lightToks []string
+	for i := 0; i < 10; i++ {
+		lightToks = append(lightToks, hub.add(randID(), randID(), light, now))
+	}
+	for l := 0; l < 50; l++ {
+		lid, sid := randID(), randID()
+		for i := 0; i < linkSessPer; i++ {
+			hub.add(lid, sid, heavy, now.Add(time.Duration(l*linkSessPer+i)*time.Millisecond))
+		}
+	}
+	n := 0
+	hub.drop(func(s *linkSession) bool {
+		if s.ownerID == heavy {
+			n++
+		}
+		return false
+	})
+	if n != linkSessPerOwner {
+		t.Fatalf("one owner's sessions: %d, want %d", n, linkSessPerOwner)
+	}
+	for i, tok := range lightToks {
+		if hub.get(sha256hex(tok), now) == nil {
+			t.Fatalf("another owner's session %d was pushed out", i)
+		}
+	}
+	// the server full of many owners: the one with the most sessions gives way, not a newcomer's few
+	for hub.count() < linkSessInAll {
+		hub.add(randID(), randID(), randID(), now)
+	}
+	newcomer := hub.add(randID(), randID(), randID(), now.Add(time.Hour))
+	if hub.count() != linkSessInAll || hub.get(sha256hex(newcomer), now.Add(time.Hour)) == nil {
+		t.Fatalf("full: %d sessions", hub.count())
+	}
+	for i, tok := range lightToks {
+		if hub.get(sha256hex(tok), now) == nil {
+			t.Fatalf("a light owner's session %d went while a heavier owner had more", i)
+		}
+	}
+}
+
 func TestLinkSessionLimits(t *testing.T) {
 	e, p := sharingEnv(t, 0)
 	m := e.newShare(p[0], "album")
@@ -383,7 +428,7 @@ func TestLinkSessionLimits(t *testing.T) {
 	now := time.Now()
 	var first string
 	for i := 0; i < linkSessPer+5; i++ {
-		tok := hub.add(l.id, m.id, now.Add(time.Duration(i)*time.Second))
+		tok := hub.add(l.id, m.id, p[0].id, now.Add(time.Duration(i)*time.Second))
 		if i == 0 {
 			first = tok
 		}
@@ -395,7 +440,7 @@ func TestLinkSessionLimits(t *testing.T) {
 		t.Fatal("the oldest wasn't the one to go")
 	}
 	for i := 0; i < linkSessInAll+10; i++ {
-		hub.add(randID(), m.id, now)
+		hub.add(randID(), m.id, randID(), now)
 	}
 	if hub.count() != linkSessInAll {
 		t.Fatalf("sessions in all: %d", hub.count())

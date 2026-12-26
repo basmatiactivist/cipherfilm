@@ -127,7 +127,8 @@ type roster struct {
 
 var errRoster = errors.New("invalid roster")
 
-// parseRoster reads a roster payload strictly: exact length, known kind, roles and flags, ids sorted and unique.
+// parseRoster reads a roster payload strictly: exact length, known kind, roles and flags, ids sorted and unique, the
+// owner not among the members, seq and epoch from 1 (as web/src/crypto/share.ts decodeRoster).
 func parseRoster(p []byte) (*roster, error) {
 	if len(p) > maxRosterBytes {
 		return nil, errRoster
@@ -147,7 +148,7 @@ func parseRoster(p []byte) (*roster, error) {
 		copy(m.FP[:], rd.take(32))
 		copy(m.GrantHash[:], rd.take(32))
 		m.Role = rd.u8()
-		if m.Role != roleView && m.Role != roleAdd || (i > 0 && m.UserID <= r.Members[i-1].UserID) {
+		if m.Role != roleView && m.Role != roleAdd || (i > 0 && m.UserID <= r.Members[i-1].UserID) || m.UserID == r.OwnerID {
 			return nil, errRoster
 		}
 		r.Members = append(r.Members, m)
@@ -164,7 +165,7 @@ func parseRoster(p []byte) (*roster, error) {
 		}
 		r.Links = append(r.Links, l)
 	}
-	if rd.bad || len(rd.b) != 0 || (r.Kind != rosterAlbum && r.Kind != rosterSelection) {
+	if rd.bad || len(rd.b) != 0 || (r.Kind != rosterAlbum && r.Kind != rosterSelection) || r.Seq == 0 || r.Epoch == 0 {
 		return nil, errRoster
 	}
 	return r, nil

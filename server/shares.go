@@ -501,6 +501,9 @@ type shareOwnerOut struct {
 	Email       string `json:"email"`
 	SigPubkey   string `json:"sig_pubkey"`
 	IdentitySig string `json:"identity_sig"`
+	// the two keys the identity statement signs besides sig_pubkey: without them it can't be checked (§2.3)
+	Pubkey    string `json:"pubkey"`
+	KEMPubkey string `json:"kem_pubkey"`
 }
 
 type shareMemberOut struct {
@@ -510,6 +513,7 @@ type shareMemberOut struct {
 	Role        string `json:"role"` // "view" or "add"
 	SigPubkey   string `json:"sig_pubkey"`
 	IdentitySig string `json:"identity_sig"`
+	Pubkey      string `json:"pubkey"`
 	KEMPubkey   string `json:"kem_pubkey"`
 }
 
@@ -566,7 +570,7 @@ func (a *App) listShares(w http.ResponseWriter, r *http.Request, u *user, s *ses
 
 func (a *App) shareOut(sh *shareRow, u *user, mine bool) (map[string]any, error) {
 	var owner shareOwnerOut
-	if err := a.db.QueryRow(`SELECT id,email,sig_pubkey,identity_sig FROM users WHERE id=?`, sh.Owner).Scan(&owner.UserID, &owner.Email, &owner.SigPubkey, &owner.IdentitySig); err != nil {
+	if err := a.db.QueryRow(`SELECT id,email,sig_pubkey,identity_sig,pubkey,kem_pubkey FROM users WHERE id=?`, sh.Owner).Scan(&owner.UserID, &owner.Email, &owner.SigPubkey, &owner.IdentitySig, &owner.Pubkey, &owner.KEMPubkey); err != nil {
 		return nil, err
 	}
 	state, key, role := asOwner, sh.OwnerWrap, roleAdd
@@ -576,7 +580,7 @@ func (a *App) shareOut(sh *shareRow, u *user, mine bool) (map[string]any, error)
 		}
 	}
 	members := []shareMemberOut{}
-	mrows, err := a.db.Query(`SELECT m.user_id, u.email, m.state, m.role, u.sig_pubkey, u.identity_sig, u.kem_pubkey FROM share_members m JOIN users u ON u.id=m.user_id
+	mrows, err := a.db.Query(`SELECT m.user_id, u.email, m.state, m.role, u.sig_pubkey, u.identity_sig, u.pubkey, u.kem_pubkey FROM share_members m JOIN users u ON u.id=m.user_id
 		WHERE m.share_id=? ORDER BY m.user_id`, sh.ID)
 	if err != nil {
 		return nil, err
@@ -584,7 +588,7 @@ func (a *App) shareOut(sh *shareRow, u *user, mine bool) (map[string]any, error)
 	for mrows.Next() {
 		var m shareMemberOut
 		var role int
-		if mrows.Scan(&m.UserID, &m.Email, &m.State, &role, &m.SigPubkey, &m.IdentitySig, &m.KEMPubkey) == nil {
+		if mrows.Scan(&m.UserID, &m.Email, &m.State, &role, &m.SigPubkey, &m.IdentitySig, &m.Pubkey, &m.KEMPubkey) == nil {
 			m.Role = roleName(role)
 			members = append(members, m)
 		}

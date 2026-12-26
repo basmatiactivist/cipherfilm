@@ -53,7 +53,7 @@ type client struct {
 	e    *env
 	c    *http.Client
 	csrf string
-	host string // the name the requests reach the server by (Host), when not the test server's address
+	host string            // the name the requests reach the server by (Host), when not the test server's address
 	hdr  map[string]string // extra headers on every request (an app's X-CF-Device, X-CF-App)
 }
 

@@ -376,8 +376,72 @@ func carryAccounts(tx *sql.Tx) error {
 			}
 		}
 	}
+	if err := carrySharing(tx); err != nil {
+		return err
+	}
 	for _, e := range disabled {
 		fmt.Println("stays disabled (disabled or deleted after the backup):", e)
+	}
+	return nil
+}
+
+// carrySharing takes over from the replaced database the sharing access taken away since the backup, as carryAccounts
+// does for sign-in: a restore brings photos back, not access. Shares stopped or deleted since, memberships that ended
+// (removed, left, declined), links revoked or expired, and photos taken out of a share (also those a departing member
+// took along) stay gone; each such removal makes a new key due, as it did when it happened (the delete triggers, and
+// needs_rotation from the replaced database). A share whose key was replaced since gets a new one again: the
+// restored rows are under the older key. Where a share row's photo still has the same item key, its shared metadata
+// and its "original included" are the replaced database's (the original only if both had it), so a place or date
+// removed since doesn't come back. The administrator's sharing switches, for the server and for each account, and
+// the sharing keys people set since are the replaced database's too. Only from a replaced database that had sharing.
+func carrySharing(tx *sql.Tx) error {
+	var tables, cols int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('shares','share_members','share_links','share_items')`).Scan(&tables); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('sharing_off','sig_pubkey','identity_sig')`).Scan(&cols); err != nil {
+		return err
+	}
+	if tables != 4 || cols != 3 {
+		return nil
+	}
+	for _, q := range []string{
+		// the switches: as the administrator left them (also turned on again since)
+		`UPDATE main.users SET sharing_off=p.sharing_off FROM prev.users p WHERE p.id=users.id`,
+		`DELETE FROM main.settings WHERE key='` + settingSharingOff + `' AND NOT EXISTS (SELECT 1 FROM prev.settings WHERE key='` + settingSharingOff + `')`,
+		`INSERT INTO main.settings(key,value) SELECT key,value FROM prev.settings WHERE key='` + settingSharingOff + `'
+			ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		// a sharing key replaced since (a lost or exposed one) must not come back
+		`UPDATE main.users SET sig_pubkey=p.sig_pubkey, identity_sig=p.identity_sig FROM prev.users p WHERE p.id=users.id AND p.sig_pubkey<>''`,
+		// access taken away since: shares (their members, links and rows go by the cascade), memberships, links, rows
+		`DELETE FROM main.shares WHERE id NOT IN (SELECT id FROM prev.shares)`,
+		`DELETE FROM main.share_members WHERE NOT EXISTS (SELECT 1 FROM prev.share_members p
+			WHERE p.share_id=share_members.share_id AND p.user_id=share_members.user_id)`,
+		`DELETE FROM main.share_links WHERE id NOT IN (SELECT id FROM prev.share_links)`,
+		`DELETE FROM main.share_items WHERE NOT EXISTS (SELECT 1 FROM prev.share_items p
+			WHERE p.share_id=share_items.share_id AND p.item_id=share_items.item_id)`,
+		// a new key due then, or made since (the restored rows are under the older one), is due now
+		`UPDATE main.shares SET needs_rotation=1 FROM prev.shares p WHERE p.id=shares.id AND (p.needs_rotation<>0 OR p.epoch>shares.epoch)`,
+		// the shared copy of a photo's metadata as it is now, where it is still under the same item key
+		`UPDATE main.share_items SET meta_enc=p.meta_enc, orig=MIN(share_items.orig, p.orig) FROM prev.share_items p
+			WHERE p.share_id=share_items.share_id AND p.item_id=share_items.item_id
+			AND EXISTS (SELECT 1 FROM main.items mi JOIN prev.items pi ON pi.id=mi.id
+				WHERE mi.id=share_items.item_id AND mi.wrapped_item_key IS pi.wrapped_item_key)`,
+		`UPDATE main.share_items SET orig=0 WHERE orig<>0 AND EXISTS (SELECT 1 FROM prev.share_items p
+			WHERE p.share_id=share_items.share_id AND p.item_id=share_items.item_id AND p.orig=0)`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	// the sharing notices name the other person (actor); older replaced databases have none
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('notices','prev') WHERE name='actor'`).Scan(&cols); err != nil {
+		return err
+	}
+	if cols == 1 {
+		if _, err := tx.Exec(`UPDATE main.notices SET actor=p.actor FROM prev.notices p WHERE p.id=notices.id AND p.user_id=notices.user_id`); err != nil {
+			return err
+		}
 	}
 	return nil
 }

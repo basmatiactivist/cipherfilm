@@ -12,7 +12,7 @@ import { clearReviews } from "./memories/reviews";
 import { clearPlayer } from "./player";
 import { clearUploadMemory, forgetDecrypted, forgetVersions } from "./items";
 import { forgetAlbums } from "./albums";
-import { forgetKeptForGood, keepKey, keptKey } from "./keep";
+import { forgetKeptForGood, keepKey, keptKey, setKeepOn } from "./keep";
 import { open, LABEL } from "./crypto/wrap";
 import { announce, sameSession } from "./tabs";
 import { forgetBrowserAlerts } from "./noticeAlerts";
@@ -42,6 +42,13 @@ const kept = (userId: string, key: Uint8Array) => Promise.race([keepKey(userId, 
 async function unlocked(me: Me, key: Uint8Array): Promise<void> {
   void syncKemPubkey(mem.me ?? me, key);
   await kept(me.user.id, key);
+}
+
+/** "Stay unlocked when this tab reloads" switched under Account (keep.ts; this browser only). On: the master key open
+ *  now is kept at once, so the next reload already finds it. Off: whatever is kept is deleted. */
+export async function setStayUnlocked(on: boolean): Promise<void> {
+  setKeepOn(on);
+  if (on && mem.me && mem.masterKey) await kept(mem.me.user.id, mem.masterKey);
 }
 
 async function adopt(me: Me, masterKey: Uint8Array | null): Promise<void> {

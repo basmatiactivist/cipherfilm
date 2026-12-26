@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Security
+- Web: a reload now asks for the password again, unless you switch on "Stay unlocked when this tab reloads" under
+  Account › Reload (this browser only). It is off after the update also if a reload kept you unlocked before; what the
+  browser had kept for that is deleted (docs/CRYPTO.md §6).
+
 ## [2.15.0] - 2026-12-22
 
 ### Security

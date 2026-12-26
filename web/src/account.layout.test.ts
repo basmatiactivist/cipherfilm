@@ -12,7 +12,7 @@ describe("Account", () => {
     const order = [
       'class="panel profile"', "<StoragePanel />",
       '<h2 class="sethead">Photos</h2>', "<SearchPanel />", "<MemoriesPanel />", "<MapPanel />",
-      '<h2 class="sethead">Security</h2>', "<TwoFactorPanel", "<SigninPasskeysPanel", "<RecoveryKeyPanel", "<ChangePassword", "<DevicesPanel",
+      '<h2 class="sethead">Security</h2>', "<TwoFactorPanel", "<SigninPasskeysPanel", "<RecoveryKeyPanel", "<ChangePassword", "<ReloadPanel />", "<DevicesPanel",
       '<h2 class="sethead">About</h2>', "<VersionLine", "Place names: GeoNames", "<DeleteAccount />",
     ];
     const pos = order.map((s) => { const i = account.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i; });

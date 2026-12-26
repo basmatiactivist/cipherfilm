@@ -9,7 +9,9 @@ import { parseRange, sliceFor, spanFor } from "./sw-range";
 import { makeZip, predictLength } from "client-zip";
 import { attachment, dedupe } from "./names";
 
-interface Params { key: string; size: number; count: number; mime: string }
+// link: a share link's session token (docs/SHARING.md section 4.5): the segments then come from /api/link/ with the
+// token in X-CF-Link and no cookie, so the link page never mixes with an account session in the same browser
+interface Params { key: string; size: number; count: number; mime: string; link?: string }
 interface Keyed extends Params { itemKey?: Uint8Array }
 interface Held extends Keyed { owner: string; used: number }
 
@@ -55,8 +57,12 @@ sw.addEventListener("activate", (e: any) => e.waitUntil(sw.clients.claim()));
 const ITEM_ID = /^[0-9a-f]{32}$/;
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 // the number of segments must fit the size: a smaller one would end a stream early, short of its Content-Length
+const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const isParams = (p: any): p is Params =>
-  !!p && typeof p.key === "string" && isCount(p.size) && isCount(p.count) && p.count === segmentCount(p.size) && typeof p.mime === "string";
+  !!p && typeof p.key === "string" && isCount(p.size) && isCount(p.count) && p.count === segmentCount(p.size) && typeof p.mime === "string" &&
+  (p.link === undefined || (typeof p.link === "string" && LINK_TOKEN.test(p.link)));
+/** Only what a Params holds: nothing else a page sent is kept. */
+const pick = (p: Params): Params => ({ key: p.key, size: p.size, count: p.count, mime: p.mime, ...(p.link ? { link: p.link } : {}) });
 const isEntry = (e: any): e is Entry =>
   isParams(e) && typeof (e as Entry).id === "string" && ITEM_ID.test((e as Entry).id) && typeof (e as Entry).name === "string" && typeof (e as Entry).mtime === "number";
 
@@ -64,13 +70,19 @@ sw.addEventListener("message", (e: any) => {
   // only this app's own pages hand over keys and jobs
   if (e.origin !== location.origin) return;
   if (e.data?.type === "clear") clearAll();
+  // one tab's keys only (a link page that opened its link again, with a new token): the other tabs keep theirs
+  if (e.data?.type === "forget" && typeof e.source?.id === "string") {
+    for (const [k, p] of params) if (p.owner === e.source.id) params.delete(k);
+    for (const [t, j] of jobs) if (j.owner === e.source.id) jobs.delete(t);
+  }
   if (e.data?.type === "job") {
     const { token, job } = e.data;
     const owner: unknown = e.source?.id;
     if (typeof owner !== "string" || !owner || typeof token !== "string" || !token || !job || (job.kind !== "file" && job.kind !== "zip") ||
       typeof job.name !== "string" || !Array.isArray(job.entries) || !job.entries.length || !job.entries.every(isEntry)) return;
     for (const [t, j] of jobs) if (j.expires < Date.now()) jobs.delete(t);
-    jobs.set(token, { kind: job.kind, name: job.name, entries: job.entries, owner, expires: Date.now() + JOB_TTL });
+    const entries: Entry[] = job.entries.map((e: Entry) => ({ ...pick(e), id: e.id, name: e.name, mtime: e.mtime }));
+    jobs.set(token, { kind: job.kind, name: job.name, entries, owner, expires: Date.now() + JOB_TTL });
     schedule();
     e.ports[0]?.postMessage("ok");
   }
@@ -104,7 +116,8 @@ async function askPage(id: string, clientId: string): Promise<Params | null> {
 
 async function segment(id: string, p: Keyed, n: number): Promise<Uint8Array> {
   // keyed by the item key too: a cached segment is only ever served to a caller that holds the key it was opened with
-  const k = `${id}:${n}:${p.key}`;
+  // (and by the link token: a link page's segments are never served to the account's pages, nor the other way round)
+  const k = `${id}:${n}:${p.key}:${p.link ?? ""}`;
   const started = generation;
   const hit = cache.get(k);
   if (hit) { cache.delete(k); cache.set(k, hit); return hit; }
@@ -114,7 +127,9 @@ async function segment(id: string, p: Keyed, n: number): Promise<Uint8Array> {
     job = (async () => {
       const s = await getSodium();
       p.itemKey ??= unb64(s, p.key);
-      const res = await fetch(`/api/items/${encodeURIComponent(id)}/segments/${encodeURIComponent(n)}`, { credentials: "same-origin" });
+      const res = p.link
+        ? await fetch(`/api/link/items/${encodeURIComponent(id)}/segments/${encodeURIComponent(n)}`, { credentials: "omit", headers: { "X-CF-Link": p.link } })
+        : await fetch(`/api/items/${encodeURIComponent(id)}/segments/${encodeURIComponent(n)}`, { credentials: "same-origin" });
       if (!res.ok) throw new Error("segment unavailable");
       const plain = decryptSegment(s, p.itemKey, id, n, p.count, p.size, new Uint8Array(await res.arrayBuffer()));
       if (generation !== started) return plain;
@@ -138,7 +153,7 @@ async function serve(event: any, url: URL): Promise<Response> {
     // a lock or sign-out ("clear") while the tab was answering: its answer comes too late to be kept or used
     const started = generation;
     const got = await askPage(id, owner);
-    if (generation === started && isParams(got)) params.set(held(owner, id), (p = { key: got.key, size: got.size, count: got.count, mime: got.mime, owner, used: Date.now() }));
+    if (generation === started && isParams(got)) params.set(held(owner, id), (p = { ...pick(got), owner, used: Date.now() }));
     schedule();
   }
   if (!p) return new Response("not found", { status: 404 });

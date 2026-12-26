@@ -263,16 +263,20 @@ describe("a new epoch (section 3.8) and links (section 4.2)", () => {
 
   it("the owner copy is the web's bytes: f || K_L read by the shared opener, and the web's copy read here", () => {
     const master = s.randombytes_buf(32), f = s.randombytes_buf(32), kl = linkKeyFrom(s, f), nonce = s.randombytes_buf(24);
-    // made here for a link without a password: the 105-byte form, as the web makes every link
+    // made here with K_L (a password link's form; kl stands in for its key): the shared opener reads it
     const mine = wrapOwnerCopy(s, f, kl, master, hexId(1));
-    const web = openLinkOwnerKeys(s, mine, master, hexId(1), false);
+    const web = openLinkOwnerKeys(s, mine, master, hexId(1), true);
     expect(s.memcmp(web.f, f) && s.memcmp(web.linkKey, kl)).toBe(true);
     expect(mine.length).toBe(105);
     const fromWeb = openOwnerCopy(s, wrapLinkOwnerCopy(s, f, master, hexId(1), undefined, kl), master, hexId(1));
     expect(s.memcmp(fromWeb.f, f) && s.memcmp(fromWeb.linkKey!, kl)).toBe(true);
+    // without a password the web makes f alone; read here, and the shared opener makes K_L from f
+    const plainWeb = wrapLinkOwnerCopy(s, f, master, hexId(1));
+    expect(openOwnerCopy(s, plainWeb, master, hexId(1)).linkKey).toBeNull();
+    expect(s.memcmp(openLinkOwnerKeys(s, wrapOwnerCopy(s, f, null, master, hexId(1)), master, hexId(1), false).linkKey, kl)).toBe(true);
   });
 
-  it("the owner copy: 73 bytes in the first form, 105 with K_L (f and K_L), opens only for its link and account", () => {
+  it("the owner copy: 73 bytes without a password, 105 with (f and K_L), opens only for its link and account", () => {
     const master = s.randombytes_buf(32), f = s.randombytes_buf(32), kl = s.randombytes_buf(32);
     const plain = wrapOwnerCopy(s, f, null, master, hexId(1));
     const pw = wrapOwnerCopy(s, f, kl, master, hexId(1));

@@ -54,8 +54,9 @@ export async function makeLink(shareId: string, expiry: Expiry, password?: strin
     const r = signRoster(s, u, sh, { seq: sh.roster.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members, links: [...b.links, link] });
     await api("POST", `/api/shares/${sh.id}/links`, {
       id: lid, lookup: b64(s, linkLookup(s, f)), access: b64(s, linkAccess(s, kl)), kdf, wrapped_key: b64(s, wrapped),
-      // the copy holds K_L next to f (never the password): a new epoch re-wraps every link without asking, as the web does
-      owner_copy: b64(s, wrapOwnerCopy(s, f, kl, u.masterKey, lid)), expires_at: exp, ...r,
+      // a password link's copy holds K_L next to f (never the password): a new epoch re-wraps it without asking; without
+      // a password f alone (K_L comes from f). The web makes the same (linkOwnerCopy.ts)
+      owner_copy: b64(s, wrapOwnerCopy(s, f, pw ? kl : null, u.masterKey, lid)), expires_at: exp, ...r,
     });
     return linkUrl(s, linkOrigin(server()), f);
   } finally {

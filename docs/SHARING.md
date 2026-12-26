@@ -422,7 +422,8 @@ K_L        = crypto_generichash(32, "cipherfilm link password v1" ‖ pw, key = 
 pw         = crypto_pwhash(32, NFC(password), salt(16), ops = 3, mem = 64 MiB, ARGON2ID13)
 access     = KDF(K_L, "LINKAUTH", 1)                                   server stores SHA-256(access)
 wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ‖ ":" ‖ epoch)    73 B, the only key the server gives out
-owner copy = wrap(f ‖ K_L, masterKey, "wrap/link/own", link_id)        105 B; the owner copies the link again and re-wraps at a new epoch
+owner copy = wrap(f ‖ K_L, masterKey, "wrap/link/own", link_id)        105 B with a password
+owner copy = wrap(f, masterKey, "wrap/link/own", link_id)              73 B without (K_L comes from f)
 ```
 
 The devices check a link's `kdf` against the sign-in range (ops 2–10, 32 MiB–1 GiB, a 16-byte salt) before running
@@ -446,13 +447,13 @@ Every guess goes through `/api/link/open`, which is rate-limited. The server its
 and could guess offline, but needs `f` for that, which it never sees.
 
 The owner copy lets the owner's devices show "Copy link" again (`f`), and lets the owner's device re-wrap `K_S` for
-the link at a new epoch (`K_L`). It is under the master key: only the owner can read it. It holds the final link key
+the link at a new epoch (`K_L`). It is under the master key: only the owner can read it. For a password link it holds the final link key
 `K_L`, not the password: a link with a password needs the password's Argon2id output to make `K_L`, and no device keeps
 the password, so without `K_L` in the owner copy such a link couldn't get a new album key. `K_L` gives no more than the
 link and its password together already do (it opens the wrapped key, and `access` comes from it), and only the owner's
-master key opens it. The first form of the owner copy, `f` alone (73 B), is still read (the server takes 73 or 105
-bytes): for a link without a password `K_L` comes from `f`; a link with a password in that form can't get a new key
-and is revoked first at a rotation (the owner is told how many). The web app makes only the 105-byte form.
+master key opens it. A link without a password keeps the 73-byte copy of `f` alone (its `K_L` comes from `f`). The
+server takes 73 or 105 bytes. Web (`web/src/crypto/link.ts`) and Android (`mobile/src/linkOwnerCopy.ts`) make and read
+the same layout.
 
 ### 4.3 Expiry and revoking
 
@@ -462,10 +463,12 @@ and is revoked first at a rotation (the owner is told how many). The web app mak
   link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`. A selection link's share is
   deleted with its last link.
 - Stopping sharing, deleting the album, or deleting the account deletes all its links.
-- **A new epoch and links:** the owner's device opens each link's owner copy and wraps `K_S'` under its `K_L`, with
-  or without a password, without asking anyone (`web/src/share/rotate.ts`; `ownerLinkKey` in
-  `web/src/share/linkowner.ts` is the same for the shared-album rotation's `setLinkKeyForEpoch`). The link's address
-  and password stay the same.
+- **A new epoch and links:** the owner's device opens each link's owner copy and wraps `K_S'` under its `K_L` (from
+  the copy for a password link, from `f` for one without), without asking anyone (`web/src/share/rotate.ts`;
+  `ownerLinkKey` in `web/src/share/linkowner.ts` is the same for the shared-album rotation's `setLinkKeyForEpoch`).
+  The link's address and password stay the same. An older 73-byte copy of a password link (made before the copy held
+  `K_L`) still opens for "Copy link", but can't get the new key: such a link is revoked at the next rotation and the
+  owner is told how many.
 
 ### 4.4 Server rules for link endpoints
 
@@ -1117,9 +1120,9 @@ expiry and password, copy, list under Account › Shared links, revoke), a rotat
 revoke (`web/src/share/rotate.ts`; members' grants to the X-Wing key of an identity statement that verifies under
 the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/link/` segments, `credentials:
 "omit"`, a per-tab `forget`). Server: `POST /api/link/open` also answers the share's id (needed for the ADs); a static
-test that `/s` gets the app's headers unchanged; a link's owner copy holds `f ‖ K_L` (105 B, §4.2), so links with a
-password get the new key at a rotation too (server takes 73 or 105 bytes; vectors `owner_copy_kl`; the Go tools read
-both). For WP3's shared-album UI: `setLinkKeyForEpoch(ownerLinkKey)` and `setLinksPanel(linksPanel)` (`links.tsx`,
+test that `/s` gets the app's headers unchanged; a password link's owner copy holds `f ‖ K_L` (105 B, §4.2, as on
+Android), so links with a password get the new key at a rotation too (server takes 73 or 105 bytes; vectors
+`owner_copy_kl`; the Go tools read both). For WP3's shared-album UI: `setLinkKeyForEpoch(ownerLinkKey)` and `setLinksPanel(linksPanel)` (`links.tsx`,
 `AlbumLinksPanel` inline). Open: photos in the
 trash at a rotation can't be re-wrapped from the owner's device (the list hides them, the commit names them missing);
 an album made a share for its link doesn't pick up photos added to the album later until WP4's add path and repair

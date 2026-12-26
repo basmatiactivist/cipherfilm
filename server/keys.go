@@ -111,7 +111,8 @@ const (
 	minOps, maxOps = 2, 10
 	minMem, maxMem = 32 << 20, 1 << 30
 	wrappedLen     = 1 + 24 + 32 + 16
-	// a link's owner copy: f || K_L under the master key (SHARING.md 4.2); the first form, f alone, is wrappedLen
+	// a password link's owner copy: f || K_L under the master key (SHARING.md 4.2); without a password (and older
+	// password links) f alone, wrappedLen
 	ownerCopyLen = 1 + 24 + 64 + 16
 	// an item key sealed to the account's public key by the phone's background backup (web/src/crypto/item.ts)
 	sealedItemKeyLen = 1 + 48 + 48

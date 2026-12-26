@@ -233,6 +233,7 @@ describe("revoking an album link gives the album a new key", () => {
     expect([...sh.links.keys()].sort()).toEqual([withPw.linkId, kept.linkId].sort());
     // the link with a password came along from the owner's copy (f || K_L), and still wants its password
     expect(unb64(s, sh.links.get(withPw.linkId)!.owner_copy)).toHaveLength(105);
+    expect(unb64(s, sh.links.get(kept.linkId)!.owner_copy)).toHaveLength(73); // without a password: f alone, as on Android
     const p = await holder(withPw.url, "secret pw");
     expect(p.link.epoch).toBe(2);
     expect(p.items.filter((i) => !i.broken).length).toBe(2);

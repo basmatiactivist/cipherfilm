@@ -423,9 +423,9 @@ export async function leave(share: Share): Promise<void> {
 
 // ---- a new epoch (§3.8) ----
 
-/** The key a link's holders open K_S with, for a new epoch: from the owner's copy of the link (f ‖ K_L, so a link with
- *  a password comes along too; the first form, f alone, only without one). linkowner.ts's ownerLinkKey; a test can
- *  set another. */
+/** The key a link's holders open K_S with, for a new epoch: from the owner's copy of the link (a password link's holds
+ *  f ‖ K_L, so it comes along too; one without a password holds f, which K_L comes from). linkowner.ts's ownerLinkKey;
+ *  a test can set another. */
 export let linkKeyForEpoch: (s: Sodium, link: RawLink) => Promise<Uint8Array> = (s, link) => import("./share/linkowner").then((m) => m.ownerLinkKey(s, link));
 export function setLinkKeyForEpoch(f: typeof linkKeyForEpoch) { linkKeyForEpoch = f; }
 
@@ -446,7 +446,8 @@ async function rotationRows(shareId: string): Promise<{ id: string; key_wrap: st
   }
 }
 
-/** A link with a password whose owner copy is the first form (f alone, 73 bytes): it can't get the new key. */
+/** A link with a password whose owner copy holds f alone (73 bytes, made before the copy held K_L): it can't get the
+ *  new key. */
 const oldPasswordLink = (s: Sodium, l: RawLink): boolean => {
   if (!l.has_password) return false;
   try { return unb64(s, l.owner_copy).length !== LINK_OWNER_COPY_LEN; } catch { return true; }
@@ -461,7 +462,7 @@ const changedMeanwhile = (e: unknown) => e instanceof ApiError && e.status === 4
  * the owner signed), every link's key under its K_L from the owner's copy (with a password too), the name, the owner's
  * copy and a new roster, all swapped by the server in one transaction. Photos added under the old key meanwhile come
  * back as missing and are wrapped too. Members whose key isn't the one the owner signed stop it: remove them first.
- * A link with a password whose owner copy is the first form (no K_L) is revoked first: droppedLinks counts them.
+ * A link with a password whose owner copy holds f alone (an older one, no K_L) is revoked first: droppedLinks counts them.
  * The one rotation driver: removals (here), revoked album links (linkowner.ts) and pending ones at unlock use it.
  */
 export async function rotate(share: Share, onProgress?: (done: number, total: number) => void): Promise<{ droppedLinks: number }> {

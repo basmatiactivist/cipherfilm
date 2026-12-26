@@ -235,6 +235,12 @@ class CfNativeModule : Module() {
       if (!Regex("^[0-9a-f]{32}$").matches(id) || key.size != 32 || !server.startsWith("https://")) throw SodiumFailed("videoSource")
       VideoVault.put(VideoVault.Source(server.trimEnd('/'), id, key.copyOf(), size.toLong(), count))
     }
+    // a shared album's video: the same, its segments fetched through the share
+    Function("videoSourceShared") { server: String, share: String, id: String, key: ByteArray, size: Double, count: Int ->
+      val hex = Regex("^[0-9a-f]{32}$")
+      if (!hex.matches(id) || !hex.matches(share) || key.size != 32 || !server.startsWith("https://")) throw SodiumFailed("videoSourceShared")
+      VideoVault.put(VideoVault.Source(server.trimEnd('/'), id, key.copyOf(), size.toLong(), count, share))
+    }
     Function("forgetVideos") {
       CfVideoView.releaseAll()
       VideoVault.clear()

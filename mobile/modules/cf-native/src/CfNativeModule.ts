@@ -169,6 +169,8 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
 
   // videos: the player decrypts in memory, see android/.../VideoVault.kt
   videoSource(server: string, id: string, key: Bytes, size: number, count: number): void;
+  /** a shared album's video (segments through /api/shares/{share}/items/…); absent in an app built before sharing */
+  videoSourceShared?(server: string, share: string, id: string, key: Bytes, size: number, count: number): void;
   forgetVideos(): void;
   // thumbnails: fetched, decrypted and shown natively, see android/.../Thumbs.kt; JS names only the item
   thumbsSetup(server: string, csrf: string, dir: string | null): void;

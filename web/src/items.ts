@@ -154,7 +154,9 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
     } catch {
       it.broken = true;
     }
-    if (!it.broken && !hw.check(x.id, metaVersion(it.meta), it.base)) {
+    // an item whose key is only sealed to the public key may have been added by anyone holding it: its entry is one
+    // of those that make room in the version store (crypto/metaVersion.ts), so such items can't crowd out the rest
+    if (!it.broken && !hw.check(x.id, metaVersion(it.meta), it.base, !!it.sealed)) {
       // an older version of the metadata than seen before, or another copy at the version seen: the server handed out
       // a copy it kept (a removed place back, an edit undone, out of the locked folder) or one made from an older copy.
       // The one decrypted in this session stays; without it the item is stale (handled as locked, never changed).

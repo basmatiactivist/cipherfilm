@@ -65,6 +65,8 @@ version into the GitHub release notes, so a release cannot be published without 
   only; the next release removes it.
 - `cipherfilm-decrypt`: an output folder inside the data folder is refused, folder links inside it are never
   followed, and no file already there is replaced, also not through a Windows short name (docs/TOOLS.md).
+- Web and Android: photos a server could add itself can no longer fill the list of metadata versions a device
+  remembers, and a device always records its own edits, so a later edit can't be undone that way (docs/THREAT_MODEL.md).
 - More automatic checks of the code: CodeQL now also reads the Android app's native Kotlin code, the Go tests run
   with the race detector, every change is checked for known vulnerabilities in the Go code's dependencies
   (govulncheck), and the parsers of the server and the command-line tools are fuzzed every week.

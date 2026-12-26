@@ -9,6 +9,8 @@ import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, decryptMeta, decryptPreview, decryptThumb, encryptMeta, kemKeyPair, unwrapAnyItemKey, type KemPair, type KeyPair } from "@crypto/item";
 import { SEALED_V2, serverHasKem } from "./crypto/sealed3";
+/** The first byte of an item key wrapped with the master key (@crypto/wrap): only the owner's own devices make one. */
+const WRAPPED_V1 = 1;
 import { kickRewrap, noteSealedV2 } from "./rewrap";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
@@ -145,7 +147,9 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     // the master key if this phone uploaded it, else sealed again to the X-Wing key
     if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
     it.kind = kindOf(it.meta);
-    if (hw && !hw.check(x.id, metaVersion(it.meta), it.base)) {
+    // an item whose key is only sealed to a public key may have been added by anyone holding it: its entry is one of
+    // those that make room in the version store (@crypto/metaVersion), so such items can't crowd out the rest
+    if (hw && !hw.check(x.id, metaVersion(it.meta), it.base, wrapped[0] !== WRAPPED_V1)) {
       // an older version of the metadata than seen before, or another copy at the version seen: the server handed out
       // a copy it kept (a removed place back, an edit undone, out of the locked folder) or one made from an older copy.
       // The one decrypted since the last lock stays; without it the item is stale (handled as locked, never changed).

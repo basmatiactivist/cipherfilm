@@ -706,3 +706,20 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .searchchips .chipx:hover { background: var(--teal-over); }
 .searchchips .chipx:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
 .phototext { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* sharing (share/ui.tsx) */
+.sharedlg.wide { width: min(960px, calc(100vw - 24px)); }
+.sharedlg .people { margin-bottom: var(--space-4); }
+.sharedlg h3 { margin-top: var(--space-5); }
+.pickgrid { max-height: 60dvh; overflow: auto; margin: var(--space-3) 0; }
+.safetycode { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: var(--space-2) var(--space-5); margin: var(--space-4) 0; font-family: ui-monospace, monospace; font-size: var(--text-title); letter-spacing: 0.06em; }
+.fingerprint { font-family: ui-monospace, monospace; word-spacing: 0.3em; overflow-wrap: anywhere; }
+.choice { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-control); }
+.choice legend { padding: 0 var(--space-1); font-weight: 600; }
+.check .small { font-weight: 400; }
+.sharedby { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-2); }
+.selectwrap select, .sharedlg select, .field select { min-height: 36px; padding: 0 var(--space-2); font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius-control); }
+.lbstill { display: grid; place-items: center; gap: var(--space-3); margin: 0; height: 100%; }
+.lbstill img { max-width: 100%; max-height: calc(100% - 3em); object-fit: contain; }
+.lbmsg { color: #fff; font-size: var(--text-small); }
+.switchrow { margin-top: var(--space-5); }

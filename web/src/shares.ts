@@ -669,7 +669,7 @@ export function forgetShares(): void {
 /** At sign-out: what this browser keeps over locks (the rosters' seq, the pinned contacts) goes too. */
 export function forgetShareDevice(): void {
   try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith(SEQ)) localStorage.removeItem(k);
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith(SEQ)) localStorage.removeItem(k); }
   } catch { /* storage off */ }
   seqs = null;
   forgetDeviceContacts();

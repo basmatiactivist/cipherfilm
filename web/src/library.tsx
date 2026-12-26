@@ -38,6 +38,9 @@ import { loadReviews, useReviews, watched } from "./memories/reviews";
 import { ReviewsDialog, ReviewsRow } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, RecapRow, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
+import { AddDialog, addToShared, Invitations, ShareAlbumButton, SharedAlbum, SharedWithMe, useShares } from "./share/ui";
+import { upkeep, type Share } from "./shares";
+import { loadContacts } from "./contacts";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
 const Lightbox = lazy(() => import("./lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -51,8 +54,9 @@ const Story = lazy(() => import("./memories/storyplayer").then((m) => m.Story), 
 const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.ReviewStory), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const Duplicates = lazy(() => import("./cleanup/ui").then((m) => m.Duplicates));
 
-interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean } }
-type View = { n: "timeline" } | { n: "favorites" } | { n: "archive" } | { n: "locked" } | { n: "albums" } | { n: "album"; id: string } | { n: "people" } | { n: "person"; key: string; cover?: string } | { n: "map" } | { n: "trash" } | { n: "trip"; key: string } | { n: "recap"; year: number };
+/** after: what happens once the file is in the library (an upload into a shared album adds it there; share/ui.tsx) */
+interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void> }
+type View = { n: "timeline" } | { n: "favorites" } | { n: "archive" } | { n: "locked" } | { n: "albums" } | { n: "album"; id: string } | { n: "people" } | { n: "person"; key: string; cover?: string } | { n: "map" } | { n: "trash" } | { n: "trip"; key: string } | { n: "recap"; year: number } | { n: "shared"; id: string };
 type Page = View | { n: "account"; open?: string } | { n: "admin" } | { n: "duplicates" };
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
@@ -83,6 +87,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [lockedOpen, setLockedOpen] = useState(false);
   const [albums, setAlbums] = useState<Album[]>([]);
   const [albumsLoaded, setAlbumsLoaded] = useState(false);
+  // shared albums (shares.ts): the owner's own (one per album, the same id) and those others share with this account
+  const { shares, reload: reloadShares } = useShares();
+  const ownShare = (id: string): Share | undefined => shares?.find((x) => x.id === id && x.state === "owner" && !x.problem);
   const [page, setPage] = useState<Page>({ n: "timeline" });
   const view = page as View;
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -133,9 +140,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   // and, while this tab is hidden, as the browser's notifications if turned on (noticeAlerts.ts)
   const refreshNotices = () => (loadNotices(dismissed.current).then((l) => {
     setNotices(l);
-    alertNotices(l, (n) => go({ n: "account", open: noticeAction(n).open }));
+    alertNotices(l, (n) => openNotice(n));
   }, () => {}));
   useEffect(() => { refreshNotices(); }, []);
+  // a sharing notice opens Albums (with the invitations), the others the part of Account they name
+  const openNotice = (n: Notice) => { const a = noticeAction(n).open; if (a === "albums") { void reloadShares(); go({ n: "albums" }); } else go({ n: "account", open: a }); };
   const dismiss = (n: Notice) => {
     dismissed.current.add(n.id);
     setNotices((l) => l.filter((x) => x.id !== n.id));
@@ -162,6 +171,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       if (what.has("reviews")) jobs.push(loadReviews().catch(() => {}));
       if (what.has("index")) jobs.push(refreshIndex(true).catch(() => {}));
       if (what.has("notices")) jobs.push(refreshNotices());
+      // a pin changed on another device (contacts) changes how the shares check out
+      if (what.has("contacts")) jobs.push(loadContacts(true).catch(() => {}).then(() => reloadShares()));
+      else if (what.has("shares")) jobs.push(reloadShares());
       await Promise.all(jobs);
     });
     const stop = startLive({ onChange: (what) => sync.ping(what), probe: checkSession }); // the same account and session, or back to sign-in
@@ -180,6 +192,17 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const closeLb = () => { if (history.state?.cfLb) history.back(); else setLb(null); };
 
   const album = view.n === "album" ? albums.find((a) => a.id === view.id) : undefined;
+  const sharedNow = view.n === "shared" ? shares?.find((x) => x.id === view.id) : undefined;
+  // an own album that is shared opens as the shared album (its photos and the members' together)
+  useEffect(() => { if (view.n === "album" && ownShare(view.id)) setPage({ n: "shared", id: view.id }); }, [view, shares]);
+  // upkeep once the library, the albums and the shares are in (shares.ts upkeep): new keys due, shared copies of the
+  // details behind, photos an older app put into a shared album
+  const upkept = useRef(false);
+  useEffect(() => {
+    if (upkept.current || !items || !albumsLoaded || !shares?.length) return;
+    upkept.current = true;
+    upkeep(items, albums).then((r) => { if (r.rotations.length) setError(`“${r.rotations[0].share.name}” still needs its new key: ${r.rotations[0].error}`); }, () => {});
+  }, [items, albumsLoaded, shares]);
   // the people the Android app found in the library (not the trash): grouped in a worker, kept current
   const live = useMemo(() => new Set((items ?? []).filter((i) => !i.broken).map((i) => i.id)), [items]);
   const byId = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
@@ -220,8 +243,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     try {
       // progress at most 4 times a second: each update renders the upload list
       let shown = 0;
-      await uploadFile(j.file, (done, total) => { const now = Date.now(); if (now - shown >= 250 || done >= total) { shown = now; patch(j.key, { done, total }); } }, j.stop);
+      const id = await uploadFile(j.file, (done, total) => { const now = Date.now(); if (now - shown >= 250 || done >= total) { shown = now; patch(j.key, { done, total }); } }, j.stop);
       patch(j.key, { state: "done", done: j.file.size, total: j.file.size });
+      if (j.after) await j.after(id).catch((e) => setError(msg(e))); // in the library either way
       // reloading the whole list after every file would grow quadratically on a big import: at most every 5 seconds
       if (Date.now() - lastRefresh.current > 5000) { lastRefresh.current = Date.now(); await refreshItems(); refreshUsage(); }
     } catch (e) {
@@ -243,8 +267,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     for (const j of jobsRef.current) if (drop.has(j.key)) { j.stop.cancelled = true; if (j.state === "error") discardUpload(j.file, j.owner); }
     setJobs((js) => js.filter((j) => !drop.has(j.key)));
   };
-  const add = (files: FileList | File[]) => {
-    const fresh: Job[] = Array.from(files).map((file) => ({ key: nextKey.current++, owner: mem.me!.user.id, name: file.name, file, done: 0, total: file.size || 1, state: "queued", stop: { cancelled: false } }));
+  const add = (files: FileList | File[], after?: (id: string) => Promise<void>) => {
+    const fresh: Job[] = Array.from(files).map((file) => ({ key: nextKey.current++, owner: mem.me!.user.id, name: file.name, file, done: 0, total: file.size || 1, state: "queued", stop: { cancelled: false }, after }));
     setJobs((js) => [...js, ...fresh]);
     pump(fresh);
   };
@@ -325,8 +349,16 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   };
   const zip = (list: Item[], name: string) => guard(async () => { await downloadItems(list, name); setNote({ text: "Download starting." }); });
 
+  // photos going into a shared album: first the question about places and videos (share/ui.tsx AddDialog)
+  const [addShared, setAddShared] = useState<{ share: Share; items: Item[] } | null>(null);
+  const toShared = (sh: Share, ids: string[]) => {
+    const list = ids.map((id) => byId.get(id)).filter((i): i is Item => !!i);
+    if (list.length) setAddShared({ share: sh, items: list });
+  };
   const addIdsToAlbum = async (a: Album, ids: string[]) => {
     if (!ids.length) return;
+    const sh = ownShare(a.id);
+    if (sh) { toShared(sh, ids); return; }
     try { await addToAlbum(a.id, ids); await refreshAlbums(); endSelect(); setNote({ text: `Added ${ids.length} to “${a.name}”.` }); } catch (e) { setError(msg(e)); }
   };
   const addSelected = (a: Album) => addIdsToAlbum(a, [...selected]);
@@ -427,7 +459,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   useEffect(() => { if (!uploading) setUnfinished(unfinishedUploads().filter((n) => !active.some((j) => j.name === n))); }, [uploading]);
   const empty = items && items.length === 0 && active.length === 0;
   const libraryView = page.n === "timeline" || page.n === "favorites" || page.n === "archive" || page.n === "locked" || page.n === "albums" || page.n === "album" || page.n === "people" || page.n === "person" || page.n === "map" || page.n === "trash" || page.n === "trip";
-  const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity" }[adminSection] : album?.name ?? "Album";
+  const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
   const pct = usage && !usage.unlimited && usage.quota_bytes ? Math.min(100, Math.round((usage.used_bytes / usage.quota_bytes) * 100)) : 0;
 
   // the library is filtered 150 ms after typing stops, not on every key: matching a big library takes a moment.
@@ -624,6 +656,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     return () => clearTimeout(t);
   }, [note]);
 
+  // the albums others share with this account that it can add to
+  const joinedTargets = (shares ?? []).filter((x) => x.state === "joined" && x.canAdd && !x.problem);
   const ctxItems = (): MenuItem[] => {
     if (!ctx) return [];
     if (ctx.kind === "album") {
@@ -653,13 +687,14 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
         { label: lbl("Move out of locked folder"), icon: "lock", run: () => move(ids, "library") } as MenuItem,
         { label: lbl("Delete forever…"), icon: "trash", danger: true, run: () => { setSelectMode(true); setSelected(new Set(ids)); setConfirmPurge("selected"); } } as MenuItem];
     }
-    const albumSub: MenuItem[] = albums.map((a) => ({ label: a.name, icon: "albums", run: () => addIdsToAlbum(a, ids) }));
+    const albumSub: MenuItem[] = [...albums.map((a): MenuItem => ({ label: a.name, icon: ownShare(a.id) ? "users" : "albums", run: () => addIdsToAlbum(a, ids) })),
+      ...joinedTargets.map((sh): MenuItem => ({ label: sh.name, icon: "users", run: () => toShared(sh, ids) }))];
     const folderItems: MenuItem[] = [
       view.n === "archive" ? { label: lbl("Unarchive"), icon: "archive", run: () => move(ids, "library") } : { label: lbl("Archive"), icon: "archive", run: () => move(ids, "archive") },
       { label: lbl("Move to locked folder"), icon: "lock", run: () => move(ids, "locked") },
     ];
     return [...open, select,
-      ...(albums.length ? [{ label: lbl("Add to album"), icon: "folderPlus", sub: albumSub } as MenuItem] : []),
+      ...(albumSub.length ? [{ label: lbl("Add to album"), icon: "folderPlus", sub: albumSub } as MenuItem] : []),
       (ids.every((id) => byId.get(id)?.favorite)
         ? { label: lbl("Remove from favorites"), icon: "heart", run: () => favorite(ids, false) }
         : { label: lbl("Add to favorites"), icon: "heart", run: () => favorite(ids.filter((id) => !byId.get(id)?.favorite), true) }),
@@ -731,7 +766,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {!adminPage && <button class="btn" aria-label="Upload photos and videos" onClick={() => input.current?.click()}><Icon name="upload" /><span class="lbl">Upload</span></button>}
           <input ref={input} class="sr" type="file" multiple accept="image/*,video/*,.heic,.heif" tabIndex={-1} aria-label="Choose photos and videos"
             onChange={(e) => { const t = e.target as HTMLInputElement; if (t.files?.length) add(t.files); t.value = ""; }} />
-          <NoticesButton account={mem.me!.user.id} notices={notices} onAct={(n) => go({ n: "account", open: noticeAction(n).open })} onRemove={dismiss} onRemoveAll={dismissAll} />
+          <NoticesButton account={mem.me!.user.id} notices={notices} onAct={openNotice} onRemove={dismiss} onRemoveAll={dismissAll} />
           <div class="menuwrap">
             <button class="avatarbtn" ref={avatarBtn} aria-label="Account menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
               <span class="avatar" aria-hidden="true">{props.email.slice(0, 1).toUpperCase()}</span>
@@ -800,7 +835,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             </ul>
           )}
           <div class="pagehead">
-            {page.n === "album" && <button class="iconbtn" onClick={() => go({ n: "albums" })} aria-label="All albums"><Icon name="back" /></button>}
+            {(page.n === "album" || page.n === "shared") && <button class="iconbtn" onClick={() => go({ n: "albums" })} aria-label="All albums"><Icon name="back" /></button>}
             {page.n === "person" && <button class="iconbtn" onClick={() => go({ n: "people" })} aria-label="All people"><Icon name="back" /></button>}
             {page.n === "trip" && <button class="iconbtn" onClick={() => go({ n: "albums" })} aria-label="All albums"><Icon name="back" /></button>}
             {page.n === "recap" && <button class="iconbtn" onClick={() => go({ n: "timeline" })} aria-label="Back to the timeline"><Icon name="back" /></button>}
@@ -925,7 +960,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           )}
 
           {view.n === "albums" && !albumsLoaded && <Loading label="Opening your albums…" />}
-          {view.n === "albums" && albumsLoaded && <AlbumList onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "album", id })} albums={albums} items={items ?? []} hidden={hiddenIds} dropTarget={(a) => dropTarget((ids) => addIdsToAlbum(a, ids))} onOpen={(id) => go({ n: "album", id })} onCreated={(a) => { setAlbums((x) => [...x, a]); go({ n: "album", id: a.id }); }} setError={setError} />}
+          {view.n === "albums" && shares && <Invitations shares={shares} onOpen={(id) => go({ n: "shared", id })} setNote={(text) => setNote({ text })} />}
+          {view.n === "albums" && albumsLoaded && <AlbumList shared={(id) => !!ownShare(id)} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "album", id })} albums={albums} items={items ?? []} hidden={hiddenIds} dropTarget={(a) => dropTarget((ids) => addIdsToAlbum(a, ids))} onOpen={(id) => go({ n: "album", id })} onCreated={(a) => { setAlbums((x) => [...x, a]); go({ n: "album", id: a.id }); }} setError={setError} />}
+          {view.n === "albums" && shares && <SharedWithMe shares={shares} onOpen={(id) => go({ n: "shared", id })} />}
           {view.n === "albums" && albumsLoaded && memOn && <TripCards trips={trips} albums={albums} onOpen={(key) => go({ n: "trip", key })} />}
 
           {view.n === "trip" && !trip && (trips === null || !items ? <Loading label="Opening the trip…" /> : <p>This trip is no longer in your library. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>)}
@@ -950,11 +987,20 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             </>
           )}
 
+          {view.n === "shared" && !sharedNow && (shares === null ? <Loading label="Opening the album…" /> : <p>You're no longer in this album. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>)}
+          {view.n === "shared" && sharedNow?.problem && (
+            <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Compare your safety code with them under Albums before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
+          )}
+          {view.n === "shared" && sharedNow && !sharedNow.problem && sharedNow.state !== "invited" && (
+            <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} upload={(files, after) => add(files, after)}
+              onLeft={() => go({ n: "albums" })} onAlbumChanged={() => { refreshAlbums(); }} setNote={(text) => setNote({ text })} setError={setError} />
+          )}
           {view.n === "album" && !album && !albumsLoaded && <Loading label="Opening the album…" />}
           {view.n === "album" && !album && albumsLoaded && <p>This album no longer exists. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>}
           {view.n === "album" && album && (
             <>
               <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)}
+                share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id }); }} />}
                 onRename={(n) => setAlbums((x) => x.map((a) => (a.id === album.id ? { ...a, name: n } : a)))}
                 onDeleted={() => { setAlbums((x) => x.filter((a) => a.id !== album.id)); go({ n: "albums" }); }} setError={setError} />
               {!items ? <Loading label="Opening the album…" /> : shown.length === 0 ? (
@@ -1017,7 +1063,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             <button class="btn secondary small warn" aria-label="Delete forever…" disabled={selected.size === 0} onClick={() => setConfirmPurge("selected")}><Icon name="trash" size={18} /><span class="lbl">Delete forever…</span><span class="lbls">Delete</span></button>
           ))}
           {picker && (
-            <AlbumPicker albums={albums} onPick={addSelected} setError={setError}
+            <AlbumPicker albums={albums} others={joinedTargets} onOther={(sh) => { setPicker(false); toShared(sh, [...selected]); }} onPick={addSelected} setError={setError}
               onCreated={async (a) => { setAlbums((x) => [...x, a]); await addSelected(a); }} />
           )}
         </div>
@@ -1030,6 +1076,10 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
         ...(narrow ? [{ label: "Download as ZIP", icon: "download", run: () => zip(pickedItems(), "Cipherfilm") } as MenuItem] : []),
       ]} />}
       {ctx && libraryView && <ContextMenu x={ctx.x} y={ctx.y} title={ctx.kind === "album" ? "Album actions" : "Photo actions"} items={ctxItems()} onClose={() => setCtx(null)} />}
+      {addShared && (
+        <AddDialog share={addShared.share} items={addShared.items} onClose={() => setAddShared(null)}
+          onDone={async ({ plan, places }) => { const n = await addToShared(addShared.share, plan, places); await refreshAlbums(); endSelect(); setAddShared(null); setNote({ text: n ? `Added ${n} to “${addShared.share.name}”.` : "Nothing was added." }); }} />
+      )}
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
       {report && <ReportDialog serverVersion={mem.me?.server_version} onClose={() => setReport(false)} />}
 
@@ -1174,7 +1224,7 @@ function NewAlbumForm(p: { onCreated: (a: Album) => void; setError: (m: string) 
   );
 }
 
-function AlbumList(p: { onContext: (id: string, e: MouseEvent) => void; albums: Album[]; items: Item[]; hidden: Set<string>; dropTarget: (a: Album) => Record<string, unknown>; onOpen: (id: string) => void; onCreated: (a: Album) => void; setError: (m: string) => void }) {
+function AlbumList(p: { shared: (id: string) => boolean; onContext: (id: string, e: MouseEvent) => void; albums: Album[]; items: Item[]; hidden: Set<string>; dropTarget: (a: Album) => Record<string, unknown>; onOpen: (id: string) => void; onCreated: (a: Album) => void; setError: (m: string) => void }) {
   const byId = useMemo(() => new Map(p.items.map((i) => [i.id, i])), [p.items]);
   return (
     <div>
@@ -1191,7 +1241,7 @@ function AlbumList(p: { onContext: (id: string, e: MouseEvent) => void; albums: 
                 <button class="albumcard" onClick={() => p.onOpen(a.id)} onContextMenu={(e) => { e.preventDefault(); p.onContext(a.id, e); }} {...(p.dropTarget(a) as object)}>
                   <span class="cover">{cover ? <Tile plain item={cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /> : <span class="ph" aria-hidden="true" />}</span>
                   <span class="aname" dir="auto">{a.name}</span>
-                  <span class="small">{n} {n === 1 ? "item" : "items"}</span>
+                  <span class="small">{p.shared(a.id) && <><Icon name="users" size={14} /><span class="sr">Shared. </span></>}{n} {n === 1 ? "item" : "items"}</span>
                 </button>
               </li>
             );
@@ -1203,12 +1253,13 @@ function AlbumList(p: { onContext: (id: string, e: MouseEvent) => void; albums: 
   );
 }
 
-function AlbumPicker(p: { albums: Album[]; onPick: (a: Album) => void; onCreated: (a: Album) => void; setError: (m: string) => void }) {
+function AlbumPicker(p: { albums: Album[]; others: Share[]; onOther: (s: Share) => void; onPick: (a: Album) => void; onCreated: (a: Album) => void; setError: (m: string) => void }) {
   return (
     <div class="picker">
-      {p.albums.length > 0 && (
+      {p.albums.length + p.others.length > 0 && (
         <ul class="pickerlist" aria-label="Choose an album">
           {p.albums.map((a) => <li key={a.id}><button class="btn secondary small" onClick={() => p.onPick(a)}>{a.name}</button></li>)}
+          {p.others.map((s) => <li key={s.id}><button class="btn secondary small" onClick={() => p.onOther(s)}><Icon name="users" size={16} />{s.name}</button></li>)}
         </ul>
       )}
       <NewAlbumForm onCreated={p.onCreated} setError={p.setError} label="picker" />
@@ -1216,7 +1267,7 @@ function AlbumPicker(p: { albums: Album[]; onPick: (a: Album) => void; onCreated
   );
 }
 
-function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void }) {
+function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void; share?: any }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(p.album.name);
   const [confirm, setConfirm] = useState(false);
@@ -1233,6 +1284,7 @@ function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onRena
         <>
           <div class="row">
             <button class="btn secondary small" onClick={() => setEditing(true)}><Icon name="edit" size={18} />Rename</button>
+            {p.share}
             {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
             <button class="btn secondary small" onClick={() => setConfirm(true)}><Icon name="trash" size={18} />Delete album…</button>
           </div>

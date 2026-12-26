@@ -23,6 +23,8 @@ import * as tf from "./twofactor";
 import * as pk from "./passkeys";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unusedDevices } from "./devices";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
+import { onSigState, replaceSigKey, sigState } from "./sigkey";
+import { contactList, contactsRolledBack, loadContacts, onContacts, ownFingerprint } from "./contacts";
 
 type Nav = (to: string) => void;
 
@@ -203,6 +205,7 @@ export function Account({ open }: { open?: string }) {
       <ChangePassword open={open === "password" || changed} changed={changed} onKey={(k) => { setChanged(false); setPwKit(k); }} />
       <ReloadPanel />
       <DevicesPanel open={open === "devices"} />
+      {mem.me!.sharing !== undefined && <SharingPanel open={open === "sharing"} />}
       <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
       {/* the sources ask to be named: GeoNames (CC BY 4.0) for the place names, always used; OpenStreetMap (ODbL) for the map */}
@@ -903,6 +906,52 @@ function SearchPanel() {
   );
 }
 
+/** Sharing (docs/SHARING.md §2): this account's fingerprint, the people whose keys it pinned, and the warnings: the
+ *  server's copy of the signing key isn't this account's (put the right one back), the pins were rolled back. */
+function SharingPanel({ open }: { open?: boolean }) {
+  const [state, setState] = useState(sigState());
+  const [, tick] = useState(0);
+  const [fp, setFp] = useState<string[]>([]);
+  const [fixing, setFixing] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    const a = onSigState(() => setState(sigState()));
+    const b = onContacts(() => tick((n) => n + 1));
+    ownFingerprint().then(setFp, () => {});
+    loadContacts().catch((e) => setErr(e instanceof Error ? e.message : "Couldn't load your contacts."));
+    return () => { a(); b(); };
+  }, []);
+  const list = contactList();
+  const off = mem.me!.sharing === false;
+  return (
+    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" ? "Your sharing key needs attention" : `${list.length} ${list.length === 1 ? "contact" : "contacts"}`} open={open || state === "mismatch" || undefined}>
+      {state === "mismatch" && (
+        <div class="warning" role="alert">
+          <p><strong>Your sharing key on the server isn't the one your devices make.</strong> Someone with access to the server may have changed it, so people who share with you could be sending to the wrong key. Put your own key back.</p>
+          {fixing ? <ProofForm intro="" submit="Put my key back" second={!!mem.me!.two_factor} passkey={false} onSubmit={async (proof) => { await replaceSigKey(proof); setFixing(false); }} onCancel={() => setFixing(false)} />
+            : <button class="btn small" onClick={() => setFixing(true)}>Put my key back…</button>}
+        </div>
+      )}
+      {contactsRolledBack() && <p class="warning small" role="alert">The server sent an older copy of your contacts than this browser has seen. This browser's copy is used.</p>}
+      {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
+      <p>Your sharing fingerprint. People who share with you can compare the safety code shown next to your name with theirs.</p>
+      <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
+      <h3>Contacts</h3>
+      <ErrorLine text={err} />
+      {list.length === 0 ? <p class="small">No one yet. People you share with, or who share with you, show up here.</p> : (
+        <ul class="people">
+          {list.map((c) => (
+            <li key={c.userId} class="person">
+              <span class="avatar" aria-hidden="true">{c.email.slice(0, 1).toUpperCase()}</span>
+              <div class="pmain"><strong class="email">{c.email}</strong><span class="pmeta">{c.compared ? <span class="pill active">Safety code compared</span> : <span class="pill">Not compared</span>}<span class="small">Since {new Date(c.at * 1000).toLocaleDateString()}</span></span></div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Acc>
+  );
+}
+
 function Acc(p: { icon: IconName; title: string; sub: string; children: any; open?: boolean }) {
   // opened (and shown) when a notice led here ("Review devices")
   const ref = useRef<HTMLDetailsElement>(null);
@@ -1033,6 +1082,10 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
     changed();
   };
   const me = mem.me!.user.id;
+  // sharing (docs/SHARING.md §16): on or off for the server, and per account; an older server has neither
+  const [sharing, setSharing] = useState<{ enabled: boolean; off: Set<string> } | null>(null);
+  const loadSharing = () => api<{ enabled: boolean; users_off?: { id: string }[] }>("GET", "/api/admin/sharing").then((r) => setSharing({ enabled: r.enabled, off: new Set((r.users_off ?? []).map((u) => u.id)) }), () => setSharing(null));
+  useEffect(() => { void loadSharing(); }, []);
   const stored = users.reduce((n, u) => n + u.used_bytes, 0);
   const items = users.reduce((n, u) => n + u.item_count, 0);
   return (
@@ -1088,10 +1141,16 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
               <span class="avatar" aria-hidden="true">{u.email.slice(0, 1).toUpperCase()}</span>
               <div class="pmain">
                 <strong class="email">{u.email}</strong>
-                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span><span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">sign-in passkey</span>}<span class="small">{ago(u.last_login_at)}</span></span>
+                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span>{sharing?.off.has(u.id) && <span class="pill disabled">sharing off</span>}<span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">sign-in passkey</span>}<span class="small">{ago(u.last_login_at)}</span></span>
                 <Storage u={u} onSaved={changed} />
               </div>
               <div class="pactions">
+                {sharing && confirm !== u.id && (
+                  <button class="btn secondary small" aria-pressed={!sharing.off.has(u.id)} title="Whether this account can share albums and be invited. Albums shared before stay readable."
+                    onClick={() => act(async () => { await api("PATCH", `/api/admin/users/${u.id}/sharing`, { enabled: sharing.off.has(u.id) }); await loadSharing(); })}>
+                    <Icon name="users" size={18} />{sharing.off.has(u.id) ? "Allow sharing" : "Turn off sharing"}<span class="sr"> for {u.email}</span>
+                  </button>
+                )}
                 {/* off for everyone by default; the person still turns it on in their app. Admins may allow it for themselves. */}
                 {confirm !== u.id && (
                   <button class="btn secondary small" aria-pressed={u.nsfw} title="Lets the person turn off the filter that leaves explicit photos out of search (not in the Android app from the app store). Off for everyone by default."
@@ -1147,6 +1206,16 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
             </dl>
           </>
         ) : <Loading inline label="Checking…" />}
+        {sharing && (
+          <div class="switchrow">
+            <h3>Sharing</h3>
+            {actError && <p class="error" role="alert">{actError}</p>}
+            <p class="small">{sharing.enabled ? "People can share albums with others on this server." : "Off: nothing new can be shared. Albums shared before stay readable, but can't grow."} Administrators can't see what is shared.</p>
+            <button class="btn secondary small" aria-pressed={sharing.enabled} onClick={() => act(async () => { await api("PATCH", "/api/admin/sharing", { enabled: !sharing.enabled }); await loadSharing(); })}>
+              <Icon name="users" size={18} />{sharing.enabled ? "Turn off sharing" : "Turn on sharing"}
+            </button>
+          </div>
+        )}
       </section>)}
       {section === "activity" && (
       <section class="panel" aria-labelledby="act-h">

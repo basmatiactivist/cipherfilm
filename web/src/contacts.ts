@@ -193,6 +193,6 @@ export function forgetContacts(): void {
 /** At sign-out: this browser's copies of the pins go too. */
 export function forgetDeviceContacts(): void {
   try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith(STORE)) localStorage.removeItem(k);
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith(STORE)) localStorage.removeItem(k); }
   } catch { /* storage off */ }
 }

@@ -18,7 +18,10 @@ Every release has both for macOS (`darwin-arm64` for Apple silicon, `darwin-amd6
 
 - `--server https://photos.example.com --email you@example.org`. Only `https://` addresses; the certificate is
   checked. For a server with its own certificate authority add `--ca-file ca.pem`; there is no switch that turns the
-  check off. Redirects are not followed, so the password proof only ever goes to `--server`.
+  check off. Redirects are not followed, so the password proof only ever goes to `--server`. Only TLS 1.3: with
+  Go's default settings the tool offers the post-quantum hybrid key exchange X25519MLKEM768 first, which current
+  Caddy, Cloudflare and Tailscale Serve take, so a recorded session can't be opened by a future quantum computer. A
+  server or proxy that speaks only TLS 1.2 is refused.
 - The password is asked for (nothing is shown), or read from a file with `--password-file`. It is never taken from
   the command line. (`import` still reads `CIPHERFILM_PASSWORD` for older scripts; `export` does not.)
 - With two-step sign-in on, it asks for the code from your authenticator app; a recovery code works too. Passkeys

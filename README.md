@@ -56,7 +56,8 @@ too.
   but never read any.
 - **Post-quantum.** What is sealed to a public key (the background backup, the search index and the Android app's
   passkey step through the browser) uses X-Wing, X25519 together with ML-KEM-768, so a copy of the server's data kept
-  until quantum computers exist can't open it; what an earlier version sealed with X25519 alone is sealed again.
+  until quantum computers exist can't open it. Nothing is sealed with X25519 alone any more (the server refuses it),
+  and what an earlier version sealed that way is sealed again.
   Everything else is symmetric encryption (XChaCha20-Poly1305, Argon2id), which quantum computers don't break
   ([docs/CRYPTO.md](docs/CRYPTO.md) §3, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
 - **Shared albums and links, post-quantum.** Share an album with people on your server by e-mail: they can view, or
@@ -191,9 +192,12 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   in the browser.
 - No server-side thumbnails or transcoding (the server can't see the content). iPhone HEVC videos don't play in every
   browser.
-- Post-quantum only as far as the app goes: HTTPS (TLS) is up to your reverse proxy. And a copy of the server's data
-  taken before an earlier version's X25519-only items were sealed again stays as open to a future quantum computer as
-  it was.
+- Post-quantum only as far as the app goes: HTTPS (TLS) is up to your reverse proxy (the `cipherfilm` command-line
+  tool uses TLS 1.3 only and offers a post-quantum key exchange). A copy of the server's data taken before an earlier
+  version's X25519-only items were sealed again stays as open to a future quantum computer as it was. Two signatures
+  stay classical, because the platforms offer nothing else yet: the Android app's own signature (RSA or EC) and the
+  signatures of passkeys. That is accepted: a signature hides nothing a recording could reveal later, so forging one
+  would take a quantum computer at the time of the attack ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
 - Not tested at large scale (tens of thousands of photos).
 
 Don't rely on it where losing or leaking the data would be catastrophic, and keep your own backups.

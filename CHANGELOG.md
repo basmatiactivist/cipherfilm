@@ -54,6 +54,15 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web: changes (a date, a place, a crop, the archive or the locked folder) are no longer written into a photo whose
   key is only sealed to the account's public key, as the Android app already refused: anyone with that key could have
   added it. Change such a photo on the device that uploaded it (docs/THREAT_MODEL.md).
+- Post-quantum only: nothing is sealed with X25519 alone any more. The Android background backup and search
+  indexer pause, and say why, until the phone has the account's post-quantum key (open the app once) and the server
+  takes it; the server refuses new photos and index entries sealed the old way, so Android apps before 2.15.0 must be
+  updated to back up. New accounts get their post-quantum key at once. Photos sealed before still open
+  (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Android: search no longer writes index entries sealed the old way when the server reports another account id.
+- Command-line tool: TLS 1.3 only, with the post-quantum key exchange first (docs/TOOLS.md).
+- The passkey step through the browser keeps its older one-time key for 2.15.0 apps and servers in this release
+  only; the next release removes it.
 - More automatic checks of the code: CodeQL now also reads the Android app's native Kotlin code, the Go tests run
   with the race detector, every change is checked for known vulnerabilities in the Go code's dependencies
   (govulncheck), and the parsers of the server and the command-line tools are fuzzed every week.

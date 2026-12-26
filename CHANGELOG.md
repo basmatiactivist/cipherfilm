@@ -13,6 +13,10 @@ version into the GitHub release notes, so a release cannot be published without 
   week; it can be turned off for good (docs/SEARCH.md).
 - Android: the auto-lock choice says that "Immediately" or locking when the screen turns off protects best.
 
+### Changed
+- libsodium 1.0.23 on the web (libsodium.js 0.9.0) and in the Android app, with its post-quantum signatures
+  (ML-DSA-44), the base for sharing (docs/SHARING.md section 11). Nothing changes for you yet.
+
 ### Security
 - Changing your password in the browser now also gives you a new recovery key, shown before the change is saved; the
   old recovery key stops working, also one someone else made (docs/CRYPTO.md, docs/THREAT_MODEL.md).

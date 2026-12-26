@@ -91,6 +91,12 @@ holds while either Ed25519 or ML-DSA-44 holds. ML-DSA-44 (NIST category 2) is th
 has; that is enough next to the 256-bit symmetric layer, because a signature only has to resist forgery at the time it
 is checked and pinned, not for decades of stored data. Labels: `cipherfilm/identity/v1`, `cipherfilm/roster/v1`.
 
+Built in WP0 (`web/src/crypto/sign.ts`, `tools/*/sign.go`). A label is printable ASCII without NUL, so it can't run
+into the payload. Integers in all payloads of this spec (`u16`, `u32`, `u64`) are **big-endian**, as in the segment
+associated data (docs/CRYPTO.md). libsodium's ML-DSA-44 signing is hedged (randomised, FIPS 204's default): the same
+message signed twice gives two different ML-DSA halves, both valid. Only the Ed25519 half is deterministic, so the
+vectors (§13.2) pin the keys and the Ed25519 half byte for byte and check the ML-DSA half by verifying it.
+
 ### 2.3 Identity statement
 
 Ties the signing key to the account's other public keys, so a contact who pinned `sig_pubkey` can trust the X-Wing key
@@ -825,6 +831,21 @@ adopt is **2026-12-29**; the pins watcher opens its issue then. Crypto library u
   `crypto_pqsign_mldsa44_seed_keypair(seed)`, `crypto_pqsign_mldsa44_detached(msg, sk, ctx?)`,
   `crypto_pqsign_mldsa44_verify_detached(sig, msg, pk, ctx?)`) and write them into `sign.ts`.
 
+**Done in WP0 (2026-12-26).** Findings:
+- The wrappers convert plain numbers to BigInt themselves; their public types take `number | bigint` only for
+  `crypto_kdf_derive_from_key`'s subkey id and the `_xor_ic` counters, and return no BigInt. The checks are the same
+  as in 0.8.4 (a number subkey id must be 0 to 2^31 − 1, larger ones only as BigInt; no caller uses one). The whole
+  suite passes unchanged, and `crypto_kdf_derive_from_key` and `crypto_pwhash` (sumo) give 1.0.22's known answers
+  with numbers (sodium.test.ts). **No adapter** in `sodium.ts`; a comment there says why.
+- Both packages ship their own TypeScript types now, which include the new functions, so
+  `@types/libsodium-wrappers-sumo` (0.8.2, stale) is removed and `vendor.d.ts` needs nothing. e2e's helper copy of
+  libsodium-wrappers-sumo moved to 0.9.0 too.
+- Names: `crypto_pqsign_mldsa44_seed_keypair(seed)` → `{publicKey, privateKey, keyType: "ml-dsa-44"}`, the context
+  variants are separate functions: `crypto_pqsign_mldsa44_detached_ctx(msg, ctx, sk)` and
+  `crypto_pqsign_mldsa44_verify_detached_ctx(sig, msg, ctx, pk)` (ctx a string or bytes, at most 255).
+- Bundle (vite build): main chunk 693.2 → 750.2 KB (gzip 243.6 → 260.0 KB, +16.4 KB), Service Worker 447.6 →
+  505.0 KB (gzip 158.8 → 174.7 KB), kdf worker (sumo) 535.0 → 612.3 KB (gzip 188.8 → 215.9 KB).
+
 ### 11.2 Android
 
 - `mobile/modules/cf-native/scripts/build-libsodium.sh`: `VERSION=1.0.23` and its `SHA256`, checked with the
@@ -837,6 +858,14 @@ adopt is **2026-12-29**; the pins watcher opens its issue then. Crypto library u
 - CI caches the built library by version: the cache key follows `VERSION`, so the first build after the bump builds
   it once.
 
+**Done in WP0.** `SHA256=7a43b975…47adf4` of `libsodium-1.0.23.tar.gz`, whose minisign signature (libsodium's key,
+trusted comment `file:libsodium-1.0.23.tar.gz`, timestamp 2026-12-22) verified. The script built `arm64-v8a` with NDK
+30.0.16248370 locally, its checks passing; the six functions are exported. The Kotlin bindings take `siglen_p` as a
+null `LongArray?` like the module's other `*_p` outputs (the size is fixed). As a cross-check, a small C program on
+libsodium 1.0.23 (the same source, built for the Mac) derives the vectors' public keys from their seeds and verifies
+the web's signatures with exactly the calls the Kotlin module makes. The Kotlin code itself is compiled and run only
+by the Android CI build and the central emulator check.
+
 ### 11.3 Go (server and tools)
 
 Go 1.27 (which the project uses) has `crypto/mldsa` in the standard library (`NewPublicKey(MLDSA44(), pk)`,
@@ -847,6 +876,10 @@ tests and in WP8. Go never signs.
 A check in WP0: the ML-DSA public key libsodium makes from a seed must equal `mldsa.NewPrivateKey(MLDSA44(), seed)
 .PublicKey()` in Go (FIPS 204 key generation from ξ). If they differ, nothing breaks (Go only verifies, with the
 published key bytes), but the vectors then pin the libsodium key and the doc says so.
+
+**Checked in WP0: they are equal.** `mldsa.NewPrivateKey(mldsa.MLDSA44(), mlSeed).PublicKey().Bytes()` equals the
+ML-DSA half of the vectors' `sig_pubkey` made by libsodium.js, and `ed25519.NewKeyFromSeed(edSeed)` its Ed25519 half
+(`TestSignKeysFromMaster` in both tools). Both tools' `go.mod` say `go 1.27.0` now (`crypto/mldsa` is new in 1.27).
 
 ### 11.4 Cost
 

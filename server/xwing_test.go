@@ -3,8 +3,10 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -34,8 +36,19 @@ func (e *env) readyItemWithKey(c *client, key string) string {
 	e.t.Helper()
 	id := e.newItem(c, 10)
 	c.put("/api/items/"+id+"/segments/0", randBytes(int(cipherLen(10))))
-	if code, out := c.do("POST", "/api/items/"+id+"/finalize", map[string]any{"wrapped_item_key": key, "meta_enc": rb(80)}, true); code != 200 {
+	// a version-2 key is no longer taken at finalize (sealedV2Retired): one stored by an earlier version, put in
+	// place directly, with the bytes it counts as it did then
+	up := key
+	if sealedV2(key) {
+		up = keyOf(1, wrappedLen)
+	}
+	if code, out := c.do("POST", "/api/items/"+id+"/finalize", map[string]any{"wrapped_item_key": up, "meta_enc": rb(80)}, true); code != 200 {
 		e.t.Fatalf("finalize %d %v", code, out)
+	}
+	if up != key {
+		if _, err := e.app.db.Exec(`UPDATE items SET wrapped_item_key=?, stored_bytes=stored_bytes+? WHERE id=?`, key, len(key)-len(up), id); err != nil {
+			e.t.Fatal(err)
+		}
 	}
 	return id
 }
@@ -407,5 +420,50 @@ func TestRestoreKeepsTheKEMPubkey(t *testing.T) {
 		if err != nil || u.KEMPubkey != want {
 			t.Fatalf("%s after the restore: %v", email, err)
 		}
+	}
+}
+
+// Version 2 (X25519 alone) is retired for new blobs: a new item key or index entry sealed that way is refused with
+// sealed_v2_retired, and nothing is stored. Those stored before stay listed and served, and a version-2 item key can
+// still be moved to version 1 or 3.
+func TestNewVersion2BlobsAreRefused(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	admin.do("PUT", "/api/me/indexer", nil, true)
+	id := e.newItem(admin, 10)
+	admin.put("/api/items/"+id+"/segments/0", randBytes(int(cipherLen(10))))
+	if code, out := admin.do("POST", "/api/items/"+id+"/finalize", map[string]any{"wrapped_item_key": keyOf(2, sealedItemKeyLen), "meta_enc": rb(80)}, true); code != 400 || out["code"] != "sealed_v2_retired" {
+		t.Fatalf("v2 item key: %d %v", code, out)
+	}
+	// the upload stays open: finished with a version 3 key
+	v := xwingVectors(t)
+	if code, out := admin.do("POST", "/api/items/"+id+"/finalize", map[string]any{"wrapped_item_key": v["wrapped_item_key"], "meta_enc": rb(80)}, true); code != 200 {
+		t.Fatalf("v3 after a refused v2: %d %v", code, out)
+	}
+	if code, out := admin.do("PUT", "/api/items/"+id+"/index", map[string]any{"data_enc": keyOf(2, 600), "model": "laionb32/1"}, true); code != 400 || out["code"] != "sealed_v2_retired" {
+		t.Fatalf("v2 index entry: %d %v", code, out)
+	}
+	if _, out := admin.do("GET", "/api/index?since=0", nil, false); len(out["entries"].([]any)) != 0 {
+		t.Fatalf("a refused entry was stored: %v", out)
+	}
+	if code, _ := admin.do("PUT", "/api/items/"+id+"/index", map[string]any{"data_enc": v["index_entry"], "model": "laionb32/1"}, true); code != 200 {
+		t.Fatalf("v3 index entry: %d", code)
+	}
+
+	// stored before: still listed and served as they are, and the key can still move off version 2
+	old := keyOf(2, sealedItemKeyLen)
+	id2 := e.readyItemWithKey(admin, old)
+	oldEntry := keyOf(2, 600)
+	if _, err := e.app.db.Exec(`INSERT INTO item_index(item_id,user_id,model,data_enc,updated_at) SELECT ?,user_id,?,?,1 FROM items WHERE id=?`, id2, indexFamily, oldEntry, id2); err != nil {
+		t.Fatal(err)
+	}
+	if _, out := admin.do("GET", "/api/items", nil, false); !strings.Contains(fmt.Sprint(out["items"]), old) {
+		t.Fatal("the stored v2 key isn't listed")
+	}
+	if _, out := admin.do("GET", "/api/index?since=0", nil, false); !strings.Contains(fmt.Sprint(out["entries"]), oldEntry) {
+		t.Fatalf("the stored v2 entry isn't served: %v", out)
+	}
+	if code, out := admin.do("POST", "/api/items/"+id2+"/rewrap", map[string]any{"wrapped_item_key": keyOf(1, wrappedLen)}, true); code != 204 {
+		t.Fatalf("rewrap of a stored v2 key: %d %v", code, out)
 	}
 }

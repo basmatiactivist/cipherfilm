@@ -111,6 +111,12 @@ func (a *App) putIndex(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 		fail(w, 400, "invalid request")
 		return
 	}
+	// a new entry sealed to X25519 alone (version 2) is refused, as new item keys are (keys.go sealedV2Retired); those
+	// stored before stay and are served, and the indexing phone seals them again with version 3
+	if sealedV2(req.DataEnc) {
+		sealedV2Retired(w)
+		return
+	}
 	// An older app that still computes MobileCLIP's entries (or, before 1.9.0, untagged ones) may no longer
 	// write them. It is told, as when another device indexes, to stop indexing, so it doesn't run its model on every
 	// photo only to be refused; and if it was the indexing device, it no longer is, so an updated device of the person

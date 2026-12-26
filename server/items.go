@@ -646,6 +646,10 @@ func (a *App) finalizeItem(w http.ResponseWriter, r *http.Request, u *user, s *s
 		return
 	}
 	meta, err := b64.DecodeString(req.MetaEnc)
+	if sealedV2(req.WrappedItemKey) {
+		sealedV2Retired(w)
+		return
+	}
 	badKey := !itemKeyOK(req.WrappedItemKey)
 	if badKey || err != nil || len(meta) < 1+24+16 || len(meta) > maxMetaBytes {
 		fail(w, 400, "invalid request")

@@ -26,18 +26,22 @@ function half(f: number): number {
 }
 const fp16 = (v: number[]) => { const out = new Uint8Array(v.length * 2); v.forEach((f, i) => { const h = half(f); out[2 * i] = h & 255; out[2 * i + 1] = h >> 8; }); return out; };
 
-/** Writes an index entry as the apps do: 0x02 ‖ crypto_box_seal(item id ‖ pad512(JSON)). */
+/** Writes an index entry as the apps do: version 3, sealed to the account's X-Wing key (web/src/crypto/sealed.ts):
+ *  3 ‖ X-Wing ct ‖ nonce ‖ XChaCha20-Poly1305(item id ‖ pad512(JSON), ad "sealed/index", KDF(ss, "SEALEDV3", 1)).
+ *  The server refuses new version 2 entries (X25519 alone). The X-Wing key is the one the browser set after unlocking. */
 async function putEntry(page: Page, me: { pubkey: string; csrf: string }, item: string, m: string, clip: number[], more: Record<string, string> = {}) {
   await sodium.ready;
   const s = sodium, v = s.base64_variants.URLSAFE_NO_PADDING;
+  await expect.poll(async () => ((await (await page.request.get("/api/me")).json()).kem_pubkey ?? "").length, { timeout: 15_000 }).toBeGreaterThan(0);
+  const kemPk = s.from_base64((await (await page.request.get("/api/me")).json()).kem_pubkey, v);
   const json = s.pad(s.from_string(JSON.stringify({ v: 1, m, clip: s.to_base64(fp16(clip), v), ...more })), 512);
   const pt = new Uint8Array(16 + json.length);
   pt.set(s.from_hex(item));
   pt.set(json, 16);
-  const sealed = s.crypto_box_seal(pt, s.from_base64(me.pubkey, v));
-  const blob = new Uint8Array(1 + sealed.length);
-  blob[0] = 2;
-  blob.set(sealed, 1);
+  const { ciphertext, sharedSecret } = s.crypto_kem_xwing_enc(kemPk);
+  const nonce = s.randombytes_buf(24);
+  const ct = s.crypto_aead_xchacha20poly1305_ietf_encrypt(pt, s.from_string("sealed/index"), null, nonce, s.crypto_kdf_derive_from_key(32, 1, "SEALEDV3", sharedSecret));
+  const blob = new Uint8Array([3, ...ciphertext, ...nonce, ...ct]);
   // one device indexes (docs/SEARCH.md): this browser takes that over, as "Index here" in an app does
   expect((await page.request.put("/api/me/indexer", { headers: { "X-CSRF-Token": me.csrf } })).ok()).toBeTruthy();
   const r = await page.request.put(`/api/items/${item}/index`, { headers: { "X-CSRF-Token": me.csrf }, data: { data_enc: s.to_base64(blob, v), model: m } }); // the tag in the clear, as the apps send it
@@ -247,9 +251,9 @@ test.describe.serial("search by what is in a photo", () => {
 
 // Post-quantum sealed keys (docs/CRYPTO.md section 3, version 3): the phone's background backup seals new item keys to
 // the account's X-Wing key, which the browser sets on the server after unlocking (kem_pubkey). An item sealed that way
-// shows like any other. One sealed the old way (version 2, X25519 only) shows too, but the browser never wraps it again
-// as version 1: anyone with the public key (the server too) can make a version 2 key, and a version 1 key would pass
-// such an item off as made by the owner's own devices.
+// shows like any other, and the browser never wraps it again as version 1: anyone with the public key (the server too)
+// can make a sealed key, and a version 1 key would pass such an item off as made by the owner's own devices. A new key
+// sealed the old way (version 2, X25519 only) is refused by the server; ones stored before still open (unit tests).
 test.describe.serial("item keys sealed to the account", () => {
   const b64 = (u: Uint8Array) => sodium.to_base64(u, sodium.base64_variants.URLSAFE_NO_PADDING);
   const unb64 = (t: string) => sodium.from_base64(t, sodium.base64_variants.URLSAFE_NO_PADDING);
@@ -274,7 +278,8 @@ test.describe.serial("item keys sealed to the account", () => {
     return new Uint8Array([...header, ...ct]);
   }
 
-  /** The item key as the background backup seals it: version 2 to the X25519 key, version 3 to the X-Wing key. */
+  /** The item key as the background backup seals it: version 3 to the X-Wing key (version 2, X25519 alone, as
+   *  apps before 2.15.0 did: the server refuses it now). */
   function sealKey(version: 2 | 3, itemKey: Uint8Array, id: string, me: { pubkey: string; kem_pubkey: string }) {
     const pt = new Uint8Array([...itemKey, ...sodium.from_hex(id)]);
     if (version === 2) return new Uint8Array([2, ...sodium.crypto_box_seal(pt, unb64(me.pubkey))]);
@@ -295,7 +300,11 @@ test.describe.serial("item keys sealed to the account", () => {
     const now = Date.now();
     const meta = sodium.pad(sodium.from_string(JSON.stringify({ name, mime: "image/png", size: plain.length, lastModified: now, capture_ts: now })), 256);
     const f = await page.request.post(`/api/items/${id}/finalize`, { headers: H, data: { wrapped_item_key: b64(sealKey(version, itemKey, id, me)), meta_enc: b64(wrap(meta, kdf(itemKey, "ITEMMETA", 0), "meta", id)) } });
-    expect(f.ok()).toBeTruthy();
+    if (!f.ok()) {
+      const why = await f.text();
+      await page.request.delete(`/api/items/${id}`, { headers: H }).catch(() => {}); // the unfinished upload goes
+      throw new Error(`finalize ${f.status()}: ${why}`);
+    }
     return id;
   }
 
@@ -310,7 +319,7 @@ test.describe.serial("item keys sealed to the account", () => {
     }
   }
 
-  test("a version 3 key shows; a version 2 key shows and stays version 2", async ({ browser }) => {
+  test("a version 3 key shows and stays version 3; a new version 2 key is refused", async ({ browser }) => {
     test.setTimeout(120_000);
     await sodium.ready;
     const ctx = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
@@ -325,29 +334,26 @@ test.describe.serial("item keys sealed to the account", () => {
     expect((await page.request.put("/api/me/kem-pubkey", { headers: { "X-CSRF-Token": me.csrf }, data: { kem_pubkey: b64(new Uint8Array(32)) } })).status()).toBe(400);
 
     const v3 = await upload(page, me, 3, "sealed-v3.png");
-    const v2 = await upload(page, me, 2, "sealed-v2.png");
     expect((await storedKey(page, v3)).length).toBe(1209);
-    expect((await storedKey(page, v2))[0]).toBe(2);
+    // a new version 2 key: refused with a code the apps can show
+    await expect(upload(page, me, 2, "sealed-v2.png")).rejects.toThrow(/sealed_v2_retired/);
 
     await page.reload(); // stays unlocked: switched on for this browser above, the tab keeps the key (web/src/keep.ts)
     await expect(page.getByRole("button", { name: "Open sealed-v3.png, no preview" })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole("button", { name: "Open sealed-v2.png, no preview" })).toBeVisible();
     await expect(page.locator(`button.tile[data-id="${v3}"]`)).toHaveCount(1);
-    await expect(page.locator(`button.tile[data-id="${v2}"]`)).toHaveCount(1);
 
-    // the browser had both keys open: neither is written back. After a while and another load, both are as uploaded
+    // the browser had the key open: it isn't written back. After a while and another load, it is as uploaded
     await page.waitForTimeout(3000);
     await page.reload();
-    await expect(page.getByRole("button", { name: "Open sealed-v2.png, no preview" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Open sealed-v3.png, no preview" })).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(2000);
-    const k2 = await storedKey(page, v2), k3 = await storedKey(page, v3);
-    expect([k2[0], k2.length]).toEqual([2, 97]);
+    const k3 = await storedKey(page, v3);
     expect([k3[0], k3.length]).toEqual([3, 1209]);
 
     // leave carol's library as it was
     const H = { "X-CSRF-Token": me.csrf };
-    expect((await page.request.post("/api/items/trash", { headers: H, data: { item_ids: [v2, v3] } })).ok()).toBeTruthy();
-    expect((await page.request.post("/api/trash/purge", { headers: H, data: { item_ids: [v2, v3] } })).ok()).toBeTruthy();
+    expect((await page.request.post("/api/items/trash", { headers: H, data: { item_ids: [v3] } })).ok()).toBeTruthy();
+    expect((await page.request.post("/api/trash/purge", { headers: H, data: { item_ids: [v3] } })).ok()).toBeTruthy();
     await ctx.close();
   });
 });

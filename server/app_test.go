@@ -96,7 +96,15 @@ func (c *client) do(method, path string, body any, csrf bool) (int, map[string]a
 	return resp.StatusCode, out
 }
 
-func rb(n int) string { return b64.EncodeToString(randBytes(n)) }
+// rb is n random bytes as base64, never starting with 0x02: such a blob reads as sealed to X25519 alone (version 2),
+// which the server no longer takes as a new item key or index entry (keys.go sealedV2)
+func rb(n int) string {
+	b := randBytes(n)
+	if n > 0 && b[0] == 0x02 {
+		b[0] = 0x01
+	}
+	return b64.EncodeToString(b)
+}
 
 func bundle() map[string]any {
 	return map[string]any{

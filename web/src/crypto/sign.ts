@@ -156,6 +156,17 @@ export function possessionMac(s: Sodium, secret: Uint8Array, userId: string, sig
  *  for this signing key: a first publication needs it, so a stolen session alone can't publish a key of its own
  *  (docs/SHARING.md section 2.3). Throws when the challenge isn't sealed to this key pair. */
 export function possessionProof(s: Sodium, challenge: Uint8Array, pair: { pk: Uint8Array; sk: Uint8Array }, userId: string, sigPubkey: Uint8Array): Uint8Array {
+  return answerChallenge(s, challenge, pair, (secret) => possessionMac(s, secret, userId, sigPubkey));
+}
+
+/** The secret of a possession challenge is exactly 32 bytes (server/sharekeys.go): anything else is refused, never
+ *  used as a MAC key (a short one would be guessable, and such a challenge isn't the server's). */
+export const POSSESSION_SECRET_LEN = 32;
+
+function answerChallenge(s: Sodium, challenge: Uint8Array, pair: { pk: Uint8Array; sk: Uint8Array }, mac: (secret: Uint8Array) => Uint8Array): Uint8Array {
   const secret = s.crypto_box_seal_open(challenge, pair.pk, pair.sk);
-  try { return possessionMac(s, secret, userId, sigPubkey); } finally { s.memzero(secret); }
+  try {
+    if (secret.length !== POSSESSION_SECRET_LEN) throw new Error("bad possession challenge");
+    return mac(secret);
+  } finally { s.memzero(secret); }
 }

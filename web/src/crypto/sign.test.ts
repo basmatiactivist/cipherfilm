@@ -187,4 +187,13 @@ describe("the possession proof of a first signing key (section 2.3)", () => {
     const other = s.crypto_box_keypair();
     expect(() => possessionProof(s, s.crypto_box_seal(secret, other.publicKey), kp, "b".repeat(32), sp)).toThrow();
   });
+
+  test("a challenge whose secret isn't exactly 32 bytes is refused, never answered", () => {
+    const pair = s.crypto_box_keypair();
+    const kp = { pk: pair.publicKey, sk: pair.privateKey };
+    const sp = new Uint8Array(1345).fill(3);
+    for (const n of [0, 1, 16, 31, 33, 64]) {
+      expect(() => possessionProof(s, s.crypto_box_seal(new Uint8Array(n).fill(9), kp.pk), kp, "b".repeat(32), sp)).toThrow(/possession challenge/);
+    }
+  });
 });

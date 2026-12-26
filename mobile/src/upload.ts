@@ -13,6 +13,7 @@ import type { ItemMeta } from "./library";
 import { locale, t, tn } from "./i18n";
 import { bounded } from "./bounded";
 import { kindOf } from "./kind";
+import { progressText } from "./notifyText";
 import { videoLocationOf } from "./videoGps";
 
 export const THUMB_PX = 640;
@@ -50,13 +51,14 @@ export const onUploadsIdle = (f: () => void) => { idle.add(f); return () => { id
 // ---- the one notification for uploads from the app (a share, or Upload in Photos) ----
 
 let shownAt = 0;
-/** Updates the uploads' notification in place (the foreground service's, keepAlive.ts): which file, n of m, how far
- *  overall. Never a notification per file. While the backup runs too, its progress shows instead. */
-export function showUploads(n: number, total: number, name: string, progress: number, force = false) {
+/** Updates the uploads' notification in place (the foreground service's, keepAlive.ts): n of m and how far overall,
+ *  never which file (notifyText.ts). Never a notification per file. While the backup runs too, its progress shows
+ *  instead. */
+export function showUploads(n: number, total: number, progress: number, force = false) {
   const now = Date.now();
   if (!onlyHolder("upload") || (!force && now - shownAt < 1000)) return; // Android drops updates that come faster
   shownAt = now;
-  N.backupNotify(total === 1 ? t("Uploading to Cipherfilm") : t("Uploading {n} of {total}", { n: Math.min(n, total), total }), name, progress, true);
+  N.backupNotify(total === 1 ? t("Uploading to Cipherfilm") : t("Uploading {n} of {total}", { n: Math.min(n, total), total }), progressText(progress), progress, true);
 }
 
 /** The one notification after the uploads: how many went, how many didn't. */
@@ -94,7 +96,7 @@ export async function uploadShared(f: Shared, onProgress: (done: number, total: 
   mine();
   running++;
   // goes on when the person leaves the app (TransferService)
-  keepRunning("upload", t("Uploading to Cipherfilm"), f.name);
+  keepRunning("upload", t("Uploading to Cipherfilm"), ""); // no file name in a notification (notifyText.ts)
   try {
     let sent = "";
     const id = await uploadFile(f, s, (itemKey, id) => { const w = wrapItemKey(s, itemKey, masterKey, id); sent = b64(s, w); return w; }, mine, onProgress);
@@ -181,13 +183,20 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
 
     const info: Awaited<ReturnType<typeof N.mediaInfo>> = await infoWork;
     // Android reads a video's location only from udta/©xyz; the iPhone's form (a meta box) is read here
-    if (kind === "video" && info.lat == null) Object.assign(info, (await videoLocationOf(f.uri, f.size)) ?? {});
+    // gpsRead: the file's location is known (Android's reader found one, or the reader here read the file to its end)
+    let gpsRead = kind === "video" && info.lat != null;
+    if (kind === "video" && info.lat == null) {
+      const g = await videoLocationOf(f.uri, f.size);
+      if (g) Object.assign(info, g);
+      gpsRead = g !== undefined;
+    }
     const now = Date.now();
     const meta: ItemMeta = {
       name: f.name, mime: f.mime, size: f.size, lastModified: now, capture_ts: info.captureTs ?? now,
       width: info.width ?? dims.width, height: info.height ?? dims.height, duration: info.duration,
       ...(info.make ? { make: info.make } : {}), ...(info.model ? { model: info.model } : {}),
       ...(info.lat != null && info.lon != null ? { gps: { lat: info.lat, lon: info.lon } } : {}),
+      ...(gpsRead ? { gps_read: true as const } : {}),
       ...sha256End(s, hash),
     };
     mine();

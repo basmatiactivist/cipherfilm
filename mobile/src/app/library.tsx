@@ -12,6 +12,7 @@ import { useMapOn } from "../mapConsent";
 import { relocate } from "../relocate";
 import { Gallery } from "../Gallery";
 import { MemoriesRow } from "../MemoriesRow";
+import { FreeSpaceCard } from "../FreeSpaceCard";
 import { useMemories } from "../memories";
 import { RecapRow } from "../RecapRow";
 import { ReviewsRow, useReviewCards } from "../ReviewsRow";
@@ -91,7 +92,10 @@ export default function Library() {
             </Appbar.Header>
           </View>
         }
-        top={memories.length || reviews.length || years.length ? <>{memories.length ? <MemoriesRow memories={memories} /> : null}<ReviewsRow cards={reviews} /><RecapRow years={years} items={items ?? []} /></> : undefined}
+        top={<>
+          <FreeSpaceCard />
+          {memories.length || reviews.length || years.length ? <>{memories.length ? <MemoriesRow memories={memories} /> : null}<ReviewsRow cards={reviews} /><RecapRow years={years} items={items ?? []} /></> : null}
+        </>}
         empty={<Empty />}
         fab={<FAB icon="upload" label={t("Upload")} onPress={pick} accessibilityLabel={t("Upload photos and videos from this phone")}
           style={[st.fab, { right: 16 + inset.right, bottom: 16 + inset.bottom + NAV_HEIGHT, backgroundColor: th.colors.primary }]} color={th.colors.onPrimary} />}

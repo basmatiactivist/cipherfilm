@@ -47,6 +47,7 @@ vi.mock("./search/models", () => ({
 vi.mock("@crypto/account", () => ({
   normEmail: (e: string) => e.trim().toLowerCase(),
   loginProof: async () => ({ auth: "proof", kek: new Uint8Array(32) }),
+  loginProofs: async () => ({ auth: "proof", kek: new Uint8Array(32), raise: null }),
   unlockMasterKey: () => new Uint8Array(32).fill(1),
 }));
 // three photos in the backup's folder; the first is in the library already and has no search entry yet
@@ -82,7 +83,7 @@ vi.mock("expo/fetch", () => ({
     return json({});
   },
 }));
-const me = { user: { id: "alice", email: "alice@x.test", role: "user" }, csrf: "c", kdf: { alg: "argon2id13", v: 1, ops: 2, mem: 64 * 1024 * 1024, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, wrapped_master_pw: "", wrapped_privkey: "", pubkey: "" };
+const me = { user: { id: "alice", email: "alice@x.test", role: "user" }, csrf: "c", kdf: { alg: "argon2id13", v: 1, ops: 2, mem: 64 * 1024 * 1024, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, wrapped_master_pw: "", wrapped_privkey: "", pubkey: "", kem_pubkey: "" };
 
 const SERVER = "https://a.test";
 const INDEXED = "ff".repeat(16); // the library's copy of IMG_1, for the background index
@@ -97,9 +98,10 @@ async function load() {
   const { fingerprint } = await import("./prints");
   const s = await getSodium();
   const pubkey = b64(s, s.crypto_box_keypair().publicKey);
-  await backup.saveConfig({ enabled: true, server: SERVER, userId: "alice", email: "alice@x.test", pubkey, wifiOnly: false, chargingOnly: false, includeExisting: true, folders: { cam: { name: "Camera", after: 0 } } });
+  const kemPubkey = b64(s, (await import("@crypto/sealed")).kemKeyPair(s, new Uint8Array(32).fill(4)).pk);
+  await backup.saveConfig({ enabled: true, server: SERVER, userId: "alice", email: "alice@x.test", pubkey, kemPubkey, wifiOnly: false, chargingOnly: false, includeExisting: true, folders: { cam: { name: "Camera", after: 0 } } });
   await backup.rememberLibrary("alice", [{ meta: { name: "IMG_1.jpg", size: 10 } }]);
-  files.set("/doc/search/settings.json", JSON.stringify({ enabled: true, background: true, chargingOnly: false, faces: false, asked: true, server: SERVER, userId: "alice", pubkey, clip: "mobileclip-s2", indexes: true }));
+  files.set("/doc/search/settings.json", JSON.stringify({ enabled: true, background: true, chargingOnly: false, faces: false, asked: true, server: SERVER, userId: "alice", pubkey, kemPubkey, clip: "mobileclip-s2", indexes: true }));
   files.set("/doc/search/local.json", JSON.stringify({ v: 2, userId: "alice", prints: { [await fingerprint("IMG_1.jpg", 10)]: INDEXED }, done: [] }));
   await session.start();
   await session.login("alice@x.test", "pw");

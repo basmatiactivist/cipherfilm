@@ -1,8 +1,8 @@
 import { api, ApiError, dropRequests, setCsrf } from "./api";
 import { getSodium } from "./crypto/sodium";
 import {
-  createAccount, finishRecovery, type NewAccount, newRecoveryKit, loginProof, normEmail, prfSalt, recoveryProof, rewrapForPassword,
-  unlockMasterKey, unlockWithPasskey as openWithPasskey, unlockWithRecovery, wrapForPasskey,
+  createAccount, finishRecovery, type NewAccount, newRecoveryKit, loginProof, loginProofs, normEmail, prfSalt, type Raise, recoveryProof,
+  rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, unlockWithRecovery, wrapForPasskey, wrapForRaise,
 } from "./crypto/account";
 import type { KdfParams } from "./crypto/kdf";
 import { dropMasterKey, mem, Me } from "./state";
@@ -12,7 +12,7 @@ import { clearReviews } from "./memories/reviews";
 import { clearPlayer } from "./player";
 import { clearUploadMemory, forgetDecrypted, forgetVersions } from "./items";
 import { forgetAlbums } from "./albums";
-import { forgetKeptForGood, keepKey, keptKey } from "./keep";
+import { forgetKeptForGood, keepKey, keptKey, setKeepOn } from "./keep";
 import { open, LABEL } from "./crypto/wrap";
 import { announce, sameSession } from "./tabs";
 import { forgetBrowserAlerts } from "./noticeAlerts";
@@ -20,6 +20,10 @@ import { createPasskeyPRF, getPasskey, getPasskeyWithSecret, NO_SECRET, signinAd
 import { httpsMap } from "./places/mapHosts";
 import { type SecondStep, stepFields } from "./twofactor";
 import { forgetKemSync, syncKemPubkey } from "./kem";
+import { forgetSigning, syncSigKey } from "./sigkey";
+import { forgetShares, forgetShareDevice } from "./shares";
+import { forgetStanding } from "./share/safety";
+import { forgetContacts } from "./contacts";
 
 /** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
 export const paint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -40,8 +44,16 @@ const kept = (userId: string, key: Uint8Array) => Promise.race([keepKey(userId, 
 /** The master key is open (a sign-in, an unlock, a reload that kept it): kept for a reload, and the account's X-Wing
  *  public key set on the server if it isn't the one computed from it (kem.ts; in the background, never waited for). */
 async function unlocked(me: Me, key: Uint8Array): Promise<void> {
-  void syncKemPubkey(mem.me ?? me, key);
+  // the signing key's identity statement names the X-Wing key: that one goes first (sigkey.ts)
+  void syncKemPubkey(mem.me ?? me, key).then(() => (mem.me ? syncSigKey(mem.me, key) : undefined));
   await kept(me.user.id, key);
+}
+
+/** "Stay unlocked when this tab reloads" switched under Account (keep.ts; this browser only). On: the master key open
+ *  now is kept at once, so the next reload already finds it. Off: whatever is kept is deleted. */
+export async function setStayUnlocked(on: boolean): Promise<void> {
+  setKeepOn(on);
+  if (on && mem.me && mem.masterKey) await kept(mem.me.user.id, mem.masterKey);
 }
 
 async function adopt(me: Me, masterKey: Uint8Array | null): Promise<void> {
@@ -217,9 +229,9 @@ export function methods(e: unknown): { totp: boolean; passkey: boolean } {
 
 const EXPIRED = "This sign-in expired. Enter your password again.";
 
-function codeStep(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: Uint8Array, pending: string, has: { totp: boolean; passkey: boolean }): CodeStep {
+function codeStep(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: Uint8Array, pending: string, has: { totp: boolean; passkey: boolean }, raise: Raise | null): CodeStep {
   let open = true;
-  const cancel = () => { if (open) { open = false; s.memzero(kek); } };
+  const cancel = () => { if (open) { open = false; s.memzero(kek); if (raise) s.memzero(raise.kek); } };
   const send = async (second: { code: string } | { passkey: Record<string, unknown> }, wrong: string) => {
     let me: Me;
     try {
@@ -230,7 +242,7 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: 
       throw e;
     }
     open = false;
-    try { await signedIn(me, unlockMasterKey(s, email, kek, me.wrapped_master_pw)); } finally { s.memzero(kek); }
+    await finishSignIn(s, email, kek, me, raise);
   };
   // a challenge is answered once: each try fetches a new one (ahead of the tap when it can)
   let challenge: Promise<Record<string, unknown>> | null = null;
@@ -264,30 +276,72 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: 
   };
 }
 
-/** Signs in. Returns a code step when the account has two-step sign-in (null when signed in already). */
+/** The sign-in's answer opens the master key; a raise of the password settings the server left open for this session
+ *  is finished right after (kdf_upgrade). The keys derived from the password are zeroed either way. */
+async function finishSignIn(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: Uint8Array, me: Me & { kdf_upgrade?: boolean }, raise: Raise | null) {
+  try {
+    const key = unlockMasterKey(s, email, kek, me.wrapped_master_pw);
+    if (raise && me.kdf_upgrade === true) me = await raised(s, email, me, key, raise);
+    await signedIn(me, key);
+  } finally {
+    s.memzero(kek);
+    if (raise) s.memzero(raise.kek);
+  }
+}
+
+/** Finishes a raise of the password settings (server/kdfupgrade.go): the master key wrapped under the stronger ones,
+ *  with the new proof the sign-in sent. Never fails the sign-in: if it doesn't go through, the next sign-in tries
+ *  again; if only its answer was lost, the settings are fetched again so later proofs use the ones the server has. */
+async function raised(s: Awaited<ReturnType<typeof getSodium>>, email: string, me: Me, key: Uint8Array, raise: Raise): Promise<Me> {
+  setCsrf(me.csrf); // the request is the new session's
+  try {
+    const r = await api<{ kdf: KdfParams; wrapped_master_pw: string }>("POST", "/api/auth/kdf-upgrade",
+      { new_auth: raise.body.new_auth, new_wrapped_master_pw: wrapForRaise(s, email, key, raise.kek) });
+    return { ...me, kdf: r.kdf, wrapped_master_pw: r.wrapped_master_pw };
+  } catch {
+    const fresh = await api<Me>("GET", "/api/me").catch(() => null);
+    return fresh && fresh.user?.id === me.user.id ? { ...me, kdf: fresh.kdf, wrapped_master_pw: fresh.wrapped_master_pw } : me;
+  }
+}
+
+/** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
+ *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
+async function postLogin(email: string, auth: string, raise: Raise | null): Promise<Me> {
+  try {
+    return await api<Me>("POST", "/api/auth/login", { email, auth, ...raise?.body });
+  } catch (err) {
+    if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
+    return api<Me>("POST", "/api/auth/login", { email, auth });
+  }
+}
+
+/** Signs in. Returns a code step when the account has two-step sign-in (null when signed in already). An account whose
+ *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
 export async function login(email: string, password: string): Promise<CodeStep | null> {
   const s = await getSodium();
   const e = normEmail(email);
   const kdf = await api<KdfParams>("GET", `/api/auth/params?email=${encodeURIComponent(e)}`);
   assertSaneKdf(kdf);
   clearPlayer(); // a different account may sign in on this browser: drop anything the Service Worker still holds
-  const { auth, kek } = await loginProof(s, password, kdf);
+  const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await api<Me>("POST", "/api/auth/login", { email: e, auth });
+    me = await postLogin(e, auth, raise);
   } catch (err) {
     const pending = pendingToken(err);
-    if (!pending) { s.memzero(kek); throw err; }
-    return codeStep(s, e, kek, pending, methods(err));
+    if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw err; }
+    return codeStep(s, e, kek, pending, methods(err), raise);
   }
-  try { await signedIn(me, unlockMasterKey(s, e, kek, me.wrapped_master_pw)); } finally { s.memzero(kek); }
+  await finishSignIn(s, e, kek, me, raise);
   return null;
 }
 
-/** The sign-in proof of the signed-in account's password, checked here first (a typo shows before anything is sent):
- *  what changing two-step sign-in sends to the server. */
-export async function passwordProof(password: string): Promise<string> {
-  const s = await getSodium();
+const sameKdf = (a: KdfParams, b: KdfParams) => a?.salt === b?.salt && a?.ops === b?.ops && a?.mem === b?.mem;
+
+/** The proof of the signed-in account's password, checked here first (a typo shows before anything is sent). The
+ *  password settings are fetched again then: another device's sign-in may have raised them since this tab got them
+ *  (server/kdfupgrade.go), and the proof is made again with the new ones. */
+async function proofFor(s: Awaited<ReturnType<typeof getSodium>>, password: string): Promise<string> {
   const me = mem.me!;
   assertSaneKdf(me.kdf);
   const { auth, kek } = await loginProof(s, password, me.kdf);
@@ -298,7 +352,19 @@ export async function passwordProof(password: string): Promise<string> {
   } finally {
     s.memzero(kek);
   }
-  return auth;
+  const fresh = await api<Me>("GET", "/api/me").catch(() => null);
+  if (!fresh || fresh.user?.id !== me.user.id || !fresh.kdf || sameKdf(fresh.kdf, me.kdf) || mem.me?.user.id !== me.user.id) return auth;
+  assertSaneKdf(fresh.kdf);
+  mem.me = { ...mem.me, kdf: fresh.kdf, wrapped_master_pw: fresh.wrapped_master_pw };
+  const again = await loginProof(s, password, fresh.kdf);
+  s.memzero(again.kek);
+  return again.auth;
+}
+
+/** The sign-in proof of the signed-in account's password, checked here first (a typo shows before anything is sent):
+ *  what changing two-step sign-in sends to the server. */
+export async function passwordProof(password: string): Promise<string> {
+  return proofFor(await getSodium(), password);
 }
 
 /** Session cookie is still valid after a reload; only the password is needed to rebuild the keys. */
@@ -323,6 +389,7 @@ export function logout(): Promise<void> {
   if (mem.me) announce({ t: "signed-out", user: mem.me.user.id, session: mem.me.session_id });
   forgetLocal();
   forgetVersions(); // the person's own sign-out: not when the server ends the session (items.ts)
+  forgetShareDevice(); // the same for the rosters' seq and the pinned contacts this browser keeps (shares.ts, contacts.ts)
   return told;
 }
 
@@ -342,6 +409,10 @@ export function forgetLocal(): void {
   clearUploadMemory();
   forgetBrowserAlerts();
   forgetKemSync();
+  forgetSigning(true);
+  forgetShares();
+  forgetStanding();
+  forgetContacts();
   // what was read and whether the map was agreed to, per account: their keys name the account
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith("cf-notices-read:") || k.startsWith("cf-map-on:")) localStorage.removeItem(k);
@@ -368,46 +439,69 @@ export async function checkSession(): Promise<void> {
   if (!sameSession(mem.me, me.user.id, me.session_id)) { replaced(); throw new Error("Signed in elsewhere."); }
 }
 
-/** Changes the password. second: the second step while two-step sign-in is on (sent only when given). */
-export async function changePassword(current: string, next: string, second?: SecondStep): Promise<void> {
+/** A password change whose proof no longer fits (the password, or its settings, changed on another device while the
+ *  words were shown): sending it again can't help, it has to start over. */
+export const PASSWORD_CHANGE_ENDED = "Your password or its settings changed on another device meanwhile, so this change can't be saved. Nothing was changed. Start the password change again.";
+/** The password changed, but an older server kept the old recovery key: the words shown don't work. */
+export const KEY_NOT_KEPT = "Your password was changed, but this server kept your old recovery key, so the words shown don't work. Make a new recovery key under Account.";
+
+/** Changes the password, and makes a new recovery key with it: the key is shown first (PendingKey), and commit()
+ *  stores both at once, with the second step while two-step sign-in is on. Until then the old password and the old
+ *  recovery key keep working; after, the old recovery key no longer does, whoever made it. */
+export async function changePassword(current: string, next: string): Promise<PendingKey> {
   const s = await getSodium();
-  const me = mem.me!;
   if (!mem.masterKey) throw new Error("Unlock your library first.");
-  assertSaneKdf(me.kdf);
-  const { auth, kek } = await loginProof(s, current, me.kdf);
-  try {
-    s.memzero(unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw)); // a typo shows here, before a code is used up
-  } catch {
-    throw new Error("That password isn't right.");
-  } finally {
-    s.memzero(kek);
-  }
+  const auth = await proofFor(s, current); // a typo shows here, before a code is used up
+  const me = mem.me!;
   const ch = await rewrapForPassword(s, me.user.email, mem.masterKey, next);
-  try {
-    await api("POST", "/api/auth/password", { current_auth: auth, ...ch, ...stepFields(second) });
-  } catch (e) {
-    // the change may have gone through with only the response lost: pick up what the server now has, so the next
-    // attempt (or an unlock) uses the current password settings instead of the old ones
-    await api<Me>("GET", "/api/me").then((fresh) => { mem.me = { ...me, kdf: fresh.kdf, wrapped_master_pw: fresh.wrapped_master_pw }; }, () => {});
-    throw e;
-  }
-  mem.me = { ...me, kdf: ch.new_kdf, wrapped_master_pw: ch.new_wrapped_master_pw };
+  const kit = await newRecoveryKit(s, me.user.email, mem.masterKey);
+  const settled = (kdf: KdfParams, wrapped: string) => { if (mem.me?.user.id === me.user.id) mem.me = { ...mem.me, kdf, wrapped_master_pw: wrapped }; };
+  // the change may have gone through with only the response lost: then the server has this change's settings (the
+  // recovery key was stored with them, in the same step), and a retry must not send the old password again
+  const verify = async () => {
+    const fresh = await api<Me>("GET", "/api/me");
+    if (!fresh.kdf || !sameKdf(fresh.kdf, ch.new_kdf)) {
+      settled(fresh.kdf, fresh.wrapped_master_pw); // so the next attempt (or an unlock) uses the current settings
+      throw new Error("not changed");
+    }
+  };
+  let done = false;
+  let notKept = false; // stored, but the old recovery key kept: said again on every Continue
+  return pendingKey(kit.words, me.user.email, async (second) => {
+    if (done) { if (notKept) throw new Error(KEY_NOT_KEPT); return; }
+    let r: { recovery_key_replaced?: boolean };
+    try {
+      r = await api<{ recovery_key_replaced?: boolean }>("POST", "/api/auth/password", { current_auth: auth, ...ch,
+        new_wrapped_master_recovery: kit.wrapped_master_recovery, new_recovery_verifier: kit.recovery_verifier, ...stepFields(second) });
+    } catch (e) {
+      // changed on another device (409), or the proof no longer fits (403 without a second step's code): the current
+      // settings are fetched for the next attempt, which starts over with the password
+      if (e instanceof ApiError && (e.status === 409 || (e.status === 403 && !e.code && /password/i.test(e.message)))) {
+        await api<Me>("GET", "/api/me").then((f) => { if (f.user?.id === me.user.id) settled(f.kdf, f.wrapped_master_pw); }, () => {});
+        throw new Error(PASSWORD_CHANGE_ENDED);
+      }
+      throw e;
+    }
+    done = true;
+    settled(ch.new_kdf, ch.new_wrapped_master_pw);
+    if (r?.recovery_key_replaced !== true) {
+      notKept = true;
+      throw new Error(KEY_NOT_KEPT);
+    }
+  }, async (e) => {
+    // refused (nothing was stored), or stored but the old recovery key kept: as it is
+    if (!(e instanceof ApiError) || (e.status >= 400 && e.status < 500)) throw e;
+    await verify();
+    done = true;
+    settled(ch.new_kdf, ch.new_wrapped_master_pw);
+  });
 }
 
 /** Deletes the account permanently, after checking the password here first (a typo shows before anything is sent), then
  *  forgets everything this browser keeps. The server refuses for the only administrator. */
 export async function deleteAccount(password: string, second?: SecondStep): Promise<void> {
-  const s = await getSodium();
   const me = mem.me!;
-  assertSaneKdf(me.kdf);
-  const { auth, kek } = await loginProof(s, password, me.kdf);
-  try {
-    s.memzero(unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw));
-  } catch {
-    throw new Error("That password isn't right.");
-  } finally {
-    s.memzero(kek);
-  }
+  const auth = await proofFor(await getSodium(), password);
   await api("DELETE", "/api/me", { current_auth: auth, ...stepFields(second) });
   announce({ t: "signed-out", user: me.user.id }); // every session of the account
   forgetLocal();
@@ -489,17 +583,9 @@ export async function recoverFinish(h: RecoveryHandle, newPassword: string): Pro
  *  an unlocked library and, while two-step sign-in is on, the second step given to commit(). Sending the same key again is harmless, so a retry needs no check. */
 export async function rotateRecoveryKey(currentPassword: string): Promise<PendingKey> {
   const s = await getSodium();
-  const me = mem.me!;
   if (!mem.masterKey) throw new Error("Unlock your library first.");
-  assertSaneKdf(me.kdf);
-  const { auth, kek } = await loginProof(s, currentPassword, me.kdf);
-  try {
-    s.memzero(unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw)); // a typo shows here, not after the words
-  } catch {
-    throw new Error("That password isn't right.");
-  } finally {
-    s.memzero(kek);
-  }
+  const auth = await proofFor(s, currentPassword); // a typo shows here, not after the words
+  const me = mem.me!;
   const kit = await newRecoveryKit(s, me.user.email, mem.masterKey);
   // the second step (while two-step sign-in is on) comes with commit, after the words are saved: a code is used up
   return pendingKey(kit.words, me.user.email, async (second) => {

@@ -1,6 +1,6 @@
 import { expect, Page, test, Browser } from "@playwright/test";
 import { pw } from "./creds";
-import { openMenuItem } from "./nav";
+import { openMenuItem, stayUnlockedOnReload } from "./nav";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -16,6 +16,7 @@ const heic = readFileSync(join(__dirname, "fixtures/sample.heic"));
 
 async function newPage(browser: Browser, opts = {}) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, ...opts });
+  await stayUnlockedOnReload(ctx);
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("[pageerror]", e.message));
   return { ctx, page };
@@ -166,17 +167,20 @@ test.describe.serial("gallery", () => {
       const rnd = (n: number) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return b; };
       const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const H = { "X-CSRF-Token": csrf };
+      // a key wrapped under the master key (version 1, 73 bytes) starts with byte 1: a random first byte is 2 once in
+      // 256, which the server refuses as a key sealed to X25519 alone (sealed_v2_retired), and 400 random ones hit it
+      const key = () => { const k = rnd(73); k[0] = 1; return k; };
       let n = 0;
       for (let i = 0; i < 400; i++) {
         const c = await (await fetch("/api/items", { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "image", size: 10, segment_count: 1 }) })).json();
         await fetch(`/api/items/${c.id}/segments/0`, { method: "PUT", headers: { ...H, "Content-Type": "application/octet-stream" }, body: rnd(51) });
-        const f = await fetch(`/api/items/${c.id}/finalize`, { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ wrapped_item_key: b64(rnd(73)), meta_enc: b64(rnd(80)) }) });
+        const f = await fetch(`/api/items/${c.id}/finalize`, { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ wrapped_item_key: b64(key()), meta_enc: b64(rnd(80)) }) });
         if (f.ok) n++;
       }
       return n;
     });
     expect(made).toBe(400);
-    await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
+    await page.reload(); // stays unlocked: switched on for this browser (newPage), the tab keeps the key (web/src/keep.ts)
     await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Show them" }).click(); // unreadable items are hidden until asked for
     const inDom = await page.locator("button.tile").count();

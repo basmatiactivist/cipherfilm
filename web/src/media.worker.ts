@@ -1,3 +1,5 @@
+import { stripJpegMeta } from "./jpegmeta";
+
 /** Decodes an image and makes the thumbnail and preview JPEGs off the main thread, so a big import does not freeze the page. */
 interface Req { id: number; file: File; thumbPx: number; previewPx: number; maxPixels: number }
 
@@ -10,7 +12,7 @@ async function encode(bmp: ImageBitmap, maxPx: number, quality: number): Promise
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(bmp, 0, 0, w, h);
   const blob = await c.convertToBlob({ type: "image/jpeg", quality });
-  return new Uint8Array(await blob.arrayBuffer());
+  return stripJpegMeta(new Uint8Array(await blob.arrayBuffer())); // nothing of the original's metadata (jpegmeta.ts)
 }
 
 self.onmessage = async (e: MessageEvent<Req>) => {

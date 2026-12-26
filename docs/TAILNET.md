@@ -140,5 +140,7 @@ each time before it opens the server's `/passkey` page in the browser and takes 
 
 ## Updating
 
-`docker compose pull && docker compose up -d`. Copying new versions of the files in `deploy/tailnet/` over yours is
+`docker compose pull && docker compose up -d --build`. `--build` matters with the domain overlay: Caddy is built
+locally from `deploy/tailnet/domain/Dockerfile`, and its image is tagged with the Caddy version, so a new version is
+built rather than the old local image kept. Copying new versions of the files in `deploy/tailnet/` over yours is
 safe: nothing server-specific is in them, it all comes from `.env`.

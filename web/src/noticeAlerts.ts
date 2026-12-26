@@ -2,10 +2,12 @@
 // the window minimised). Off unless the person turns it on under Account › Devices, which is when the browser asks for
 // the permission; a browser that doesn't have notifications, or a refused permission, keeps it off. Each notice at
 // most once in this browser; while the tab is visible the bell in the top bar shows them and nothing is posted. The title says
-// only that something happened ("New sign-in to Cipherfilm"); the body is the notice's sentence. A closed tab gets
-// nothing: there is no push service.
+// only that something happened ("New sign-in to Cipherfilm"), and the body only to open the app: the operating system
+// may show a notification on a locked screen, and the browser has no say in that, so the notice's sentence (the
+// device's label, the time, who shared what) stays in the bell inside the app. A closed tab gets nothing: there is no
+// push service.
 import { useEffect, useState } from "preact/hooks";
-import { type Notice, noticeText } from "./notices";
+import { type Notice } from "./notices";
 
 const KEY = "cf-notice-alerts";
 const SEEN = "cf-notices-seen";
@@ -55,6 +57,8 @@ export function pick(list: Notice[], seen: number[], hidden: boolean, now: numbe
 }
 
 export const alertTitle = (n: Notice) => (n.kind === "sign_in" ? "New sign-in to Cipherfilm" : "Security notice from Cipherfilm");
+/** The body: the same for every notice, nothing of it (no device label, time or name). */
+export const ALERT_BODY = "Open Cipherfilm to see it.";
 
 /** After loading the notices: the new ones as notifications if this tab is hidden and they are on. Every loaded one
  *  is remembered either way (also when off), so turning them on later doesn't bring old ones. open: a click. */
@@ -66,7 +70,7 @@ export function alertNotices(list: Notice[], open: (n: Notice) => void): void {
   write(SEEN, JSON.stringify(r.seen));
   for (const n of r.post) {
     try {
-      const x = new Notification(alertTitle(n), { body: noticeText(n), tag: `cf-notice-${n.id}` });
+      const x = new Notification(alertTitle(n), { body: ALERT_BODY, tag: `cf-notice-${n.id}` });
       x.onclick = () => { window.focus(); open(n); x.close(); };
     } catch { /* not allowed after all */ }
   }

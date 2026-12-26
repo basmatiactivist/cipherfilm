@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
  * unlocked ([put]) and takes it back at every lock or sign-out ([clear]), which also drops decrypted segments.
  */
 internal object VideoVault {
-  class Source(val server: String, val id: String, val key: ByteArray, val size: Long, val count: Int)
+  /** `share`: a shared album's photo, its segments fetched through the share (docs/SHARING.md section 3.4) */
+  class Source(val server: String, val id: String, val key: ByteArray, val size: Long, val count: Int, val share: String? = null)
 
   private val sources = ConcurrentHashMap<String, Source>()
   fun put(s: Source) { sources.put(s.id, s)?.let { if (it !== s) it.key.fill(0) } }
@@ -113,7 +114,7 @@ internal object Segments {
 
   /** The session cookie is in the same cookie store the app's requests use. */
   private fun fetch(src: VideoVault.Source, i: Int): ByteArray {
-    val url = "${src.server}/api/items/${src.id}/segments/$i"
+    val url = if (src.share != null) "${src.server}/api/shares/${src.share}/items/${src.id}/segments/$i" else "${src.server}/api/items/${src.id}/segments/$i"
     val req = Request.Builder().url(url).apply { CookieManager.getInstance().getCookie(src.server)?.let { header("Cookie", it) } }.build()
     client.newCall(req).execute().use { res ->
       if (!res.isSuccessful) throw IOException("segment $i: HTTP ${res.code}")

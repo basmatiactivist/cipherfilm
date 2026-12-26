@@ -23,6 +23,7 @@ import { isAdmin } from "../admin";
 import { type AccountStorage, loadMyStorage, staleDevices, staleSummary } from "../storage";
 import { StorageView } from "../StorageView";
 import { NoticeAlertsSwitch } from "../NoticeAlertsSetting";
+import { serverShares, useSigKeyState } from "../sigkey";
 import { text } from "../tokens";
 import { busyIcon } from "../Loader";
 import { locale, t } from "../i18n";
@@ -39,6 +40,7 @@ export default function Account() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
   const { me, server, biometric } = useSession();
+  const sigState = useSigKeyState();
   const mapOn = useMapOn();
   const [usage, setUsage] = useState<{ used_bytes: number; quota_bytes: number; unlimited: boolean }>();
   const [storage, setStorage] = useState<AccountStorage>();
@@ -155,6 +157,9 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="similar" color={th.colors.primary} /></View>} onPress={() => router.push("/duplicates")} style={st.item} />
         <List.Item title={t("Free up space")} description={t("Remove photos from this phone that are already in Cipherfilm")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/free-space")} style={st.item} />
+        {serverShares(me) ? <List.Item title={t("Sharing")} description={sigState === "mismatch" ? t("Your sharing key needs attention") : t("Safety codes, people you share with, your links")}
+          descriptionNumberOfLines={3} descriptionStyle={sigState === "mismatch" ? { color: th.colors.error } : undefined}
+          left={() => <View style={st.icon}><Icon name="users" color={th.colors.primary} /></View>} onPress={() => router.push("/sharing")} style={st.item} /> : null}
 
         <Divider />
         <List.Subheader>{t("Security")}</List.Subheader>
@@ -227,6 +232,7 @@ export default function Account() {
           <Dialog.Title>{t("Lock when you leave the app")}</Dialog.Title>
           <Dialog.Content>
             <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("Backup keeps running while locked.")}</Text>
+            <Text variant="bodySmall" style={{ marginBottom: 8, color: th.colors.onSurfaceVariant }}>{t("\"Immediately\" or \"Lock when the screen turns off\" protects your photos best.")}</Text>
             <RadioButton.Group value={String(auto.after)} onValueChange={(v) => { setAutoLock({ after: Number(v) }); setPickLock(false); }}>
               {CHOICES.map((c) => <RadioButton.Item key={c.after} label={c.label} value={String(c.after)} />)}
             </RadioButton.Group>

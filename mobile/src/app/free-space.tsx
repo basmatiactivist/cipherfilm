@@ -9,7 +9,8 @@ import { refreshLibrary, useLibrary } from "../libraryStore";
 import { alreadyIn } from "../freeSpace";
 import { useSession } from "../session";
 import { Icon } from "../icons";
-import { Problem, useAppTheme } from "../ui";
+import { Problem, SwitchItem, useAppTheme } from "../ui";
+import { opened as offerOpened, setNever, updateOffer, useOffer } from "../freeSpaceOffer";
 import { radius, text } from "../tokens";
 import { useMediaDisclosure } from "../disclosure";
 import { busyIcon, Loading } from "../Loader";
@@ -49,6 +50,9 @@ export default function FreeSpace() {
     setMatched(null);
     try { setMedia(await N.phoneMedia()); } catch (e) { setError((e as Error).message); }
   }, []);
+  // here now (from the suggestion or Account): it isn't suggested again for a week, and counts from nothing
+  useEffect(() => { updateOffer((o) => offerOpened(o, Date.now())); }, []);
+  const offer = useOffer();
   useEffect(() => {
     scan();
     refreshLibrary();
@@ -161,6 +165,8 @@ export default function FreeSpace() {
             <Text variant="bodySmall" style={[st.hint, { color: theme.colors.onSurfaceVariant, marginTop: 12 }]}>
               {t("Only photos and videos fully uploaded to your library (same name and size) are offered. They stay in Cipherfilm. Android asks you to confirm, then keeps them in its trash for 30 days.")}
             </Text>
+            <SwitchItem title={t("Suggest after a backup")} description={t("A note on Photos when backed-up photos are still on this phone, at most once a week.")}
+              value={!offer?.never} disabled={!offer} onValueChange={(v) => updateOffer((o) => setNever(o, !v))} style={{ marginTop: 8 }} />
           </>
         )}
       </ScrollView>

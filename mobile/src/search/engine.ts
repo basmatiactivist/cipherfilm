@@ -15,7 +15,7 @@ import { accountKeyPair, type KeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
 import { decryptPeople, entryText, OCR_TAG, openIndexEntry, textSlot, type IndexEntry } from "@crypto/search";
 import { kemKeyPair, type KemPair } from "@crypto/sealed";
-import { pinnedKem, sealIndexEntryTo, SEALED_V2, serverHasKem, type SealTo } from "../crypto/sealed3";
+import { sealIndexEntryTo, SEALED_V2, serverHasKem, type SealTo } from "../crypto/sealed3";
 import N, { type Analysis, type Hit } from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError } from "../api";
 import { onWipe, refreshMe, session, type Me } from "../session";
@@ -38,6 +38,8 @@ export interface Progress { phase: Phase; done: number; total: number; message?:
 
 let progress: Progress = { phase: "off", done: 0, total: 0 };
 const subs = new Set<() => void>();
+/** Why nothing is indexed while search still works: the server can't take post-quantum (version 3) entries. */
+export const INDEX_PAUSED = () => t("Indexing paused: the server doesn't support the newer encryption.");
 const set = (p: Partial<Progress>) => { progress = { ...progress, ...p }; subs.forEach((f) => f()); };
 export const useSearchProgress = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => progress);
 export const searchProgress = () => progress;
@@ -451,14 +453,12 @@ export async function startSearch(library: Item[]) {
     };
     const pk = unb64(s, me.pubkey);
     if (!s.memcmp(pk, pair!.pk)) throw new Error(t("Your account's keys don't match."));
-    // the unlocked app seals with version 3 where the server knows it (its bundle has kem_pubkey), with its X-Wing key
-    // from the master key, not from the server; with an older server version 2 as before, and nothing sealed again.
-    // Once a key is pinned for this account (search settings), never version 2 again: a bundle without kem_pubkey then
-    // means nothing is written (only searched)
-    const v3 = serverHasKem(me);
-    const refuse = !v3 && st.userId === me.user.id && !!pinnedKem(s, st.kemPubkey);
-    const sealTo: SealTo = { pk, kemPk: v3 ? kem!.pk : null };
-    if (refuse) { console.log("search index: the server no longer offers version 3 entries; not indexing"); todo.length = 0; }
+    // the unlocked app seals only with version 3, to its X-Wing key computed from the master key (never the server's
+    // copy, nor a pin that depends on the user id the server reports). A server whose bundle has no kem_pubkey field
+    // can't take version 3: nothing is written then (only searched), never version 2 (docs/CRYPTO.md section 3)
+    const refuse = !serverHasKem(me);
+    const sealTo: SealTo = { kemPk: kem!.pk };
+    if (refuse) { console.log("search index: the server doesn't offer version 3 entries; not indexing"); todo.length = 0; set({ message: INDEX_PAUSED() }); }
     const work = async () => {
       while (!refuse && todo.length && live()) {
         await pause(); // between photos: the app stays responsive (see pause)
@@ -512,7 +512,7 @@ export async function startSearch(library: Item[]) {
       }
     }
     // after everything else: this phone's version 2 entries sealed again with version 3 (docs/CRYPTO.md section 3)
-    if (live() && indexes && !queued) {
+    if (live() && indexes && !refuse && !queued) {
       const r = await resealV2(s, lib, cache, sealTo, st.faces, live, master);
       if (r === "notIndexer") {
         indexes = false; stopOcr(); await saveSettings({ indexes: false }); dropOtherModels(clip, false); N.visionOpen(modelPath(), st.faces, clip, false).catch(() => {});
@@ -734,7 +734,6 @@ const RESEAL_BATCH = 20;
  *  seal changes (the server learns nothing new). Stops at once when the library changed, on a lock, offline, or when
  *  another device became the indexer; what is left is done at the next run. */
 export async function resealV2(s: Sodium, items: Item[], cache: Cache, sealTo: SealTo, faces: boolean, live: () => boolean, master: Uint8Array): Promise<"done" | "stopped" | "notIndexer"> {
-  if (!sealTo.kemPk) return "done";
   const todo = v2Entries(items, cache.entries).slice(0, RESEAL_RUN);
   let n = 0, result: "done" | "stopped" | "notIndexer" = "done";
   for (const it of todo) {

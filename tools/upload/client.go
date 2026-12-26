@@ -83,7 +83,10 @@ func newClient(server, email, caFile string, conns int) (*client, error) {
 	if u.Scheme != "https" {
 		return nil, fmt.Errorf("--server must start with https:// (the server only keeps sessions over HTTPS)")
 	}
-	tc := &tls.Config{MinVersion: tls.VersionTLS12}
+	// TLS 1.3 only: every post-quantum key exchange needs it, and with Go's default curve preferences the tool offers
+	// X25519MLKEM768 first (docs/TOOLS.md). A server or proxy that can't do TLS 1.3 is refused rather than spoken to
+	// with a key exchange a future quantum computer could break on a recorded session.
+	tc := &tls.Config{MinVersion: tls.VersionTLS13}
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		if err != nil {

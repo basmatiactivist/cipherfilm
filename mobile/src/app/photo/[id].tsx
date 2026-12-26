@@ -22,6 +22,9 @@ import N, { ThumbView, VideoView } from "../../../modules/cf-native/src/CfNative
 import { AlbumPicker } from "../../Gallery";
 import { Icon, type IconName } from "../../icons";
 import { leaving, prepareShare, saveItems } from "../../outbox";
+import { refreshShareItems, shareById, shareItemsNow, useShareItems } from "../../sharesStore";
+import { sharedThumbUri } from "../../shareItems";
+import { takeOut } from "../../shares";
 import { useAppTheme } from "../../ui";
 import { motion, stage } from "../../tokens";
 import { Loading, useReducedMotion } from "../../Loader";
@@ -41,7 +44,10 @@ const fmtSize = (n: number) => (n >= 1e9 ? `${one(n / 1e9)} GB` : n >= 1e6 ? `${
  *  bottom the same actions as for a selection: Share, Add to album, Save to phone, Trash. A tap on the photo hides the
  *  bars, Android's too, for only the photo (as in the gallery app); another brings them back. */
 export default function Viewer() {
-  const { id, album, within } = useLocalSearchParams<{ id: string; album?: string; within?: string }>();
+  // shared: a shared album's id; swiping stays inside its photos (sharesStore.ts), the actions are those members have
+  const { id, album, within, shared } = useLocalSearchParams<{ id: string; album?: string; within?: string; shared?: string }>();
+  const inShared = !!shared;
+  const shareNow = shared ? shareById(shared) : undefined;
   const { albums } = useAlbums();
   const { width, height } = useWindowDimensions();
   // the room the system bars take even while they are hidden, so nothing moves when they come and go
@@ -56,7 +62,8 @@ export default function Viewer() {
   const inLocked = within === "locked";
   // opened from an album: swiping stays inside it
   const [list, setList] = useState(() => {
-    const all = (inLocked ? lockedFolderItems() : libraryItems()).filter((i) => !i.broken);
+    const all = (inShared ? shareItemsNow(shared!) ?? [] : inLocked ? lockedFolderItems() : libraryItems()).filter((i) => !i.broken);
+    if (inShared) return all;
     if (within) { // search results, a person or a memory: in that order
       const byId = new Map(all.map((i) => [i.id, i]));
       const l = viewerList().map((x) => byId.get(x)).filter((i): i is Item => !!i);
@@ -71,7 +78,8 @@ export default function Viewer() {
   // the library changed (an edit here or on another device): the pages show the items as they are now, in place
   const { items: libOpen } = useLibrary();
   const { open: lockedOpen, items: lockedNow } = useLockedFolder();
-  const libNow = inLocked ? lockedNow : libOpen;
+  const { items: sharedLists } = useShareItems();
+  const libNow = inShared ? sharedLists.get(shared!) ?? null : inLocked ? lockedNow : libOpen;
   // opened from the locked folder, which closed meanwhile: nothing of it stays on screen, back to the folder's check
   const folderGone = mustLeaveFolder(within, lockedOpen);
   useEffect(() => {
@@ -202,6 +210,14 @@ export default function Viewer() {
     return t("Deleted permanently.");
   });
 
+  const takeOutCurrent = () => run(t("Taking out of the album"), async () => {
+    const it = current;
+    await takeOut(shared!, it.id);
+    dropCurrent(it);
+    refreshShareItems(shared!).catch(() => {});
+    return it.share?.own ? t("Taken out of the album. Still in your library.") : t("Taken out of the album. It stays in its owner's library.");
+  });
+
   const trash = () => run(t("Moving to the trash"), async () => {
     const it = current, at = list.indexOf(it);
     await api("POST", "/api/items/trash", { item_ids: [it.id] });
@@ -256,7 +272,7 @@ export default function Viewer() {
         <Text variant="titleSmall" numberOfLines={1} style={st.name}>{current?.meta?.name}</Text>
         <Text variant="labelMedium" style={st.count}>{t("{n} of {total}", { n: (Math.min(index, list.length - 1) + 1).toLocaleString(locale()), total: list.length.toLocaleString(locale()) })}</Text>
         <IconButton icon="info" iconColor={stage.onStage} size={24} accessibilityLabel={t("Details")} onPress={() => setInfo(true)} />
-        {current && movable(current) && !inLocked ? (
+        {current && movable(current) && !inLocked && !inShared ? (
           <Menu visible={menu} onDismiss={() => setMenu(false)}
             anchor={<IconButton icon="more" iconColor={stage.onStage} size={24} accessibilityLabel={t("More")} onPress={() => setMenu(true)} />}>
             {folderOf(current.meta) === "archive"
@@ -271,7 +287,12 @@ export default function Viewer() {
           onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)}
           style={[st.actions, { opacity: shown, paddingBottom: inset.bottom + 8, paddingLeft: inset.left, paddingRight: inset.right }]}>
           <Action icon="share" label={t("Share")} onPress={() => share()} />
-          {inLocked ? (
+          {inShared ? (
+            <>
+              <Action icon="download" label={t("Save")} onPress={() => save()} />
+              {shareNow?.state === "owner" || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
+            </>
+          ) : inLocked ? (
             <>
               <Action icon="download" label={t("Save")} onPress={() => save()} />
               {movable(current) ? <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} /> : null}
@@ -333,13 +354,15 @@ interface PageProps {
 function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChrome, onLoading }: PageProps) {
   const [uri, setUri] = useState<string>();
   // a video plays when its page is the one on screen; the player gets the item's key only for that
-  const play = active && item.kind === "video" && !!item.itemKey && item.segment_count > 0;
+  // a shared video without its original (it has a place the person adding kept private): only its still
+  const play = active && item.kind === "video" && !!item.itemKey && item.segment_count > 0 && (!item.share || item.share.orig || item.share.own) && (!item.share || !!N.videoSourceShared);
   const [ready, setReady] = useState(false);
   // until the player says it has the first part of the video
   const [buffering, setBuffering] = useState(true);
   useEffect(() => {
     if (!play) { setReady(false); return; }
-    N.videoSource(server(), item.id, item.itemKey!, item.size, item.segment_count);
+    if (item.share) N.videoSourceShared!(server(), item.share.id, item.id, item.itemKey!, item.size, item.segment_count);
+    else N.videoSource(server(), item.id, item.itemKey!, item.size, item.segment_count);
     setBuffering(true);
     setReady(true);
   }, [play, item.id]);
@@ -359,14 +382,14 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
           may still become two. Neither holds the video: a tap on it is the player's (it would count twice) */}
       {!uri ? (
         <Pressable onPress={onTap} accessible={false} style={{ width, height }}>
-          {item.has_thumb ? (asLocked(item)
+          {item.has_thumb ? (asLocked(item) || item.share
             ? <MemoryStill item={item} width={width} height={height} />
             : <ThumbView item={item.id} fit="contain" style={{ width, height }} accessibilityLabel={item.meta?.name} />) : null}
         </Pressable>
       ) : null}
       {uri ? (
         <Zoomable width={width} height={height} active={active && !ready} onZoom={onZoom} onTap={onTap}>
-          {asLocked(item)
+          {asLocked(item) || item.share
             ? <Image source={{ uri }} style={{ width, height }} contentFit="contain" cachePolicy="none" accessibilityLabel={item.meta?.name} />
             : <Image source={{ uri }} style={{ width, height }} contentFit="contain" cachePolicy="memory" accessibilityLabel={item.meta?.name} />}
         </Zoomable>
@@ -385,7 +408,7 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
 /** A locked item's thumbnail while its preview loads: decrypted into memory only (lockedFolder.ts), no image cache. */
 function MemoryStill({ item, width, height }: { item: Item; width: number; height: number }) {
   const [uri, setUri] = useState<string | null>(null);
-  useEffect(() => { let live = true; lockedThumbUri(item).then((u) => { if (live) setUri(u); }, () => {}); return () => { live = false; }; }, [item.id]);
+  useEffect(() => { let live = true; (item.share ? sharedThumbUri : lockedThumbUri)(item).then((u) => { if (live) setUri(u); }, () => {}); return () => { live = false; }; }, [item.id]);
   return uri ? <Image source={{ uri }} style={{ width, height }} contentFit="contain" cachePolicy="none" accessibilityLabel={item.meta?.name} /> : null;
 }
 
@@ -463,7 +486,7 @@ function Info({ item, visible, onClose, onOriginal }: { item: Item; visible: boo
     [t("Camera"), [m?.make, m?.model].filter(Boolean).join(" ") || undefined],
     [t("Place"), m?.gps ? `${place ? place + "\n" : ""}${m.gps.lat.toFixed(4)}, ${m.gps.lon.toFixed(4)}` : undefined],
     // the text search read in it (docs/SEARCH.md "Text in photos"), from the index in memory; long text cut short
-    [t("Text"), (() => { const x = photoText(item.id); return x.length > 300 ? x.slice(0, 300) + "…" : x || undefined; })()],
+    [t("Text"), (() => { const x = item.share ? "" : photoText(item.id); return x.length > 300 ? x.slice(0, 300) + "…" : x || undefined; })()],
   ];
   return (
     <Portal>
@@ -475,7 +498,15 @@ function Info({ item, visible, onClose, onOriginal }: { item: Item; visible: boo
             <Text variant="bodyMedium" style={{ flex: 1 }} selectable>{v}</Text>
           </View>
         ))}
-        {leaving(item) !== "original" ? (
+        {item.share ? (
+          <View style={st.row}>
+            <Text variant="labelMedium" style={{ color: th.colors.onSurfaceVariant, width: 72 }}>{t("Shared")}</Text>
+            <Text variant="bodyMedium" style={{ flex: 1 }}>
+              {(item.share.own ? t("Added by you.") : t("Added by {email}.", { email: shareById(item.share.id)?.members.find((m) => m.userId === item.share!.addedBy)?.email || shareById(item.share.id)?.ownerEmail || t("someone") }))
+                + (item.share.orig || item.share.own ? "" : " " + t("Shared without its original file: this is a smaller copy."))}
+            </Text>
+          </View>
+        ) : leaving(item) !== "original" ? (
           <View style={st.row}>
             <Text variant="labelMedium" style={{ color: th.colors.onSurfaceVariant, width: 72 }}>{t("Edited")}</Text>
             <View style={{ flex: 1 }}>
@@ -488,8 +519,8 @@ function Info({ item, visible, onClose, onOriginal }: { item: Item; visible: boo
           </View>
         ) : null}
         {visible && at ? <MiniMap lat={at.lat} lon={at.lon} /> : null}
-        {visible && !asLocked(item) ? <InPhoto item={item} onClose={onClose} /> : null}
-        <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 12 }}>{t("Only you can read these details. The server stores them encrypted.")}</Text>
+        {visible && !asLocked(item) && !item.share ? <InPhoto item={item} onClose={onClose} /> : null}
+        <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 12 }}>{item.share ? t("Everyone in this album can read these details. The server stores them encrypted.") : t("Only you can read these details. The server stores them encrypted.")}</Text>
       </Modal>
     </Portal>
   );

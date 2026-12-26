@@ -14,7 +14,7 @@ const TAG = 16;
 /** Bytes a version 3 blob adds to its plaintext. */
 export const SEALED_V3_OVERHEAD = 1 + KEM_CT + NONCE + TAG;
 
-export const SEALED_LABEL = { item: "sealed/item", index: "sealed/index" } as const;
+export const SEALED_LABEL = { item: "sealed/item", index: "sealed/index", prf: "sealed/prf" } as const;
 
 export interface KemPair { pk: Uint8Array; sk: Uint8Array }
 

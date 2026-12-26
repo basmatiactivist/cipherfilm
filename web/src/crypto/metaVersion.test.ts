@@ -25,7 +25,7 @@ describe("metadata versions", () => {
   });
 
   it("is kept across restarts and reads only well-formed entries", () => {
-    let saved: [string, number, string?][] = [];
+    let saved: [string, number, string?, 1?][] = [];
     const h = new HighWater((e) => { saved = e; });
     h.check(A, 1); h.check(B, 2, "0123456789abcdef".repeat(4)); h.check(C, 0);
     h.flush();
@@ -39,7 +39,7 @@ describe("metadata versions", () => {
     expect(new HighWater(undefined, [[A, 3]]).check(A, 3, "a".repeat(64))).toBe(true);
   });
 
-  it("never forgets an item to make room: a full store can't check further items, they are refused", () => {
+  it("never forgets an owner's item to make room for another's check: a full store can't check further items", () => {
     // a server could list thousands of items it made itself (sealed to the account's public key) to push a real
     // item out of the store, then hand out that item's older metadata
     const h = new HighWater(undefined, undefined, 3);
@@ -51,6 +51,59 @@ describe("metadata versions", () => {
     expect(h.check("f".repeat(32), 1)).toBe(false); // can't be noted: handled as stale
     expect(h.check("e".repeat(32), 0)).toBe(true); // never changed: nothing to remember
     expect(h.check(A, 3)).toBe(true); // a known item still moves on
+  });
+
+  it("items sealed only to the public key take at most their share of the store, and make room (audit #36)", () => {
+    // a server lists many items it made itself, sealed to the account's public key, each with mv > 0: they only push
+    // out each other, never an entry of the owner's own items, and never keep further owner items from being checked
+    const id = (n: number) => n.toString(16).padStart(32, "0");
+    let saved: [string, number, string?, 1?][] = [];
+    const h = new HighWater((e) => { saved = e; }, undefined, 5, undefined, 2);
+    h.check(A, 2);
+    for (let i = 0; i < 20; i++) expect(h.check(id(i), 1, undefined, true)).toBe(true);
+    expect(h.highest(A)).toBe(2);
+    expect(h.highest(id(19))).toBe(1); // the newest two inserted ones are kept
+    expect(h.highest(id(18))).toBe(1);
+    expect(h.highest(id(0))).toBe(0); // the older ones made room
+    // further owner items are still checked and noted
+    expect(h.check(B, 1)).toBe(true);
+    expect(h.check(C, 1)).toBe(true);
+    // a full store: an owner item pushes out an inserted one, never the reverse
+    const D = "d".repeat(32), E = "e".repeat(32);
+    expect(h.check(D, 1)).toBe(true);
+    expect(h.check(E, 1)).toBe(true);
+    expect(h.highest(id(18)) + h.highest(id(19))).toBe(0);
+    expect(h.check("9".repeat(32), 1, undefined, true)).toBe(false); // full of owner items: stale, as before
+    expect([A, B, C, D, E].map((x) => h.highest(x))).toEqual([2, 1, 1, 1, 1]);
+    // the sealed mark is kept across restarts, so the rule holds after one too
+    h.check(id(30), 0, undefined, true);
+    const g = new HighWater(undefined, [[id(40), 1, "", 1], [id(41), 1, "", 1], [id(42), 1, "", 1], [A, 3]], 5, undefined, 2);
+    expect([id(40), id(41), id(42)].map((x) => g.highest(x))).toEqual([0, 1, 1]);
+    h.flush();
+    expect(saved.every((e) => e.length < 4)).toBe(true);
+  });
+
+  it("always notes this device's own change, also when the store is full", () => {
+    // full of entries the owner's other devices made: the own change still counts, the oldest entry makes room
+    const h = new HighWater(undefined, undefined, 2, undefined, 1);
+    h.check(A, 1); h.check(B, 1);
+    expect(h.accepts(C, 1)).toBe(false);
+    h.wrote(C, 1, "1".repeat(64));
+    expect(h.highest(C)).toBe(1);
+    expect(h.check(C, 0)).toBe(false); // the copy from before the change is never taken again
+    expect(h.highest(A)).toBe(0); // the oldest made room
+    // with an inserted item's entry there, that one goes first
+    const g = new HighWater(undefined, undefined, 2, undefined, 1);
+    g.check(A, 1); g.check(B, 1, undefined, true);
+    g.wrote(C, 2, "2".repeat(64));
+    expect([g.highest(A), g.highest(B), g.highest(C)]).toEqual([1, 0, 2]);
+    // an item the person changed here is no longer one that makes room
+    g.wrote(A, 2, "3".repeat(64));
+    const k = new HighWater(undefined, undefined, 3, undefined, 1);
+    k.check(B, 1, undefined, true);
+    k.wrote(B, 2, "4".repeat(64));
+    k.check(C, 1, undefined, true);
+    expect([k.highest(B), k.highest(C)]).toEqual([2, 1]);
   });
 
   it("refuses another copy at the version seen (two changes made from the same older copy)", () => {

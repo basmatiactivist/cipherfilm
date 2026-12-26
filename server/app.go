@@ -60,6 +60,7 @@ type App struct {
 	tickets    sync.Map         // recovery tickets: token hash -> *ticket
 	ticketMu   sync.Mutex       // guards the second-step state of tickets (tries, busy, wa)
 	pending    *pendingStore    // sign-ins waiting for their second step (twofactor.go)
+	raises     *raiseStore      // raises of the password hash's settings left open by a sign-in (kdfupgrade.go)
 	totpAcct   *limiter         // second-step codes per account, short window (twofactor.go)
 	totpDay    *limiter         // second-step codes per account, per day
 	stepDay    *limiter         // step-up codes per account across its sessions, per day (twofactor.go stepSlots)
@@ -69,7 +70,10 @@ type App struct {
 	waSignin   *challengeStore  // sign-in passkeys being added, per session (signinpasskeys.go)
 	waLogin    *challengeStore  // sign-ins with a passkey alone, per token (signinpasskeys.go)
 	waOpen     *challengeStore  // signed-in sessions unlocking with a passkey, per session (signinpasskeys.go)
+	sigProof   *challengeStore  // proofs that a session's device holds the account's private key, per session (sharekeys.go)
+	kemProof   *challengeStore  // the same, before the session sets the X-Wing key (handlers_auth.go putKEMPubkey)
 	pkBegin    *limiter         // challenges for a sign-in with a passkey alone, per source (every sign-in page asks one)
+	paramsIP   *limiter         // answers of /api/auth/params per source (handlers_auth.go authParams)
 	resMu      sync.Mutex       // guards reserved
 	auxMu      sync.Mutex       // pairs a thumbnail or preview count with its file
 	reserved   map[string]int64 // in-flight upload bytes per user
@@ -78,6 +82,15 @@ type App struct {
 	acceptMu   sync.Mutex               // one invite acceptance at a time (see inviteAccept)
 	adminMu    sync.Mutex               // serialises admin changes to accounts (see adminGuard)
 	live       *hub                     // the open live-update streams (events.go)
+	lookups    *limiter                 // account lookups for sharing, per session (sharekeys.go)
+	invites    *limiter                 // share invitations sent, per account, per hour (shares.go inviteMember)
+	reports    *limiter                 // reports sent, per account, per day (safety.go)
+	linkOpens  *limiter                 // share-link params and opens, per source (links.go)
+	linkWrong  *limiter                 // wrong share-link access proofs, per link, 15 minutes
+	linkWrongD *limiter                 // the same, per day
+	linkReqs   *limiter                 // requests of a share-link session, per minute
+	linkBusy   inFlight                 // requests of a share-link session at once
+	linkSess   *linkHub                 // the share-link sessions (links.go)
 	now        func() time.Time
 }
 
@@ -92,6 +105,7 @@ type user struct {
 	ID, Email, Role, Status                string
 	KDF, AuthHash, Pubkey                  string
 	KEMPubkey                              string // X-Wing public key (sealed blobs version 3), '' until a client set it
+	SigPubkey, IdentitySig                 string // the sharing key and its identity statement (sharekeys.go), '' until set
 	WrappedMasterPW, WrappedMasterRecovery string
 	WrappedPrivkey, RecoveryHash           string
 	CreatedAt                              int64
@@ -110,8 +124,9 @@ func (u *user) twoFactor() bool { return u.TOTPSecret != "" || u.Passkeys > 0 }
 // Pub names a session in the device list (the cookie's hash stays on the server).
 type session struct {
 	IDHash, UserID, CSRF, Pub string
-	Created                   int64 // when this device signed in
-	renewed                   bool  // its expiry moved forward: the cookie is sent again with the new lifetime
+	AppVersion                string // what the Android app said it is (X-CF-App), "" for anything else or an older app
+	Created                   int64  // when this device signed in
+	renewed                   bool   // its expiry moved forward: the cookie is sent again with the new lifetime
 }
 
 func newApp(dataDir string) (*App, error) {
@@ -138,6 +153,10 @@ func newApp(dataDir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	params, err := paramsSetting(os.Getenv("AUTH_PARAMS_PER_SOURCE"))
+	if err != nil {
+		return nil, err
+	}
 	dummy, _ := hashSecret(b64.EncodeToString(randBytes(32)))
 	a := &App{
 		db: db, dataDir: dataDir, secret: secret, dummyHash: dummy,
@@ -153,6 +172,7 @@ func newApp(dataDir string) (*App, error) {
 		loginDev:   newLimiter(15*time.Minute, 20),
 		proofs:     newLimiter(proofWindow, proofsPerSession),
 		pending:    newPendingStore(),
+		raises:     newRaiseStore(),
 		totpAcct:   newLimiter(totpAcctWin, totpAcctMax),
 		totpDay:    newLimiter(24*time.Hour, totpDayMax),
 		stepDay:    newLimiter(24*time.Hour, stepDayMax),
@@ -162,11 +182,22 @@ func newApp(dataDir string) (*App, error) {
 		waSignin:   newChallengeStore(),
 		waLogin:    newChallengeStore(),
 		waOpen:     newChallengeStore(),
+		sigProof:   newChallengeStore(),
+		kemProof:   newChallengeStore(),
 		pkBegin:    newSourceLimiter(15*time.Minute, 300),
+		paramsIP:   newSourceLimiter(15*time.Minute, params),
 		now:        time.Now,
 		reserved:   map[string]int64{},
 		lists:      map[string]chan struct{}{},
 		live:       newHub(time.Now()),
+		lookups:    newLimiter(15*time.Minute, lookupsPerWindow),
+		invites:    newLimiter(time.Hour, invitesPerHour),
+		reports:    newLimiter(24*time.Hour, reportsPerDay),
+		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
+		linkWrong:  newLimiter(linkOpenWindow, linkWrongShort),
+		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),
+		linkReqs:   newLimiter(time.Minute, linkReqsPerMinute),
+		linkSess:   newLinkHub(),
 	}
 	// Without PUBLIC_HOSTS a page on any name that resolves to the app (DNS rebinding) is served as its own origin,
 	// and could pick its own X-Forwarded-For; the header is then not trusted at all.
@@ -364,7 +395,8 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 		if s.renewed {
 			setSessionCookie(w, c.Value, s.Created+int64(sessionAbs.Seconds())-a.now().Unix())
 		}
-		a.refreshDevice(w, r, u)
+		a.refreshDevice(w, r, u, s)
+		a.noteAppVersion(r, s)
 		if admin && u.Role != "admin" {
 			fail(w, http.StatusNotFound, "not found")
 			return
@@ -381,9 +413,9 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 	var last, exp int64
 	var created int64
 	var idleDays int
-	err := a.db.QueryRow(`SELECT id_hash,user_id,csrf,pub,created_at,last_seen,expires_at,
+	err := a.db.QueryRow(`SELECT id_hash,user_id,csrf,pub,app_version,created_at,last_seen,expires_at,
 		COALESCE((SELECT device_idle_days FROM users WHERE id=sessions.user_id),0) FROM sessions WHERE id_hash=?`, h).
-		Scan(&s.IDHash, &s.UserID, &s.CSRF, &s.Pub, &created, &last, &exp, &idleDays)
+		Scan(&s.IDHash, &s.UserID, &s.CSRF, &s.Pub, &s.AppVersion, &created, &last, &exp, &idleDays)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -415,8 +447,8 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 func (a *App) userBy(where string, arg any) (*user, error) {
 	var u user
 	err := a.db.QueryRow(`SELECT id,email,role,status,kdf,auth_hash,pubkey,kem_pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,created_at,nsfw,indexer,totp_secret,totp_pending,totp_last,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days,device_epoch FROM users WHERE `+where, arg).
-		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.KEMPubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch)
+		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days,device_epoch,sig_pubkey,identity_sig FROM users WHERE `+where, arg).
+		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.KEMPubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch, &u.SigPubkey, &u.IdentitySig)
 	if err != nil {
 		return nil, err
 	}
@@ -444,9 +476,9 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID, authH
 	}
 	// with authHash, the session is only created if the password that was just checked is still the account's: a
 	// password change or recovery that ran during the check has already ended every session and must end this one too
-	res, err := a.db.Exec(`INSERT INTO sessions(id_hash,user_id,csrf,created_at,last_seen,expires_at,pub,device) SELECT ?,?,?,?,?,?,?,?
+	res, err := a.db.Exec(`INSERT INTO sessions(id_hash,user_id,csrf,created_at,last_seen,expires_at,pub,device,app_version) SELECT ?,?,?,?,?,?,?,?,?
 		WHERE ? = '' OR EXISTS (SELECT 1 FROM users WHERE id=? AND auth_hash=? AND status='active')`,
-		sha256hex(tok), userID, csrf, now.Unix(), now.Unix(), now.Add(sessionIdle).Unix(), pub, deviceName(r), authHash, userID, authHash)
+		sha256hex(tok), userID, csrf, now.Unix(), now.Unix(), now.Add(sessionIdle).Unix(), pub, deviceName(r), appVersion(r), authHash, userID, authHash)
 	if err != nil {
 		return
 	}
@@ -532,8 +564,8 @@ func insertUser(ctx context.Context, tx *sql.Tx, email, role string, userQuota i
 	if role == "user" {
 		quota = userQuota
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO users(id,email,role,kdf,auth_hash,pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,quota_bytes,created_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, id, email, role, b.KDF.json(), ah, b.Pubkey, b.WrappedMasterPW, b.WrappedMasterRecovery, b.WrappedPrivkey, rh, quota, now.Unix())
+	_, err = tx.ExecContext(ctx, `INSERT INTO users(id,email,role,kdf,auth_hash,pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,quota_bytes,created_at,kem_pubkey)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, email, role, b.KDF.json(), ah, b.Pubkey, b.WrappedMasterPW, b.WrappedMasterRecovery, b.WrappedPrivkey, rh, quota, now.Unix(), b.KEMPubkey)
 	return id, err
 }
 

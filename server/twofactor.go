@@ -293,6 +293,7 @@ type pendingSignIn struct {
 	busy             bool         // a code for it is being checked
 	notice           int64        // its password_used notice (notices.go), deleted if it finishes
 	wa               *waChallenge // its passkey challenge (passkeys.go), used up by the next check
+	up               *kdfRaise    // a raise of the password hash's settings sent with the password step (kdfupgrade.go)
 }
 
 type pendingStore struct {
@@ -492,10 +493,10 @@ func (p *pendingStore) count() int {
 
 // startPending answers the password step of a sign-in to an account with two-step sign-in: a pending token, nothing
 // else. If no right code follows, the account's devices are told (passwordUsedNotice).
-func (a *App) startPending(w http.ResponseWriter, r *http.Request, u *user) {
+func (a *App) startPending(w http.ResponseWriter, r *http.Request, u *user, up *kdfRaise) {
 	tok := randToken()
 	now := a.now()
-	if !a.pending.add(sha256hex(tok), &pendingSignIn{userID: u.ID, authHash: u.AuthHash, created: now, expires: now.Add(pendingTTL)}, now) {
+	if !a.pending.add(sha256hex(tok), &pendingSignIn{userID: u.ID, authHash: u.AuthHash, created: now, expires: now.Add(pendingTTL), up: up}, now) {
 		failBusy(w)
 		return
 	}
@@ -585,7 +586,8 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.noticeSignIn(u, ss, r)
-	writeJSON(w, 200, a.sessionBundle(u, ss))
+	// a raise sent with the password step goes on now that the second step was right too (kdfupgrade.go)
+	writeJSON(w, 200, a.openRaise(a.sessionBundle(u, ss), p.up, ss))
 }
 
 func (a *App) recoveryCodesLeft(userID string) int {

@@ -102,7 +102,7 @@ test.describe.serial("accounts", () => {
     await again.ctx.close();
   });
 
-  test("login errors, a reload stays unlocked, a lock asks for the password, sign out", async ({ browser }) => {
+  test("login errors, a reload asks for the password unless chosen, a lock asks for the password, sign out", async ({ browser }) => {
     const { ctx, page } = await newContext(browser);
     await signIn(page, BOB, "wrong-password-here");
     await expect(page.getByRole("alert")).toContainText(/wrong e-mail or password/i, { timeout: 30_000 });
@@ -110,9 +110,32 @@ test.describe.serial("accounts", () => {
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
 
-    // a reload keeps the tab unlocked (web/src/keep.ts); a new tab of the same browser asks for the password
+    // off unless chosen: a reload asks for the password, and nothing was written for it (web/src/keep.ts)
     await page.reload();
+    await expect(page.getByRole("heading", { name: "Unlock your library" })).toBeVisible({ timeout: 30_000 });
+    expect(await page.evaluate(() => sessionStorage.getItem("cf.mk"))).toBeNull();
+    await page.getByLabel("Password").fill(BOB_PW);
+    await page.getByRole("button", { name: "Unlock" }).click();
     await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
+
+    // switched on under Account: a reload keeps the tab unlocked; a new tab of the same browser asks for the password
+    const stayUnlocked = async (on: boolean) => {
+      await openMenuItem(page, "Account");
+      await page.locator("summary", { hasText: "Reload" }).click();
+      const box = page.getByLabel("Stay unlocked when this tab reloads");
+      await box.setChecked(on);
+      await expect(box).toBeChecked({ checked: on });
+    };
+    await stayUnlocked(true);
+    // the open key is kept a moment after the switch (keep.ts writes it to IndexedDB); a reload right away would come too early
+    await expect.poll(() => page.evaluate(() => new Promise<number>((ok) => {
+      const r = indexedDB.open("cf-keep", 1);
+      r.onsuccess = () => { const q = r.result.transaction("k").objectStore("k").getAllKeys(); q.onsuccess = () => { ok(q.result.length); r.result.close(); }; };
+      r.onerror = () => ok(-1);
+    }))).toBe(1);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "Unlock your library" })).toHaveCount(0);
     const other = await ctx.newPage();
     await other.goto("/");
     await expect(other.getByRole("heading", { name: "Unlock your library" })).toBeVisible({ timeout: 30_000 });
@@ -125,6 +148,15 @@ test.describe.serial("accounts", () => {
     await page.getByLabel("Password").fill("not-my-password");
     await page.getByRole("button", { name: "Unlock" }).click();
     await expect(page.getByRole("alert")).toContainText(/isn't right/, { timeout: 30_000 });
+    await page.getByLabel("Password").fill(BOB_PW);
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
+
+    // switched off again: the kept key goes at once, and a reload asks for the password
+    await stayUnlocked(false);
+    expect(await page.evaluate(() => localStorage.getItem("cf-keep-reload"))).toBeNull();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Unlock your library" })).toBeVisible({ timeout: 30_000 });
     await page.getByLabel("Password").fill(BOB_PW);
     await page.getByRole("button", { name: "Unlock" }).click();
     await expect(page.getByRole("button", { name: "Timeline" })).toBeVisible({ timeout: 30_000 });
@@ -164,7 +196,13 @@ test.describe.serial("accounts", () => {
     await b.page.getByLabel("New password", { exact: true }).fill(BOB_PW2);
     await b.page.getByLabel("Repeat new password").fill(BOB_PW2);
     await b.page.getByRole("button", { name: "Change password" }).click();
-    await expect(b.page.getByText("Password changed.")).toBeVisible({ timeout: 30_000 });
+    // the new password comes with a new recovery key: shown first, both stored on Continue; the old key stops
+    // working, so the recovery test below uses the new one
+    await expect(b.page.getByRole("heading", { name: "Save your new recovery key" })).toBeVisible({ timeout: 30_000 });
+    const before = bobWords;
+    bobWords = await saveKey(b.page);
+    expect(bobWords).not.toEqual(before);
+    await expect(b.page.getByText("Password changed. Your new recovery key is saved.")).toBeVisible({ timeout: 30_000 });
 
     await a.page.reload();
     await expect(a.page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();

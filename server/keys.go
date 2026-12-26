@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"sync/atomic"
 
@@ -111,7 +112,11 @@ const (
 	minOps, maxOps = 2, 10
 	minMem, maxMem = 32 << 20, 1 << 30
 	wrappedLen     = 1 + 24 + 32 + 16
-	// an item key sealed to the account's public key by the phone's background backup (web/src/crypto/item.ts)
+	// a password link's owner copy: f || K_L under the master key (SHARING.md 4.2); without a password (and older
+	// password links) f alone, wrappedLen
+	ownerCopyLen = 1 + 24 + 64 + 16
+	// an item key sealed to the account's X25519 key by the phone's background backup before 2.15.0 (version 2): still
+	// stored and served, moved to version 1 or 3 by rewrapItemKey, never taken new (itemKeyOK)
 	sealedItemKeyLen = 1 + 48 + 48
 	// the same, sealed with version 3 (X-Wing, docs/CRYPTO.md): 0x03 || ct(1120) || nonce(24) || AEAD(key(32) || id(16))
 	sealedV3ItemKeyLen = 1 + 1120 + 24 + 48 + 16
@@ -130,17 +135,28 @@ func (k kdfParams) validate() error {
 }
 
 // itemKeyOK: a wrapped item key as an upload may finish with: under the master key (version 1), or sealed to the
-// account's public keys by the phone's background backup (version 2, X25519; version 3, X-Wing).
+// account's X-Wing key by the phone's background backup (version 3). A new key sealed to X25519 alone (version 2) is
+// refused (sealedV2Retired): no current app writes one, and one written now would be open to a future quantum computer
+// in every copy of the data (docs/CRYPTO.md section 3). Keys stored before keep being stored and served, and the
+// apps move them to version 1 or 3 (rewrapItemKey).
 func itemKeyOK(s string) bool {
 	b, err := b64.DecodeString(s)
 	if err != nil {
 		return false
 	}
-	switch len(b) {
-	case wrappedLen, sealedItemKeyLen, sealedV3ItemKeyLen:
-		return true
-	}
-	return false
+	return len(b) == wrappedLen || (len(b) == sealedV3ItemKeyLen && b[0] == 0x03)
+}
+
+// sealedV2 is whether a blob (an item key or an index entry, as base64) is sealed to X25519 alone: version 2.
+func sealedV2(s string) bool {
+	b, err := b64.DecodeString(s)
+	return err == nil && len(b) > 0 && b[0] == 0x02
+}
+
+// sealedV2Retired answers an upload or an index entry sealed to X25519 alone: an app from before 2.15.0, or one that
+// hasn't got the account's X-Wing key yet. The code lets an app say why.
+func sealedV2Retired(w http.ResponseWriter) {
+	writeJSON(w, 400, map[string]string{"error": "update the app: this server takes only post-quantum sealed keys", "code": "sealed_v2_retired"})
 }
 
 func checkLen(s string, n int) error {
@@ -159,6 +175,10 @@ type keyBundle struct {
 	WrappedPrivkey        string    `json:"wrapped_privkey"`
 	Pubkey                string    `json:"pubkey"`
 	RecoveryVerifier      string    `json:"recovery_verifier"`
+	// the account's X-Wing public key, computed from the new master key (docs/CRYPTO.md section 3): sent by current
+	// clients so a new account has one from the start and the phone's background backup can seal to it at once;
+	// optional (older clients set it after their first unlock, PUT /api/me/kem-pubkey)
+	KEMPubkey string `json:"kem_pubkey,omitempty"`
 }
 
 func (b keyBundle) validate() error {
@@ -175,6 +195,9 @@ func (b keyBundle) validate() error {
 		if err := checkLen(f.v, f.n); err != nil {
 			return err
 		}
+	}
+	if b.KEMPubkey != "" {
+		return checkLen(b.KEMPubkey, kemPubkeyLen)
 	}
 	return nil
 }

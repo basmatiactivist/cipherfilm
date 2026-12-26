@@ -94,6 +94,7 @@ func forgetEmail(x interface {
 		`DELETE FROM audit_log WHERE ` + selfService + ` AND actor=?`,
 		`UPDATE audit_log SET actor='a deleted account' WHERE actor=?`,
 		`UPDATE audit_log SET target='a deleted account' WHERE target=?`,
+		`UPDATE notices SET actor='a deleted account' WHERE actor=?`, // others' sharing notices that named it
 	} {
 		if _, err := x.Exec(q, email); err != nil {
 			return err
@@ -103,16 +104,34 @@ func forgetEmail(x interface {
 }
 
 // audit records an administrative event: who did what to whom. Metadata only, never content.
-// selfService matches the entries people write about their own devices. They are kept, and shown, apart from the
-// administrative ones, so however many of them someone writes, they never push an admin's actions out of the log.
-const selfService = `action IN ('signed out a device','signed out other devices','signed out unused devices','turned on two-step sign-in','turned off two-step sign-in','made new recovery codes','made a new recovery key','added a passkey','removed a passkey','added an authenticator app','removed the authenticator app','added a sign-in passkey','removed a sign-in passkey','recovered the account')`
+//
+// The log has three parts, each trimmed to its own newest auditKeep rows, so no part can push another's out: the
+// administrators' actions; the changes people make to their own account's sign-in (ownSignIn); and what people do
+// with sharing (ownSharing), which any account can repeat as often as it likes (making and revoking links). In the
+// two parts people write themselves, one account keeps at most auditPerActor rows, so one account alone can't push
+// every other account's entries out of its part either.
+const ownSignIn = `action IN ('signed out a device','signed out other devices','signed out unused devices','turned on two-step sign-in','turned off two-step sign-in','made new recovery codes','made a new recovery key','added a passkey','removed a passkey','added an authenticator app','removed the authenticator app','added a sign-in passkey','removed a sign-in passkey','recovered the account',
+	'strengthened the password hash','changed their sharing key')`
+
+const ownSharing = `action IN ('shared an album with','removed someone from a shared album','left a shared album of','joined a shared album of','stopped sharing an album',
+	'made a share link','revoked a share link','reported someone')`
+
+// selfService matches the entries people write about their own account (both of their parts).
+const selfService = `(` + ownSignIn + ` OR ` + ownSharing + `)`
+
+// auditPerActor: the most rows one account keeps in each of the parts people write themselves
+const auditPerActor = 100
 
 func (a *App) audit(actor, action, target, detail string) {
 	a.db.Exec(`INSERT INTO audit_log(at,actor,action,target,detail) VALUES (?,?,?,?,?)`, a.now().Unix(), actor, action, target, detail)
-	for _, cond := range []string{selfService, "NOT " + selfService} {
-		// keep this part's newest auditKeep rows. Both parts share one id counter, so a distance in ids is not a row
-		// count: rows written to the other part must never move this part's cutoff.
+	for _, cond := range []string{ownSignIn, ownSharing, "NOT " + selfService} {
+		// keep this part's newest auditKeep rows. The parts share one id counter, so a distance in ids is not a row
+		// count: rows written to another part must never move this part's cutoff.
 		a.db.Exec(`DELETE FROM audit_log WHERE `+cond+` AND id <= (SELECT id FROM audit_log WHERE `+cond+` ORDER BY id DESC LIMIT 1 OFFSET ?)`, auditKeep)
+	}
+	for _, cond := range []string{ownSignIn, ownSharing} {
+		a.db.Exec(`DELETE FROM audit_log WHERE `+cond+` AND actor=? AND id <= (SELECT id FROM audit_log WHERE `+cond+` AND actor=? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+			actor, actor, auditPerActor)
 	}
 }
 
@@ -141,7 +160,8 @@ func (a *App) adminPatchSettings(w http.ResponseWriter, r *http.Request, u *user
 func (a *App) adminAudit(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	rows, err := a.db.Query(`SELECT at,actor,action,target,detail FROM (
 		SELECT * FROM (SELECT * FROM audit_log WHERE NOT ` + selfService + ` ORDER BY id DESC LIMIT 100)
-		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE ` + selfService + ` ORDER BY id DESC LIMIT 100))
+		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE ` + ownSignIn + ` ORDER BY id DESC LIMIT 100)
+		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE ` + ownSharing + ` ORDER BY id DESC LIMIT 100))
 		ORDER BY id DESC`)
 	if err != nil {
 		fail(w, 500, "server error")

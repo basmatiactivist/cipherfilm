@@ -189,6 +189,12 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				M string `json:"meta_enc"`
 			}
 			json.Unmarshal(body, &req)
+			// the tool has the master key: its item keys are always wrapped with it (version 1, 73 bytes), never
+			// sealed to a public key, least of all to X25519 alone (version 2, which servers refuse now)
+			if w, err := b64.DecodeString(req.W); err != nil || len(w) != 1+24+32+16 || w[0] != 1 {
+				fail(400, "item key not wrapped with the master key")
+				return
+			}
 			it.wrapped, it.meta, it.state = req.W, req.M, "ready"
 			reply(200, map[string]bool{"ok": true})
 		default:

@@ -1,0 +1,1411 @@
+# SHARING.md (shared albums and share links)
+
+Cipherfilm shares in two ways, on the web and Android (built 2026-12-26 from this spec; what was built differently is
+noted in §14 under each work package):
+
+- **A. Shared albums.** An album shared with other accounts on the same server. Each member can view it, or view it
+  and add their own photos, as the owner chooses (§16).
+- **B. Share links.** An album, or a few selected photos, shared by link with people who have no account. A link can
+  only view and download. Expiry and a password are optional. The key is only in the link's fragment.
+
+Everything new is post-quantum, like the rest of the key hierarchy. Keys go to members sealed with X-Wing (the
+version 3 sealed format, docs/CRYPTO.md §3). Statements that need an author are signed with a **hybrid signature,
+Ed25519 + ML-DSA-44**. The owner chose this (2026-12-26), together with explicit accepting of invitations, with a
+fingerprint to compare as an extra. Signing needs libsodium 1.0.23 (§11).
+
+The spec is written so that an implementer can follow it section by section. Where something is decided, the reason
+follows in one or two sentences. Open questions for the owner are in §16.
+
+Notation is as in docs/CRYPTO.md: `KDF(key, ctx, id)` = `crypto_kdf_derive_from_key(32, id, ctx, key)`,
+`wrap(pt, key, label, owner)` = the version 1 wrap format of §3 (`0x01 ‖ nonce ‖ AEAD(pt, ad = label ‖ 0x00 ‖ owner)`),
+`H(x)` = BLAKE2b-256 (`crypto_generichash(32, x)`), `‖` = concatenation, ids are the server's 32 lowercase hex
+characters (16 random bytes). `id16(x)` means the 16 raw bytes of such an id.
+
+---
+
+## 1. Decisions in one page
+
+| Question | Decision |
+|---|---|
+| Album key | A random 32-byte **share key** `K_S` per shared album (or per link selection) and **epoch**. A new epoch, with a new random key, starts whenever someone loses access. |
+| Item keys for members | One extra wrap per item and share: `wrap(itemKey, K_S, "wrap/share/item", …)`, stored in the share's item row. The item's own wrap under the owner's master key is not touched. |
+| Album name for members | A second copy of the name, encrypted under a subkey of `K_S`. The owner's private copy (`albums.name_enc`) stays as it is. |
+| Private albums | Nothing changes until the owner shares one. Sharing adds rows; it rewrites nothing that exists. |
+| Delivering `K_S` | Sealed to the member's X-Wing key (`users.kem_pubkey`). The associated data binds share id, recipient id and epoch. |
+| Who wrote what | Each account gets a **signing key pair** (Ed25519 + ML-DSA-44), derived from the master key. Its public half is published with an **identity statement** signed by it, which binds the account's user id, e-mail, X25519 key and X-Wing key. The owner signs a **roster** (members, their keys, the hash of each member's sealed key, the links) at every change. |
+| Trusting public keys | Pinned per contact on first use (TOFU), kept in an encrypted per-account document; a **safety code** per pair of people to compare out of band; a changed key stops everything with that person until they compare again. |
+| Accepting | An invitation is only a proposal. Nothing of the album is shown or downloaded before the person accepts, after their device checked the owner's signature. |
+| Members' rights | Two roles (§16): "can view" or "can view and add", in the signed roster. Only the owner invites, removes, renames, changes roles, makes links and stops sharing. |
+| Quota | An item always belongs to whoever uploaded it and counts toward their storage. The share's row for an item (key wrap and shared metadata) counts toward the item's owner too. |
+| Removing | The owner can take any photo out of the album; a member only their own. Taking a photo out of a share never deletes the photo. |
+| Leaving | When a member leaves or is removed, their photos leave the album with them (they stay in their own library). |
+| Places | Members never get the item's own metadata. They get a **shared copy** of the metadata, with the place left out unless the person adding chose to include places. An image whose file holds a place is then shared without its original (members get the preview). |
+| Edits | Only an item's owner edits it. Their device updates the shared copy of the metadata too. |
+| Revocation | Removing a member, a member leaving, or revoking an album link starts a new epoch: the owner's device wraps every item key of the album again under a new key. The server cuts access at once, before that. |
+| Links | Link secret `f` (32 random bytes) only in the fragment. Server stores only hashes. Optional password: Argon2id over the password, mixed with a key from `f`. The server releases the encrypted share key only to someone who proves both. |
+| Export | `cipherfilm export` and `cipherfilm-decrypt` keep exporting only the account's own items (unchanged). Other people's photos in shared albums are an optional later work package (WP8). |
+| Old apps (2.15.0) | See nothing of sharing, can't corrupt it. A 2.15.0 device of the owner can't delete a shared album (409). |
+
+---
+
+## 2. Keys and formats
+
+### 2.1 New KDF contexts
+
+All 8 bytes, added to `CTX` in `web/src/crypto/kdf.ts` and to the "no two labels collide" test.
+
+| Context | From | For |
+|---|---|---|
+| `SIGNED25` | master key, id 1 | Ed25519 seed |
+| `SIGNMLDS` | master key, id 1 | ML-DSA-44 seed |
+| `CONTACTS` | master key, id 0 | the contacts document (§2.6) |
+| `SHARENAM` | `K_S`, id = epoch | the share's name |
+| `SHAREMET` | item key, id 0 | the shared copy of an item's metadata |
+| `LINKLOOK` | link secret `f`, id 1 | link lookup value |
+| `LINKKEY1` | link secret `f`, id 1 | link key base |
+| `LINKAUTH` | link key `K_L`, id 1 | link access proof |
+
+### 2.2 The account's signing key
+
+```
+edSeed          = KDF(masterKey, "SIGNED25", 1)
+(edPk, edSk)    = crypto_sign_seed_keypair(edSeed)                     edPk 32 B
+mlSeed          = KDF(masterKey, "SIGNMLDS", 1)
+(mlPk, mlSk)    = crypto_pqsign_mldsa44_seed_keypair(mlSeed)           mlPk 1312 B, mlSk 2560 B
+sig_pubkey      = 0x01 ‖ edPk(32) ‖ mlPk(1312)                         1345 B
+fp              = H("cipherfilm/fp/v1" ‖ sig_pubkey)                   32 B, the account's fingerprint
+```
+
+Derived, not stored, like the X-Wing pair: every client holding the master key computes it, so a password change or
+recovery keeps it, and no new wrapped secret is added. A device never takes its own `sig_pubkey` from the server; it
+computes it and compares.
+
+**Hybrid signature.** For a statement with label `L` and payload `P`:
+
+```
+M    = L ‖ 0x00 ‖ P
+sig  = 0x01 ‖ crypto_sign_detached(M, edSk)(64) ‖ crypto_pqsign_mldsa44_detached_ctx(M, ctx = "cipherfilm", mlSk)(2420)
+```
+
+2485 bytes. A signature is valid only if **both** parts verify against the two halves of one `sig_pubkey`. It then
+holds while either Ed25519 or ML-DSA-44 holds. ML-DSA-44 (NIST category 2) is the only ML-DSA set libsodium 1.0.23
+has; that is enough next to the 256-bit symmetric layer, because a signature only has to resist forgery at the time it
+is checked and pinned, not for decades of stored data. Labels: `cipherfilm/identity/v1`, `cipherfilm/roster/v1`.
+
+Built in WP0 (`web/src/crypto/sign.ts`, `tools/*/sign.go`). A label is printable ASCII without NUL, so it can't run
+into the payload. Integers in all payloads of this spec (`u16`, `u32`, `u64`) are **big-endian**, as in the segment
+associated data (docs/CRYPTO.md). libsodium's ML-DSA-44 signing is hedged (randomised, FIPS 204's default): the same
+message signed twice gives two different ML-DSA halves, both valid. Only the Ed25519 half is deterministic, so the
+vectors (§13.2) pin the keys and the Ed25519 half byte for byte and check the ML-DSA half by verifying it.
+
+### 2.3 Identity statement
+
+Ties the signing key to the account's other public keys, so a contact who pinned `sig_pubkey` can trust the X-Wing key
+it seals to.
+
+```
+P = id16(user_id) ‖ u16(len(email)) ‖ email (normalised, UTF-8) ‖ sig_pubkey(1345) ‖ pubkey(32, X25519) ‖ kem_pubkey(1216)
+identity_sig = sign("cipherfilm/identity/v1", P)
+```
+
+A device signs the statement only over keys it computes itself: the X25519 key from the account's wrapped private
+key opened with the master key, the X-Wing key and the signing key from the master key, the e-mail the unlock is
+bound to. When the server's copy of the X25519 or X-Wing key differs from those, it signs nothing (and tries again at
+the next unlock), so a server that keeps or hands out another X-Wing key never gets the account's signature over it.
+
+The server stores `users.sig_pubkey` and `users.identity_sig` and hands both out with an account's public keys. A
+client sets them when missing (like `kem_pubkey`, docs/CRYPTO.md §3) with `PUT /api/me/sig-pubkey`. The server checks
+the signature itself (Go 1.27 has `crypto/mldsa` and `crypto/ed25519`, §11.3), so garbage can't be published. Because
+the server can't check that the key comes from the master key, **replacing** an existing, different value needs the
+password proof and second step (the existing step-up of `POST /api/auth/password`). This stops a stolen session from
+swapping the account's published key.
+
+A **first** key (the account has none yet) takes a proof that the device holds the account's X25519 private key,
+which only the master key opens (the server set `users.pubkey` at registration and never changes it). The device
+asks `POST /api/me/sig-pubkey/challenge`; the server seals 32 random bytes to `users.pubkey` (`crypto_box_seal`) and
+keeps them for this session, at most 5 minutes, for one try. The device opens them and sends
+`possession = BLAKE2b-256(key = secret, "cipherfilm/sigkey-possession/v1" ‖ 0 ‖ user_id ‖ 0 ‖ sig_pubkey)` with the
+PUT; without a fitting answer the server refuses with 403 `possession`. So a stolen session alone (a cookie, without
+the password or the master key) can't publish a signing key and X-Wing key of its own for an account that has never
+shared, which every contact would then pin at first use and seal album keys to. This was chosen over asking the
+password for the first key: the apps publish it at unlock, invisibly, also after a fingerprint unlock that has no
+password at hand. The same key again (a new statement after the X-Wing key changed) needs no proof: the statement
+verifies only under that key. The account's own clients compare the server's copy with what they compute at
+every unlock and show "Your sharing key on the server isn't the one your devices make" if they differ, with the way to
+put the right one back (password).
+
+### 2.4 Share key, epochs, wraps
+
+```
+K_S           = randombytes_buf(32)                      one per share and epoch; epoch starts at 1
+owner copy    = wrap(K_S, masterKey, "wrap/share/own", share_id ‖ ":" ‖ epoch)                         73 B
+item key wrap = wrap(itemKey, K_S, "wrap/share/item", share_id ‖ ":" ‖ epoch ‖ ":" ‖ item_id)          73 B
+share name    = wrap(sodium_pad(name, 64), KDF(K_S, "SHARENAM", epoch), "share/name", share_id ‖ ":" ‖ epoch)
+shared meta   = wrap(sodium_pad(JSON, 256), KDF(itemKey, "SHAREMET", 0), "share/meta", share_id ‖ ":" ‖ item_id)
+```
+
+(`epoch` written in decimal.) The epoch in every AD means a wrap of an older epoch can't be passed off as current.
+Epochs run from 1 to 2^31 − 1: the formats hold a `u32`, but the name key's KDF subkey id is the epoch, and
+libsodium.js takes plain-number subkey ids only up to 2^31 − 1 (`web/src/crypto/kdf.ts`); one epoch per removal never
+gets there. The clients refuse anything outside that range.
+The shared metadata is under the item key, not `K_S`: it then needs no change at a new epoch, and only someone who
+already has the item key can read it.
+
+Why a random key per epoch and not one derived from the owner's master key: the owner must be able to hand out a key
+that is worthless after someone leaves, and it must never reveal anything about the master key.
+
+### 2.5 Sealed share key for a member (grant)
+
+The version 3 sealed format of docs/CRYPTO.md §3, with a longer associated data:
+
+```
+pt     = K_S(32) ‖ u32(epoch) ‖ id16(share_id)                                       52 B
+ad     = "sealed/share" ‖ 0x00 ‖ share_id ‖ 0x00 ‖ recipient_user_id ‖ 0x00 ‖ epoch (decimal)
+grant  = 0x03 ‖ ct(1120) ‖ nonce(24) ‖ AEAD(pt, ad, KDF(ss, "SEALEDV3", 1))           1213 B
+```
+
+The whole `ad` takes the place of the label in the version 3 format (`sealV3(pt, kem_pubkey, ad)` in
+`web/src/crypto/sealed.ts`, `openSealedV3` in the Go tools), so a grant opened as any other sealed blob fails.
+`(ct, ss) = crypto_kem_xwing_enc(recipient's kem_pubkey)`, where the owner takes `kem_pubkey` only from a verified
+identity statement of a pinned contact (§2.6). The opener checks that the id and epoch inside equal the share's. A
+grant made for another person, share or epoch fails to open.
+
+Anyone can seal to a public key, the server included. A grant alone therefore proves nothing about who made it. That
+is what the roster signature is for.
+
+### 2.6 Contacts, pinning, safety code
+
+**Contacts document.** One encrypted per-account document, like the people list:
+`wrap(sodium_pad(JSON, 1024), KDF(masterKey, "CONTACTS", 0), "blob/contacts", user_id)`, stored with
+`PUT /api/me/blobs/contacts` (add `contacts` to `blobNames` in server/index.go, topic `people` is not reused: give it
+its own, see §6.4). JSON:
+
+```json
+{"v": 7, "c": {"<user_id>": {"e": "anna@example.org", "k": "<b64 sig_pubkey>", "at": 1767225600, "ok": false}}}
+```
+
+`v` goes up by one at every write; each device remembers the highest `v` it has seen (as for `mv`, docs/CRYPTO.md §4)
+and refuses an older document, so the server can't roll a pin back to "never seen". Each device also keeps its own
+copy of the pins in its private storage, so a server that withholds the document gets no fresh first use either. `ok`
+is true once the person said they compared the safety code.
+
+**When there is no usable document.** A device loads the pins by one rule (`contactsProblem` in
+`web/src/crypto/contacts.ts`, the same on Android) and stops sharing (no lookup, no invite, no accept, no share opened;
+Account › Sharing says why) instead of starting from no pins when:
+
+- a copy exists but doesn't open: the server's, or the device's own (opened under the user id the server reports, so
+  a server reporting another user id for the account makes it fail too) — "unreadable";
+- no document comes (404), or only one older than seen, while the device's **marker** says this account had one of
+  version `v` here, or the server lists a share the account owns or joined (an owner and a member always have a
+  document: the apps write an empty one, `v` 1, before creating or accepting a share) — "missing";
+- the marker names another user id than the server reports for the account — "account".
+
+The marker is a small sealed note per account, `wrap({"u": user_id, "v": highest v}, KDF(masterKey, "CONTACTS", 0),
+"contacts/seen", "")`, stored under a name made from the same key (`H("cipherfilm/contacts-seen/v1", key)`, 16 bytes),
+in the browser's storage or the phone's private files. Unlike the device's copy of the pins it **stays at sign-out**,
+so signing in again on the same device is never a first use; without the master key it says nothing, not even whose
+it is. Only an invitation (state invited) on an account with no document anywhere is a first use, as it should be.
+
+For a list that is really gone (a server restored from a backup older than the document, a document damaged on disk),
+Account › Sharing offers "Start a new list" after a warning: a document with `v` one above every version the device
+saw, so no device of the account takes an older copy over it. It keeps the pins and roster marks of every copy that
+still opens (when only the server's is missing or unreadable, the device's; when only the device's is unreadable, the
+server's), and is empty only when none opens; a device of the account that still has its copy brings its pins back
+when it merges. Afterwards the person compares the safety codes again.
+
+**Roster high-water marks.** The document also carries `"r": {"<share_id>": seq}`, the highest roster `seq` the
+account's devices accepted per share (§2.7 point 2). A device notes each roster it accepted or signed there too (one
+write for all that went up), merges marks by the higher value, and checks a roster against the higher of its own mark
+and the document's. So a new device or one after sign-out also refuses a roster older than the account saw, and the
+owner's fresh device never takes an old epoch's key as the current one (which would wrap new photos under a key a
+removed member still holds).
+
+**Merging with the device's copy** (`mergeContacts`). Both copies are authentic (only the account's master key writes
+them); either can be behind. Pins only one of them has are kept. Where both pin a person, the one with the higher `v`
+wins: a changed key is pinned only after comparing, which writes a newer document. `ok` stays true if either copy has
+it for the same key. If the result differs from the server's copy, the device writes it with `v` one above the higher
+of the two. The JSON is checked strictly (ids, a 1345-byte key, an e-mail, `at` and `ok` of the right type); anything
+else is refused as a whole.
+
+**When a pin is made.** The first time a device sees a contact's identity: when the owner invites them, when a person
+looks at an invitation, when a member sees another member. The device verifies `identity_sig` with the `sig_pubkey`
+next to it and pins that `sig_pubkey` with the e-mail and user id.
+
+**When a pinned key differs.** It never should: the key is derived from the master key, which never changes. So a
+different key means a different account under the same e-mail (deleted and created again) or a server lying. The apps
+then stop everything with that person (no invite, no accept, their roster entries count as unverified) and show:
+"Anna's sharing key has changed. Compare your safety code with Anna before you go on." Only after the person compares
+the new code and confirms is the new key pinned.
+
+Pins are looked up by user id **and** by e-mail: an identity whose user id was never pinned but whose e-mail is pinned
+under another user id counts as changed too (the same stop, the same comparison), never as new. Otherwise a server
+could hand out a new user id with its own keys under a pinned person's e-mail and be pinned silently. Confirming
+after the comparison pins the new account and drops the old pin under that e-mail.
+
+**Safety code.** For two people A and B:
+
+```
+code = H("cipherfilm/pair/v1" ‖ min(fpA, fpB) ‖ max(fpA, fpB))
+shown: the first 30 bytes as 6 groups of 5 digits, each group = u40 big-endian of 5 bytes mod 100000
+```
+
+About 100 bits. Both see the same code; they compare it in person or on a call. Shown on the person's contact card
+(web and Android), with "Mark as compared". Comparing is optional: TOFU alone already stops a server that swaps keys
+later; comparing also stops one that swapped them before the first contact.
+
+### 2.7 The roster (signed by the owner)
+
+The roster is the owner's signed statement of who is in the share, with which key, which grant each one got, and which
+links exist. Binary, so there is no doubt about the bytes signed:
+
+```
+P = id16(share_id) ‖ id16(owner_id) ‖ u8(kind: 1 album, 2 selection) ‖ u64(seq) ‖ u32(epoch)
+    ‖ H(share name blob)
+    ‖ u16(n) ‖ n × [ id16(user_id) ‖ fp(32) ‖ H(grant)(32) ‖ u8(role: 1 view, 2 view and add) ]
+                                                                     members, invited or joined, sorted by user id
+    ‖ u16(m) ‖ m × [ id16(link_id) ‖ H(link's wrapped key)(32) ‖ u64(expires_at, 0 = never) ‖ u8(has_password) ]
+                                                                     links, sorted by link id
+roster_sig = sign("cipherfilm/roster/v1", P)
+```
+
+Decoders (web, server, Go tools) are strict: exact length, kind 1 or 2, role 1 or 2, `has_password` 0 or 1, ids
+strictly ascending (so unique), the owner never among the members, `seq` and `epoch` at least 1, at most 64 KiB.
+`seq` goes up at every change (invite, removal, rename, role change, link made or revoked, new epoch): the owner's
+device signs one above the higher of the roster's `seq` and the highest it or the account saw for the share (its own
+mark and the contacts document's, §2.6), so a new roster is never below a mark any device of the account keeps. That
+is usually the stored one plus one. The server stores the latest `P` and `roster_sig` and refuses one whose `seq`
+isn't above the stored one (or is above 2^53 − 1), or whose ids, kind or epoch don't match the share (it parses `P`; it can't check the signature's meaning, only that it verifies
+against the owner's published `sig_pubkey`, which it does).
+
+What a member's device checks, every time it loads the share:
+
+1. The owner is a pinned contact and `roster_sig` verifies with the pinned `sig_pubkey`.
+2. `seq` is not lower than the highest this device saw for the share (kept on the device), and the epoch is the
+   share's epoch.
+3. Its own entry is there, with its own `fp` (computed from its own master key) and `H(grant)` equal to the grant the
+   server handed over. Then it opens the grant. Its role is the one in its entry: a "can view" member's app offers no
+   adding (the server refuses it too).
+4. The name blob's hash matches.
+5. The members and links it shows are exactly those in the roster; e-mails come from the members' identity statements
+   (`GET /api/shares` hands out each person's `pubkey` and `kem_pubkey` with `sig_pubkey`, so the statement can be
+   checked), and a member whose current key's fingerprint isn't the one in the roster shows as unverified. Someone
+   the server lists whom the roster doesn't name is never shown as a member (`checkRoster` reports them apart).
+   One exception: a member who left (or whose account was deleted) is still in the roster until the owner's device
+   signs the next one at the new epoch (§3.8). Meanwhile devices show such an entry as "left" when the server no
+   longer lists the person. The server could claim this for someone who is still in; the next signed roster settles
+   it, and the new epoch's grants go only to those the owner lists.
+
+So the server can't invent a share "from" someone, can't give a member a key the owner didn't send them, can't hide a
+member or a link from the members, and can't roll the roster back on a device that saw a newer one.
+
+**Restoring a backup.** A backup holds each share as it was then: an older roster, under an older epoch maybe, with
+memberships, roles and links of then. Its roster is below the marks every device of the account and of the members
+keeps, so all of them would refuse the share as a rollback, and it may name a member removed since or a role taken
+back. The server can't sign a newer roster, and a roster fits only the state it was signed over (the epoch, every
+member's grant and role, every link's key). So after a restore onto the same server (`after-restore` with the replaced
+data in `.previous/`, server/backup.go `carrySharing`) every share both databases have is the replaced database's,
+whole: its epoch and key copies (`owner_wrap`, the grants, the links' keys, the rows' wraps), its name, its signed
+roster with `seq` and `rev`, its memberships with their state and role, its links and its rows. A membership is so
+never stronger than the replaced database's (invited there stays invited, not joined; ended stays ended) and a role
+never higher, and the roster the devices load is the newest they saw. Left out are only the rows of photos the
+restored library doesn't have and the memberships of accounts it doesn't have. A share whose roster or epoch changed
+after the backup, that left anything of the replaced database's out, or that waited for a new key there, is marked
+for a new key (`needs_rotation`): the owner's next unlock makes it, with a roster above every mark. Shares stopped
+since stay gone; shares made since are not brought back (the restored library may lack their album). We chose this
+over keeping the backup's memberships and carrying only the replaced roster, `seq` and `rev`: that roster would name
+grants, links and maybe an epoch the restored rows don't have, and the owner's device, which checks the roster
+against the share before it signs anything, would refuse it as well, so no new key could ever be made. A restore
+without the replaced data (onto another machine, or another server's data) keeps the backup's rosters: devices that
+saw newer ones refuse those shares until the owner shares the album again.
+
+**What is not signed: added photos.** The server records who added each photo (from the session) and shows it; that
+claim is not signed. Signing every photo costs 2.5 KB per photo (25 MB for a 10,000-photo album) and buys little: the
+server can't add a readable photo without `K_S`, and members' requests are authenticated. Limit, in the threat model:
+a malicious server can show the wrong person as the one who added a photo, or hide photos. A later version can sign
+adds in batches (one signature per 500) if this turns out to matter.
+
+---
+
+## 3. Shared albums: behaviour
+
+### 3.1 Sharing an album
+
+On the owner's device (web, or Android later): album › Share › enter an e-mail.
+
+1. `GET /api/users/lookup?email=` returns the account's id, e-mail and public keys with the identity statement, or 404
+   (no such account, or one that has never unlocked an app of this version and so has no signing key: "This person
+   needs to open Cipherfilm once on an updated app first").
+2. The device verifies the identity statement, pins or checks the pin (§2.6) and shows the safety code with "Compare
+   with Anna (optional)".
+3. If the album isn't shared yet: make `K_S` (epoch 1), the share name, the owner copy, and the wraps of every item key
+   of the album; `POST /api/shares` (roster with only the owner's links, none yet, and no members, `seq` 1), then
+   `PUT /api/shares/{id}/items` in batches of 500.
+4. Make the grant for the person, a new roster (`seq + 1`) with them in it, `POST /api/shares/{id}/members`.
+
+The share's id is the album's id: one share per album, and the owner's existing album row stays the owner's private
+view of it (§9 explains why that keeps old apps working).
+
+### 3.2 Invitation and accepting
+
+The invited person's devices get a notice "anna@example.org wants to share an album with you" (§6.3) and an entry under
+Albums › Invitations. Opening it:
+
+1. Loads the share (`GET /api/shares`, state `invited`), pins or checks the owner, verifies the roster (§2.7), opens the
+   grant and decrypts the name, and shows: name, owner's e-mail, member e-mails, number of photos, whether links exist,
+   the safety code with the owner, and "Accept" / "Decline".
+2. A failed check shows "This invitation couldn't be verified" and offers only Decline.
+3. Accept: `POST /api/shares/{id}/accept`. Only from then on does the server list the photos and serve their files to
+   that person. Decline: `DELETE /api/shares/{id}/members/{own id}`.
+
+Explicit accepting matters because anyone with an account on the server can invite anyone: without it, a stranger could
+push photos into someone's album list.
+
+### 3.3 Viewing
+
+A shared album shows in the album list of every member, with a small "shared" mark and the owner's name (for the owner:
+the member count). Members see the photos of all members, the shared metadata, thumbnails and previews, play videos and
+download (original where shared, else the preview). They don't see where a photo was taken unless the person who added
+it included places, and they never see the other people's favourites, search index, faces, edits' "before" values or
+archive/locked status. Shared photos are not in the member's library, search, map, memories, duplicates or trips (only
+their own photos are, as before).
+
+### 3.4 Adding photos
+
+Any member (owner included) adds **their own** finished photos: from the album ("Add photos": pick from the library, or
+upload new ones, which go into the person's library first as any upload does, then into the share) or from the
+library's selection ("Add to album" lists shared albums too).
+
+For each item: unwrap the item key, make the item key wrap under the current `K_S`, the shared metadata (§3.6), and
+decide `orig` (§3.6); `PUT /api/shares/{id}/items {epoch, items: [...]}`, at most 500 per request. The server accepts
+only the caller's own items that are finished and not in the trash, only from an owner or joined member, and only while
+`epoch` is the share's current one (409 `epoch_changed` otherwise: reload, open the new grant, try again).
+
+The Android background backup can't add to shared albums (it has no master key). The `cipherfilm` upload tool doesn't
+add to shared albums in this version.
+
+### 3.5 Removing photos, trash, deletion
+
+- **Take out of the album:** the owner any photo, a member only their own (`DELETE /api/shares/{id}/items/{item}`).
+  Server-enforced. The photo stays in its owner's library.
+- **Trash:** a photo its owner moves to the trash disappears from every share (the lists show only finished photos not in
+  the trash, as albums do today) and comes back if restored. Emptying the trash or the 30-day purge deletes the item
+  and, by the database's cascade, its share rows.
+- **Owner of the album deletes the album:** first "Stop sharing" (`DELETE /api/shares/{id}`), then the album as today.
+  The web and Android apps do both after one confirmation ("Members will lose this album. Their photos stay in their
+  libraries."). `DELETE /api/albums/{id}` on a shared album answers 409 `album_shared` (this is what protects members
+  from a 2.15.0 device, §9).
+- **Account deleted:** the account's shares go with it (cascade); its memberships go; its photos go, and with them their
+  rows in other people's shares. A removed membership triggers a new epoch at the owner's next unlock (§3.8).
+
+### 3.6 Metadata, places, originals
+
+Members never receive `items.meta_enc`; the server hands them the row's shared metadata instead. The person adding
+writes it from the item's decrypted metadata:
+
+- Kept: `name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`, `duration`, `edit`, `mv`.
+- Always dropped: `orig` (values before an edit), `make`, `model`, `sha256`, `archived`, `locked`, and any field this
+  version doesn't know (an allow-list, so a future field doesn't leak by default).
+- `gps`: kept only if the person ticked **"Include places"** in the add dialog. Off by default, remembered per device.
+  A place the person removed from a photo stays out, "Include places" or not.
+
+The original file can carry the place too (EXIF GPS in a photo, the location atom in a video). Thumbnails and previews
+don't: the apps draw them anew from pixels (canvas / Android bitmap), so they carry no EXIF. WP4 adds a test that
+asserts this. So:
+
+- A photo or video whose place the person **moved or removed**, or whose **date** they changed (`orig.gps` with a
+  place, or `orig.capture_ts`, in its metadata), gets `orig = 0` whatever "Include places" says: the file still holds
+  the place or date from before, which the person replaced. Members get the preview (a video its still).
+- Otherwise `orig = 1` (members may fetch the original's segments) when places are included, or the item's metadata
+  has no `gps`.
+- An **image** with `gps` and places not included gets `orig = 0`: members see and download the preview (up to the
+  preview's size), not the original. The dialog says so: "3 photos with a place are shared without their original
+  file."
+- A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
+  may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
+- A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
+  it at upload when they read the file's location atom to the end (and found none). Videos uploaded before 2.6.1
+  were never read, and relocation (docs/MAP.md) reads them only while the map is on, so without places they are
+  asked about like a video with a place.
+
+The server enforces `orig` (no segments for `orig = 0`). A server working together with a member could still give the
+member the full metadata or the original: they hold the item key. The threat model says so.
+
+**Edits.** Only an item's owner edits it, through the existing `PUT /api/items/{id}/meta` and thumbnail/preview
+replacement. Replaced thumbnails and previews reach members at once (same files, same item key). The owner's device then
+writes the item's shared metadata again in every share that holds it (`PUT /api/shares/{id}/items/{item}/meta`, with
+`base` as for items) and keeps `mv` in step. A device of the item's owner compares, at unlock, each shared metadata's
+`mv` with the item's and rewrites those behind (this also repairs edits made from a 2.15.0 app).
+
+Neither the server's `added_by` nor its list of rows is trusted for this: a row is written again only when it is the
+photo's own, that is when its wrap opens to the photo's own item key (web) or its shared copy opens under that key
+(Android). A row the server made up with the id of a photo never shared, under a key it chose, gets nothing. Places
+stay included only when the existing copy holds exactly the place the photo had before the change, so a copy made up
+by someone who holds the item key can't turn places on. When the change moves or removes a place or changes the date
+of a photo whose row gives out the original, the request also sets `orig = 0` (the route only lowers it; an original
+is given out again only by adding the photo again): the file still holds the old value.
+
+### 3.7 Leaving and removal
+
+- A member leaves (`DELETE /api/shares/{id}/members/{own id}`), or the owner removes one (same route with their id).
+  The server deletes the membership row and, in the same transaction, the share rows of that person's photos, and marks
+  the share `needs_rotation`.
+- The removed or leaving person's photos stay in their library. The owner sees a notice for a leave; the removed person
+  sees a notice "You were removed from a shared album" (no name: the server doesn't know it).
+- The owner can't leave their own album; they stop sharing instead.
+
+Why their photos go with them: they own the photos and pay for the storage; leaving a copy behind would mean someone
+else's quota holding them, or the owner re-uploading them. The confirmation dialog says "Anna's 34 photos will leave
+the album."
+
+### 3.8 New epoch (key rotation)
+
+When `needs_rotation` is set (member removed, member left, member account deleted, album link revoked), the server
+already refuses the person (or link) everything. The new key makes that hold cryptographically too, against a former
+member who kept `K_S` and later gets ciphertext some other way (a backup copy, a server that helps them).
+
+The owner's device does it right after the removal, or at the owner's next unlock if it was interrupted or happened
+while the owner was away:
+
+1. `POST /api/shares/{id}/rotate {epoch: n+1}` → server sets `next_epoch` and a new random `rotation_id`, which it
+   answers (`{rotation}`). The batches and the commit carry it; a later start (another of the owner's devices, or an
+   interrupted rotation started again) replaces it and clears the wraps collected, and the replaced device's batches
+   and commit get 409 `rotation_replaced`: it reloads and stops, so no share mixes rows wrapped under two new keys.
+2. Make a new random `K_S'`. Load all rows from the owner's rotation list (`GET …/rotate/items`: every row's id and
+   wrap, photos in the trash and unfinished ones too, which the album's list leaves out; as built, so a photo
+   restored from the trash opens under the new key), unwrap each item key with the old `K_S`, wrap under
+   `K_S'` and epoch `n+1`, upload in batches: `PUT /api/shares/{id}/rotate/items {epoch, rotation, items: [{id, key_wrap}]}` →
+   stored in `next_wrap`. A row whose wrap doesn't open under the old key (a member with "add" sent a bad one) is taken
+   out of the share (`DELETE …/items/{item}`, the owner may take out any) and counted, so one bad row can't hold up
+   the new key for good.
+3. `POST /api/shares/{id}/rotate/commit {epoch, rotation, name_enc, owner_wrap, grants: {user_id: grant}, links: {link_id:
+   wrapped_key}, roster, roster_sig}`. The server swaps everything in one transaction: `key_wrap = next_wrap` for every
+   row, new grants for every remaining member, new link keys, new name, new roster, `epoch = n+1`, clears
+   `next_epoch` and `needs_rotation`. If any row has no `next_wrap` (a photo added meanwhile, still under epoch n: by a
+   rotation the owner started without one being due, as adds wait while `needs_rotation` is set), it answers 409
+   `{missing: [ids]}`; the device wraps those and commits again.
+4. Members' devices see the epoch change (`shares` topic), reload the share, open their new grant.
+
+Cost: one 73-byte wrap per photo. 10,000 photos ≈ 1 MB up and a few seconds of client work.
+
+### 3.9 Honest limits of revocation
+
+Revoking stops future access. It can't take back what someone already saw: photos and keys they downloaded, saved,
+screenshotted or kept in their device's cache. Until their device next talks to the server, an Android app keeps its
+encrypted cache (and the key in memory while unlocked); a web tab keeps what is in memory. The UI says this in the
+remove dialog: "Anna keeps anything she already downloaded."
+
+---
+
+## 4. Share links
+
+### 4.1 What a link is
+
+A link belongs to a share, and only the owner makes one:
+
+- **Album link:** shows the shared album as it is now, including photos added later. If the album isn't shared with
+  anyone yet, making the link makes the share (with no members).
+- **Selection link:** a share of kind `selection`, made for the photos picked (own photos only), with an optional name
+  ("Photos from Anna" by default). It isn't shown in anyone's album list; the owner sees it under Account › Shared
+  links. Adding to it later isn't offered in v1.
+
+Link holders can list, view and download the share's photos (originals where `orig = 1`, else previews). Nothing else.
+
+### 4.2 Link secret, password, keys
+
+```
+f          = randombytes_buf(32)                                      only in the fragment
+URL        = https://<server>/s#<base64url(f)>                         43 characters after '#'
+lookup     = KDF(f, "LINKLOOK", 1)                                     server stores SHA-256(lookup)
+base       = KDF(f, "LINKKEY1", 1)
+K_L        = base                                                      without a password
+K_L        = crypto_generichash(32, "cipherfilm link password v1" ‖ pw, key = base)    with a password, where
+pw         = crypto_pwhash(32, NFC(password), salt(16), ops = 3, mem = 64 MiB, ARGON2ID13)
+access     = KDF(K_L, "LINKAUTH", 1)                                   server stores SHA-256(access)
+wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ‖ ":" ‖ epoch)    73 B, the only key the server gives out
+owner copy = wrap(f ‖ K_L, masterKey, "wrap/link/own", link_id)        105 B with a password
+owner copy = wrap(f, masterKey, "wrap/link/own", link_id)              73 B without (K_L comes from f)
+```
+
+The devices check a link's `kdf` against the sign-in range (ops 2–10, 32 MiB–1 GiB, a 16-byte salt) before running
+Argon2id, so a server can't make a link holder run a huge one. `f` in the fragment must be exactly 43 base64url
+characters that decode to 32 bytes and encode back to the same text.
+
+How opening works:
+
+1. The page reads `f` from the fragment. `POST /api/link/params {lookup}` → `{link_id, kdf}` (`kdf` is null without a
+   password, else `{salt, ops, mem}`), or 404 for a link that doesn't exist, expired or was revoked (one answer for
+   all three).
+2. With a password, the page asks for it and runs Argon2id in the kdf worker (the sumo build, as at sign-in).
+3. `POST /api/link/open {lookup, access}` → a link session token and the share (id, epoch, name, wrapped key, counts;
+   the id because the name's and every item key's wrap bind it).
+   A wrong `access` is 403 and counts toward the limits (§4.4).
+4. The page unwraps `K_S` with `K_L`, then works like a member's view, read-only.
+
+Why the password is mixed with `f`, and why the server checks `access`: someone with only the password (the server)
+lacks `f`; someone with only the link lacks the password and can't even get the wrapped key to guess against offline.
+Every guess goes through `/api/link/open`, which is rate-limited. The server itself holds the salt and the wrapped key
+and could guess offline, but needs `f` for that, which it never sees.
+
+The owner copy lets the owner's devices show "Copy link" again (`f`), and lets the owner's device re-wrap `K_S` for
+the link at a new epoch (`K_L`). It is under the master key: only the owner can read it. For a password link it holds the final link key
+`K_L`, not the password: a link with a password needs the password's Argon2id output to make `K_L`, and no device keeps
+the password, so without `K_L` in the owner copy such a link couldn't get a new album key. `K_L` gives no more than the
+link and its password together already do (it opens the wrapped key, and `access` comes from it), and only the owner's
+master key opens it. A link without a password keeps the 73-byte copy of `f` alone (its `K_L` comes from `f`). The
+server takes 73 or 105 bytes. Web (`web/src/crypto/link.ts`) and Android (`mobile/src/linkOwnerCopy.ts`) make and read
+the same layout.
+
+### 4.3 Expiry and revoking
+
+- **Expiry:** optional, chosen when the link is made (1 day, 7 days, 30 days, never). The server refuses an expired
+  link and its sessions and deletes it at the next janitor run. An expired album link is deleted earlier, before
+  photos are added, someone is invited, a link is made or the owner's share list is answered, so `needs_rotation`
+  (§3.8) holds from the moment it expired. To change the expiry, make a new link.
+- **Revoke:** `DELETE /api/shares/{id}/links/{link_id}` deletes the link and ends its sessions at once. For an album
+  link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`. A selection link's share is
+  deleted with its last link.
+- Stopping sharing, deleting the album, or deleting the account deletes all its links.
+- **A new epoch and links:** the owner's device opens each link's owner copy and wraps `K_S'` under its `K_L` (from
+  the copy for a password link, from `f` for one without), without asking anyone (the one rotation driver on the web is `rotate` in
+  `web/src/shares.ts`, which takes each link's `K_L` from `ownerLinkKey` in `web/src/share/linkowner.ts`; Android's is
+  `mobile/src/sharesUpkeep.ts`).
+  The link's address and password stay the same. An older 73-byte copy of a password link (made before the copy held
+  `K_L`) still opens for "Copy link", but can't get the new key: such a link is revoked at the next rotation and the
+  owner is told how many.
+
+### 4.4 Server rules for link endpoints
+
+- **Endpoints a link holder can call** (no account session; the token goes in `X-CF-Link`, never in a cookie, so it
+  never meets the account's cookie or CSRF rules, and is never in a URL):
+  `POST /api/link/params`, `POST /api/link/open`, `GET /api/link/items` (paged, `?after=`),
+  `POST /api/link/thumbs`, `GET /api/link/items/{id}/thumb`, `…/preview`, `…/segments/{n}` (only for `orig = 1`).
+  Every one checks: token valid and not past 12 hours, link exists and not expired, item in that share, finished, not
+  in the trash. Anything else is 404.
+- **Never sent:** e-mails, user ids, the owner's or members' identities, who added a photo, the roster, item rows'
+  `added_at` order beyond what the list needs, quota, anything from `/api/me`. The item list carries only `id`,
+  `kind`, `size`, `segment_count`, `has_thumb`, `has_preview`, `orig`, `key_wrap`, `meta_enc`.
+- **Sessions:** in memory (random 256 bits, stored as SHA-256), 12 hours, at most 20 per link and 200 for all the
+  links of one account's shares (the oldest of those goes), and 1,000 in all (then the oldest of the account with the
+  most goes, so one account's links can't push everyone else's out); a restart ends them (the page opens the link
+  again by itself, with the password asked again if it has one).
+- **Rate limits** (limiter.go buckets): `params` and `open` 30 per source per 15 minutes; wrong `access` 10 per link
+  per 15 minutes and 50 per link per day (then the link answers 429 for everyone until the window passes; the owner
+  sees "Someone tried many wrong passwords" on the link). Data endpoints: 600 requests per link session per minute,
+  at most 8 at once per session, and at most 4 list pages at a time across all links. Same body and header deadlines
+  as the rest of the API.
+- **Headers:** responses as the rest of the API (`Cache-Control: no-store`). The page keeps the server's strict CSP
+  unchanged and `Referrer-Policy: no-referrer` (already set for everything, server/main.go). The fragment is never sent
+  in a request anyway; the policy also keeps the page's address out of requests to the map hosts and Hugging Face,
+  which the link page doesn't use at all.
+
+### 4.5 The link page
+
+The same web app, route `/s` (served like `/passkey`: the static handler already answers unknown paths with
+`index.html`). The page's entry, `web/src/boot.ts`, picks `/s` before any of the account's code is loaded (as built:
+`main.tsx`'s own imports run start-up code that reads and clears storage, `keep.ts` for one, so a branch inside
+`route()` would come too late); it loads the chunk `web/src/share/linkview.tsx` and never touches the account:
+
+- no `/api/me`, no session lookup, no live updates; every request with `credentials: "omit"`;
+- no IndexedDB, `localStorage`, `sessionStorage` or encrypted caches; everything in memory, dropped at close;
+- the Service Worker gets the item keys for videos and big downloads by message, as for the library, with the
+  `X-CF-Link` token and the `/api/link/` base path, under the same rules (that tab only, 60-second download links);
+- a person who happens to be signed in in the same browser stays signed in, and their library is untouched;
+- the page shows the share's name, the photos, a viewer and Download (one or all, as a zip with client-zip, as the
+  library does). No map, no search. A short line at the bottom: "Shared privately with Cipherfilm. The server can't see
+  these photos."
+
+### 4.6 What the server learns from links
+
+That a share has links, how many, which have a password, their expiry, when each was made, opened (count and last
+time) and used, how many photos and how large, which files a holder fetches and when, and source addresses only
+transiently in the rate limiter (no request logs, as today). Never `f`, `K_L`, the password, or anything inside.
+
+---
+
+## 5. What the server learns from shared albums
+
+Who shares with whom (owner and member accounts, and when each was invited, joined, left or was removed), each
+share's size (photo count, ciphertext sizes), who added which photo and when, which member fetches which files and
+when, when keys change (epochs), and the account's public signing key. Not the album's name, not the photos, not the
+shared metadata, not who compared safety codes. The admin activity log gets entries for sharing events (§6.5), so every
+administrator sees who shares with whom; that is new and goes into the threat model and the README.
+
+---
+
+## 6. Server
+
+### 6.1 Tables and migration
+
+All in one migration function `migrateSharing(db)` in `server/shares.go`, run from `migrate()`; each step checks
+`tableCols` first so it can run again.
+
+```sql
+ALTER TABLE users ADD COLUMN sig_pubkey TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN identity_sig TEXT NOT NULL DEFAULT '';
+ALTER TABLE notices ADD COLUMN actor TEXT NOT NULL DEFAULT '';   -- the other person's e-mail, for share notices
+
+CREATE TABLE IF NOT EXISTS shares (
+  id TEXT PRIMARY KEY,                       -- the album id for kind 'album'
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('album','selection')),
+  epoch INTEGER NOT NULL,
+  next_epoch INTEGER,                        -- while a new epoch is being made
+  needs_rotation INTEGER NOT NULL DEFAULT 0,
+  rotation_id TEXT,                          -- the new epoch under way, from its start (§3.8)
+  name_enc TEXT NOT NULL,
+  owner_wrap TEXT NOT NULL,
+  roster TEXT NOT NULL,
+  roster_sig TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  rev INTEGER NOT NULL DEFAULT 0,            -- the share's change counter (items list)
+  tomb_floor INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shares_owner ON shares(owner_id);
+CREATE TABLE IF NOT EXISTS share_members (
+  share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (state IN ('invited','joined')),
+  grant_enc TEXT NOT NULL,
+  invited_at INTEGER NOT NULL,
+  joined_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (share_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS share_members_user ON share_members(user_id);
+CREATE TABLE IF NOT EXISTS share_items (
+  share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  key_wrap TEXT NOT NULL,
+  next_wrap TEXT,
+  meta_enc TEXT NOT NULL,
+  orig INTEGER NOT NULL,
+  added_at INTEGER NOT NULL,
+  rev INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (share_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS share_items_item ON share_items(item_id);
+CREATE INDEX IF NOT EXISTS share_items_rev ON share_items(share_id, rev);
+CREATE TABLE IF NOT EXISTS share_tombstones (
+  share_id TEXT NOT NULL, rev INTEGER NOT NULL, item_id TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (share_id, rev, item_id)
+);
+CREATE TABLE IF NOT EXISTS share_links (
+  id TEXT PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+  lookup_hash TEXT NOT NULL UNIQUE,
+  access_hash TEXT NOT NULL,
+  kdf TEXT NOT NULL DEFAULT '',              -- '' = no password
+  wrapped_key TEXT NOT NULL,
+  owner_copy TEXT NOT NULL,
+  expires_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  opens INTEGER NOT NULL DEFAULT 0,
+  wrong_recent INTEGER NOT NULL DEFAULT 0    -- for the owner's "many wrong passwords" hint
+);
+```
+
+The person who added a photo is always the item's owner (`items.user_id`), so there is no `added_by` column: only own
+photos can be added.
+
+**Triggers** (made anew at every start, like albumsince.go):
+
+- `share_items` insert, delete, and update of `key_wrap`/`meta_enc`/`orig`: bump `shares.rev`, set the row's `rev`; a
+  delete writes a tombstone.
+- `items` update of `state`, `trashed_at`, `aux_ver`, `has_thumb`, `has_preview` where the item is in any share: bump
+  those shares and rows (members see a trash, restore or replaced thumbnail).
+- `album_items` delete where the album is shared and the item belongs to the album's owner: delete the matching
+  `share_items` row (an owner's 2.15.0 app taking a photo out of the album takes it out of the share too, §9).
+- `share_members` delete, and `share_links` delete for kind `album`: set `needs_rotation = 1` on the share (whatever
+  the cause: leave, removal, account deletion, revoke).
+- `shares` delete: nothing extra (cascades). `users` delete: tombstones of that account's shares go.
+
+**Storage:** extend `usedBytesSQL` and the counter triggers in usage.go: an item's owner pays
+`LENGTH(key_wrap) + LENGTH(meta_enc) + COALESCE(LENGTH(next_wrap),0)` for each of the item's share rows. Rosters,
+grants and links are small and bounded by the limits below; they cost no quota, like album rows today.
+
+**Limits:** 200 shares owned per account (albums and selections together), 50 members per share, 200 memberships
+per account (joined ones; accepting beyond that is refused), 100 open invitations per account from everyone and 20
+from one owner, 100 invitations sent per account per hour, 50,000 photos per share, 200,000 share rows per account (as photos it owns), 20 links per share, 2,000
+removals per `?since` answer (more: `reset`), roster at most 64 KiB.
+
+### 6.2 Routes
+
+All JSON. Request and response fields are base64url without padding for binary, as everywhere. `…` means the share
+id. Every route checks: share exists, caller is owner or member (invited only where said), ids match `idRe`; anything
+else 404.
+
+**Keys**
+
+| Route | Who | Body → answer |
+|---|---|---|
+| `GET /api/me` | self | adds `sig_pubkey`, `identity_sig` (empty if not set) |
+| `POST /api/me/sig-pubkey/challenge` | self | → `{challenge}`: 32 random bytes sealed to `users.pubkey`, kept for this session (5 minutes, one try), §2.3. |
+| `POST /api/me/kem-pubkey/challenge`, `PUT /api/me/kem-pubkey` | self | The X-Wing key the identity statement signs: set or replaced only with the answer to its own challenge (label `cipherfilm/kem-possession/v1`) or the password proof and second step (docs/CRYPTO.md §3); the same value again: 204. |
+| `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, possession?, current_auth?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). No key yet: needs `possession`, the answer to the challenge (§2.3), else 403 `possession`. Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
+| `GET /api/users/lookup?email=` | any signed-in | → `{user_id, email, sig_pubkey, identity_sig, pubkey, kem_pubkey}`; 404 for no account, a disabled one, oneself, or one without `sig_pubkey`. 30 per session per 15 minutes. |
+
+**Shares**
+
+| Route | Who | Body → answer |
+|---|---|---|
+| `GET /api/shares` | any | → `{shares: [share]}`: every share the caller owns or is a member of (invited or joined). `share` = `{id, kind, owner: {user_id, email, sig_pubkey, identity_sig, pubkey, kem_pubkey}, state: "owner"/"invited"/"joined", role: "view"/"add", can_add, epoch, next_epoch, needs_rotation (owner only), seq, rev, name_enc, key: owner_wrap or own grant, roster, roster_sig, members: [{user_id, email, state, role, sig_pubkey, identity_sig, pubkey, kem_pubkey}], links: [{id, expires_at, has_password, created_at, last_used_at, opens, wrong_recent, owner_copy}] (owner only), item_count}` |
+| `POST /api/shares` | owner of album / anyone for selection | `{id, kind, name_enc, owner_wrap, roster, roster_sig}` → 201. For `album`, `id` is an album the caller owns; for `selection`, a new id. |
+| `PATCH /api/shares/{id}` | owner | `{name_enc, roster, roster_sig}` → 200 (rename; the app also renames the private album) |
+| `DELETE /api/shares/{id}` | owner | stop sharing → 200. Members, rows, links go. |
+| `POST /api/shares/{id}/members` | owner | `{user_id, grant, roster, roster_sig}` → 201; 409 if already a member, 404 for an unknown or disabled account or one without keys. Notice to the invitee. |
+| `POST /api/shares/{id}/accept` | invited | → 200; notice to the owner |
+| `DELETE /api/shares/{id}/members/{uid}` | owner (anyone but self), or the member self (leave/decline) | → 200; the person's rows in that share go; `needs_rotation`. Notice to the removed person or the owner. The owner sends a new `roster` with it (body `{roster, roster_sig}`); a member leaving sends none, the owner's device signs the next roster at the new epoch. |
+| `GET /api/shares/{id}/items` | owner, joined | `?after=` pages (2,000 rows / 4 MiB, as `/api/items`) or `?since=<cursor>` → `{items: [{id, kind, size, segment_count, has_thumb, has_preview, created_at, added_by: user_id, added_at, key_wrap, meta_enc, orig}], removed: [ids], cursor, next, reset}`. `reset` also after an epoch change. Runs under `listing()`. |
+| `PUT /api/shares/{id}/items` | owner, joined | `{epoch, items: [{id, key_wrap, meta_enc, orig}]}` (≤ 500) → 200. Own, finished, not trashed. 409 `epoch_changed`; 409 `needs_rotation` while a new key is due (someone lost access and still holds the current one: added after the owner's new epoch); 413 over the storage limit. |
+| `PUT /api/shares/{id}/items/{item}/meta` | the item's owner | `{meta_enc, base?, orig?}` → 200; 409 when `base` doesn't match (as `putMeta`); `orig: 0` takes the original away from members (only 0 is accepted: never raised here, §3.6) |
+| `DELETE /api/shares/{id}/items/{item}` | share owner: any; member: own | → 200 |
+| `GET /api/shares/{id}/items/{item}/thumb`, `/preview`, `/segments/{n}` | owner, joined | the item's files, as `getBlob`; segments only if `orig = 1` or the caller owns the item |
+| `POST /api/shares/{id}/thumbs` | owner, joined | as `POST /api/items/thumbs`, for that share's items |
+| `POST /api/shares/{id}/rotate` | owner | `{epoch}` (= current + 1) → 200 `{rotation}`; clears earlier `next_wrap` and replaces an earlier rotation id |
+| `GET /api/shares/{id}/rotate/items` | owner | `?after=<item id>` pages of 2,000 → `{items: [{id, key_wrap}], next}`: every row of the share, photos in the trash and unfinished ones too (added in integration: the rotation needs a new wrap for each). Runs under `listing()`. |
+| `PUT /api/shares/{id}/rotate/items` | owner | `{epoch, rotation, items: [{id, key_wrap}]}` (≤ 2,000) → 200; 409 `rotation_replaced` when another start replaced this rotation |
+| `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, rotation, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig}` → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
+| `POST /api/shares/{id}/links` | owner | `{id, lookup, access, kdf: null or {salt, ops, mem}, wrapped_key, owner_copy, expires_at, roster, roster_sig}` → 201. Server stores SHA-256 of `lookup` and `access`. `kdf` must be within the sign-in KDF range. |
+| `DELETE /api/shares/{id}/links/{lid}` | owner | → 200 (with a new `roster`) |
+
+**Links** (no session; §4.4)
+
+| Route | Body → answer |
+|---|---|
+| `POST /api/link/params` | `{lookup}` → `{link_id, kdf}` or 404 |
+| `POST /api/link/open` | `{lookup, access}` → `{token, expires_in, share: {id, kind, epoch, name_enc, wrapped_key, item_count, expires_at}}`; 403 wrong, 429 limited |
+| `GET /api/link/items` | `?after=` → `{items: [...§4.4 fields], next}` |
+| `POST /api/link/thumbs` | as `/api/items/thumbs` |
+| `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
+
+Blocking, reports and the sharing rules have routes of their own (§17). `POST /api/shares`, `POST …/members`,
+`POST …/accept` and `POST …/links` answer 403 `{code: "sharing_rules", rules_version}` until the caller accepted the
+current rules.
+
+Every signed field the server stores (`roster`) it also parses: share id, owner id, kind, epoch must match; `seq` must
+be above the stored `seq` (§2.7); the member list must equal the members after the change; the link list must equal the links
+after the change; `H(grant)` of the changed member must match; the signature must verify against the owner's
+`sig_pubkey`. That keeps an honest server's data consistent; members' devices check the meaning themselves (§2.7).
+
+### 6.3 Notices
+
+New kinds in notices.go, all with `actor` = the other person's e-mail, shown on every device of the person, dismissed
+account-wide:
+
+| Kind | To | Text (EN / DE) |
+|---|---|---|
+| `share_invited` | invitee | "{actor} wants to share an album with you" / "{actor} möchte ein Album mit dir teilen" |
+| `share_joined` | owner | "{actor} joined your shared album" / "{actor} ist deinem geteilten Album beigetreten" |
+| `share_left` | owner | "{actor} left your shared album" / "{actor} hat dein geteiltes Album verlassen" |
+| `share_removed` | removed member | "{actor} removed you from a shared album" / "{actor} hat dich aus einem geteilten Album entfernt" |
+
+The album's name isn't in a notice (the server can't read it); the app shows it after decrypting. Older apps drop
+notice kinds they don't know (docs/CRYPTO.md §2 already relies on this; WP1 adds a test on both apps' decoders).
+
+These notices are kept apart from the security notices (sign-in, unfinished password step, two-step changes): the
+newest 50 of each group are kept and the newest 20 of each listed, so invitations from another account never push out
+or hide a security notice. One other account causes at most 10 sharing notices an hour per person; the sharing itself
+still happens.
+
+### 6.4 Live updates
+
+New topic `tShares` ("shares") in events.go. Sent to the owner and every member (invited and joined) of a share on any
+change to it: membership, roster, name, epoch, a share row added or removed, and a trigger-visible change of a shared
+photo (trash, restore, replaced thumbnail). For the trigger-driven ones, the handlers that change items (`trashItems`,
+`purgeTrash`, `purgeExpiredTrash`, `replaceAux`, `putMeta`) look up the shares holding the items and ping their
+members. Also new topic `tContacts` ("contacts") for the contacts document. 2.15.0 apps receive these names in the
+ping's list and ignore them (their `run()` only acts on the topics it knows); WP1 adds a test that a ping with only an
+unknown topic makes an old-style client load nothing.
+
+### 6.5 Activity log
+
+In a sharing part of the log of its own (kept apart from the administrative events and from people's sign-in changes,
+each trimmed to its own newest 500, so making and revoking links again and again pushes out neither): "shared an album
+with {email}", "removed {email} from a shared album", "left a shared album of {email}", "joined a shared album of
+{email}", "stopped sharing an album", "made a share link", "revoked a share link", "reported someone" (with the
+reason, never the note; §17). "changed their sharing key" (the
+step-up replacement of §2.3) goes with the sign-in changes. In both parts people write, one account keeps at most its
+newest 100 entries. Never names, never counts of photos.
+
+---
+
+## 7. Client work
+
+### 7.1 Shared crypto (web/src/crypto, used by Android through `@crypto/*`)
+
+New files:
+
+- `sign.ts`: `signingKeys(s, master)`, `sign(s, keys, label, payload)`, `verify(s, sigPubkey, label, payload, sig)`,
+  `fingerprint`, `safetyCode`, `identityPayload`, constants and lengths.
+- `share.ts`: `newShareKey`, `wrapOwnShareKey`/`openOwnShareKey`, `sealGrant`/`openGrant`, `wrapShareItemKey`/
+  `unwrapShareItemKey`, `encryptShareName`/`decryptShareName`, `encryptSharedMeta`/`decryptSharedMeta` (with the
+  allow-list of §3.6), `encodeRoster`/`decodeRoster`/`checkRoster` (all checks of §2.7, returning what to show).
+- `link.ts`: `newLinkSecret`, `linkLookup`, `linkKey(f, password?, kdf)` (Argon2id through `kdf-async.ts`),
+  `linkAccess`, `wrapLinkKey`/`openLinkKey`, `wrapLinkOwnerCopy`, `linkUrl`/`parseLinkFragment`.
+- `contacts.ts`: the contacts document (encode, decode, `v` check, merge with the device's copy), pin/compare logic
+  returning `new` / `same` / `changed`.
+
+All binary encoders are byte-exact and covered by the vectors (§13.2).
+
+### 7.2 Web
+
+1. **Keys at unlock** (web/src/kem.ts pattern): compute the signing key, compare with `/api/me`, publish when missing,
+   warn when different.
+2. **Album list** (albums.ts, screens): shared albums from `GET /api/shares` next to own albums, marked; an
+   "Invitations" section with the invitation card of §3.2; a new `web/src/shares.ts` store with ListSync-style loading
+   per share (`?since`, `reset` on epoch change), dropped at lock and sign-out like albums.
+3. **Share dialog** on an album: members with their states and "Compare" (safety code), "Invite by e-mail", remove,
+   links (make with expiry and optional password, copy, revoke), "Stop sharing". Selection links from the library's
+   selection bar ("Share link").
+4. **Item sources:** the grid, lightbox, player, download and Service Worker key hand-off take a source that says how
+   to get a photo's key, metadata and file URLs: the library (today) or a share (key via `K_S`, shared metadata,
+   `/api/shares/{id}/…` paths) or a link (`/api/link/…` with `X-CF-Link`). Thumbnails of shares are cached in the
+   existing encrypted cache keyed by share and item; links cache nothing.
+5. **Adding:** "Add photos" in a shared album (library picker and upload), "Add to album" with shared albums, the
+   places switch and the original rules of §3.6, the dialogs for images without originals and videos with a place.
+6. **Edits:** after an edit, rewrite the shared metadata in every share holding the item; at unlock, the `mv`
+   comparison of §3.6; the "repair" of §9 (own album photos missing from the share).
+7. **Rotation:** run pending ones at unlock and right after a removal or revoke, with progress ("Securing the album
+   …").
+8. **Link page** `/s` (§4.5).
+9. **Contacts:** Account › Sharing: own fingerprint, list of contacts with "compared" state, the changed-key warning.
+10. Strings in English and German through `t()`; README Features line; CHANGELOG `[Unreleased]`.
+
+### 7.3 Android
+
+Shares the crypto through `@crypto/*`; native libsodium needs the new functions (§11.2).
+
+1. Keys at unlock (as web), contacts document, changed-key warning.
+2. Albums tab: shared albums and invitations; accept and decline with the same checks and the safety code.
+3. Shared album screen (`mobile/src/app/album/[id].tsx` gets a share mode, or a new `share/[id].tsx`): grid, viewer,
+   video, save to phone (original or preview as allowed), "Add photos" from the library and from the phone's gallery
+   (upload first, as the Upload button does), the places switch, take out own photos (owner: any), leave.
+4. Owner functions on Android: invite (role per member), role changes, remove, rename, stop sharing, rotation at
+   unlock and right after a removal or a revoked link (rotation must run on any of the owner's devices, so Android
+   needs it too). Links (owner decision, §16): make album and selection links with expiry and an optional password,
+   list them, share them again, revoke; handed to Android's share sheet only (never the clipboard, a log, a
+   notification or the server).
+5. Live updates for the new topics (mobile/src/live.ts, liveSync.ts).
+6. Strings EN/DE (`mobile/src/i18n/de.*.ts`), the i18n coverage test.
+
+As built (WP7): `mobile/src/sigkey.ts` (signing key at unlock, publish, "mismatch" warning with Put the right key
+back under Account › Sharing), `contacts.ts` (server document plus the phone's own encrypted copy, named by the
+account's public key, so a rollback or a withheld document gets no fresh first use), `shares.ts` (the checks of §2.7
+per share, the owner's rosters), `sharesStore.ts`, `shareItems.ts` (rows opened with `K_S`; thumbnails decrypted into
+memory only, as the locked folder's, never the encrypted cache folder or the native thumbnail pipeline; previews in
+memory, `cachePolicy="none"`), `shareAdd.ts` + `ShareAddDialog.tsx` (§3.6; a place the person removed in the app
+still counts, as the original file keeps it), `sharesUpkeep.ts` (rotation, shared metadata kept in step with `mv`),
+`shareLinks.ts` + `LinkDialog.tsx`, `linkOwnerCopy.ts` (the owner copy of a password link holds `f ‖ K_L`, 64 bytes
+of plaintext, 105 bytes sealed, never the password, so a new epoch re-wraps it; a copy with `f` alone, 73 bytes, is
+an older password link: revoked at the next epoch), screens `app/shared/[id].tsx` (album or invitation),
+`app/shared/people.tsx`, `app/shared/pick.tsx`, `app/sharing.tsx`. Shared photos leave the app through the outbox
+like the library's: the original where `orig = 1`, else the preview as a JPEG. Notifications for the share notices
+are `VISIBILITY_SECRET` and name neither the person nor the album ("Someone wants to share an album with you"); the
+list behind the bell names the person. Videos play through a new native `videoSourceShared` (segments through the
+share); an app built without it shows the still.
+
+### 7.4 Command-line tools
+
+- `cipherfilm export` and `cipherfilm-decrypt`: unchanged in this release. They export the account's own items, and
+  album folders of the account's own albums with links to its own items (contributors' photos are not in
+  `album_items`, and both tools already skip ids they didn't export). A shared album the account owns is still an
+  album folder with the owner's photos. Documented in docs/TOOLS.md: "Photos other people added to your shared albums,
+  and albums others shared with you, are not exported yet."
+- `cipherfilm` import: doesn't add to shared albums.
+- Go gets ML-DSA verification and the sharing formats now anyway, for the test vectors (§13.2). WP8 (optional) uses
+  them for `--shared` in both tools.
+
+---
+
+## 8. Removing someone, concretely (who does what)
+
+| Event | Server at once | Owner's device | Members' devices |
+|---|---|---|---|
+| Owner removes Bob | membership row and Bob's share rows deleted, `needs_rotation`, notice to Bob, `shares` ping | new epoch now (§3.8), new roster | reload, new grant |
+| Bob leaves | same, notice to owner | new epoch at next unlock | reload after it |
+| Bob's account deleted | cascade, `needs_rotation` | new epoch at next unlock | reload |
+| Album link revoked | link and sessions gone, `needs_rotation` | new epoch now | reload |
+| Owner stops sharing | share and all rows gone | album stays private | the album disappears; their own photos stay |
+
+---
+
+## 9. Backwards compatibility with 2.15.0
+
+| Situation | What happens | Why it's safe |
+|---|---|---|
+| 2.15.0 app of a member | Sees nothing of the share; its library and albums unchanged. | All share data is in new tables and new routes. |
+| 2.15.0 app of the owner: album list | Shows the album as before, with the owner's photos only, under the private name. | The share uses its own name copy and its own item table; `album_items` holds only the owner's photos, as before. |
+| …adds a photo to the shared album | It goes into `album_items` only, not to members. The owner's new-version app shows on the shared album's screen that photos of the album aren't shared yet and offers to add them with the usual question (places, videos); nothing is added without the person (archived photos aren't offered). | The share needs a wrap under `K_S`, which old apps can't make. The album's list of photos comes from the server unauthenticated, so adding from it at unlock would let a server put any photo of the library into a share. |
+| …takes a photo out of the album | The trigger takes it out of the share too. | §6.1 trigger. |
+| …renames the album | Only the private name changes; members keep the old one until renamed from a new device. | Documented limit. |
+| …deletes the album | 409 `album_shared`; the old app shows its usual error. | Protects members from an old device. |
+| …edits, trashes, restores, purges a photo in a share | Trash/restore/purge reach members correctly (triggers). An edit's new thumbnail and preview reach them; the shared metadata stays old until a new device of the item's owner rewrites it (§3.6). | Same files, same item key; shared metadata is separate. |
+| …re-wraps an item key (`/rewrap`) | Nothing changes for shares. | The item key itself never changes. |
+| 2.15.0 `cipherfilm-decrypt` / `cipherfilm export` | Unchanged results. | They read `albums`/`album_items` (decrypt reads the database; it ignores new tables) and the existing API. |
+| New app, 2.15.0 server | Sharing hidden (`/api/shares` 404, `sig_pubkey` absent in `/api/me`). | Feature detection by the field. |
+| Live updates | Old apps get `shares`/`contacts` names and ignore them. | Test in WP1. |
+| Notices | Old apps drop the new kinds. | Existing behaviour, test in WP1. |
+
+A share works only between people whose apps are new: the lookup refuses an account without `sig_pubkey`, and only a
+new app publishes one.
+
+---
+
+## 10. Threat model additions (docs/THREAT_MODEL.md)
+
+In docs/THREAT_MODEL.md since WP6: the sharing line of "What the server stores and learns", the scenario rows, the link
+page under the hard limit, the Service Worker's share paths and link token.
+
+New rows for the scenarios table, and changes to "What the server stores and learns" (§5, §4.6 here):
+
+- **Server swaps a recipient's key (MITM).** Stopped by pinning after first contact; at first contact, stopped only if
+  the two people compare the safety code. A changed pinned key stops sharing with that person until they compare
+  again.
+- **Server forges a share "from" someone.** Needs a roster signed by that person; both Ed25519 and ML-DSA-44 must be
+  forged. Invitations must be accepted, so even a forged-looking one that fails the check is never shown as an album.
+- **Server adds a member or a link without the members knowing.** Members' devices show exactly the signed roster; a
+  member without a grant can't read anything.
+- **Server rolls back a roster or contacts document.** Refused by devices that saw a newer one (`seq`, `v`). The
+  roster marks are kept in the contacts document and a marker of the document's version stays on each device over
+  sign-outs (§2.6), so a device after sign-out refuses both, and a new device refuses a roster older than the account
+  saw. Limit: a new device can't tell an older contacts document from the newest (no marker yet), so the server can
+  roll the pins and roster marks back to an older version for it.
+- **Server withholds or damages the contacts document.** Sharing stops ("missing", "unreadable") on a device that saw
+  one, and on any device of an account that owns or joined a share; it never starts from no pins there. Limit: a
+  server that hides the document and every share of the account from a new device makes the account look new to it.
+- **Server misattributes or hides photos.** Possible (adds aren't signed); it can't insert a readable photo (needs
+  `K_S`).
+- **Former member.** Cut off by the server at once and by a new key once the owner's device made it; keeps whatever
+  they downloaded (§3.9).
+- **Member and server together.** Can read the full metadata (with the place) and the original of every photo in the
+  share: the member holds the item keys. "Include places" protects against members, not against such collusion.
+- **Link leaked.** Anyone with the link (and the password, if set) sees the share until it expires or is revoked. The
+  link page never touches the account's storage, sends no `Referer`, keeps the key out of every request.
+- **Link password guessing.** Online only, rate-limited per link; the server could guess offline only with `f`, which it
+  never sees.
+- **E-mail discovery.** Any signed-in person can find out whether an e-mail has an account on this server (lookup,
+  30 per 15 minutes per session). Acceptable for a family server; see §16.
+- **Administrators** see who shares with whom in the activity log.
+- **Malicious JavaScript** (the hard limit) also covers the link page: a server that ships altered code gets `f` and the
+  password.
+- **Quantum.** Grants are X-Wing; signatures hybrid with ML-DSA-44; everything else symmetric as before.
+
+---
+
+## 11. Upgrading libsodium to 1.0.23
+
+libsodium 1.0.23 (released 2026-12-22) adds ML-DSA-44 as `crypto_pqsign_mldsa44_*` (seed key pair, detached sign and
+verify with an optional context up to 255 bytes; public key 1312 B, secret key 2560 B, signature 2420 B) and SLH-DSA.
+It has no hybrid scheme; §2.2 composes one. Its JavaScript change: 64-bit arguments of the WebAssembly exports are
+BigInt, which needs libsodium.js wrappers 0.9.0 or later. Our pins check has a 7-day cooldown, so the earliest day to
+adopt is **2026-12-29**; the pins watcher opens its issue then. Crypto library updates are never merged automatically
+(CHANGELOG policy); this one goes in WP0 by hand.
+
+### 11.1 Web
+
+- `web/package.json`: `libsodium-wrappers` 0.8.4 → 0.9.0 and `libsodium-wrappers-sumo` 0.8.4 → 0.9.0 (both published
+  2026-12-22), and `@types/libsodium-wrappers-sumo` if a matching version exists (else add the few new function types
+  in `web/src/vendor.d.ts`). ML-DSA-44 is in the standard build (SLH-DSA only in sumo, which we don't need). Package
+  size grows about 9 % (550 → 598 KB unpacked); check the main chunk's compressed size in the build output.
+- **BigInt:** the wrappers convert their own arguments, so most of our calls are unaffected. The calls with 64-bit
+  parameters are `crypto_kdf_derive_from_key` (subkey id), `crypto_pwhash` (opslimit, in the kdf worker) and the
+  secretstream and AEAD functions (lengths, handled inside). WP0 runs the whole test suite (sodium.test.ts, the vectors,
+  kdf, file, sealed, xwing, handoff, prf) against 0.9.0. If any of these now wants a BigInt, `web/src/crypto/sodium.ts`
+  gets a thin adapter that converts Number to BigInt for exactly those functions, so the shared code (and Android's
+  native shim, which takes the same names and arguments and can't pass BigInt through React Native) keeps passing
+  Numbers. The function-exists test in sodium.test.ts gets the new names.
+- Confirm the exact libsodium.js names and argument order for ML-DSA-44 (expected:
+  `crypto_pqsign_mldsa44_seed_keypair(seed)`, `crypto_pqsign_mldsa44_detached(msg, sk, ctx?)`,
+  `crypto_pqsign_mldsa44_verify_detached(sig, msg, pk, ctx?)`) and write them into `sign.ts`.
+
+**Done in WP0 (2026-12-26).** Findings:
+- The wrappers convert plain numbers to BigInt themselves; their public types take `number | bigint` only for
+  `crypto_kdf_derive_from_key`'s subkey id and the `_xor_ic` counters, and return no BigInt. The checks are the same
+  as in 0.8.4 (a number subkey id must be 0 to 2^31 − 1, larger ones only as BigInt; no caller uses one). The whole
+  suite passes unchanged, and `crypto_kdf_derive_from_key` and `crypto_pwhash` (sumo) give 1.0.22's known answers
+  with numbers (sodium.test.ts). **No adapter** in `sodium.ts`; a comment there says why.
+- Both packages ship their own TypeScript types now, which include the new functions, so
+  `@types/libsodium-wrappers-sumo` (0.8.2, stale) is removed and `vendor.d.ts` needs nothing. e2e's helper copy of
+  libsodium-wrappers-sumo moved to 0.9.0 too.
+- Names: `crypto_pqsign_mldsa44_seed_keypair(seed)` → `{publicKey, privateKey, keyType: "ml-dsa-44"}`, the context
+  variants are separate functions: `crypto_pqsign_mldsa44_detached_ctx(msg, ctx, sk)` and
+  `crypto_pqsign_mldsa44_verify_detached_ctx(sig, msg, ctx, pk)` (ctx a string or bytes, at most 255).
+- Bundle (vite build): main chunk 693.2 → 750.2 KB (gzip 243.6 → 260.0 KB, +16.4 KB), Service Worker 447.6 →
+  505.0 KB (gzip 158.8 → 174.7 KB), kdf worker (sumo) 535.0 → 612.3 KB (gzip 188.8 → 215.9 KB).
+
+### 11.2 Android
+
+- `mobile/modules/cf-native/scripts/build-libsodium.sh`: `VERSION=1.0.23` and its `SHA256`, checked with the
+  minisign signature as now. The script's checks (16 KB alignment, no unresolved symbols) stay. 1.0.23's removal of
+  WASI/wasm build options doesn't touch the NDK build.
+- `Sodium.kt` (JNA mapping) and `CfNativeModule.kt` (libsodium.js-shaped functions): add `crypto_sign_seed_keypair`,
+  `crypto_sign_detached`, `crypto_sign_verify_detached`, `crypto_pqsign_mldsa44_seed_keypair`,
+  `crypto_pqsign_mldsa44_detached_ctx`, `crypto_pqsign_mldsa44_verify_detached_ctx`, with output sizes checked before
+  the buffers are made (as the module does). `unsigned long long *siglen_p` maps to a `LongByReference`.
+- CI caches the built library by version: the cache key follows `VERSION`, so the first build after the bump builds
+  it once.
+
+**Done in WP0.** `SHA256=7a43b975…47adf4` of `libsodium-1.0.23.tar.gz`, whose minisign signature (libsodium's key,
+trusted comment `file:libsodium-1.0.23.tar.gz`, timestamp 2026-12-22) verified. The script built `arm64-v8a` with NDK
+30.0.16248370 locally, its checks passing; the six functions are exported. The Kotlin bindings take `siglen_p` as a
+null `LongArray?` like the module's other `*_p` outputs (the size is fixed). As a cross-check, a small C program on
+libsodium 1.0.23 (the same source, built for the Mac) derives the vectors' public keys from their seeds and verifies
+the web's signatures with exactly the calls the Kotlin module makes. The Kotlin code itself is compiled and run only
+by the Android CI build and the central emulator check.
+
+### 11.3 Go (server and tools)
+
+Go 1.27 (which the project uses) has `crypto/mldsa` in the standard library (`NewPublicKey(MLDSA44(), pk)`,
+`Verify(pk, msg, sig, &Options{Context: "cipherfilm"})`) and `crypto/ed25519`. No new module dependency. The server uses
+them to check `identity_sig` and `roster_sig` (§2.3, §6.2); `tools/decrypt` and `tools/upload` use them in the vector
+tests and in WP8. Go never signs.
+
+A check in WP0: the ML-DSA public key libsodium makes from a seed must equal `mldsa.NewPrivateKey(MLDSA44(), seed)
+.PublicKey()` in Go (FIPS 204 key generation from ξ). If they differ, nothing breaks (Go only verifies, with the
+published key bytes), but the vectors then pin the libsodium key and the doc says so.
+
+**Checked in WP0: they are equal.** `mldsa.NewPrivateKey(mldsa.MLDSA44(), mlSeed).PublicKey().Bytes()` equals the
+ML-DSA half of the vectors' `sig_pubkey` made by libsodium.js, and `ed25519.NewKeyFromSeed(edSeed)` its Ed25519 half
+(`TestSignKeysFromMaster` in both tools). Both tools' `go.mod` say `go 1.27.0` now (`crypto/mldsa` is new in 1.27).
+
+### 11.4 Cost
+
+| Work | Estimate |
+|---|---|
+| Web: bump, BigInt adapter if needed, new types, tests green | 0.5–1 day |
+| Android: build script bump, six bindings, unit tests, a build on CI | 1 day |
+| Go: verification helpers, vectors | 0.5 day |
+| Signing core: keys, identity statement, roster, contacts document, safety code, changed-key flow (shared code + web and Android UI) | 3–4 days |
+| **Total for authenticity (the part option 2 wouldn't need)** | **about 5–6.5 days**, of which about 2.5 days is the libsodium upgrade itself |
+
+Sizes per account: 1345 B signing key + 2485 B identity signature; 2.5 KB per roster change. Time: Ed25519 and
+ML-DSA-44 sign and verify take well under a millisecond natively and a few milliseconds in WebAssembly; a share load
+verifies one or two signatures.
+
+---
+
+## 12. Rejected alternatives (short)
+
+- **No signatures, only safety numbers and TOFU** (option 2): cheaper by about 5 days, but the server could forge an
+  invitation "from" anyone, and members would have to trust the server's member list. The owner chose signatures.
+- **Reusing `album_items` for contributors' photos:** old owner apps and the tools would see other people's item ids;
+  a separate table keeps every old reader's view exactly as it was.
+- **Sharing the item key's metadata directly:** would show the place to every member; the shared copy is cheap.
+- **A link that carries `K_S` with no server check:** would allow offline password guessing by anyone with the link.
+- **One random key for the album forever:** removing someone would only be server-enforced.
+- **Signing each added photo:** 2.5 KB per photo; little gain (§2.7).
+
+---
+
+## 13. Test plan
+
+### 13.1 Server (Go, `server/shares_test.go`, `server/links_test.go`)
+
+- Migration runs twice; old databases keep working; `albumsOf` and `/api/albums` answers unchanged for an owner with a
+  shared album (contributors' photos absent).
+- Every route: 404 for non-members, for invited-only where joined is needed, for other people's items; owner vs
+  member rights for removing; only own, finished, untrashed items can be added; `orig = 0` blocks segments.
+- Roster checks: wrong seq, wrong member list, bad signature (Ed25519 part, ML-DSA part, each alone), wrong owner key.
+- `PUT /api/me/sig-pubkey`: bad signature 400, a first key without or with a wrong possession answer 403, same value
+  204, different value without proof 409, with proof 204 and an activity-log entry.
+- Triggers: trash/restore/purge/aux replace bump share rev and ping members; `album_items` delete removes the owner's
+  share row; member delete and album-link delete set `needs_rotation`; account deletion cascades and leaves no
+  tombstones.
+- `?since`: changes, tombstones, `reset` on epoch change and on old cursors; removals over 2,000 → reset.
+- Rotation: commit with a missing row → 409 with the ids; commit with wrong grants or links → 409; concurrent add during
+  rotation; members' old-epoch add after commit → 409 `epoch_changed`.
+- Quota: share rows charged to the item's owner (including `next_wrap` during rotation), 413 at the limit; the usage
+  counter equals the full sum after every operation (the existing integrity test extended).
+- `DELETE /api/albums/{id}` of a shared album → 409.
+- Links: params/open 404 alike for missing, expired and revoked; wrong access counts and locks (per link, per source);
+  sessions expire, end on revoke and on expiry; link endpoints never return account data (assert the exact JSON keys);
+  cookies are ignored on link routes; `X-CF-Link` required.
+- Limits (shares, members, items, links), body deadlines, `-race` for rotation vs adds.
+- Notices: kinds, `actor`, who sees them; old-client decode test data.
+
+### 13.2 Crypto vectors (`tools/decrypt/testdata/sharing.json`)
+
+Made by `web/src/crypto/vectors.gen.test.ts` (fixed seeds, fixed nonces and the deterministic X-Wing encapsulation as
+for `xwing.json`). Contents: a master key → `sig_pubkey` and `fp`; an identity payload and signature; a roster payload
+(bytes) and signature; a safety code for two fingerprints; a grant; an owner copy; an item key wrap; a share name; a
+shared metadata blob; link values for one `f` without and with a password (small fixed Argon2 settings within range for
+the test) → lookup, `K_L`, access, wrapped key, owner copy in both forms (`f`, `f ‖ K_L`). Checked by web (vitest, byte-exact), Go (`tools/decrypt`
+and `tools/upload` tests: verify both signature halves with `crypto/ed25519` and `crypto/mldsa`, open grant with Go's
+X-Wing, unwrap everything, and reject flipped bits, wrong ids, wrong epochs, wrong labels, wrong context) and Android
+(a jest test through the native shim that the same seeds give the same public keys and that the signatures verify).
+
+### 13.3 Web unit tests (vitest)
+
+`sign.test.ts`, `share.test.ts` (roster encode/decode/check, each failure path of §2.7), `link.test.ts`,
+`contacts.test.ts` (new/same/changed, `v` rollback refused, merge with device copy), the shared-metadata allow-list
+(gps only with places; unknown fields dropped), the `orig` decision, shares store (`?since`, reset on epoch), rotation
+driver (missing ids retry), the link page never touching `localStorage`/`indexedDB`/`sessionStorage` (spies) and never
+calling `/api/me`, i18n coverage, the live-update "unknown topic does nothing" test for the 2.15.0 logic.
+
+### 13.4 Android unit tests (jest / vitest in mobile)
+
+Native shim bindings (sizes, round trip), shares store, accept flow checks, add flow (places, originals), i18n coverage.
+
+### 13.5 End-to-end (Playwright, written in WP6, run centrally)
+
+1. A shares an album with B; B sees the invitation, compares the code, accepts; B sees A's photos; B adds two photos;
+   A sees them with B as the one who added them.
+2. Places: B adds a photo with a place without "Include places" → A sees no place and no original; with it → both.
+3. A removes one of B's photos; B removes one own; B can't remove A's.
+4. A removes B → B's album disappears, B's photos stay in B's library, the epoch goes up, A's other member C still sees
+   everything.
+5. Changed key: the test swaps B's published key in the database → A's app refuses with the warning.
+6. Link without password, with password, wrong password limit, expiry, revoke; the link page in a browser signed in as
+   C doesn't touch C's library.
+7. A 2.15.0-shaped client (API calls of the old app) deleting the shared album gets 409; removing a photo from the album
+   removes it from the share.
+
+---
+
+## 14. Implementation plan (work packages)
+
+Each package is one branch, merged in this order. Each ends with its tests green, docs updated and a CHANGELOG line
+where users see something.
+
+**WP0 — libsodium 1.0.23 and signing primitives** (not before 2026-12-29)
+Files: `web/package.json`, `web/package-lock.json`, `web/src/crypto/sodium.ts` (adapter if needed),
+`web/src/vendor.d.ts`, `web/src/crypto/sign.ts` + test, `web/src/crypto/kdf.ts` (new contexts),
+`mobile/modules/cf-native/scripts/build-libsodium.sh`, `…/Sodium.kt`, `…/CfNativeModule.kt`, mobile shim types,
+`tools/decrypt/sign.go`, `tools/upload/sign.go` (verify only), vectors (`sign` part).
+Done: all existing web, Android and Go tests pass on 1.0.23; sign/verify round trip on web and Android; Go verifies the
+web's vector signature; the ML-DSA key-from-seed check of §11.3 done and written down; bundle size noted.
+
+**WP1 — Server core**
+Files: `server/shares.go` (migration, triggers, routes), `server/links.go`, `server/sharekeys.go` (sig-pubkey,
+lookup, Go verification of identity and roster), `server/usage.go`, `server/albums.go` (409 on shared delete),
+`server/items.go` (pings to share members), `server/events.go` (topics), `server/notices.go` (kinds, `actor`),
+`server/index.go` (`contacts` blob), `server/limiter.go` (link buckets), tests of §13.1.
+Done: every test of §13.1 passes with `-race`; 2.15.0 API answers byte-for-byte unchanged for an account without
+shares (existing tests untouched and green).
+
+**WP2 — Shared crypto**
+Files: `web/src/crypto/share.ts`, `link.ts`, `contacts.ts` + tests, `vectors.gen.test.ts`,
+`tools/decrypt/testdata/sharing.json`, Go vector tests in both tools, docs/CRYPTO.md (new section "Sharing", the
+contexts, formats).
+Done: vectors byte-exact on web and Go, all failure cases rejected.
+
+**Done (2026-12-26).** `web/src/crypto/share.ts`, `link.ts`, `contacts.ts` with tests; the vectors' `share`, `link`
+and `contacts` parts (fixed keys and nonces, the deterministic X-Wing encapsulation; every byte pinned but the ML-DSA
+halves) are checked byte-exact on the web, on Android's libsodium stand-in (`mobile/src/crypto/share.test.ts`), in
+both Go tools (`share.go`, the same file in each, with `share_test.go`) and against the server's own code
+(`server/sharingvectors_test.go`: `identityPayload`, `verifyHybrid`, `fingerprint`, `parseRoster`/`encode`, the
+lengths it checks). Alignments made: the roster's role byte written into §2.7; the server's roster parser now also
+refuses the owner as a member and `seq`/`epoch` 0, as the clients do; `GET /api/shares` hands out `pubkey` and
+`kem_pubkey` of the owner and `pubkey` of members (the identity statement can't be checked without them); epochs
+capped at 2^31 − 1 (§2.4). Android needed no new native bindings: everything the shared code calls was there (Argon2id
+for link passwords goes through `mobile/src/crypto/kdf-async.ts`'s new `pwhashAsync`, the web's through the kdf
+worker).
+
+**WP3 — Web: keys, contacts, shared albums (view, invite, accept, leave, remove, rotation)**
+Files: `web/src/kem.ts` (signing key at unlock) or new `web/src/sigkey.ts`, `web/src/shares.ts`, `web/src/contacts.ts`,
+`web/src/albums.ts`, `web/src/screens.tsx`, item-source refactor in `grid.tsx`/`lightbox.tsx`/`player.ts`/
+`downloads.ts`/`sw.ts`, `web/src/live.ts`, `web/src/noticesui.tsx`, i18n.
+Done: e2e flows 1, 4, 5 pass by hand against a local server; unit tests of §13.3 for these parts.
+
+**WP4 — Web: adding photos, places, originals, edits, repair**
+Files: `web/src/shares.ts`, upload path (`upqueue.ts`), edit hooks (`web/src/edit/*`), dialogs, i18n; a test that
+thumbnails and previews carry no EXIF.
+Done: flows 2 and 3; shared metadata updated after an edit; repair of photos added by an old app.
+
+**WP3 and WP4 done on the web (2026-12-26).** `web/src/sigkey.ts` (signing key at unlock, after the X-Wing key;
+a different key on the server is never taken: Account › Sharing and the Albums page warn and "Put my key back" sends
+it with the password proof), `web/src/contacts.ts` (the pins: server blob plus this browser's sealed copy, named by
+the account's own fingerprint, merged; an older server copy is refused), `web/src/shares.ts` (the store: every check
+of §2.7 before anything shows, the device's seq high-water, per-share ListSync, invite, roles, rename, remove with the
+new epoch at once, rotation with the `missing` retry, pending rotations at unlock, accept, decline, leave, adding with
+the `epoch_changed` retry, the shared metadata rewritten after an edit and at unlock when `mv` is behind, the §9
+repair), `web/src/source.ts` (item sources for grid, lightbox, player, downloads, Service Worker; `swbase.ts` is the
+worker's allow-list of base paths), `web/src/share/ui.tsx` (invitations, "Shared with you", the shared album page,
+people panel, safety code, the add question), Account › Sharing and the administrator's switches in
+`web/src/screens.tsx`, `web/src/jpegmeta.ts` (thumbnails and previews drawn by the app keep no APPn or comment
+segment). Tests: `web/src/share/*.test.ts` against a server held in memory (`share/fakeserver.ts`), `jpegmeta.test.ts`,
+the worker's base path in `sw.test.ts`. E2E flows 1 to 5: `e2e/zzzzzzzzzzzsharing.spec.ts`, run by `make e2e` since the integration.
+Deviations and limits:
+- The web has no translations, so no `t()` strings; English only.
+- An owner's shared album opens as the shared album (all members' photos); its private `album_items` keep the
+  owner's photos only, as §9 says. A video left out of the share (place, "Leave it out") stays out of the album too.
+- A photo shared without its original downloads as its preview (a JPEG); a video without its file shows its still.
+- Upload into a shared album asks the places question before the file picker opens, for all files of that pick.
+- Flow 5 of the e2e changes the server's answer in the browser (a statement that doesn't verify: "Key not verified");
+  a valid statement with another key ("changed") is covered by the unit tests, as the e2e can't sign one.
+- Rotation and links with a password: settled in WP5 (a password link's owner copy holds `f ‖ K_L`, §4.2); the
+  rotation takes every link's key from `ownerLinkKey` (integration, below).
+- Links in the owner's people panel: `share/ui.tsx` shows `AlbumLinksPanel` (links.tsx, loaded lazily) there.
+
+**WP5 — Web: links and the link page**
+Files: `web/src/crypto/link.ts` (from WP2), `web/src/share/linkview.tsx`, `web/src/main.tsx` (`/s` route before
+session), `web/src/sw.ts` (link token, base path), link management UI, i18n.
+Done: flow 6; the storage-spy test; CSP unchanged (server static test).
+
+**Done (2026-12-26).** The link page (`web/src/boot.ts`, `web/src/share/linkview.tsx`, `linkclient.ts`,
+`linkmedia.ts`), the owner's links (`web/src/share/linkowner.ts`, `links.tsx`: album and selection links with
+expiry and password, copy, list under Account › Shared links, revoke), a rotation driver for the new epoch after a
+revoke (`web/src/share/rotate.ts`; members' grants to the X-Wing key of an identity statement that verifies under
+the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/link/` segments, `credentials:
+"omit"`, a per-tab `forget`). Server: `POST /api/link/open` also answers the share's id (needed for the ADs); a static
+test that `/s` gets the app's headers unchanged; a password link's owner copy holds `f ‖ K_L` (105 B, §4.2, as on
+Android), so links with a password get the new key at a rotation too (server takes 73 or 105 bytes; vectors
+`owner_copy_kl`; the Go tools read both). e2e flow 6: `e2e/zzzzzzzzzzzsharelinks.spec.ts` (run by `make e2e`; the expiry checked by hand once, the server clock moved in the database). The two open points (photos in the trash at a rotation, an album
+made a share for its link and photos added later) were settled in the integration below.
+
+**Integration of WP3–WP5 and WP7 (2026-12-26).**
+- One rotation driver on the web: `rotate` in `web/src/shares.ts` (`share/rotate.ts` is gone). It checks every
+  listed member against the pinned key and the roster's fingerprint and every listed link against the signed roster
+  (expiry, password), takes each link's `K_L` from `ownerLinkKey`, revokes first an older password link whose owner
+  copy holds `f` alone (and says how many), starts over when the share changed meanwhile (`roster_seq`,
+  `members_changed`, `epoch_changed`), and wraps the rows of the owner's rotation list. Revoking an album link and a
+  link made for an album due a new key go through `rotateShareById`.
+- Photos in the trash at a rotation: the server's new owner-only `GET /api/shares/{id}/rotate/items` lists every row
+  with its wrap, so they get the new key too (both apps use it). Chosen over leaving them out of the commit's
+  `missing` check: such a photo restored later would carry a wrap of the old epoch, which members can't open. It
+  tells the owner nothing new: the owner already held those wraps.
+- One publisher of the signing key on the web: `web/src/sigkey.ts`; `linkowner.ts` takes the keys from `signingReady`
+  (which publishes when the server has none and stops on a different one).
+- An album made a share for its link is made and filled by the store (`createShare`, `addPlanned`: places as chosen,
+  a video with a place without places as its still) and the store loads again: the album is then a shared album, and
+  photos added to it later go into the share and onto its links (WP4's add path; the §9 repair for older apps).
+- The owner copy is the same on both platforms: `f ‖ K_L` (105 B) for a link with a password, `f` (73 B) without;
+  Android's `mobile/src/linkOwnerCopy.ts` calls the shared `@crypto/link` functions.
+- The Service Worker takes a share's base path and a link token in one hand-off (never both), and keys its segment
+  cache by both.
+
+**WP6 — Docs and e2e**
+Files: `docs/THREAT_MODEL.md` (§10), `docs/CRYPTO.md` (if not done in WP2), `docs/TOOLS.md`, README (Features,
+Honest limits: drop "No sharing between people", add the limits of §3.9 and §10), `e2e/*sharing*.spec.ts` (written,
+run centrally), CHANGELOG.
+Done: docs reviewed against the built behaviour; e2e specs written.
+
+**WP7 — Android**
+Files: `mobile/src/shares.ts`, `mobile/src/sharesStore.ts`, `mobile/src/contacts.ts`, `mobile/src/app/albums.tsx`,
+`mobile/src/app/share/[id].tsx` (or album screen share mode), invitation screen, add flow, rotation at unlock,
+`mobile/src/live.ts`/`liveSync.ts`, notices, i18n.
+Done: tests of §13.4; emulator check (central) of accept, view, add with and without places, leave, owner removing a
+member with rotation.
+
+**WP8 — Optional: tools export shared albums**
+Files: `tools/upload/export.go` (`--shared`: albums shared with the account and others' photos in the account's own
+shared albums, into `Shared/<album>/`, after checking the roster against pins kept in the export folder),
+`tools/decrypt` (same from a backup, keys from the database), docs/TOOLS.md.
+Done: export of a test server with a shared album gives every photo once; a tampered roster is refused.
+
+WP0 and WP1 can run in parallel; WP2 needs WP0; WP3–WP5 need WP1 and WP2; WP7 needs WP1 and WP2 (and benefits from
+WP3's item-source design); WP6 last.
+
+---
+
+## 15. What a release needs
+
+Web and Android of this version, and the server. Sharing between two people works only when both use the new apps.
+No migration of existing data. The pins watcher's libsodium issue closes with WP0.
+
+## 16. Owner decisions (2026-12-26)
+
+1. **Two roles:** the owner chooses per member "can view" or "can view and add". The role is in the signed roster, and
+   the server refuses adding (and the client hides it) for view-only members.
+2. **Only the owner makes links.** Members can't share the album further by link.
+3. **Places off by default**, as specified: an image with a place is shared without its original unless "Include
+   places" is on for that add.
+4. **Admins can turn sharing off**, server-wide and per account (default on). Off: no new shares, invitations or links;
+   existing shares stay readable but can't grow; the owner can still remove members and links.
+5. **Admin log** keeps the sharing events, as specified (self-hosted family servers; the admin runs the server anyway).
+6. **Leaving takes the member's photos with them**; no "keep a copy" in v1.
+7. **WP8 (export of others' photos) later**, not in the first release.
+8. **Android makes links too** (owner changed this on 2026-12-26): creating, listing and revoking links, with expiry
+   and password, are part of WP7, with the same formats and checks as the web (WP2's link crypto is shared code). The
+   Android link UI hands the link to Android's share sheet; the fragment never goes to the server or a log.
+9. **libsodium 1.0.23** is built in now on this branch; the 7-day cooldown is checked again before any release.
+
+## 17. Safety: sharing rules, blocking, reports (Google Play's User Generated Content policy)
+
+Built 2026-12-26 (server `server/safety.go`, web `web/src/share/safety.ts`, `safetyui.tsx`, `adminreports.tsx`,
+Android `mobile/src/safety.ts`, `SafetyDialogs.tsx`). The developer can't see shared content: it is end-to-end
+encrypted on servers the users or their administrator run. So reports and moderation go to **that server's
+administrators**, who already run the server and can turn sharing off for an account (§16 decision 4).
+
+### 17.1 Sharing rules, accepted once per account
+
+Before the first share of an album, invitation, accepting an invitation or link, the apps show a short screen that
+can't be skipped: "I agree" goes on, "Not now" cancels what needed it.
+
+- Share only what you have the right to share. Nothing illegal.
+- Never anything that sexualises minors.
+- No harassment, threats or hate.
+- The administrator of this server can turn sharing off for an account and sees the reports people send. They can't
+  see your photos.
+- You are responsible for what you share.
+
+The server keeps the accepted version and when (`users.sharing_rules`, `users.sharing_rules_at`;
+`sharingRulesVersion`, now 1). `POST /api/shares`, `POST /api/shares/{id}/members`, `POST /api/shares/{id}/accept` and
+`POST /api/shares/{id}/links` answer 403 `{code: "sharing_rules", rules_version}` until the current version is
+accepted; the apps then show the rules and try once more. Raising the version asks everyone again. Declining an
+invitation, leaving, removing, revoking and stopping sharing need no rules: no one is held in a share by them.
+Adding photos to an album one is already in isn't gated either: the apps also add in the background (uploads into a
+shared album), where a refusal couldn't ask. Someone who shared before 2.16 sees the rules at their next share,
+invitation, accept or link.
+
+| Route | Body → answer |
+|---|---|
+| `GET /api/me/sharing` | → `{rules_version, rules_accepted, rules_accepted_at, rules_ok, blocked: [{user_id, email, at}]}` |
+| `POST /api/me/sharing/rules` | `{version}` → 204; 409 `{code: "rules_version", rules_version}` when it isn't the server's |
+
+### 17.2 Blocking a person
+
+From an invitation, from a shared album's people (also the owner, for a member), and listed with Unblock under
+Account › Sharing. Only someone who did something toward one in a share can be blocked: the owner of a share one is
+in (an invitation counts: they sent it), or someone who joined a share one owns or is in. Someone one only invited,
+who never joined, can't be blocked or reported (cancel the invitation instead), so an inviter can't report a person
+for nothing they did. A block already made is kept.
+
+| Route | Body → answer |
+|---|---|
+| `POST /api/me/blocks` | `{user_id}` → 204 (again: 204); 404 for an account one doesn't share with; 400 for oneself |
+| `DELETE /api/me/blocks/{uid}` | → 204 |
+
+What a block does (table `blocks(user_id, blocked_id, at)`, both cascading with the accounts):
+
+- **Open invitations from them** to the blocker end as a decline would: the owner sees the person gone, gets the usual
+  "left" notice, the log the usual "left a shared album of". Nothing tells a decline and a block apart.
+- **New invitations from them** are stored and answered exactly as any other (201, listed as invited for the owner),
+  so they look sent. The blocker isn't told (no notice) and doesn't see them (`GET /api/shares` leaves them out, accept
+  answers 404); they don't take the blocker's open-invitation slots. Unblocking shows them again.
+- **Their sharing notices** to the blocker are dropped, and the ones the blocker had go at the block.
+- **The lookup** (`/api/users/lookup`) answers as before, for both: being blocked shows nowhere.
+- **Inviting someone one blocked** answers 409 `{code: "blocked"}` (to the blocker only): unblock first.
+- **Albums stay as they are.** A block takes no one out of an album, one's own or someone else's: the apps say so next
+  to the block and offer "Leave this album" (member) or "Remove from this album" (owner).
+
+### 17.3 Reporting a person or an album
+
+"Report…" next to a person (invitation, people of an album) and "Report album…" for a member (reports the owner, with
+the share). The report holds: the reporter and the reported account, the share id (optional; both must be in that
+share, and the reported person must own it or have joined it), a reason (`child_safety` "Sexualises minors", `illegal` "Abusive or illegal content", `harassment`, `spam`,
+`other` "Something else") and an optional note (at most 500 characters, line breaks allowed, no other control
+characters, no text-direction marks). **Never photos, names or keys**: the server has none to give. "Also block" blocks right after.
+
+| Route | Who | Body → answer |
+|---|---|---|
+| `POST /api/reports` | anyone signed in | `{user_id, share_id?, reason, text?}` → 201; 404 for someone one neither shares with nor blocked; 429 over 10 a day or 100 open |
+| `GET /api/admin/reports` | admin | → `{reports: [{id, at, reason, text, share_id, share_owner, state, handled_by, handled_at, reporter: {id, email, sharing_off}, reported: {…}}], open}`: open first, newest first, at most 500 |
+| `POST /api/admin/reports/{id}` | admin | `{action: "dismiss"}` or `{action: "sharing_off"}` (turns sharing off for the reported account, the per-account switch, and closes the report) → 200 |
+
+The same report again while the first is open is kept once, with the newer note. Handled reports go after 180 days.
+Reports outlive the accounts they name: they keep the e-mail of both sides from when they were sent, and the
+administrators' list shows "… (deleted account)" for an account deleted since.
+The activity log's sharing part gets "reported someone" (reporter, reported, reason; never the note); the
+administrators' part "dismissed a report about" and "turned sharing off" (detail "report").
+
+A restore from a backup keeps the blocks, reports and accepted rules of the replaced database (`carrySafety`), so a
+restore lifts no block made since and loses no report.
+
+### 17.4 What the server learns from it
+
+Who blocked whom and since when, every report with its note, and when each account accepted which rules
+(docs/THREAT_MODEL.md). Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
+it still can't make an invitation readable without the owner's signature and the person accepting.
+

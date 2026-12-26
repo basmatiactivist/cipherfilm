@@ -52,10 +52,23 @@ func (a *App) setDevice(w http.ResponseWriter, u *user) {
 
 // refreshDevice gives a signed-in browser whose device cookie of this account is out of date (the epoch moved on when
 // another device was signed out) a current one: it is still signed in, so it is still a known browser.
-func (a *App) refreshDevice(w http.ResponseWriter, r *http.Request, u *user) {
-	if c, err := r.Cookie(deviceCookie); err == nil && strings.HasPrefix(c.Value, u.ID+".") && !a.knownDevice(r, u) {
-		a.setDevice(w, u)
+//
+// "Still signed in" is checked again here, in the same statement that reads the epoch the cookie is made for: the
+// request may have found its session before another device signed this one out (which deletes the session, then
+// moves the epoch on), and read the account after. Every sign-out deletes the session before it moves the epoch, so
+// a read that finds the session sees the epoch from before; one that sees the new epoch no longer finds the session,
+// and the browser gets nothing.
+func (a *App) refreshDevice(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	c, err := r.Cookie(deviceCookie)
+	if err != nil || !strings.HasPrefix(c.Value, u.ID+".") || a.knownDevice(r, u) {
+		return
 	}
+	cur := *u
+	if a.db.QueryRow(`SELECT auth_hash, device_epoch FROM users WHERE id=? AND status='active'
+		AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=users.id)`, u.ID, s.IDHash).Scan(&cur.AuthHash, &cur.DeviceEpoch) != nil {
+		return
+	}
+	a.setDevice(w, &cur)
 }
 
 // forgetDevices moves the account's device epoch on, after devices were signed out from another one: their device

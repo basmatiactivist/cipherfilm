@@ -35,6 +35,7 @@ const paths = {
   plus: <Path d="M12 5v14M5 12h14" />,
   shield: <Path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z" />,
   slash: <><Circle cx="12" cy="12" r="8" /><Path d="M6.3 6.3l11.4 11.4" /></>,
+  flag: <><Path d="M5 21V4" /><Path d="M5 4.5h11.5l-2.2 4.2 2.2 4.3H5" /></>,
   users: <><Circle cx="9" cy="8" r="3.2" /><Path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><Path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.4c2 .8 3 2.6 3 5.6" /></>,
   search: <><Circle cx="10.5" cy="10.5" r="6.5" /><Path d="M15.5 15.5L20 20" /></>,
   heart: <Path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />,

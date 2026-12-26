@@ -9,10 +9,14 @@ import { locale, t } from "./i18n";
 
 /** Changes to two-step sign-in made on one of the account's devices (`device` made them). */
 export type TwoStepChange = "totp_added" | "totp_removed" | "passkey_added" | "passkey_removed" | "passkey_unlock" | "recovery_codes" | "2fa_off";
-export type NoticeKind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | TwoStepChange;
-export interface Notice { id: number; kind: NoticeKind; device: string; at: number }
+/** Shared albums (docs/SHARING.md section 6.3), naming the other person (`actor`, their e-mail; never the album). */
+export type ShareNotice = "share_invited" | "share_joined" | "share_left" | "share_removed";
+export type NoticeKind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | TwoStepChange | ShareNotice;
+export interface Notice { id: number; kind: NoticeKind; device: string; at: number; actor?: string }
 const CHANGES = new Set<string>(["totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off"]);
-const KINDS = new Set<string>(["sign_in", "2fa_reset", "password_used", "recovery_key", ...CHANGES]);
+const SHARING = new Set<string>(["share_invited", "share_joined", "share_left", "share_removed"]);
+const KINDS = new Set<string>(["sign_in", "2fa_reset", "password_used", "recovery_key", ...CHANGES, ...SHARING]);
+export const isShareNotice = (k: NoticeKind): k is ShareNotice => SHARING.has(k);
 /** Whether the notice is a change to two-step sign-in made on a device of the account. */
 export const isTwoStepChange = (k: NoticeKind): k is TwoStepChange => CHANGES.has(k);
 
@@ -24,7 +28,8 @@ export function visibleNotices(answer: unknown, dismissed: ReadonlySet<number>):
   for (const x of list) {
     const n = x as Partial<Notice> | null;
     if (!n || typeof n.id !== "number" || typeof n.kind !== "string" || !KINDS.has(n.kind) || typeof n.at !== "number" || dismissed.has(n.id)) continue;
-    out.push({ id: n.id, kind: n.kind as NoticeKind, device: typeof n.device === "string" ? n.device : "", at: n.at });
+    const actor = typeof n.actor === "string" ? n.actor.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, 254) : "";
+    out.push({ id: n.id, kind: n.kind as NoticeKind, device: typeof n.device === "string" ? n.device : "", at: n.at, ...(actor ? { actor } : {}) });
   }
   return out.sort((a, b) => b.at - a.at || b.id - a.id);
 }
@@ -46,6 +51,15 @@ export function deviceLabel(d: string): string {
 
 export function noticeText(n: Notice): string {
   const time = noticeTime(n.at);
+  if (isShareNotice(n.kind)) {
+    const who = n.actor || t("Someone");
+    switch (n.kind) {
+      case "share_invited": return t("{email} wants to share an album with you ({time}). Open Albums to accept or decline.", { email: who, time });
+      case "share_joined": return t("{email} joined an album you share ({time}).", { email: who, time });
+      case "share_left": return t("{email} left an album you share ({time}).", { email: who, time });
+      case "share_removed": return t("You were removed from a shared album ({time}).", { time });
+    }
+  }
   const device = n.device ? deviceLabel(n.device) : t("an unknown device");
   switch (n.kind) {
     case "totp_added": return t("An authenticator app was added to two-step sign-in on {device}, {time}. Not you?", { device, time });
@@ -76,8 +90,9 @@ export function lastActive(sec: number, now = Date.now() / 1000): string {
 
 /** Where a notice's button leads in the notifications list (app/notices.tsx); null: no button (the password and the
  *  recovery key are changed in the browser). A new sign-in passkey leads to the list of them. */
-export const noticeOpens = (k: NoticeKind): "devices" | "two-step" | "signin-passkeys" | null =>
-  (k === "sign_in" ? "devices" : k === "passkey_unlock" ? "signin-passkeys" : k === "2fa_reset" || isTwoStepChange(k) ? "two-step" : null);
+export const noticeOpens = (k: NoticeKind): "devices" | "two-step" | "signin-passkeys" | "albums" | null =>
+  (k === "sign_in" ? "devices" : k === "passkey_unlock" ? "signin-passkeys" : k === "2fa_reset" || isTwoStepChange(k) ? "two-step"
+    : k === "share_invited" || k === "share_joined" || k === "share_left" ? "albums" : null);
 
 /** How many of the notices are newer than the last one the person saw in the list (the bell's badge). */
 export const unreadCount = (list: readonly Notice[], lastRead: number): number => list.filter((n) => n.id > lastRead).length;

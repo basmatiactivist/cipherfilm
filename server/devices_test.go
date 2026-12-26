@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -441,5 +443,86 @@ func TestAMadeUpDeviceCookieEndsNothing(t *testing.T) {
 	e.app.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n)
 	if n != 2 {
 		t.Fatalf("a made-up cookie ended sessions: %d left", n)
+	}
+}
+
+// Raising the idle limit doesn't bring back a device the old limit had already signed out (it only hadn't come back
+// to be told): it is still told to delete what it keeps, and its device cookie no longer counts. The browser that
+// raised it keeps a current one.
+func TestRaisingTheIdleLimitKeepsEndedDevicesOut(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	phone := e.login("admin@x.org", ab)
+	admin.do("PUT", "/api/me/device-idle", map[string]any{"days": 7}, true)
+	e.at(5)
+	admin.do("GET", "/api/me", nil, false)
+	e.at(8) // the phone is unused for 8 days: signed out, it just doesn't know yet
+	if code, _ := admin.do("PUT", "/api/me/device-idle", map[string]any{"days": 30}, true); code != 200 {
+		t.Fatal("raise")
+	}
+	if h := revokedHeader(t, e, phone); h != "revoked" {
+		t.Fatalf("a device the old limit had signed out came back: %q", h)
+	}
+	u, _ := e.app.userByEmail("admin@x.org")
+	if !e.app.knownDevice(cookieReq(t, e, admin), u) {
+		t.Fatal("the browser that raised the limit lost its device cookie")
+	}
+	if e.app.knownDevice(cookieReq(t, e, phone), u) {
+		t.Fatal("the signed-out phone is still a known browser")
+	}
+}
+
+// cookieReq is a request carrying c's cookies for the server, to check them directly.
+func cookieReq(t *testing.T, e *env, c *client) *http.Request {
+	t.Helper()
+	req, _ := http.NewRequest("GET", e.srv.URL+"/", nil)
+	u, _ := url.Parse(e.srv.URL)
+	for _, ck := range c.c.Jar.Cookies(u) {
+		req.AddCookie(ck)
+	}
+	return req
+}
+
+// A request already in flight when its browser is signed out from another device (it found its session before the
+// sign-out, and reads the account after the device epoch moved on) gets no device cookie for the new epoch: the
+// browser signed out on purpose doesn't stay a known one. A browser still signed in whose cookie is out of date
+// still gets a current one.
+func TestSignedOutBrowserGetsNoFreshDeviceCookieFromARequestInFlight(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	other := e.login("admin@x.org", ab)
+	still := e.login("admin@x.org", ab)
+	tokenOf := func(c *client) string {
+		u, _ := url.Parse(e.srv.URL)
+		for _, ck := range c.c.Jar.Cookies(u) {
+			if ck.Name == cookieName {
+				return ck.Value
+			}
+		}
+		t.Fatal("no session cookie")
+		return ""
+	}
+	_, os, _ := e.app.lookupSession(tokenOf(other), false) // the request in flight found its session
+	_, ss, _ := e.app.lookupSession(tokenOf(still), false)
+	_, om := other.do("GET", "/api/me", nil, false)
+	if code, _ := admin.do("DELETE", "/api/me/sessions/"+om["session_id"].(string), nil, true); code != 200 {
+		t.Fatal("sign out")
+	}
+	u, _ := e.app.userByEmail("admin@x.org") // ...and reads the account after the epoch moved on
+	devCookie := func(c *client, s *session) bool {
+		w := httptest.NewRecorder()
+		e.app.refreshDevice(w, cookieReq(t, e, c), u, s)
+		for _, ck := range w.Result().Cookies() {
+			if ck.Name == deviceCookie {
+				return true
+			}
+		}
+		return false
+	}
+	if devCookie(other, os) {
+		t.Fatal("the signed-out browser got a device cookie for the new epoch")
+	}
+	if !devCookie(still, ss) {
+		t.Fatal("a browser still signed in got no current device cookie")
 	}
 }

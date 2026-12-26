@@ -27,6 +27,8 @@ import androidx.core.content.ContextCompat
 internal object BackupNative {
   private const val CHANNEL = "backup"
   const val NOTIFICATION = 7101
+  /** The public version's only words (what a redacted lock screen may show): nothing about what is uploaded, or how much. */
+  const val PUBLIC_TITLE = "Cipherfilm"
   /** The person swiped the progress away: it isn't shown again until this run ends. */
   @Volatile var dismissed = false
 
@@ -215,16 +217,19 @@ internal object BackupNative {
       nm.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW).apply {
         description = about
         setShowBadge(false)
-        lockscreenVisibility = NotificationCompat.VISIBILITY_SECRET // (a channel made before keeps the person's setting)
+        // a channel made before 2.10 has no lock-screen setting of its own (no override): the notification's own
+        // VISIBILITY_SECRET below applies there too. Android never lets an app change it on an existing channel.
+        lockscreenVisibility = NotificationCompat.VISIBILITY_SECRET
       })
     }
     val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
       android.app.PendingIntent.getActivity(ctx, 0, it, android.app.PendingIntent.FLAG_IMMUTABLE)
     }
     val gone = android.app.PendingIntent.getBroadcast(ctx, 1, Intent(ctx, TransferService.Dismissed::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
-    // the text names the file under way: secret on the lock screen (not private, which shows everything when the
-    // phone's setting shows all notification content); where Android redacts, only the title without any file name
-    val public = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(title).setContentIntent(open).build()
+    // Secret on the lock screen (not private, which shows everything when the phone's setting shows all notification
+    // content). The words never name a file or an album (src/notifyText.ts), only counts and progress, and even those
+    // stay out of the public version: where Android redacts, it says just "Cipherfilm".
+    val public = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(PUBLIC_TITLE).setContentIntent(open).build()
     return NotificationCompat.Builder(ctx, CHANNEL)
       .setSmallIcon(android.R.drawable.stat_sys_upload)
       .setContentTitle(title)

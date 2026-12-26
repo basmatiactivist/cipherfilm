@@ -147,7 +147,7 @@ export default function SearchSettingsScreen() {
                   : p.phase === "download" ? t("Downloading models · {done} of {total}", { done: mb(p.done), total: mb(p.total) })
                   : p.phase === "waitWifi" ? t("Waiting for Wi-Fi to download the models")
                   : p.phase === "indexing" ? t("Indexing for search · {done} of {total}", { done: num(p.done), total: num(p.total) })
-                  : p.phase === "ready" ? tn(p.total, "Ready · {n} photo or video", "Ready · {n} photos and videos")
+                  : p.phase === "ready" ? tn(p.total, "Ready · {n} photo or video", "Ready · {n} photos and videos") + (p.message ? ` · ${p.message}` : "")
                   : p.phase === "error" ? t("Stopped: {message}", { message: p.message ?? "" })
                   : p.phase === "loading" && p.total ? t("Getting search ready · {done} of {total}", { done: num(p.done), total: num(p.total) })
                   : p.phase === "loading" && p.message ? `${p.message}…` : t("Getting ready…")}

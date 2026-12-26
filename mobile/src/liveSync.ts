@@ -9,6 +9,8 @@ import { peopleChanged } from "./search/people";
 import { reviewsChanged } from "./reviews";
 import { startSearch, thisPhoneIndexes } from "./search/engine";
 import { refreshNotices } from "./noticesStore";
+import { sharesChanged } from "./sharesStore";
+import { contactsChanged } from "./contacts";
 
 const trashViews = new Set<() => void>();
 /** The trash screen, while it is open: called when the trash changed on another device. */
@@ -30,6 +32,9 @@ export async function sync(what: Set<Topic>) {
   if (what.has("people")) peopleChanged();
   if (what.has("reviews")) reviewsChanged();
   if (what.has("notices")) jobs.push(refreshNotices().catch(() => {}));
+  // shared albums: what is open is listed again (sharesStore.ts); the contacts read again when next needed
+  if (what.has("shares")) sharesChanged();
+  if (what.has("contacts")) contactsChanged();
   // the phone that indexes made those entries itself; a library refresh pulls them as well (libraryStore.ts)
   if (what.has("index") && !what.has("items") && !thisPhoneIndexes() && Date.now() - indexAt > INDEX_EVERY && libraryItems().length) {
     indexAt = Date.now();

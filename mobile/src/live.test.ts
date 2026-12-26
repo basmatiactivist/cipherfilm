@@ -82,7 +82,7 @@ describe("startLive", () => {
     expect(s.conns.length).toBe(2);
     s.last().send("event: ready\ndata: {\"v\":900}\n\n");
     await vi.advanceTimersByTimeAsync(0);
-    expect(changes).toEqual([["items", "trash", "albums", "people", "index", "notices", "reviews"]]);
+    expect(changes).toEqual([["items", "trash", "albums", "people", "index", "notices", "reviews", "shares", "contacts"]]);
     expect(memory.v).toBe(900);
   });
 
@@ -110,7 +110,7 @@ describe("startLive", () => {
     expect(s.conns.length).toBe(2);
     expect(s.conns[1].signal.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(changes[0]).toEqual(["items", "trash", "albums"]);
+    expect(changes[0]).toEqual(["items", "trash", "albums", "shares"]);
     const opened = s.conns.length;
     while (s.conns.length === opened) await vi.advanceTimersByTimeAsync(100);
     s.last().send("event: ready\ndata: {\"v\":1}\n\n");

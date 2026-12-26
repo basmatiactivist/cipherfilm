@@ -24,6 +24,7 @@ const st = vi.hoisted(() => ({
   master: new Uint8Array(32).fill(7),
   kem: true, // the server knows version 3 (its bundle has kem_pubkey)
   pinned: "", // the X-Wing key pinned in the search settings
+  settingsUser: "alice", // the user id the search settings were turned on for
   sealed: [] as number[], // the version of each entry sent: 2, or 3
   vision: { clip: null as string | null, dir: null as string | null, text: false, image: false, faces: false },
 }));
@@ -74,7 +75,6 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
 vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32), sk: new Uint8Array(32) }) }));
 vi.mock("@crypto/search", () => ({
   openIndexEntry: (_s: unknown, blob: Uint8Array) => dec(blob[0] === 2 ? blob.subarray(1) : blob), // 2: a version 2 entry
-  sealIndexEntry: (_s: unknown, e: unknown) => new TextEncoder().encode(JSON.stringify(e)),
   decryptPeople: () => (st.explicit ? { explicit: true } : {}),
   entryText: (e: { t?: string }) => (e.t ?? "").trim(),
 }));
@@ -123,7 +123,7 @@ vi.mock("../library", () => ({ imageBytes: async () => new Uint8Array(4) }));
 vi.mock("../prints", () => ({ fingerprint: async () => "" }));
 vi.mock("../keepAlive", () => ({ keepRunning: () => true, letGo: () => {}, onlyHolder: () => true }));
 vi.mock("./settings", () => ({
-  loadSettings: async () => ({ enabled: true, faces: st.faces, background: false, wifiOnly: false, chargingOnly: false, asked: true, userId: "alice", ...(st.pinned ? { kemPubkey: st.pinned } : {}) }),
+  loadSettings: async () => ({ enabled: true, faces: st.faces, background: false, wifiOnly: false, chargingOnly: false, asked: true, userId: st.settingsUser, ...(st.pinned ? { kemPubkey: st.pinned } : {}) }),
   saveSettings: async () => {}, settingsDir: () => ({}),
 }));
 vi.mock("./models", async (orig) => ({ ...(await orig<typeof import("./models")>()), haveModels: async () => true, downloadModels: async () => {}, dropOtherModels: () => [] }));
@@ -140,7 +140,7 @@ const textOf = (k: number) => new Uint8Array(halfs(conceptData().vecs.slice(k * 
 
 beforeEach(() => {
   engine.forgetSearch(false); // a fresh start: nothing in memory or the cache here
-  Object.assign(st, { explicit: false, offered: true, faces: true, server: { mcs2: [], laionb32: [] }, clock: 1, puts: [], gets: [], deletes: [], analyzed: [], opens: [], searches: [], kem: true, sealed: [], pinned: "" });
+  Object.assign(st, { explicit: false, offered: true, faces: true, server: { mcs2: [], laionb32: [] }, clock: 1, puts: [], gets: [], deletes: [], analyzed: [], opens: [], searches: [], kem: true, sealed: [], pinned: "", settingsUser: "alice" });
   st.files.clear();
   st.vision = { clip: null, dir: null, text: false, image: false, faces: false };
 });
@@ -213,13 +213,31 @@ describe("index entries of version 2", () => {
     expect(st.puts).toEqual([]);
   });
 
-  it("with a server from before version 3: new entries with version 2, nothing sealed again", async () => {
+  it("with a server from before version 3: nothing written (never version 2), search works, the reason is shown", async () => {
     st.kem = false; // its bundle has no kem_pubkey
     st.server.laionb32 = [{ item_id: A, data_enc: v2({ v: 1, m: L, clip: "AQ", faces: [FACE] }), updated_at: 1 }];
     st.clock = 5;
     await engine.startSearch(lib([A, B])); // b has no entry yet
-    expect(st.puts.map((p) => p.id)).toEqual([B]);
-    expect(st.sealed).toEqual([2]);
+    expect(st.puts).toEqual([]);
+    expect(st.analyzed).toEqual([]);
+    expect(engine.searchProgress()).toMatchObject({ phase: "ready", message: engine.INDEX_PAUSED() });
+  });
+
+  it("a server that reports another user id and drops kem_pubkey still gets no version 2 entry (audit #32)", async () => {
+    // the settings were turned on (and the key pinned) for "alice"; the server now says the account is someone else
+    st.pinned = b64u(new Uint8Array(1216).fill(1));
+    st.settingsUser = "mallory";
+    st.kem = false;
+    st.clock = 5;
+    await engine.startSearch(lib([A, B, C]));
+    expect(st.puts).toEqual([]);
+    expect(st.sealed).toEqual([]);
+    // and with kem_pubkey back, version 3 to the key computed here, whatever the settings' user id
+    st.kem = true;
+    await engine.startSearch(lib([A, B, C]));
+    expect(st.sealed.length).toBeGreaterThan(0);
+    expect(st.sealed.every((v) => v === 3)).toBe(true);
+    expect(engine.searchProgress().message).toBeUndefined();
   });
 
   it("with a key pinned, a bundle without kem_pubkey writes nothing (no version 2 again); search still works", async () => {

@@ -1,6 +1,6 @@
 module cipherfilm-upload
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/dchest/blake2b v1.0.0

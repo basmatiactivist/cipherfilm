@@ -9,6 +9,7 @@ import { encryptSegment } from "./crypto/file";
 const ORIGIN = "https://photos.example.test";
 const id = "0123456789abcdef0123456789abcdef";
 const plain = new TextEncoder().encode("the original, decrypted");
+const share = "fedcba9876543210fedcba9876543210";
 
 let s: Sodium;
 let itemKey: Uint8Array;
@@ -21,6 +22,8 @@ beforeAll(async () => {
 
 interface Tab { id: string; key?: object | null; asked: number; postMessage(m: any, ports?: MessagePort[]): void }
 let tabs: Tab[];
+let fetched: { u: string; init: RequestInit }[];
+const LINK = "L".repeat(43);
 const handlers: Record<string, (e: any) => void> = {};
 
 function tab(tabId: string, holds: boolean): Tab {
@@ -46,8 +49,14 @@ beforeEach(async () => {
     },
   };
   (globalThis as any).location = { origin: ORIGIN };
-  vi.stubGlobal("fetch", async (u: string) =>
-    u === `/api/items/${id}/segments/0` ? new Response(segment.slice()) : new Response("", { status: 404 }));
+  fetched = [];
+  vi.stubGlobal("fetch", async (u: string, init: RequestInit = {}) => {
+    fetched.push({ u, init });
+    if ((u === `/api/items/${id}/segments/0` || u === `/api/shares/${share}/items/${id}/segments/0`) && init.credentials === "same-origin") return new Response(segment.slice());
+    // a share link's segments (docs/SHARING.md section 4.5): with the link token, never with the account's cookie
+    if (u === `/api/link/items/${id}/segments/0` && init.credentials === "omit" && new Headers(init.headers).get("X-CF-Link") === LINK) return new Response(segment.slice());
+    return new Response("", { status: 404 });
+  });
   await import("./sw");
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -160,6 +169,15 @@ describe("streams", () => {
     expect(back.asked).toBe(1);
   });
 
+  it("fetch a shared album's segments from the album, and nothing from a path that isn't one", async () => {
+    const a = tab("A", true);
+    a.key = { ...(a.key as object), base: `/api/shares/${share}/items` };
+    expect(await text(await get(`/sw/stream/${id}`, { clientId: "A" }))).toBe("the original, decrypted");
+    const b = tab("B", true);
+    b.key = { ...(b.key as object), base: "/api/admin" };
+    expect((await get(`/sw/stream/${id}`, { clientId: "B" })).status).toBe(404);
+  });
+
   it("refuse a key whose segment count doesn't fit the size", async () => {
     const a = tab("A", true);
     a.key = { ...(a.key as object), count: 0 };
@@ -185,5 +203,57 @@ describe("streams", () => {
   it("are never a page", async () => {
     tab("A", true);
     expect((await get(`/sw/stream/${id}`, { clientId: "A", mode: "navigate", destination: "document" })).status).toBe(404);
+  });
+});
+
+describe("a share link's page", () => {
+  it("streams with its link token from /api/link/, without the account's cookie", async () => {
+    const a = tab("A", true);
+    a.key = { ...(a.key as object), link: LINK };
+    const r = await get(`/sw/stream/${id}`, { clientId: "A" });
+    expect(r.status).toBe(200);
+    expect(await text(r)).toBe("the original, decrypted");
+    expect(fetched.map((f) => f.u)).toEqual([`/api/link/items/${id}/segments/0`]);
+    expect(fetched[0].init.credentials).toBe("omit");
+  });
+
+  it("never serves a link page's decrypted segment to an account's tab, nor the other way round", async () => {
+    const l = tab("L", true);
+    l.key = { ...(l.key as object), link: LINK };
+    expect(await text(await get(`/sw/stream/${id}`, { clientId: "L" }))).toBe("the original, decrypted");
+    tab("A", true);
+    expect(await text(await get(`/sw/stream/${id}`, { clientId: "A" }))).toBe("the original, decrypted");
+    // each fetched its own: the cache is keyed by the token too
+    expect(fetched.map((f) => f.u)).toEqual([`/api/link/items/${id}/segments/0`, `/api/items/${id}/segments/0`]);
+  });
+
+  it("refuses a malformed token", async () => {
+    const a = tab("A", true);
+    a.key = { ...(a.key as object), link: "short" };
+    expect((await get(`/sw/stream/${id}`, { clientId: "A" })).status).toBe(404);
+    expect(fetched).toEqual([]);
+  });
+
+  it("downloads with the token", async () => {
+    const a = tab("A", true);
+    expect(await job(a, "lt", { link: LINK })).toBe(true);
+    const r = await get("/sw/dl/lt", { mode: "navigate", destination: "document" });
+    expect(await text(r)).toBe("the original, decrypted");
+    expect(fetched[0].u).toBe(`/api/link/items/${id}/segments/0`);
+  });
+
+  it("forget drops only the asking tab's keys and jobs", async () => {
+    const l = tab("L", true);
+    l.key = { ...(l.key as object), link: LINK };
+    const a = tab("A", true);
+    expect((await get(`/sw/stream/${id}`, { clientId: "L" })).status).toBe(200);
+    expect((await get(`/sw/stream/${id}`, { clientId: "A" })).status).toBe(200);
+    expect(await job(a, "keep")).toBe(true);
+    handlers.message({ origin: ORIGIN, source: l, data: { type: "forget" }, ports: [] });
+    expect((await get(`/sw/stream/${id}`, { clientId: "A" })).status).toBe(200);
+    expect(a.asked).toBe(1); // still held
+    expect((await get(`/sw/stream/${id}`, { clientId: "L" })).status).toBe(200);
+    expect(l.asked).toBe(2); // asked again (with its new token)
+    expect((await get("/sw/dl/keep", { mode: "navigate", destination: "document" })).status).toBe(200);
   });
 });

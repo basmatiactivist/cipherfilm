@@ -12,8 +12,6 @@ vi.mock("./engine", () => ({
   localFile: () => ({ exists: true, text: async () => JSON.stringify(st.local), write: async (v: string) => { st.local = JSON.parse(v); } }),
   analyzeBytes: async (_b: Uint8Array, _f: boolean, models: string[]) => { st.models.push(models); return models.map((m) => ({ m })); },
 }));
-// version 2 entries are a stand-in (first byte 2); version 3 ones are sealed for real (crypto/sealed3.ts)
-vi.mock("@crypto/search", async (orig) => ({ ...(await orig<typeof import("@crypto/search")>()), sealIndexEntry: () => new Uint8Array([2, 0, 0, 0, 0, 0, 0, 0]) }));
 vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
   default: {
     backupState: () => ({ media: "all", online: true, charging: true }),
@@ -41,7 +39,7 @@ describe("background indexing", () => {
     const { getSodium, b64 } = await import("@crypto/sodium");
     const { fingerprint } = await import("../prints");
     const s = await getSodium();
-    st.settings = { enabled: true, background: true, chargingOnly: false, faces: false, server: "https://a.test", userId: "alice", pubkey: b64(s, s.crypto_box_keypair().publicKey) };
+    st.settings = { enabled: true, background: true, chargingOnly: false, faces: false, server: "https://a.test", userId: "alice", pubkey: b64(s, s.crypto_box_keypair().publicKey), kemPubkey: b64(s, (await import("@crypto/sealed")).kemKeyPair(s, new Uint8Array(32).fill(4)).pk) };
     st.local = { v: 2, userId: "alice", prints: { [await fingerprint("IMG_1.jpg", 10)]: ID }, done: [] };
     st.sent = []; st.models = [];
   });
@@ -105,7 +103,7 @@ describe("background indexing after one model", () => {
     const { getSodium, b64 } = await import("@crypto/sodium");
     const { fingerprint } = await import("../prints");
     const s = await getSodium();
-    st.settings = { enabled: true, background: true, chargingOnly: false, faces: true, clip: "mobileclip-s2", server: "https://a.test", userId: "alice", pubkey: b64(s, s.crypto_box_keypair().publicKey) };
+    st.settings = { enabled: true, background: true, chargingOnly: false, faces: true, clip: "mobileclip-s2", server: "https://a.test", userId: "alice", pubkey: b64(s, s.crypto_box_keypair().publicKey), kemPubkey: b64(s, (await import("@crypto/sealed")).kemKeyPair(s, new Uint8Array(32).fill(4)).pk) };
     st.local = { v: 2, userId: "alice", prints: { [await fingerprint("IMG_1.jpg", 10)]: ID }, done: [] };
     st.sent = []; st.models = []; st.saved = "https://a.test";
     const { runBackgroundIndex } = await import("./background");
@@ -116,7 +114,7 @@ describe("background indexing after one model", () => {
 });
 
 describe("background indexing and version 3", () => {
-  it("seals entries with version 3 once the X-Wing key is pinned, and never with version 2 again after that", async () => {
+  it("seals entries only with version 3, to the pinned X-Wing key; without one nothing is indexed, never version 2", async () => {
     const sealedWith = async (kemPubkey?: string, n = 1) => {
       vi.resetModules();
       const { getSodium, b64, unb64 } = await import("@crypto/sodium");
@@ -130,7 +128,7 @@ describe("background indexing and version 3", () => {
       expect(st.bodies).toHaveLength(n);
       return n ? unb64(s, JSON.parse(st.bodies[0]).data_enc) : null;
     };
-    expect((await sealedWith())![0]).toBe(2);
+    expect(await sealedWith(undefined, 0)).toBeNull(); // nothing pinned yet: paused until the next unlock, never version 2
     const { getSodium, b64 } = await import("@crypto/sodium");
     const s = await getSodium();
     const { kemKeyPair } = await import("@crypto/sealed");
@@ -138,13 +136,13 @@ describe("background indexing and version 3", () => {
     const v3 = await sealedWith(b64(s, kem.pk));
     expect(v3![0]).toBe(3);
     expect(v3!.length).toBe(1 + 1120 + 24 + 16 + 512 + 16);
-    // a pinned key of the wrong length is not used: version 2 as before
-    expect((await sealedWith("AAAA"))![0]).toBe(2);
-    // the server's /api/me drops kem_pubkey: with a key pinned, nothing is indexed (no version 2); without, version 2
+    // a pinned key of the wrong length is not used: nothing indexed either
+    expect(await sealedWith("AAAA", 0)).toBeNull();
+    // the server's /api/me drops kem_pubkey: nothing is indexed, pinned or not
     st.kem = false;
     try {
       expect(await sealedWith(b64(s, kem.pk), 0)).toBeNull();
-      expect((await sealedWith())![0]).toBe(2);
+      expect(await sealedWith(undefined, 0)).toBeNull();
     } finally { st.kem = true; }
   });
 });

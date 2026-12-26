@@ -1,0 +1,251 @@
+import { useEffect, useMemo, useState } from "react";
+import { ScrollView, StyleSheet, View } from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { Appbar, Button, Menu, Portal, Snackbar, Text } from "react-native-paper";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Gallery } from "../../Gallery";
+import { Icon } from "../../icons";
+import { Dialog, Problem, useAppTheme } from "../../ui";
+import { text } from "../../tokens";
+import { busyIcon, Loading } from "../../Loader";
+import { t, tn } from "../../i18n";
+import { refreshShareItems, refreshShares, shareById, takePendingAdd, hasPendingAdd, useShareItems, useShares } from "../../sharesStore";
+import { accept, leave, takeOut, type Share } from "../../shares";
+import { SafetyCode } from "../../SafetyCode";
+import { ShareAddDialog } from "../../ShareAddDialog";
+import { libraryItems, refreshLibrary } from "../../libraryStore";
+import { pickToShare } from "../../sharePick";
+import { useSession } from "../../session";
+import { notAccepted, withRules } from "../../safety";
+import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
+import type { Item } from "../../library";
+
+const ID = /^[0-9a-f]{32}$/;
+
+/** A shared album as its members see it: everyone's photos, the add button where the role allows; or the invitation
+ *  (who, what, the safety code with the owner, Accept / Decline). */
+export default function SharedAlbum() {
+  const th = useAppTheme();
+  const { id: param } = useLocalSearchParams<{ id: string }>();
+  const id = ID.test(param ?? "") ? param! : "";
+  const { shares, error, loading } = useShares();
+  const { items, itemErrors } = useShareItems();
+  const { me } = useSession();
+  const sh = id ? shares?.find((s) => s.id === id) : undefined;
+  useEffect(() => { if (!shares) refreshShares().catch(() => {}); }, []);
+  useEffect(() => { if (sh && sh.key && sh.state !== "invited") refreshShareItems(sh.id).catch(() => {}); }, [sh?.id, sh?.state, sh?.epoch, !!sh?.key]);
+  const [menu, setMenu] = useState(false);
+  const [adding, setAdding] = useState<Item[] | null>(null);
+  const [addMenu, setAddMenu] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string>();
+  const [reporting, setReporting] = useState(false);
+  // after blocking the owner from here: blocking doesn't take anyone out, leaving does
+  const [afterBlock, setAfterBlock] = useState(false);
+  const list = sh ? items.get(sh.id) ?? null : null;
+  const inShare = useMemo(() => new Set((list ?? []).map((i) => i.id)), [list]);
+
+  // back from uploading for this album: what was uploaded is offered here
+  useEffect(() => {
+    if (!sh || !hasPendingAdd(sh.id)) return;
+    (async () => {
+      await refreshLibrary();
+      const want = new Set(takePendingAdd(sh.id));
+      const got = libraryItems().filter((i) => want.has(i.id));
+      if (got.length) setAdding(got);
+    })().catch(() => {});
+  });
+
+  const gone = !id || (!!shares && !sh);
+  if (gone) {
+    return (
+      <View style={{ flex: 1, backgroundColor: th.colors.background }}>
+        <Appbar.Header style={{ backgroundColor: th.colors.background }}>
+          <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
+        </Appbar.Header>
+        <View style={st.empty}><Text variant="bodyMedium" style={{ textAlign: "center", color: th.colors.onSurfaceVariant }}>{t("This shared album isn't there anymore.")}</Text></View>
+      </View>
+    );
+  }
+  if (!sh) return <View style={{ flex: 1, backgroundColor: th.colors.background }}>{error ? <Problem>{error}</Problem> : <Loading label={t("Opening the album…")} />}</View>;
+  if (sh.state === "invited") return <Invitation sh={sh} />;
+
+  const mineToRemove = (ids: string[]) => sh.state === "owner" ? ids : ids.filter((x) => list?.find((i) => i.id === x)?.share?.own);
+  const doLeave = async () => {
+    setBusy(true);
+    try { await leave(sh, me!.user.id); await refreshShares(); setLeaving(false); router.back(); }
+    catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+  };
+  const ownCount = (list ?? []).filter((i) => i.share?.own).length;
+
+  return (
+    <View style={{ flex: 1 }}>
+      <Gallery
+        items={sh.problem ? [] : list} error={sh.problem ? undefined : itemErrors.get(sh.id) ?? error ?? undefined} loading={loading} shared={sh.id}
+        onRefresh={() => { refreshShares().catch(() => {}); refreshShareItems(sh.id).catch(() => {}); }}
+        header={
+          <Appbar.Header style={{ backgroundColor: th.colors.background }}>
+            <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
+            <Appbar.Content title={sh.name || t("Shared album")} titleStyle={text.page} />
+            {sh.canAdd && !sh.problem ? (
+              <Menu visible={addMenu} onDismiss={() => setAddMenu(false)} anchor={<Appbar.Action icon="plus" accessibilityLabel={t("Add photos")} onPress={() => setAddMenu(true)} />}>
+                <Menu.Item leadingIcon="photos" title={t("From your library")} onPress={() => { setAddMenu(false); router.push({ pathname: "/shared/pick", params: { id: sh.id } }); }} />
+                <Menu.Item leadingIcon="upload" title={t("From this phone")} onPress={() => { setAddMenu(false); pickToShare(sh.id).catch(() => {}); }} />
+              </Menu>
+            ) : null}
+            <Appbar.Action icon="users" accessibilityLabel={t("People")} onPress={() => router.push({ pathname: "/shared/people", params: { id: sh.id } })} />
+            {sh.state === "joined" ? (
+              <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={<Appbar.Action icon="more" accessibilityLabel={t("Album options")} onPress={() => setMenu(true)} />}>
+                <Menu.Item leadingIcon="logout" title={t("Leave album")} onPress={() => { setMenu(false); setLeaving(true); }} />
+                <Menu.Item leadingIcon="flag" title={t("Report album…")} onPress={() => { setMenu(false); setReporting(true); }} />
+              </Menu>
+            ) : null}
+          </Appbar.Header>
+        }
+        top={<Banner sh={sh} />}
+        empty={
+          <View style={st.empty}>
+            <Icon name="users" size={32} color={th.colors.onSurfaceVariant} />
+            <Text variant="bodyMedium" style={{ textAlign: "center", color: th.colors.onSurfaceVariant, marginTop: 12, maxWidth: 300 }}>
+              {sh.problem ? t("This shared album couldn't be verified.") : sh.canAdd ? t("No photos yet. Tap + to add some of yours.") : t("No photos yet.")}
+            </Text>
+          </View>
+        }
+        extraAction={sh.problem ? undefined : {
+          icon: "minus", label: t("Take out"),
+          run: async (ids) => {
+            const ok = mineToRemove(ids);
+            for (const x of ok) await takeOut(sh.id, x);
+            await refreshShareItems(sh.id);
+            if (ok.length < ids.length) return tn(ids.length - ok.length, "{n} item isn't yours and stays in the album.", "{n} items aren't yours and stay in the album.");
+            return tn(ok.length, "Took {n} item out of the album. It stays in its owner's library.", "Took {n} items out of the album. They stay in their owners' libraries.");
+          },
+        }}
+      />
+      <Portal>
+        <ShareAddDialog visible={!!adding} share={sh} items={adding ?? []} inShare={inShare} onDismiss={() => setAdding(null)}
+          onDone={(m) => { setAdding(null); setNote(m); refreshShareItems(sh.id).catch(() => {}); }} />
+        <ReportDialog person={reporting ? { userId: sh.ownerId, email: sh.ownerEmail } : null} shareId={sh.id} onDismiss={() => setReporting(false)}
+          onSent={(blocked) => { setReporting(false); setNote(reportSentNote(blocked, sh.ownerEmail)); if (blocked) setAfterBlock(true); }} />
+        <Dialog visible={afterBlock} onDismiss={() => setAfterBlock(false)}>
+          <Dialog.Title>{t("Blocked {email}", { email: sh.ownerEmail })}</Dialog.Title>
+          <Dialog.Content><Text variant="bodyMedium">{t("Blocking doesn't take {email} out of this album. Leave it to stop seeing what they add.", { email: sh.ownerEmail })}</Text></Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setAfterBlock(false)}>{t("Close")}</Button>
+            <Button textColor={th.colors.error} onPress={() => { setAfterBlock(false); setLeaving(true); }}>{t("Leave this album")}</Button>
+          </Dialog.Actions>
+        </Dialog>
+        <Dialog visible={leaving} onDismiss={() => setLeaving(false)}>
+          <Dialog.Title>{t("Leave this album?")}</Dialog.Title>
+          <Dialog.Content>
+            <Text variant="bodyMedium">{ownCount
+              ? tn(ownCount, "Your {n} photo leaves the album with you. It stays in your library.", "Your {n} photos leave the album with you. They stay in your library.")
+              : t("You won't see this album anymore. To come back, the owner has to invite you again.")}</Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setLeaving(false)}>{t("Cancel")}</Button>
+            <Button textColor={th.colors.error} onPress={doLeave} disabled={busy} icon={busy ? busyIcon : undefined}>{t("Leave album")}</Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+      <Snackbar visible={!!note} onDismiss={() => setNote(undefined)} duration={5000}>{note}</Snackbar>
+    </View>
+  );
+}
+
+/** Above the photos: who shares it, and what isn't right (a changed key, a view-only role, sharing turned off). */
+function Banner({ sh }: { sh: Share }) {
+  const th = useAppTheme();
+  const lines: string[] = [];
+  if (sh.problem === "owner_changed") lines.push(t("The owner's sharing key has changed. Compare your safety code under People before you go on."));
+  else if (sh.problem) lines.push(t("This shared album couldn't be verified."));
+  else {
+    lines.push(sh.state === "owner"
+      ? tn(sh.members.filter((m) => m.state !== "left").length, "Shared with {n} person.", "Shared with {n} people.")
+      : t("Shared by {email}.", { email: sh.ownerEmail }));
+    if (sh.frozen) lines.push(t("Sharing is turned off on this server. You can still see this album, but nothing can be added."));
+    else if (sh.role === "view") lines.push(t("You can view this album. Only the owner can let you add photos."));
+  }
+  return (
+    <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
+      {lines.map((l, i) => <Text key={i} variant="bodySmall" style={{ color: i === 0 && sh.problem ? th.colors.error : th.colors.onSurfaceVariant, marginBottom: 4 }}>{l}</Text>)}
+    </View>
+  );
+}
+
+/** An invitation (section 3.2): checked before anything is shown; only Decline where it didn't check out. */
+function Invitation({ sh }: { sh: Share }) {
+  const th = useAppTheme();
+  const inset = useSafeAreaInsets();
+  const { me } = useSession();
+  const [busy, setBusy] = useState<"" | "accept" | "decline">("");
+  const [error, setError] = useState<string>();
+  const [info, setInfo] = useState<string>();
+  const [blocking, setBlocking] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const go = async (how: "accept" | "decline") => {
+    setBusy(how); setError(undefined);
+    try {
+      // the sharing rules first, once per account (safety.ts)
+      if (how === "accept") await withRules(() => accept(sh)); else await leave(sh, me!.user.id);
+      await refreshShares();
+      if (how === "decline") router.back();
+    } catch (e) { if (!notAccepted(e)) setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(""); }
+  };
+  // blocked: the server declined the invitation, it is gone from the list
+  const blocked = () => { setBlocking(false); refreshShares().catch(() => {}); router.back(); };
+  const owner = { userId: sh.ownerId, email: sh.ownerEmail };
+  const ok = !sh.problem && !!sh.key;
+  const others = sh.members.filter((m) => m.userId !== me?.user.id && m.state !== "left");
+  return (
+    <View style={{ flex: 1, backgroundColor: th.colors.background }}>
+      <Appbar.Header style={{ backgroundColor: th.colors.background }}>
+        <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
+        <Appbar.Content title={t("Invitation")} titleStyle={text.page} />
+      </Appbar.Header>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: inset.bottom + 32, gap: 16 }}>
+        {ok ? (
+          <>
+            <Text variant="headlineSmall">{sh.name}</Text>
+            <Text variant="bodyMedium">{t("{email} wants to share this album with you.", { email: sh.ownerEmail })}</Text>
+            <Text variant="bodyMedium" style={{ color: th.colors.onSurfaceVariant }}>
+              {tn(sh.itemCount, "{n} item", "{n} items")}{sh.raw.roster && sh.roster?.links.length ? ` · ${t("Also shared by link")}` : ""}
+              {"\n"}{sh.role === "add" ? t("You can view and add photos.") : t("You can view the photos.")}
+            </Text>
+            {others.length ? <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Also invited: {people}", { people: others.map((m) => m.email).join(", ") })}</Text> : null}
+            <SafetyCode person={sh.owner} email={sh.ownerEmail} onChanged={() => refreshShares().catch(() => {})} />
+          </>
+        ) : sh.problem === "owner_changed" ? (
+          <>
+            <Text variant="bodyMedium">{t("{email} wants to share an album with you.", { email: sh.ownerEmail })}</Text>
+            <SafetyCode person={sh.owner} email={sh.ownerEmail} onChanged={() => refreshShares().catch(() => {})} />
+          </>
+        ) : (
+          <Problem>{t("This invitation couldn't be verified. Decline it, or ask {email} to invite you again.", { email: sh.ownerEmail })}</Problem>
+        )}
+        <Problem>{error}</Problem>
+        {sh.frozen ? <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Sharing is turned off on this server. You can't accept invitations now.")}</Text> : null}
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <Button mode="outlined" onPress={() => go("decline")} disabled={!!busy} icon={busy === "decline" ? busyIcon : undefined} style={{ flex: 1 }}>{t("Decline")}</Button>
+          {ok && !sh.frozen ? <Button mode="contained" onPress={() => go("accept")} disabled={!!busy} icon={busy === "accept" ? busyIcon : undefined} style={{ flex: 1 }}>{t("Accept")}</Button> : null}
+        </View>
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <Button mode="text" onPress={() => setBlocking(true)} disabled={!!busy} textColor={th.colors.error}>{t("Block")}</Button>
+          <Button mode="text" onPress={() => setReporting(true)} disabled={!!busy}>{t("Report…")}</Button>
+        </View>
+        {info ? <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }} accessibilityLiveRegion="polite">{info}</Text> : null}
+        <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Photos in a shared album are end-to-end encrypted. The server can't see them.")}</Text>
+      </ScrollView>
+      <Portal>
+        <BlockDialog person={blocking ? owner : null} onDismiss={() => setBlocking(false)} onBlocked={blocked} />
+        <ReportDialog person={reporting ? owner : null} shareId={sh.id} onDismiss={() => setReporting(false)}
+          onSent={(b) => { setReporting(false); if (b) blocked(); else setInfo(reportSentNote(false, sh.ownerEmail)); }} />
+      </Portal>
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, minHeight: 400 },
+});

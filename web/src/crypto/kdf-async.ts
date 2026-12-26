@@ -1,4 +1,4 @@
-import { deriveFromPassword, KdfParams } from "./kdf";
+import { deriveFromPassword, KdfParams, pwhash32 } from "./kdf";
 
 // Kept apart from kdf.ts: the worker imports kdf.ts, and must not pull in the code that creates the worker.
 /** Same as deriveFromPassword, but off the main thread in browsers so the page stays responsive during Argon2. */
@@ -14,5 +14,19 @@ export async function deriveAsync(password: string, p: KdfParams): Promise<{ aut
     };
     w.onerror = () => { w.terminate(); reject(new Error("key derivation failed")); };
     w.postMessage({ password, params: p });
+  });
+}
+
+/** Argon2id over an already normalised password (share link passwords), off the main thread in browsers. */
+export async function pwhashAsync(password: string, salt: Uint8Array, ops: number, mem: number): Promise<Uint8Array> {
+  if ((import.meta as unknown as { env?: { MODE: string } }).env?.MODE !== "production" && typeof Worker === "undefined") return pwhash32(await (await import("./sodium-sumo")).getSumo(), password, salt, ops, mem);
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL("./kdf.worker.ts", import.meta.url), { type: "module" });
+    w.onmessage = (e) => {
+      w.terminate();
+      e.data.ok ? resolve(e.data.out) : reject(new Error("key derivation failed"));
+    };
+    w.onerror = () => { w.terminate(); reject(new Error("key derivation failed")); };
+    w.postMessage({ password, raw: { salt, ops, mem } });
   });
 }

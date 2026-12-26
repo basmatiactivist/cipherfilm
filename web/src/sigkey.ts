@@ -1,0 +1,96 @@
+// The account's signing key (docs/SHARING.md §2.2, §2.3): derived from the master key, the same on every device, never
+// stored. At every unlock this browser computes it and compares it with the copy the server hands out (/api/me):
+// missing, it publishes it with the identity statement (PUT /api/me/sig-pubkey; the X-Wing key must be set first,
+// kem.ts); the same key with a statement that no longer fits (the X-Wing key changed), it publishes the statement
+// again; a different key it never takes: it warns ("Your sharing key on the server isn't the one your devices make")
+// and offers to put the right one back, which takes the password (and the second step) on the server.
+import { api } from "./api";
+import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
+import { fingerprint, identityPayload, sign, SIGN_LABEL, signingKeys, verify, wipeSigningKeys, type SigningKeys } from "./crypto/sign";
+import { normEmail } from "./crypto/account";
+import { mem, type Me } from "./state";
+
+/** unsupported: the server has no sharing; ok: published and the same; mismatch: the server's copy is another key */
+export type SigState = "unknown" | "unsupported" | "ok" | "mismatch" | "error";
+
+let held: { master: Uint8Array; keys: SigningKeys; fp: Uint8Array } | null = null;
+let state: SigState = "unknown";
+const listeners = new Set<() => void>();
+const set = (s: SigState) => { state = s; for (const f of listeners) f(); };
+
+export const sigState = (): SigState => state;
+export function onSigState(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }
+
+/** The account's signing keys, from the master key open now (computed once per unlock, wiped at lock). */
+export function ownSigning(s: Sodium): { keys: SigningKeys; fp: Uint8Array } {
+  const master = mem.masterKey;
+  if (!master) throw new Error("Unlock your library first.");
+  if (held?.master !== master) {
+    if (held) wipeSigningKeys(s, held.keys);
+    const keys = signingKeys(s, master);
+    held = { master, keys, fp: fingerprint(s, keys.pk) };
+  }
+  return held;
+}
+
+/** The identity statement (§2.3) for the account as the server knows it, with this key. */
+export function identityStatement(s: Sodium, me: Me, keys: SigningKeys): Uint8Array {
+  return sign(s, keys, SIGN_LABEL.identity, identityPayload(me.user.id, normEmail(me.user.email), keys.pk, unb64(s, me.pubkey), unb64(s, me.kem_pubkey!)));
+}
+
+/** Whether the server's statement verifies over the account's current keys (a new X-Wing key needs a new one). */
+function statementFits(s: Sodium, me: Me, pk: Uint8Array): boolean {
+  try {
+    return verify(s, pk, SIGN_LABEL.identity, identityPayload(me.user.id, normEmail(me.user.email), pk, unb64(s, me.pubkey), unb64(s, me.kem_pubkey!)), unb64(s, me.identity_sig ?? ""));
+  } catch { return false; }
+}
+
+let doneFor = "";
+
+/** At unlock (after the X-Wing key is in place): publish, check or warn. Once per session; a failure is tried again
+ *  at the next unlock. */
+export async function syncSigKey(me: Me, master: Uint8Array): Promise<void> {
+  const session = `${me.user.id}\0${me.session_id ?? ""}`;
+  if (doneFor === session && state !== "error") return;
+  doneFor = session;
+  if (me.sig_pubkey === undefined) { set("unsupported"); return; }
+  try {
+    const s = await getSodium();
+    if (mem.masterKey !== master) return;
+    if (!me.kem_pubkey) { set("error"); return; } // kem.ts sets it first; the next unlock tries again
+    const { keys } = ownSigning(s);
+    const mine = b64(s, keys.pk);
+    if (me.sig_pubkey && me.sig_pubkey !== mine) { set("mismatch"); return; }
+    if (me.sig_pubkey === mine && statementFits(s, me, keys.pk)) { set("ok"); return; }
+    const sig = b64(s, identityStatement(s, me, keys));
+    await api("PUT", "/api/me/sig-pubkey", { sig_pubkey: mine, identity_sig: sig });
+    if (mem.me?.user.id === me.user.id) { mem.me.sig_pubkey = mine; mem.me.identity_sig = sig; }
+    set("ok");
+  } catch (e) {
+    // another key was set meanwhile (409 sig_key_set): the same warning as a different key at the start
+    set((e as { code?: string } | null)?.code === "sig_key_set" ? "mismatch" : "error");
+  }
+}
+
+/** Puts this account's own key back over a different one on the server: needs the password proof and, with two-step
+ *  sign-in, the second step (pk.Proof). */
+export async function replaceSigKey(proof: { current_auth: string; code?: string; passkey?: unknown }): Promise<void> {
+  const s = await getSodium();
+  const me = mem.me!;
+  const { keys } = ownSigning(s);
+  const mine = b64(s, keys.pk);
+  const sig = b64(s, identityStatement(s, me, keys));
+  await api("PUT", "/api/me/sig-pubkey", { sig_pubkey: mine, identity_sig: sig, ...proof });
+  if (mem.me?.user.id === me.user.id) { mem.me.sig_pubkey = mine; mem.me.identity_sig = sig; }
+  set("ok");
+}
+
+/** At lock and sign-out: the signing keys leave memory. */
+export function forgetSigning(signOut = false): void {
+  if (held) {
+    const k = held.keys;
+    held = null;
+    k.edSk.fill(0); k.mlSk.fill(0);
+  }
+  if (signOut) { doneFor = ""; set("unknown"); }
+}

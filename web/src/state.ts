@@ -21,6 +21,12 @@ export interface Me {
   map?: { light: string[]; dark: string[] };
   /** two-step sign-in is on: a new sign-in asks for a code after the password (older servers don't send it) */
   two_factor?: boolean;
+  /** sharing (docs/SHARING.md): the account's published signing key and its identity statement ("" until a client
+   *  with the master key set them; sigkey.ts), and whether sharing is on for the account (an administrator can turn it
+   *  off). Absent: a server without sharing. */
+  sig_pubkey?: string;
+  identity_sig?: string;
+  sharing?: boolean;
 }
 
 /** Key material lives only in this module's memory: a reload or tab close locks the library. */

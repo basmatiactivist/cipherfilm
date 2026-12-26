@@ -20,6 +20,9 @@ import { createPasskeyPRF, getPasskey, getPasskeyWithSecret, NO_SECRET, signinAd
 import { httpsMap } from "./places/mapHosts";
 import { type SecondStep, stepFields } from "./twofactor";
 import { forgetKemSync, syncKemPubkey } from "./kem";
+import { forgetSigning, syncSigKey } from "./sigkey";
+import { forgetShares, forgetShareDevice } from "./shares";
+import { forgetContacts } from "./contacts";
 
 /** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
 export const paint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -40,7 +43,8 @@ const kept = (userId: string, key: Uint8Array) => Promise.race([keepKey(userId, 
 /** The master key is open (a sign-in, an unlock, a reload that kept it): kept for a reload, and the account's X-Wing
  *  public key set on the server if it isn't the one computed from it (kem.ts; in the background, never waited for). */
 async function unlocked(me: Me, key: Uint8Array): Promise<void> {
-  void syncKemPubkey(mem.me ?? me, key);
+  // the signing key's identity statement names the X-Wing key: that one goes first (sigkey.ts)
+  void syncKemPubkey(mem.me ?? me, key).then(() => (mem.me ? syncSigKey(mem.me, key) : undefined));
   await kept(me.user.id, key);
 }
 
@@ -384,6 +388,7 @@ export function logout(): Promise<void> {
   if (mem.me) announce({ t: "signed-out", user: mem.me.user.id, session: mem.me.session_id });
   forgetLocal();
   forgetVersions(); // the person's own sign-out: not when the server ends the session (items.ts)
+  forgetShareDevice(); // the same for the rosters' seq and the pinned contacts this browser keeps (shares.ts, contacts.ts)
   return told;
 }
 
@@ -403,6 +408,9 @@ export function forgetLocal(): void {
   clearUploadMemory();
   forgetBrowserAlerts();
   forgetKemSync();
+  forgetSigning(true);
+  forgetShares();
+  forgetContacts();
   // what was read and whether the map was agreed to, per account: their keys name the account
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith("cf-notices-read:") || k.startsWith("cf-map-on:")) localStorage.removeItem(k);

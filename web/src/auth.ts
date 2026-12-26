@@ -466,7 +466,7 @@ export async function changePassword(current: string, next: string): Promise<Pen
     } catch (e) {
       // changed on another device (409), or the proof no longer fits (403 without a second step's code): the current
       // settings are fetched for the next attempt, which starts over with the password
-      if (e instanceof ApiError && (e.status === 409 || (e.status === 403 && !e.code))) {
+      if (e instanceof ApiError && (e.status === 409 || (e.status === 403 && !e.code && /password/i.test(e.message)))) {
         await api<Me>("GET", "/api/me").then((f) => { if (f.user?.id === me.user.id) settled(f.kdf, f.wrapped_master_pw); }, () => {});
         throw new Error(PASSWORD_CHANGE_ENDED);
       }

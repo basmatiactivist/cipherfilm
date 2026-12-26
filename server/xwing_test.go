@@ -288,6 +288,32 @@ func TestRewrapToVersion3(t *testing.T) {
 	}
 }
 
+// While an Android app too old for version 3 is signed in, a version-3 key is refused; version 1 (the uploading phone)
+// is not.
+func TestRewrapToVersion3WaitsForOldAndroidApps(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, bb := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	sealed := keyOf(2, sealedItemKeyLen)
+	id := e.readyItemWithKey(bob, sealed)
+	phone := e.client()
+	phone.hdr = map[string]string{"X-CF-Device": "Pixel 9 (Android app)"}
+	if code, _ := phone.do("POST", "/api/auth/login", map[string]string{"email": "bob@x.org", "auth": bb["auth"].(string)}, false); code != 200 {
+		t.Fatal("phone login")
+	}
+	if code, out := bob.do("POST", "/api/items/"+id+"/rewrap", map[string]any{"wrapped_item_key": keyOf(3, sealedV3ItemKeyLen)}, true); code != 409 || out["code"] != "old_android_apps" {
+		t.Fatalf("v3 with an old app signed in: %d %v", code, out)
+	}
+	if storedKey(e, id) != sealed {
+		t.Fatal("key replaced")
+	}
+	phone.hdr["X-CF-App"] = "2.16.0"
+	phone.do("GET", "/api/me", nil, false)
+	if code, out := bob.do("POST", "/api/items/"+id+"/rewrap", map[string]any{"wrapped_item_key": keyOf(3, sealedV3ItemKeyLen)}, true); code != 204 {
+		t.Fatalf("v3 once the app is updated: %d %v", code, out)
+	}
+}
+
 // The uploading phone (version 1) and another device (version 3) moving the same key at the same time: exactly one
 // wins, the other gets 409, and the key is the winner's.
 func TestRewrapRaceOfVersion1AndVersion3(t *testing.T) {

@@ -16,7 +16,7 @@ vi.mock("./api", async () => {
       server.calls.push({ method, path, body });
       if (path === "/api/me" && method === "GET") return { kdf: { ops: 3, mem: 64 << 20 }, wrapped_master_pw: "m1" };
       if (body?.code === "000000") throw new real.ApiError(403, "That code isn't right.", { code: "wrong_code" });
-      if (path === "/api/auth/password" && server.refuse) throw new real.ApiError(server.refuse, "refused", server.refuseCode ? { code: server.refuseCode } : {});
+      if (path === "/api/auth/password" && server.refuse) throw new real.ApiError(server.refuse, server.refuse === 403 && !server.refuseCode ? "that password isn't right" : "refused", server.refuseCode ? { code: server.refuseCode } : {});
       if (path === "/api/auth/password") return { ok: true, recovery_key_replaced: !server.oldServer };
       return {};
     },

@@ -11,10 +11,11 @@ import { RESEAL_AFTER_S, resealDue, resealV3, rewrapV1 } from "./crypto/reseal";
 const st = vi.hoisted(() => ({
   posts: [] as { id: string; wrapped: string }[],
   answer: (_id: string): number => 204,
+  code: "",
   list: [] as unknown[],
 }));
 vi.mock("./api", () => {
-  class ApiError extends Error { constructor(public status: number) { super(`status ${status}`); } get code() { return ""; } }
+  class ApiError extends Error { constructor(public status: number) { super(`status ${status}`); } get code() { return st.code; } }
   return {
     ApiError,
     api: async (method: string, path: string, body?: { wrapped_item_key: string }) => {
@@ -83,7 +84,7 @@ describe("sealing leftover version 2 keys again with version 3", () => {
     forgetReseal(); // a new unlock
     mem.me = { ...accountMe(s, master), kem_pubkey: "", old_android_apps: false } as never;
     mem.masterKey = master;
-    Object.assign(st, { posts: [], answer: () => 204, list: [] });
+    Object.assign(st, { posts: [], answer: () => 204, list: [], code: "" });
     keys.clear();
   });
   afterEach(() => { vi.useRealTimers(); });
@@ -146,6 +147,15 @@ describe("sealing leftover version 2 keys again with version 3", () => {
     await drain();
     expect(st.posts.map((p) => p.id)).toEqual([id(1), id(2), id(3)]);
     expect(resealState().givenUp).toBe(false);
+  });
+
+  it("stops for this unlock when the server says an older Android app is signed in", async () => {
+    st.answer = () => 409;
+    st.code = "old_android_apps";
+    note(1); note(2);
+    await drain();
+    expect(st.posts.length).toBe(1);
+    expect(resealState()).toMatchObject({ givenUp: true, queued: [] });
   });
 
   it("stops for this unlock on 400 (a server that takes only version 1) and on 413 (the storage limit)", async () => {

@@ -155,6 +155,14 @@ func (a *App) setDeviceIdle(w http.ResponseWriter, r *http.Request, u *user, s *
 		fail(w, 400, "choose 7, 14 or 30 days")
 		return
 	}
+	// the devices the current limit has already signed out (they just haven't come back to be told) stay signed out:
+	// a longer limit must not bring a lost device back in, without it deleting what it keeps. This browser, still
+	// signed in, keeps a current device cookie.
+	if a.endIdleSessions(u.ID) {
+		if nu, err := a.userByID(u.ID); err == nil {
+			a.refreshDevice(w, r, nu)
+		}
+	}
 	a.db.Exec(`UPDATE users SET device_idle_days=? WHERE id=?`, req.Days, u.ID)
 	writeJSON(w, 200, map[string]int{"idle_days": req.Days})
 }

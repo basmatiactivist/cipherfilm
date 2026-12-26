@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -442,4 +443,41 @@ func TestAMadeUpDeviceCookieEndsNothing(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("a made-up cookie ended sessions: %d left", n)
 	}
+}
+
+// Raising the idle limit doesn't bring back a device the old limit had already signed out (it only hadn't come back
+// to be told): it is still told to delete what it keeps, and its device cookie no longer counts. The browser that
+// raised it keeps a current one.
+func TestRaisingTheIdleLimitKeepsEndedDevicesOut(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	phone := e.login("admin@x.org", ab)
+	admin.do("PUT", "/api/me/device-idle", map[string]any{"days": 7}, true)
+	e.at(5)
+	admin.do("GET", "/api/me", nil, false)
+	e.at(8) // the phone is unused for 8 days: signed out, it just doesn't know yet
+	if code, _ := admin.do("PUT", "/api/me/device-idle", map[string]any{"days": 30}, true); code != 200 {
+		t.Fatal("raise")
+	}
+	if h := revokedHeader(t, e, phone); h != "revoked" {
+		t.Fatalf("a device the old limit had signed out came back: %q", h)
+	}
+	u, _ := e.app.userByEmail("admin@x.org")
+	if !e.app.knownDevice(cookieReq(t, e, admin), u) {
+		t.Fatal("the browser that raised the limit lost its device cookie")
+	}
+	if e.app.knownDevice(cookieReq(t, e, phone), u) {
+		t.Fatal("the signed-out phone is still a known browser")
+	}
+}
+
+// cookieReq is a request carrying c's cookies for the server, to check them directly.
+func cookieReq(t *testing.T, e *env, c *client) *http.Request {
+	t.Helper()
+	req, _ := http.NewRequest("GET", e.srv.URL+"/", nil)
+	u, _ := url.Parse(e.srv.URL)
+	for _, ck := range c.c.Jar.Cookies(u) {
+		req.AddCookie(ck)
+	}
+	return req
 }

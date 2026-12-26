@@ -163,7 +163,7 @@ func TestLinkOpenAndWhatItShows(t *testing.T) {
 	}
 	h, opened := e.openLink(anon, l)
 	sh := opened["share"].(map[string]any)
-	if keysOf(opened) != "expires_in,share,token" || keysOf(sh) != "epoch,expires_at,item_count,kind,name_enc,wrapped_key" ||
+	if keysOf(opened) != "expires_in,share,token" || keysOf(sh) != "epoch,expires_at,id,item_count,kind,name_enc,wrapped_key" || sh["id"] != m.id ||
 		sh["item_count"] != float64(2) || sh["wrapped_key"] != m.links[l.id].wrapped || sh["name_enc"] != m.name {
 		t.Fatalf("open: %v", opened)
 	}

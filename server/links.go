@@ -247,8 +247,10 @@ func (a *App) linkOpen(w http.ResponseWriter, r *http.Request) {
 	var count int64
 	a.db.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND i.state='ready' AND i.trashed_at IS NULL`, sh.ID).Scan(&count)
 	tok := a.linkSess.add(l.ID, l.ShareID, now)
+	// the share's id goes with it: the name's and every item key's wrap bind it (docs/CRYPTO.md, Sharing), so the page
+	// can't open anything without it; it says nothing about any account
 	writeJSON(w, 200, map[string]any{"token": tok, "expires_in": int64(linkSessionTTL.Seconds()), "share": map[string]any{
-		"kind": sh.Kind, "epoch": sh.Epoch, "name_enc": sh.NameEnc, "wrapped_key": l.Wrapped, "item_count": count, "expires_at": l.ExpiresAt,
+		"id": sh.ID, "kind": sh.Kind, "epoch": sh.Epoch, "name_enc": sh.NameEnc, "wrapped_key": l.Wrapped, "item_count": count, "expires_at": l.ExpiresAt,
 	}})
 }
 

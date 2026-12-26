@@ -98,3 +98,22 @@ func TestStaticETagAndRoutes(t *testing.T) {
 		t.Fatalf("POST: %d", rec.Code)
 	}
 }
+
+// The share link page (/s#<secret>, docs/SHARING.md §4.5) is the app's own index.html with the very headers every page
+// gets: the strict CSP unchanged, no referrer (the page's address never goes anywhere), no framing, revalidated.
+func TestLinkPageIsTheAppWithTheSameHeaders(t *testing.T) {
+	h := securityHeaders(staticFixture())
+	app := get(h, "/", nil)
+	w := get(h, "/s", nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "<!doctype html>") {
+		t.Fatalf("/s: %d", w.Code)
+	}
+	for _, k := range []string{"Content-Security-Policy", "Referrer-Policy", "X-Frame-Options", "Cross-Origin-Opener-Policy", "Permissions-Policy", "Cache-Control"} {
+		if w.Header().Get(k) == "" || w.Header().Get(k) != app.Header().Get(k) {
+			t.Fatalf("%s: %q, the app has %q", k, w.Header().Get(k), app.Header().Get(k))
+		}
+	}
+	if w.Header().Get("Content-Security-Policy") != csp || w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("headers: %v", w.Header())
+	}
+}

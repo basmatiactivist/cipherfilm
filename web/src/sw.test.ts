@@ -9,6 +9,7 @@ import { encryptSegment } from "./crypto/file";
 const ORIGIN = "https://photos.example.test";
 const id = "0123456789abcdef0123456789abcdef";
 const plain = new TextEncoder().encode("the original, decrypted");
+const share = "fedcba9876543210fedcba9876543210";
 
 let s: Sodium;
 let itemKey: Uint8Array;
@@ -47,7 +48,7 @@ beforeEach(async () => {
   };
   (globalThis as any).location = { origin: ORIGIN };
   vi.stubGlobal("fetch", async (u: string) =>
-    u === `/api/items/${id}/segments/0` ? new Response(segment.slice()) : new Response("", { status: 404 }));
+    u === `/api/items/${id}/segments/0` || u === `/api/shares/${share}/items/${id}/segments/0` ? new Response(segment.slice()) : new Response("", { status: 404 }));
   await import("./sw");
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -158,6 +159,15 @@ describe("streams", () => {
     const back = tab("A", false);
     expect((await get(`/sw/stream/${id}`, { clientId: "A" })).status).toBe(404);
     expect(back.asked).toBe(1);
+  });
+
+  it("fetch a shared album's segments from the album, and nothing from a path that isn't one", async () => {
+    const a = tab("A", true);
+    a.key = { ...(a.key as object), base: `/api/shares/${share}/items` };
+    expect(await text(await get(`/sw/stream/${id}`, { clientId: "A" }))).toBe("the original, decrypted");
+    const b = tab("B", true);
+    b.key = { ...(b.key as object), base: "/api/admin" };
+    expect((await get(`/sw/stream/${id}`, { clientId: "B" })).status).toBe(404);
   });
 
   it("refuse a key whose segment count doesn't fit the size", async () => {

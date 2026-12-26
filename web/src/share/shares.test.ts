@@ -1,0 +1,285 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { b64, getSodium, type Sodium } from "../crypto/sodium";
+import { segmentCount } from "../crypto/file";
+import { encryptSharedMeta, ROLE, sharedMetaOf, wrapShareItemKey, type Role } from "../crypto/share";
+import { mem } from "../state";
+import type { Item } from "../items";
+import type { ItemMeta } from "../media";
+import { checkIdentity, contactList, pinContact } from "../contacts";
+import {
+  accept, addPlanned, createShare, invite, leave, loadShareItems, loadShares, planAdd, removeMember, rotate, setRole, shareById,
+  shareKeyOf, ShareError, updateSharedCopies,
+} from "../shares";
+import { FakeServer, hexId, makeAccount, type Account } from "./fakeserver";
+
+// The sharing flows against a server held in memory (fakeserver.ts), with the owner and a member signing in in turn:
+// every check of docs/SHARING.md §2.7 the client makes, the roles, the new key after a removal, and what members get
+// of a photo with a place.
+
+let s: Sodium, srv: FakeServer, owner: Account, member: Account, other: Account;
+const ALBUM = hexId(0xa1b);
+
+function photo(n: number, meta: Partial<ItemMeta> = {}, kind: Item["kind"] = "image"): Item {
+  const size = 1000;
+  return {
+    id: hexId(0x1000 + n), kind, size, segment_count: segmentCount(size), created_at: 1, has_thumb: true, has_preview: true,
+    itemKey: s.randombytes_buf(32), meta: { name: `p${n}.jpg`, mime: kind === "video" ? "video/mp4" : "image/jpeg", size, lastModified: 5, capture_ts: 1000 + n, ...meta } as ItemMeta,
+  } as Item;
+}
+
+async function sharedWithMember(role: Role = ROLE.view) {
+  srv.as(owner);
+  const sh = await createShare({ id: ALBUM, name: "Holidays" });
+  const k = (await checkIdentity(srv.published.get(member.id)!))!;
+  await pinContact(k.id);
+  await invite(sh, k.id, role);
+  srv.as(member);
+  const inv = (await loadShares())[0];
+  await accept(inv);
+}
+
+beforeEach(async () => {
+  s = await getSodium();
+  srv = new FakeServer(s);
+  srv.install(vi);
+  vi.stubGlobal("window", { dispatchEvent: () => true });
+  owner = srv.add(makeAccount(s, 1, "owner@example.org", 11));
+  member = srv.add(makeAccount(s, 2, "member@example.org", 12));
+  other = srv.add(makeAccount(s, 3, "other@example.org", 13));
+});
+afterEach(() => { vi.unstubAllGlobals(); mem.masterKey = null; mem.me = null; });
+
+describe("sharing an album", () => {
+  it("an invitation shows the name and role; accepting lists the photos, places left out by default", async () => {
+    srv.as(owner);
+    const sh = await createShare({ id: ALBUM, name: "Holidays" });
+    expect(sh.state).toBe("owner");
+    expect(sh.name).toBe("Holidays");
+    const k = (await checkIdentity(srv.published.get(member.id)!))!;
+    expect(k.state).toBe("new");
+    await pinContact(k.id);
+    await invite(sh, k.id, ROLE.view);
+    const withPlace = photo(1, { gps: { lat: 47.4, lon: 8.5 }, make: "Cam" });
+    const plain = photo(2);
+    const plan = planAdd([withPlace, plain], false);
+    expect(plan.withoutOriginal).toBe(1);
+    await addPlanned(shareById(ALBUM)!, plan, false);
+
+    srv.as(member);
+    const [inv] = await loadShares();
+    expect(inv.state).toBe("invited");
+    expect(inv.problem).toBeUndefined();
+    expect(inv.name).toBe("Holidays");
+    expect(inv.role).toBe("view");
+    expect(inv.owner.email).toBe("owner@example.org");
+    expect(contactList().map((c) => c.email)).toEqual(["owner@example.org"]); // pinned at first sight
+    await accept(inv);
+    const got = await loadShareItems(shareById(ALBUM)!);
+    expect(got.map((i) => i.id).sort()).toEqual([withPlace.id, plain.id].sort());
+    const a = got.find((i) => i.id === withPlace.id)!;
+    expect(a.meta!.gps).toBeUndefined();
+    expect((a.meta as any).make).toBeUndefined(); // not on the allow-list
+    expect(a.noOriginal).toBe(true);
+    expect(got.find((i) => i.id === plain.id)!.noOriginal).toBe(false);
+    expect(a.src?.files).toBe(`/api/shares/${ALBUM}/items`);
+  });
+
+  it("with places included, the place and the original go along", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const p = photo(3, { gps: { lat: 1, lon: 2 } });
+    await addPlanned(shareById(ALBUM)!, planAdd([p], true), true);
+    srv.as(member);
+    await loadShares();
+    const [it] = await loadShareItems(shareById(ALBUM)!);
+    expect(it.meta!.gps).toEqual({ lat: 1, lon: 2 });
+    expect(it.noOriginal).toBe(false);
+  });
+
+  it("a viewer can't add; the owner gives them view and add, and then they can", async () => {
+    await sharedWithMember(ROLE.view);
+    let sh = shareById(ALBUM)!;
+    expect(sh.canAdd).toBe(false);
+    await expect(addPlanned(sh, planAdd([photo(9)], false), false)).rejects.toThrow(ShareError);
+    srv.as(owner);
+    await loadShares();
+    await setRole(shareById(ALBUM)!, member.id, ROLE.add);
+    srv.as(member);
+    sh = (await loadShares())[0];
+    expect(sh.role).toBe("add");
+    expect(sh.canAdd).toBe(true);
+    await addPlanned(sh, planAdd([photo(9)], false), false);
+    srv.as(owner);
+    await loadShares();
+    const items = await loadShareItems(shareById(ALBUM)!);
+    expect(items[0].addedBy).toBe(member.id);
+  });
+
+  it("leaving takes the member's photos out", async () => {
+    await sharedWithMember(ROLE.add);
+    await addPlanned(shareById(ALBUM)!, planAdd([photo(4)], false), false);
+    await leave(shareById(ALBUM)!);
+    expect(shareById(ALBUM)).toBeUndefined();
+    expect(srv.shares.get(ALBUM)!.rows.size).toBe(0);
+    expect(srv.shares.get(ALBUM)!.needs_rotation).toBe(true);
+  });
+});
+
+describe("what the client refuses (§2.7)", () => {
+  it("a roster rolled back to an older one", async () => {
+    await sharedWithMember();
+    const old = { roster: srv.shares.get(ALBUM)!.roster, sig: srv.shares.get(ALBUM)!.roster_sig };
+    srv.as(owner);
+    await loadShares();
+    await setRole(shareById(ALBUM)!, member.id, ROLE.add); // seq 3
+    srv.as(member);
+    expect((await loadShares())[0].problem).toBeUndefined();
+    const fake = srv.shares.get(ALBUM)!;
+    fake.roster = old.roster; fake.roster_sig = old.sig; fake.seq = 2;
+    srv.as(member);
+    expect((await loadShares())[0].problem).toBe("unverified");
+  });
+
+  it("a roster the owner didn't sign", async () => {
+    await sharedWithMember();
+    const fake = srv.shares.get(ALBUM)!;
+    fake.roster_sig = b64(s, new Uint8Array(2485));
+    srv.as(member);
+    const [sh] = await loadShares();
+    expect(sh.problem).toBe("unverified");
+    expect(sh.name).toBe("");
+    expect(await loadShareItems(sh)).toEqual([]);
+  });
+
+  it("a member the server adds that the owner never signed gets nothing and isn't shown", async () => {
+    await sharedWithMember();
+    srv.shares.get(ALBUM)!.members.set(other.id, { state: "joined", grant: "", role: "add" });
+    srv.as(member);
+    const [sh] = await loadShares();
+    expect(sh.problem).toBeUndefined();
+    expect(sh.unsigned).toEqual([other.id]);
+    expect(sh.members.map((m) => m.userId)).toEqual([member.id]);
+    srv.as(other);
+    expect((await loadShares())[0].problem).toBe("unverified"); // not in the roster: no access
+  });
+
+  it("the owner's key changed since it was pinned: nothing until the safety code is compared", async () => {
+    await sharedWithMember();
+    // the server hands out another key for the owner, with a statement that verifies on its own
+    const impostor = makeAccount(s, 1, "owner@example.org", 99);
+    srv.published.set(owner.id, impostor.pub);
+    srv.as(member);
+    const [sh] = await loadShares();
+    expect(sh.problem).toBe("changed_key");
+    expect(b64(s, sh.owner.id!.sigPubkey)).toBe(impostor.pub.sig_pubkey);
+    // confirming the new key after comparing doesn't make the owner's old signature fit it: still nothing shown
+    await pinContact(sh.owner.id!, true);
+    srv.as(member);
+    expect((await loadShares())[0].problem).toBe("unverified");
+  });
+
+  it("a key the owner signed for a member that isn't theirs now shows as not verified", async () => {
+    await sharedWithMember();
+    srv.published.set(member.id, makeAccount(s, 2, "member@example.org", 98).pub);
+    srv.as(owner);
+    const [sh] = await loadShares();
+    expect(sh.members[0].status).not.toBe("ok");
+    await expect(rotate(sh)).rejects.toThrow(/isn't the one you shared with/);
+  });
+});
+
+describe("the new key after a removal (§3.8)", () => {
+  it("removing a member makes epoch 2 at once; a photo added meanwhile is wrapped too", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(owner);
+    await loadShares();
+    await addPlanned(shareById(ALBUM)!, planAdd([photo(1), photo(2)], false), false);
+    const late = photo(3);
+    const third = makeAccount(s, 3, "other@example.org", 13);
+    // invite another one first, who stays
+    const k = (await checkIdentity(srv.published.get(third.id)!))!;
+    await pinContact(k.id);
+    await invite(shareById(ALBUM)!, k.id, ROLE.add);
+    const k1 = shareKeyOf(shareById(ALBUM)!).slice();
+    srv.onRotateItems = () => {
+      // a photo added under the old key while the new one is made (by the staying member's device, say)
+      const r = [...srv.shares.get(ALBUM)!.rows.values()][0];
+      srv.shares.get(ALBUM)!.rows.set(late.id, {
+        ...r, id: late.id, key_wrap: b64(s, wrapShareItemKey(s, late.itemKey!, k1, ALBUM, 1, late.id)),
+        meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(late.meta as any, false), late.itemKey!, ALBUM, late.id)),
+      });
+    };
+    await removeMember(shareById(ALBUM)!, member.id);
+    const fake = srv.shares.get(ALBUM)!;
+    expect(fake.epoch).toBe(2);
+    expect(fake.needs_rotation).toBe(false);
+    expect(srv.log.filter((x) => x.path.endsWith("/rotate/commit")).length).toBe(2); // the first came back "missing"
+    const sh = shareById(ALBUM)!;
+    expect(sh.epoch).toBe(2);
+    expect(sh.members.map((m) => m.userId)).toEqual([other.id]);
+    const items = await loadShareItems(sh);
+    expect(items.filter((i) => !i.broken).map((i) => i.id).sort()).toEqual([photo(1).id, photo(2).id, late.id].sort());
+    // the staying member opens epoch 2 with their new grant
+    srv.as(other);
+    const [os] = await loadShares();
+    expect(os.problem).toBeUndefined();
+    expect(os.epoch).toBe(2);
+    expect(os.name).toBe("Holidays");
+    // the removed member has nothing
+    srv.as(member);
+    expect(await loadShares()).toEqual([]);
+  });
+
+  it("an add that crosses a new epoch loads the share again and is sent once more", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(owner);
+    await loadShares();
+    srv.shares.get(ALBUM)!.needs_rotation = true;
+    await rotate(shareById(ALBUM)!);
+    srv.as(member);
+    await loadShares();
+    srv.refuseNextAdd = true;
+    const before = srv.log.length;
+    await addPlanned(shareById(ALBUM)!, planAdd([photo(7)], false), false);
+    const puts = srv.log.slice(before).filter((x) => x.method === "PUT" && x.path.endsWith("/items"));
+    expect(puts.map((x) => x.body.epoch)).toEqual([2, 2]);
+    expect(srv.log.slice(before).some((x) => x.method === "GET" && x.path === "/api/shares")).toBe(true);
+    expect(srv.shares.get(ALBUM)!.rows.has(photo(7).id)).toBe(true);
+  });
+});
+
+describe("planning what goes in (§3.6)", () => {
+  it("places off: photos with a place go without their original; a video with one is asked about", () => {
+    const pic = photo(1, { gps: { lat: 1, lon: 1 } });
+    const vid = photo(2, { gps: { lat: 1, lon: 1 } }, "video");
+    const plainVid = photo(3, {}, "video");
+    const locked = photo(4, { locked: true });
+    const theirs = { ...photo(5), src: { key: "s:x" } } as Item;
+    const broken = { ...photo(6), broken: true } as Item;
+    const off = planAdd([pic, vid, plainVid, locked, theirs, broken], false);
+    expect(off.add.map((a) => [a.it.id, a.orig])).toEqual([[pic.id, 0], [plainVid.id, 1]]);
+    expect(off.videosWithPlace).toBe(1);
+    expect(off.leftOut).toEqual([vid]);
+    expect(off.skipped).toBe(3);
+    expect(planAdd([vid], false, "share").add).toEqual([{ it: vid, orig: 1 }]);
+    expect(planAdd([vid], false, "preview").add).toEqual([{ it: vid, orig: 0 }]);
+    const on = planAdd([pic, vid], true);
+    expect(on.add.map((a) => a.orig)).toEqual([1, 1]);
+    expect(on.withoutOriginal).toBe(0);
+  });
+
+  it("an edit updates the shared copy, keeping the place out when it was left out", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const p = photo(1, { gps: { lat: 3, lon: 4 } });
+    await addPlanned(shareById(ALBUM)!, planAdd([p], false), false);
+    await updateSharedCopies(p, { ...p.meta!, name: "renamed.jpg", mv: 2 } as ItemMeta);
+    srv.as(member);
+    await loadShares();
+    const [it] = await loadShareItems(shareById(ALBUM)!);
+    expect(it.meta!.name).toBe("renamed.jpg");
+    expect(it.meta!.gps).toBeUndefined();
+  });
+});

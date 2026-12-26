@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getSodium, type Sodium } from "../crypto/sodium";
+import { verifyIdentity } from "../crypto/contacts";
+import { mem } from "../state";
+import { replaceSigKey, sigState, syncSigKey } from "../sigkey";
+import { checkIdentity, contactList, contactsRolledBack, loadContacts, markContactCompared, pinContact, safetyCodeWith } from "../contacts";
+import { FakeServer, makeAccount, type Account } from "./fakeserver";
+
+let s: Sodium, srv: FakeServer, a: Account, b: Account;
+
+beforeEach(async () => {
+  s = await getSodium();
+  srv = new FakeServer(s);
+  srv.install(vi);
+  vi.stubGlobal("window", { dispatchEvent: () => true });
+  a = srv.add(makeAccount(s, 1, "a@example.org", 21));
+  b = srv.add(makeAccount(s, 2, "b@example.org", 22));
+});
+afterEach(() => { vi.unstubAllGlobals(); mem.masterKey = null; mem.me = null; });
+
+describe("the signing key at unlock (§2.2, §2.3)", () => {
+  it("is published with its identity statement when the server has none", async () => {
+    srv.published.set(a.id, { ...a.pub, sig_pubkey: "", identity_sig: "" });
+    srv.as(a);
+    mem.me = { ...a.me, sig_pubkey: "", identity_sig: "", session_id: "x1" };
+    await syncSigKey(mem.me, a.master);
+    expect(sigState()).toBe("ok");
+    const put = srv.log.find((x) => x.path === "/api/me/sig-pubkey")!;
+    expect(put.body.sig_pubkey).toBe(a.pub.sig_pubkey);
+    expect(verifyIdentity(s, srv.published.get(a.id)!)).not.toBeNull();
+  });
+
+  it("is left alone when the server's copy is the same and its statement fits", async () => {
+    srv.as(a);
+    mem.me = { ...a.me, session_id: "x2" };
+    await syncSigKey(mem.me, a.master);
+    expect(sigState()).toBe("ok");
+    expect(srv.log.some((x) => x.path === "/api/me/sig-pubkey")).toBe(false);
+  });
+
+  it("publishes the statement again when the X-Wing key changed", async () => {
+    srv.as(a);
+    mem.me = { ...a.me, identity_sig: b.pub.identity_sig, session_id: "x3" };
+    await syncSigKey(mem.me, a.master);
+    expect(srv.log.filter((x) => x.path === "/api/me/sig-pubkey")).toHaveLength(1);
+  });
+
+  it("never takes another key: warns, and puts its own back only with the password proof", async () => {
+    srv.published.set(a.id, { ...a.pub, sig_pubkey: b.pub.sig_pubkey });
+    srv.as(a);
+    mem.me = { ...a.me, sig_pubkey: b.pub.sig_pubkey, session_id: "x4" };
+    await syncSigKey(mem.me, a.master);
+    expect(sigState()).toBe("mismatch");
+    expect(srv.log.some((x) => x.path === "/api/me/sig-pubkey")).toBe(false);
+    await replaceSigKey({ current_auth: "proof" });
+    expect(sigState()).toBe("ok");
+    expect(srv.published.get(a.id)!.sig_pubkey).toBe(a.pub.sig_pubkey);
+    expect(srv.log.find((x) => x.path === "/api/me/sig-pubkey")!.body.current_auth).toBe("proof");
+  });
+
+  it("does nothing on a server without sharing", async () => {
+    srv.as(a);
+    mem.me = { ...a.me, sig_pubkey: undefined, session_id: "x5" };
+    await syncSigKey(mem.me, a.master);
+    expect(sigState()).toBe("unsupported");
+  });
+});
+
+describe("pinned contacts (§2.6)", () => {
+  it("a first sight pins; the same key again is the same; another key is changed", async () => {
+    srv.as(a);
+    const c = (await checkIdentity(b.pub))!;
+    expect(c.state).toBe("new");
+    await pinContact(c.id);
+    expect((await checkIdentity(b.pub))!.state).toBe("same");
+    const other = makeAccount(s, 2, "b@example.org", 77).pub;
+    const ch = (await checkIdentity(other))!;
+    expect(ch.state).toBe("changed");
+    await expect(pinContact(ch.id)).rejects.toThrow(/safety code/); // not without comparing
+    expect((await checkIdentity(other))!.state).toBe("changed");
+    await pinContact(ch.id, true);
+    expect((await checkIdentity(other))!.state).toBe("same");
+    expect(contactList()[0].compared).toBe(true);
+  });
+
+  it("an identity that doesn't verify is refused", async () => {
+    srv.as(a);
+    expect(await checkIdentity({ ...b.pub, email: "c@example.org" })).toBeNull();
+    expect(await checkIdentity({ ...b.pub, user_id: a.id })).toBeNull();
+  });
+
+  it("are kept on the server and in this browser; another session finds them", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    expect(srv.blobs.get(a.id)?.version).toBe(1);
+    srv.as(a); // a lock and unlock: memory empty
+    expect((await checkIdentity(b.pub))!.state).toBe("same");
+    await markContactCompared((await checkIdentity(b.pub))!.id);
+    srv.as(a);
+    await loadContacts();
+    expect(contactList()[0].compared).toBe(true);
+  });
+
+  it("a server copy older than this browser's is refused, and this browser's is used", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    const old = srv.blobs.get(a.id)!;
+    await markContactCompared((await checkIdentity(b.pub))!.id);
+    srv.blobs.set(a.id, { ...old, version: srv.blobs.get(a.id)!.version }); // the server hands out the older document
+    srv.as(a);
+    await loadContacts();
+    expect(contactsRolledBack()).toBe(true);
+    expect(contactList()[0].compared).toBe(true);
+  });
+
+  it("the safety code is the same on both sides", async () => {
+    srv.as(a);
+    const ab = await safetyCodeWith((await checkIdentity(b.pub))!.id.fp);
+    srv.as(b);
+    const ba = await safetyCodeWith((await checkIdentity(a.pub))!.id.fp);
+    expect(ab).toEqual(ba);
+    expect(ab).toHaveLength(6);
+    expect(ab.every((g) => /^\d{5}$/.test(g))).toBe(true);
+  });
+});

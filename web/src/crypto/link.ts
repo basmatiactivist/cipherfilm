@@ -15,7 +15,7 @@ import { MAX_EPOCH } from "./share";
 //                pw = Argon2id(32, NFC(password), salt(16), ops, mem)   with one
 //   access     = KDF(K_L, "LINKAUTH", 1)
 //   wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ":" epoch)
-//   owner copy = wrap(f || K_L, master, "wrap/link/own", link_id)   (f alone in the first, 73-byte form)
+//   owner copy = wrap(f || K_L, master, "wrap/link/own", link_id)   105 B with a password; without: f alone, 73 B
 // Shared by the web app and Android (@crypto/link).
 
 export const LINK_SECRET_LEN = 32;
@@ -112,14 +112,16 @@ export function openLinkKey(s: Sodium, blob: Uint8Array, linkKey: Uint8Array, li
   return k;
 }
 
-/** The owner's copy of a link: 1 + 24 + 64 + 16 bytes, f || K_L under the master key (the 73-byte form holds f alone). */
+/** The owner's copy of a password link: 1 + 24 + 64 + 16 bytes, f || K_L under the master key (without a password:
+ *  73 bytes, f alone). The same layout as mobile/src/linkOwnerCopy.ts. */
 export const LINK_OWNER_COPY_LEN = 105;
 
 /**
  * The owner's copy of a link, under the master key, so the owner's devices can copy the link again (f) and re-wrap the
  * share key for it at a new epoch (K_L). With linkKey: f || K_L, the form every link is made with: a link with a
  * password needs K_L, which only f and the password make, and no device keeps the password. Without: f alone (73
- * bytes), the first form (the vectors; good for a link without a password only). The password itself is never stored.
+ * bytes), what a link without a password gets (its K_L comes from f), and what older password links have. The
+ * password itself is never stored.
  */
 export function wrapLinkOwnerCopy(s: Sodium, f: Uint8Array, masterKey: Uint8Array, linkId: string, nonce?: Uint8Array, linkKey?: Uint8Array): Uint8Array {
   checkSecret(f);
@@ -136,8 +138,8 @@ export function wrapLinkOwnerCopy(s: Sodium, f: Uint8Array, masterKey: Uint8Arra
   }
 }
 
-/** f and K_L from the owner's copy. The 73-byte form has no K_L: it is made from f, which is right only for a link
- *  without a password; for one with a password that form throws (the link must be made again). */
+/** f and K_L from the owner's copy. The 73-byte form has no K_L: it is made from f, which is right for a link without
+ *  a password; for an older password link in that form it throws (the link is revoked at the next rotation). */
 export function openLinkOwnerKeys(s: Sodium, blob: Uint8Array, masterKey: Uint8Array, linkId: string, hasPassword: boolean): { f: Uint8Array; linkKey: Uint8Array } {
   id16(linkId);
   const pt = open(s, blob, masterKey, LINK_LABEL.own, linkId);

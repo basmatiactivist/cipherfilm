@@ -7,10 +7,10 @@
 // signing key whose fingerprint the owner signed into the roster: nobody the owner didn't add gets the key, and the
 // server can't swap anyone's key. Someone the server lists whom the roster doesn't name stops the rotation.
 //
-// Every link gets the new key under its own K_L, which the owner's copy holds next to f (f || K_L under the master
-// key; the password itself is kept nowhere), so links with a password come along without asking. Only the first,
-// 73-byte owner copy of a link with a password has no K_L: such a link is revoked first, and the caller is told how
-// many (docs/SHARING.md section 4.3).
+// Every link gets the new key under its own K_L: a password link's owner copy holds it next to f (f || K_L under the
+// master key, 105 B; the password itself is kept nowhere), a link without a password makes it from f (73 B). Only an
+// older 73-byte copy of a password link has no K_L: such a link is revoked first, and the caller is told how many
+// (docs/SHARING.md section 4.3).
 import { api, ApiError } from "../api";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { fingerprint, identityPayload, SIGN_LABEL, verify, wipeSigningKeys, type SigningKeys } from "../crypto/sign";
@@ -85,8 +85,8 @@ async function once(s: Sodium, keys: SigningKeys, master: Uint8Array, ownerId: s
   if (!sh) throw new RotationError("This album isn't shared any more.");
   if (!sh.needs_rotation && !sh.next_epoch) return { droppedLinks: 0 };
   let prev = ownRoster(s, keys, sh, ownerId);
-  // every link's owner copy holds its K_L (f || K_L), so links with a password come along too. Only the first,
-  // 73-byte form of a link with a password (f alone) can't: such a link is revoked first, with its own roster.
+  // a password link's owner copy holds its K_L (f || K_L), so it comes along too. Only an older 73-byte copy of a
+  // password link (f alone) can't: such a link is revoked first, with its own roster.
   let dropped = 0;
   for (const l of (sh.links ?? []).filter((x) => x.has_password && !hasLinkKey(s, x.owner_copy))) {
     const next = nextRoster(prev, { links: prev.links.filter((x) => x.linkId !== l.id) });

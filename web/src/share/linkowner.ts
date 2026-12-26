@@ -236,7 +236,7 @@ async function addLink(s: Sodium, keys: SigningKeys, master: Uint8Array, shareId
     const link: RosterLink = { linkId: id, keyHash: hash32(s, wrapped), expiresAt, hasPassword: !!kdf };
     await api("POST", `/api/shares/${shareId}/links`, {
       id, lookup: b64(s, linkLookup(s, f)), access: b64(s, linkAccess(s, kl)), kdf, wrapped_key: b64(s, wrapped),
-      owner_copy: b64(s, wrapLinkOwnerCopy(s, f, master, id, undefined, kl)), expires_at: expiresAt, ...signRoster(s, keys, nextRoster(prev, { links: [...prev.links, link] })),
+      owner_copy: b64(s, wrapLinkOwnerCopy(s, f, master, id, undefined, kdf ? kl : undefined)), expires_at: expiresAt, ...signRoster(s, keys, nextRoster(prev, { links: [...prev.links, link] })),
     });
     return { url: linkUrl(s, location.origin, f), id };
   } finally {

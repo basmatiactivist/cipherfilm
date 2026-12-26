@@ -26,7 +26,7 @@ func (m *mShare) makeLinkCode(pw bool, expires int64) (int, *testLink) {
 	n.seq++
 	wrapped := rb(wrappedLen)
 	n.links[l.id] = &mLink{wrapped: wrapped, expires: expires, pw: pw}
-	// the owner copy: f || K_L (what the web app makes), or f alone, the first form, still taken
+	// the owner copy: f || K_L for a password link (105 B), f alone without one (73 B), as web and Android make them
 	ownerCopy := rb(wrappedLen)
 	if pw {
 		ownerCopy = rb(ownerCopyLen)

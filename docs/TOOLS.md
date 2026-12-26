@@ -80,6 +80,25 @@ included, could add an item of that kind. The apps show such items too.
 `make upload-test` runs the unit tests (also the hostile-server cases), `make cli-e2e` imports and exports end to end
 against a throwaway local server (Docker only), `make upload-e2e` tests the import on a Mac with real HEIC and video.
 
+## Shared albums and share links
+
+Both tools export what is **your own**, as before sharing existed (docs/SHARING.md §7.4):
+
+- Your photos, wherever they are shared: in `Library/` as always. An album of yours that you share is an album folder
+  under `Albums/` with **your** photos in it; photos other people added to it are theirs and are not exported.
+- Albums other people share with you, and photos you shared by link only (a selection), are not exported: the
+  selection's photos are in `Library/` anyway, and the people who added the others keep them in their own libraries.
+- `cipherfilm import` adds to your library only, never to a shared album. Add the photos to a shared album in the app
+  afterwards.
+- The database of a backup holds the sharing tables too (`shares`, `share_items`, `share_links` and others);
+  `cipherfilm-decrypt` reads around them, and restoring a backup restores them with the rest.
+
+Both tools already carry the sharing formats (`share.go`, the same file in each): they open a grant, a shared
+album's key, its photos' keys and name, a link's keys and its owner copy (the 73-byte and the 105-byte form), and
+check a roster and its hybrid signature (Ed25519 and ML-DSA-44), byte for byte against the web's test vectors
+(`tools/decrypt/testdata/sharing.json`). Exporting other people's photos of a shared album is planned for a later
+version.
+
 ## Getting your photos back without a server
 
 If the server or its container is gone, your data is still enough. `tools/decrypt` is a separate, self-contained

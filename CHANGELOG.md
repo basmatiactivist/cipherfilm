@@ -12,23 +12,26 @@ version into the GitHub release notes, so a release cannot be published without 
   quiet card, because photos left in the phone's gallery aren't protected by Cipherfilm. Not now hides it for a
   week; it can be turned off for good (docs/SEARCH.md).
 - Android: the auto-lock choice says that "Immediately" or locking when the screen turns off protects best.
-- Web: shared albums (docs/SHARING.md). Share an album with people on the same server by e-mail; they can view, or
-  view and add photos. Invitations wait under Albums until accepted. Places are left out unless you include them, and
-  then photos with a place go without their original file. Compare a safety code to be sure a key is the person's;
-  a key that changes stops sharing with them until you compare again. Removing someone gives the album a new key.
-  Administrators can turn sharing off for the server or for one account.
-- Web: share an album or a few photos by link with people who have no account, with an optional expiry and
-  password; the key is only in the link, so the server can't open them. Copy, list (Account › Shared links) and
-  revoke your links; the link page shows the photos, a viewer and downloads (docs/SHARING.md section 4). Revoking an
-  album link gives the album a new key; its other links, those with a password too, keep working.
-- Android: shared albums. Accept invitations after checking who sent them, view, play and save what others share, add
-  your own photos (places stay private unless you include them), invite people, set who may add, remove members,
-  make links with an expiry and an optional password, and compare safety codes under Account › Sharing
-  (docs/SHARING.md).
+- Shared albums, on the web and Android (docs/SHARING.md). Share an album with people on the same server by e-mail;
+  each can view it, or view it and add their own photos. Invitations wait under Albums until accepted, after the app
+  checked who sent them. Places are left out unless you include them, and then photos with a place go without their
+  original file. Compare a safety code to be sure a key is the person's; a key that changes stops sharing with them
+  until you compare again. Removing someone gives the album a new key. Administrators can turn sharing off for the
+  server or for one account. Keys go to members post-quantum (X-Wing), and every change is signed with Ed25519 and
+  ML-DSA-44 together.
+- Share links, on the web and Android: share an album or a few photos with people who have no account, with an
+  optional expiry and password; the key is only in the link, so the server can't open them. Copy (on Android: share)
+  a link again, list your links (Account › Shared links on the web, Account › Sharing on Android) and revoke them.
+  The link page shows the photos, a viewer and downloads, and leaves an account signed in in the same browser
+  untouched. Revoking an album link gives the album a new key; its other links, those with a password too, keep
+  working.
 
 ### Changed
 - libsodium 1.0.23 on the web (libsodium.js 0.9.0) and in the Android app, with its post-quantum signatures
-  (ML-DSA-44), the base for sharing (docs/SHARING.md section 11). Nothing changes for you yet.
+  (ML-DSA-44), which sharing's signatures use (docs/SHARING.md section 11).
+- The administrators' activity log also lists sharing: who shares an album with whom, joins, leaves or is removed,
+  and links made and revoked (never album names or photos). What the server learns from sharing is in
+  docs/THREAT_MODEL.md. Sharing works only between people whose apps are this version, on a server of this version.
 
 ### Security
 - Changing your password in the browser now also gives you a new recovery key, shown before the change is saved; the

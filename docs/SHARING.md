@@ -1,9 +1,10 @@
-# SHARING.md (spec, not built yet)
+# SHARING.md (shared albums and share links)
 
-Cipherfilm has no sharing today (README, Honest limits). This spec adds two kinds:
+Cipherfilm shares in two ways, on the web and Android (built 2026-12-26 from this spec; what was built differently is
+noted in §14 under each work package):
 
-- **A. Shared albums.** An album shared with other accounts on the same server. Every member can view it and add
-  photos to it.
+- **A. Shared albums.** An album shared with other accounts on the same server. Each member can view it, or view it
+  and add their own photos, as the owner chooses (§16).
 - **B. Share links.** An album, or a few selected photos, shared by link with people who have no account. A link can
   only view and download. Expiry and a password are optional. The key is only in the link's fragment.
 
@@ -375,7 +376,9 @@ The owner's device does it right after the removal, or at the owner's next unloc
 while the owner was away:
 
 1. `POST /api/shares/{id}/rotate {epoch: n+1}` → server sets `next_epoch`.
-2. Make a new random `K_S'`. Load all rows (`GET …/items`), unwrap each item key with the old `K_S`, wrap under
+2. Make a new random `K_S'`. Load all rows from the owner's rotation list (`GET …/rotate/items`: every row's id and
+   wrap, photos in the trash and unfinished ones too, which the album's list leaves out; as built, so a photo
+   restored from the trash opens under the new key), unwrap each item key with the old `K_S`, wrap under
    `K_S'` and epoch `n+1`, upload in batches: `PUT /api/shares/{id}/rotate/items {epoch, items: [{id, key_wrap}]}` →
    stored in `next_wrap`.
 3. `POST /api/shares/{id}/rotate/commit {epoch, name_enc, owner_wrap, grants: {user_id: grant}, links: {link_id:
@@ -464,8 +467,9 @@ the same layout.
   deleted with its last link.
 - Stopping sharing, deleting the album, or deleting the account deletes all its links.
 - **A new epoch and links:** the owner's device opens each link's owner copy and wraps `K_S'` under its `K_L` (from
-  the copy for a password link, from `f` for one without), without asking anyone (`web/src/share/rotate.ts`;
-  `ownerLinkKey` in `web/src/share/linkowner.ts` is the same for the shared-album rotation's `setLinkKeyForEpoch`).
+  the copy for a password link, from `f` for one without), without asking anyone (the one rotation driver on the web is `rotate` in
+  `web/src/shares.ts`, which takes each link's `K_L` from `ownerLinkKey` in `web/src/share/linkowner.ts`; Android's is
+  `mobile/src/sharesUpkeep.ts`).
   The link's address and password stay the same. An older 73-byte copy of a password link (made before the copy held
   `K_L`) still opens for "Copy link", but can't get the new key: such a link is revoked at the next rotation and the
   owner is told how many.
@@ -654,6 +658,7 @@ else 404.
 | `GET /api/shares/{id}/items/{item}/thumb`, `/preview`, `/segments/{n}` | owner, joined | the item's files, as `getBlob`; segments only if `orig = 1` or the caller owns the item |
 | `POST /api/shares/{id}/thumbs` | owner, joined | as `POST /api/items/thumbs`, for that share's items |
 | `POST /api/shares/{id}/rotate` | owner | `{epoch}` (= current + 1) → 200; clears earlier `next_wrap` |
+| `GET /api/shares/{id}/rotate/items` | owner | `?after=<item id>` pages of 2,000 → `{items: [{id, key_wrap}], next}`: every row of the share, photos in the trash and unfinished ones too (added in integration: the rotation needs a new wrap for each). Runs under `listing()`. |
 | `PUT /api/shares/{id}/rotate/items` | owner | `{epoch, items: [{id, key_wrap}]}` (≤ 2,000) → 200 |
 | `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig}` → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
 | `POST /api/shares/{id}/links` | owner | `{id, lookup, access, kdf: null or {salt, ops, mem}, wrapped_key, owner_copy, expires_at, roster, roster_sig}` → 201. Server stores SHA-256 of `lookup` and `access`. `kdf` must be within the sign-in KDF range. |
@@ -831,6 +836,9 @@ new app publishes one.
 ---
 
 ## 10. Threat model additions (docs/THREAT_MODEL.md)
+
+In docs/THREAT_MODEL.md since WP6: the sharing line of "What the server stores and learns", the scenario rows, the link
+page under the hard limit, the Service Worker's share paths and link token.
 
 New rows for the scenarios table, and changes to "What the server stores and learns" (§5, §4.6 here):
 
@@ -1103,11 +1111,9 @@ Deviations and limits:
 - Upload into a shared album asks the places question before the file picker opens, for all files of that pick.
 - Flow 5 of the e2e changes the server's answer in the browser (a statement that doesn't verify: "Key not verified");
   a valid statement with another key ("changed") is covered by the unit tests, as the e2e can't sign one.
-- Rotation can't carry over a link **with a password** from the owner's copy alone (`owner_copy` holds `f`, not the
-  password's Argon2id output): `shares.ts` refuses such a rotation with a message, and WP5 can replace
-  `linkKeyForEpoch` (`setLinkKeyForEpoch`), e.g. by keeping `K_L` itself in the owner's copy. Needs a spec decision.
-- Links in the owner's people panel: an empty slot (`setLinksPanel` in `share/ui.tsx`) for WP5; `nextRoster`,
-  `signedRoster`, `shareKeyOf` in `shares.ts` are exported for it.
+- Rotation and links with a password: settled in WP5 (a password link's owner copy holds `f ‖ K_L`, §4.2); the
+  rotation takes every link's key from `ownerLinkKey` (integration, below).
+- Links in the owner's people panel: `share/ui.tsx` shows `AlbumLinksPanel` (links.tsx, loaded lazily) there.
 
 **WP5 — Web: links and the link page**
 Files: `web/src/crypto/link.ts` (from WP2), `web/src/share/linkview.tsx`, `web/src/main.tsx` (`/s` route before
@@ -1122,11 +1128,29 @@ the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/l
 "omit"`, a per-tab `forget`). Server: `POST /api/link/open` also answers the share's id (needed for the ADs); a static
 test that `/s` gets the app's headers unchanged; a password link's owner copy holds `f ‖ K_L` (105 B, §4.2, as on
 Android), so links with a password get the new key at a rotation too (server takes 73 or 105 bytes; vectors
-`owner_copy_kl`; the Go tools read both). For WP3's shared-album UI: `setLinkKeyForEpoch(ownerLinkKey)` and `setLinksPanel(linksPanel)` (`links.tsx`,
-`AlbumLinksPanel` inline). Open: photos in the
-trash at a rotation can't be re-wrapped from the owner's device (the list hides them, the commit names them missing);
-an album made a share for its link doesn't pick up photos added to the album later until WP4's add path and repair
-(§9) run. e2e flow 6: `e2e/zzzzzzzzzzzsharelinks.spec.ts` (written, run centrally).
+`owner_copy_kl`; the Go tools read both). e2e flow 6: `e2e/zzzzzzzzzzzsharelinks.spec.ts`. The two open points (photos in the trash at a rotation, an album
+made a share for its link and photos added later) were settled in the integration below.
+
+**Integration of WP3–WP5 and WP7 (2026-12-26).**
+- One rotation driver on the web: `rotate` in `web/src/shares.ts` (`share/rotate.ts` is gone). It checks every
+  listed member against the pinned key and the roster's fingerprint and every listed link against the signed roster
+  (expiry, password), takes each link's `K_L` from `ownerLinkKey`, revokes first an older password link whose owner
+  copy holds `f` alone (and says how many), starts over when the share changed meanwhile (`roster_seq`,
+  `members_changed`, `epoch_changed`), and wraps the rows of the owner's rotation list. Revoking an album link and a
+  link made for an album due a new key go through `rotateShareById`.
+- Photos in the trash at a rotation: the server's new owner-only `GET /api/shares/{id}/rotate/items` lists every row
+  with its wrap, so they get the new key too (both apps use it). Chosen over leaving them out of the commit's
+  `missing` check: such a photo restored later would carry a wrap of the old epoch, which members can't open. It
+  tells the owner nothing new: the owner already held those wraps.
+- One publisher of the signing key on the web: `web/src/sigkey.ts`; `linkowner.ts` takes the keys from `signingReady`
+  (which publishes when the server has none and stops on a different one).
+- An album made a share for its link is made and filled by the store (`createShare`, `addPlanned`: places as chosen,
+  a video with a place without places as its still) and the store loads again: the album is then a shared album, and
+  photos added to it later go into the share and onto its links (WP4's add path; the §9 repair for older apps).
+- The owner copy is the same on both platforms: `f ‖ K_L` (105 B) for a link with a password, `f` (73 B) without;
+  Android's `mobile/src/linkOwnerCopy.ts` calls the shared `@crypto/link` functions.
+- The Service Worker takes a share's base path and a link token in one hand-off (never both), and keys its segment
+  cache by both.
 
 **WP6 — Docs and e2e**
 Files: `docs/THREAT_MODEL.md` (§10), `docs/CRYPTO.md` (if not done in WP2), `docs/TOOLS.md`, README (Features,

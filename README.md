@@ -59,6 +59,13 @@ too.
   until quantum computers exist can't open it; what an earlier version sealed with X25519 alone is sealed again.
   Everything else is symmetric encryption (XChaCha20-Poly1305, Argon2id), which quantum computers don't break
   ([docs/CRYPTO.md](docs/CRYPTO.md) §3, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
+- **Shared albums and links, post-quantum.** Share an album with people on your server by e-mail: they can view, or
+  view and add their own photos, after accepting the invitation. Or share an album or a few photos by link with
+  people who have no account, with an optional expiry and password; the key is only in the link, so the server can't
+  open them. Places stay private unless you include them (a photo with a place then goes without its original). Keys
+  go to members sealed with X-Wing, every change is signed by the album's owner with Ed25519 and ML-DSA-44 together,
+  and each person's key is pinned at first contact, with a safety code to compare. Removing someone or revoking an
+  album link gives the album a new key. On the web and Android ([docs/SHARING.md](docs/SHARING.md)).
 - **Search and people, on your device.** Find photos by content, by the text in them and with filters in the same
   query ("dog beach May 2025 Anna Rome"), and group faces into people, with one open CLIP model (LAION's ViT-B/32,
   MIT), open face models and a small open text model (PP-OCR, Apache 2.0) that run locally. A search by content lists
@@ -159,8 +166,8 @@ search, faces ─► run locally ─► encrypted index ───► stores it, 
 ```
 
 Each item has its own key, wrapped by your master key. The server sees who has an account, how many items they have,
-their sizes, whether each is a photo, a video or another file, upload times and when each device last uploaded, and
-nothing of what they contain. The full design is in
+their sizes, whether each is a photo, a video or another file, upload times and when each device last uploaded, who
+shares albums with whom, and nothing of what they contain. The full design is in
 [docs/CRYPTO.md](docs/CRYPTO.md). What the server still learns, and what a web app can't protect you from (whoever
 controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
@@ -168,7 +175,14 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
 
 - Young software, written with the help of AI agents. Several rounds of AI-agent source audits found and fixed issues
   ([SECURITY.md](SECURITY.md)), but there has been **no independent human security review**.
-- No sharing between people. Two-step sign-in uses authenticator-app codes (TOTP), which the server must be able to
+- Sharing has limits ([docs/SHARING.md](docs/SHARING.md) §3.9, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)):
+  removing someone or revoking a link can't take back what they already saw or downloaded. The server learns who
+  shares with whom (every administrator sees it in the activity log), how many photos and when, and that an e-mail
+  has an account here; not names, photos or places. A key the server swaps at the very first contact is caught only
+  if the two of you compare the safety code; a member working together with the server can read the full details and
+  originals of what is shared with them. A link page is the app's JavaScript from your server, like everything else.
+  Sharing works only between people on the same server, both with this version's apps.
+- Two-step sign-in uses authenticator-app codes (TOTP), which the server must be able to
   check: whoever runs the server could make codes (it could also serve altered web code, see the threat model).
   Passkeys of two-step sign-in are only a second step after the password. A sign-in passkey can replace the
   password because it keeps its own copy of the key, opened by the passkey (PRF), so it needs a passkey provider that
@@ -194,12 +208,13 @@ Don't rely on it where losing or leaking the data would be catastrophic, and kee
 | [SERVER-HARDENING.md](docs/SERVER-HARDENING.md) | preparing a fresh VPS before Cipherfilm goes on it |
 | [MIGRATION.md](docs/MIGRATION.md) | moving the server to another machine |
 | [SERVER-COMMANDS.md](docs/SERVER-COMMANDS.md) | manage accounts from the command line |
-| [TOOLS.md](docs/TOOLS.md) | bulk upload, decrypt without the app, run it on a Mac |
+| [TOOLS.md](docs/TOOLS.md) | bulk upload and export, decrypt without the app, run it on a Mac |
 | [CRYPTO.md](docs/CRYPTO.md) · [THREAT_MODEL.md](docs/THREAT_MODEL.md) | the encryption and what it does and doesn't protect |
 | [SEARCH.md](docs/SEARCH.md) · [MODELS.md](docs/MODELS.md) | on-device search and the models it uses |
 | [MAP.md](docs/MAP.md) | the map, place names, and using your own map server |
 | [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, the archive and the locked folder |
 | [MEMORIES.md](docs/MEMORIES.md) | On this day, trips and year recaps |
+| [SHARING.md](docs/SHARING.md) | shared albums and share links: how they work, keys and signatures, limits |
 | [RELEASING.md](docs/RELEASING.md) | how releases are built and signed |
 
 ## Reporting problems

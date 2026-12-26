@@ -72,6 +72,26 @@ export async function syncSigKey(me: Me, master: Uint8Array): Promise<void> {
   }
 }
 
+/** The signing keys for something the owner signs now (a roster): the server must hand out this very key, published
+ *  first if it has none yet. A different one stops it with the reason (Account › Sharing puts it back). The keys are
+ *  the ones held for this unlock: callers don't wipe them. */
+export async function signingReady(s: Sodium): Promise<SigningKeys> {
+  const me = mem.me, master = mem.masterKey;
+  if (!me || !master) throw new Error("Unlock your library first.");
+  const { keys } = ownSigning(s);
+  const mine = b64(s, keys.pk);
+  if (me.sig_pubkey && me.sig_pubkey !== mine) throw new Error("Your sharing key on the server isn't the one your devices make. Put yours back under Account › Sharing first.");
+  if (me.sig_pubkey !== mine || state !== "ok") {
+    doneFor = "";
+    await syncSigKey(me, master);
+  }
+  if (mem.me?.sig_pubkey !== mine || state === "mismatch") {
+    throw new Error(state === "mismatch" ? "Your sharing key on the server isn't the one your devices make. Put yours back under Account › Sharing first."
+      : state === "unsupported" ? "This server doesn't support sharing." : "Your sharing key couldn't be published. Try again in a moment.");
+  }
+  return keys;
+}
+
 /** Puts this account's own key back over a different one on the server: needs the password proof and, with two-step
  *  sign-in, the second step (pk.Proof). */
 export async function replaceSigKey(proof: { current_auth: string; code?: string; passkey?: unknown }): Promise<void> {

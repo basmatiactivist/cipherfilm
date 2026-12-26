@@ -12,6 +12,8 @@ import { encryptSegment } from "../crypto/file";
 import { mem } from "../state";
 import { TestServer } from "./testserver";
 import { createSelectionLink, revokeLink } from "./linkowner";
+import { kemKeyPair } from "../crypto/sealed";
+import { forgetSigning } from "../sigkey";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(here, "..");
@@ -69,6 +71,7 @@ describe("opening and showing a link", () => {
   const SPIED = ["localStorage", "sessionStorage", "indexedDB", "caches"];
 
   beforeEach(() => {
+    forgetSigning(true);
     srv = new TestServer(s);
     vi.stubGlobal("fetch", srv.fetch);
     vi.stubGlobal("location", { origin: "https://photos.example.test" });
@@ -84,10 +87,11 @@ describe("opening and showing a link", () => {
     const master = s.randombytes_buf(32);
     const kp = s.crypto_box_keypair();
     const id = "a".repeat(32);
-    srv.addUser({ id, email: "owner@x.org", sig_pubkey: "", identity_sig: "", pubkey: b64(s, kp.publicKey), kem_pubkey: "" });
+    const kem = b64(s, kemKeyPair(s, master).pk);
+    srv.addUser({ id, email: "owner@x.org", sig_pubkey: "", identity_sig: "", pubkey: b64(s, kp.publicKey), kem_pubkey: kem });
     srv.me = id;
     mem.masterKey = master;
-    mem.me = { user: { id, email: "owner@x.org", role: "user" }, pubkey: b64(s, kp.publicKey), kem_pubkey: "" } as any;
+    mem.me = { user: { id, email: "owner@x.org", role: "user" }, pubkey: b64(s, kp.publicKey), kem_pubkey: kem, sig_pubkey: "", session_id: "s1" } as any;
     const items = [1, 2].map((i) => {
       const iid = String(i).padStart(32, "0");
       const key = newItemKey(s);

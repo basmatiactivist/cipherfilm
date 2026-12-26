@@ -1,5 +1,5 @@
 // Share links end to end in memory (docs/SHARING.md section 4): the owner's device makes, lists, copies and revokes
-// links (linkowner.ts, with a new album key after a revoke: rotate.ts) against a stand-in server (testserver.ts), and
+// links (linkowner.ts, with a new album key after a revoke: shares.ts's rotate) against a stand-in server (testserver.ts), and
 // the link page (linkclient.ts) opens them with only the link, as someone without an account. Crypto is real.
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
@@ -12,8 +12,10 @@ import { linkKey, linkKeyFrom, parseLinkFragment, wrapLinkOwnerCopy } from "../c
 import { mem, type Me } from "../state";
 import type { Item } from "../items";
 import { TestServer } from "./testserver";
-import { createAlbumLink, createSelectionLink, linkAddress, loadMyLinks, nextRoster, ownerLinkKey, revokeLink, signingKeysReady, signRoster } from "./linkowner";
-import { rotateShare, RotationError, serverApi } from "./rotate";
+import { createAlbumLink, createSelectionLink, linkAddress, loadMyLinks, nextRoster, ownerLinkKey, revokeLink, signRoster } from "./linkowner";
+import { addPlanned, forgetShares, loadShares as loadShareStore, planAdd, rotateShareById, ShareError } from "../shares";
+import { forgetContacts } from "../contacts";
+import { forgetSigning } from "../sigkey";
 import { findLink, LinkError, listItems, openLink, originalBytes, previewBytes, thumbsBatch } from "./linkclient";
 
 const ORIGIN = "https://photos.example.test";
@@ -24,13 +26,16 @@ const OWNER = "a".repeat(32);
 const MEMBER = "b".repeat(32);
 beforeAll(async () => { s = await getSodium(); });
 
+/** An account as kem.ts leaves it at unlock: its X-Wing key published; no signing key yet (sigkey.ts publishes it). */
 function account(id: string, email: string, m: Uint8Array): Me {
   const kp = s.crypto_box_keypair();
-  srv.addUser({ id, email, sig_pubkey: "", identity_sig: "", pubkey: b64(s, kp.publicKey), kem_pubkey: "" });
-  return { user: { id, email, role: "user" }, csrf: "", kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "" }, wrapped_master_pw: "", wrapped_privkey: "", pubkey: b64(s, kp.publicKey), kem_pubkey: "" } as Me;
+  const kem = b64(s, kemKeyPair(s, m).pk);
+  srv.addUser({ id, email, sig_pubkey: "", identity_sig: "", pubkey: b64(s, kp.publicKey), kem_pubkey: kem });
+  return { user: { id, email, role: "user" }, csrf: "", kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "" }, wrapped_master_pw: "", wrapped_privkey: "", pubkey: b64(s, kp.publicKey), kem_pubkey: kem, sig_pubkey: "", session_id: "s" + id } as Me;
 }
 
 beforeEach(() => {
+  forgetShares(); forgetContacts(); forgetSigning(true);
   srv = new TestServer(s);
   vi.stubGlobal("fetch", srv.fetch);
   vi.stubGlobal("location", { origin: ORIGIN });
@@ -155,6 +160,19 @@ describe("album links", () => {
     expect((await holder(second.url, "secret pw")).items.length).toBe(2);
   });
 
+  test("an album made a share for its link is a shared album: photos added later (the add path) show on the link", async () => {
+    const album = { id: "c".repeat(32), name: "Summer" };
+    const { url } = await createAlbumLink(album, [item()], { days: 30 });
+    const sh = (await loadShareStore()).find((x) => x.id === album.id)!;
+    expect([sh.state, sh.kind, sh.problem]).toEqual(["owner", "album", undefined]);
+    const later = item("image", { gps: { lat: 47.4, lon: 8.5 } });
+    expect(await addPlanned(sh, planAdd([later], false), false)).toBe(1);
+    const { items } = await holder(url);
+    expect(items.map((i) => i.id).sort()).toEqual([...srv.shares.get(album.id)!.rows.keys()].sort());
+    const seen = items.find((i) => i.id === later.id)!;
+    expect([seen.orig, seen.meta?.gps]).toEqual([false, undefined]); // places off: no place, no original
+  });
+
   test("the owner never signs on top of a roster it didn't sign", async () => {
     const album = { id: "c".repeat(32), name: "Summer" };
     await createAlbumLink(album, [item()], { days: 30 });
@@ -189,7 +207,7 @@ async function addMember(shareId: string) {
   const sh = srv.shares.get(shareId)!;
   const ks = openOwnShareKey(s, unb64(s, sh.owner_wrap), master, shareId, sh.epoch);
   const grant = sealGrant(s, ks, kem.pk, shareId, MEMBER, sh.epoch);
-  const ownerKeys = await signingKeysReady(s, master, mem.me!);
+  const ownerKeys = signingKeys(s, master);
   const r = nextRoster(decodeRoster(unb64(s, sh.roster)), { members: [{ userId: MEMBER, fp: fingerprint(s, keys.pk), grantHash: hash32(s, grant), role: ROLE.add }] });
   Object.assign(sh, signRoster(s, ownerKeys, r), { seq: r.seq });
   sh.members.set(MEMBER, { state: "joined", grant: b64(s, grant), role: "add" });
@@ -266,24 +284,55 @@ describe("revoking an album link gives the album a new key", () => {
 
   test("photos added under the old key meanwhile get the new one before the commit goes through", async () => {
     const album = { id: "c".repeat(32), name: "Summer" };
-    const first = await createAlbumLink(album, [item()], { days: 7 });
+    await createAlbumLink(album, [item()], { days: 7 });
     await createAlbumLink(album, [], { days: 7 });
     srv.shares.get(album.id)!.needs_rotation = true;
     const late = item();
     let added = false;
-    const io = { ...serverApi, async commit(id: string, body: unknown) {
-      if (!added) {
+    const fetch0 = srv.fetch;
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+      if (!added && String(input).endsWith("/rotate/commit")) {
         added = true;
-        const sh = srv.shares.get(id)!;
-        const ks = openOwnShareKey(s, unb64(s, sh.owner_wrap), master, id, sh.epoch);
-        sh.rows.set(late.id, { key_wrap: b64(s, wrapShareItemKey(s, late.itemKey!, ks, id, sh.epoch, late.id)), meta_enc: sh.rows.values().next().value!.meta_enc, orig: 1, added_at: 1 });
+        const sh = srv.shares.get(album.id)!;
+        const ks = openOwnShareKey(s, unb64(s, sh.owner_wrap), master, album.id, sh.epoch);
+        sh.rows.set(late.id, { key_wrap: b64(s, wrapShareItemKey(s, late.itemKey!, ks, album.id, sh.epoch, late.id)), meta_enc: sh.rows.values().next().value!.meta_enc, orig: 1, added_at: 1 });
       }
-      return serverApi.commit(id, body);
-    } };
-    await rotateShare(album.id, io);
-    expect(srv.shares.get(album.id)!.epoch).toBe(2);
-    expect(srv.shares.get(album.id)!.rows.size).toBe(2);
-    expect(first).toBeTruthy();
+      return fetch0(input, init);
+    });
+    await rotateShareById(album.id);
+    const sh = srv.shares.get(album.id)!;
+    expect([sh.epoch, sh.rows.size]).toEqual([2, 2]);
+    const ks2 = openOwnShareKey(s, unb64(s, sh.owner_wrap), master, album.id, 2);
+    expect(unwrapShareItemKey(s, unb64(s, sh.rows.get(late.id)!.key_wrap), ks2, album.id, 2, late.id)).toEqual(late.itemKey);
+  });
+
+  test("a photo in the trash at the new key gets it too (the owner's rotation list has it), and opens after a restore", async () => {
+    const album = { id: "c".repeat(32), name: "Summer" };
+    const [a, b] = [item(), item()];
+    const kept = await createAlbumLink(album, [a, b], { days: 7 });
+    const gone = await createAlbumLink(album, [], { days: 7 });
+    srv.blobs.get(b.id)!.trashed = true;
+    expect((await holder(kept.url)).items.map((i) => i.id)).toEqual([a.id]);
+    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 0 });
+    const sh = srv.shares.get(album.id)!;
+    expect(sh.epoch).toBe(2);
+    srv.blobs.get(b.id)!.trashed = false;
+    const after = await holder(kept.url);
+    expect(after.items.filter((i) => !i.broken).map((i) => i.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  test("a revoke whose new key can't be made yet says so and leaves it due", async () => {
+    const album = { id: "c".repeat(32), name: "Summer" };
+    await createAlbumLink(album, [item()], { days: 7 });
+    const gone = await createAlbumLink(album, [], { days: 7 });
+    const sh = srv.shares.get(album.id)!;
+    const fetch0 = srv.fetch;
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) =>
+      String(input).endsWith("/rotate") ? new Response(JSON.stringify({ error: "Try again later." }), { status: 503, headers: { "Content-Type": "application/json" } }) : fetch0(input, init));
+    const r = await revokeLink(album.id, gone.linkId);
+    expect(r.rotated).toBe(false);
+    expect(r.error).toBeTruthy();
+    expect([sh.epoch, sh.needs_rotation]).toEqual([1, true]);
   });
 
   test("someone the server lists but the roster doesn't name stops the new key; so does a member's changed key", async () => {
@@ -293,13 +342,13 @@ describe("revoking an album link gives the album a new key", () => {
     sh.needs_rotation = true;
     srv.addUser({ id: "d".repeat(32), email: "intruder@x.org", sig_pubkey: "", identity_sig: "", pubkey: "", kem_pubkey: "" });
     sh.members.set("d".repeat(32), { state: "joined", grant: "", role: "add" });
-    await expect(rotateShare(album.id)).rejects.toBeInstanceOf(RotationError);
+    await expect(rotateShareById(album.id)).rejects.toBeInstanceOf(ShareError);
     expect(sh.epoch).toBe(1);
     sh.members.delete("d".repeat(32));
 
     await addMember(album.id);
     srv.users.get(MEMBER)!.sig_pubkey = b64(s, signingKeys(s, s.randombytes_buf(32)).pk); // the server swaps the member's key
-    await expect(rotateShare(album.id)).rejects.toThrow(/changed/);
+    await expect(rotateShareById(album.id)).rejects.toThrow(/isn't the one you shared with/);
     expect(sh.epoch).toBe(1);
   });
 });

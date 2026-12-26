@@ -1,5 +1,5 @@
 // For tests only: a stand-in for the server's share and link routes (server/shares.go, server/links.go), enough to run
-// the owner's side (linkowner.ts, rotate.ts) and the link page (linkclient.ts) against each other with real crypto. It
+// the owner's side (linkowner.ts, shares.ts's rotation) and the link page (linkclient.ts) against each other with real crypto. It
 // keeps what the real server keeps (SHA-256 of lookup and access, the wrapped keys, the roster) and checks rosters as
 // it does: seq one higher, the owner's signature, the links listed exactly.
 import { b64, unb64, type Sodium } from "../crypto/sodium";
@@ -34,6 +34,7 @@ export class TestServer {
   /** link answers to make go wrong */
   fail: Partial<Record<"open" | "items", number>> = {};
   private tokens = 0;
+  private contacts: { data_enc: string; version: number } | null = null;
 
   constructor(private s: Sodium) {}
 
@@ -56,6 +57,13 @@ export class TestServer {
       if (u.sig_pubkey && u.sig_pubkey !== body.sig_pubkey) return err(409, "a different sharing key is set", { code: "sig_key_set" });
       u.sig_pubkey = body.sig_pubkey; u.identity_sig = body.identity_sig;
       return new Response(null, { status: 204 });
+    }
+    // the account's pinned contacts (contacts.ts): kept as sent
+    if (p.join("/") === "me/blobs/contacts") {
+      if (method === "GET") return this.contacts ? ok(this.contacts) : err(404, "none");
+      if ((this.contacts?.version ?? 0) !== body.version) return err(409, "changed");
+      this.contacts = { data_enc: body.data_enc, version: (this.contacts?.version ?? 0) + 1 };
+      return ok({ version: this.contacts.version });
     }
     if (p[0] !== "shares") return err(404, "not found");
     if (p.length === 1 && method === "GET") return ok({ shares: [...this.shares.values()].filter((x) => x.owner === this.me || x.members.has(this.me)).map((x) => this.out(x)) });
@@ -114,6 +122,11 @@ export class TestServer {
       sh.next_epoch = body.epoch;
       return ok({ ok: true });
     }
+    if (rest === "rotate/items" && method === "GET") {
+      // the owner's rotation list: every row with its wrap, the photos in the trash too
+      if (sh.owner !== this.me) return err(404, "not found");
+      return ok({ items: [...sh.rows].sort(([a], [b]) => (a < b ? -1 : 1)).map(([id, r]) => ({ id, key_wrap: r.key_wrap })), next: "" });
+    }
     if (rest === "rotate/items" && method === "PUT") {
       if (sh.next_epoch !== body.epoch) return err(409, "no such new epoch", { code: "epoch_changed" });
       for (const it of body.items) { const r = sh.rows.get(it.id); if (r) r.next_wrap = it.key_wrap; }
@@ -170,6 +183,7 @@ export class TestServer {
       state: mine ? "owner" : sh.members.get(this.me)!.state, role: mine ? "add" : sh.members.get(this.me)!.role, epoch: sh.epoch, next_epoch: sh.next_epoch,
       seq: sh.seq, name_enc: sh.name_enc, key: mine ? sh.owner_wrap : sh.members.get(this.me)!.grant, roster: sh.roster, roster_sig: sh.roster_sig,
       members: [...sh.members].map(([uid, m]) => { const u = this.users.get(uid)!; return { user_id: uid, email: u.email, state: m.state, role: m.role, sig_pubkey: u.sig_pubkey, identity_sig: u.identity_sig, pubkey: u.pubkey, kem_pubkey: u.kem_pubkey }; }),
+      can_add: mine || sh.members.get(this.me)!.role === "add", frozen: false, rev: 1,
       item_count: sh.rows.size, created_at: sh.created_at,
       ...(mine ? { needs_rotation: sh.needs_rotation, links: [...sh.links.values()].map((l) => ({ id: l.id, expires_at: l.expires_at, has_password: !!l.kdf, created_at: l.created_at, last_used_at: 0, opens: l.opens, wrong_recent: l.wrong, owner_copy: l.owner_copy })) } : {}),
     };

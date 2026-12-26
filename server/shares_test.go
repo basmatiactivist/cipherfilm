@@ -626,7 +626,7 @@ func TestShareRoutesNeedOwnerOrMember(t *testing.T) {
 	// a stranger isn't told the share exists anywhere
 	for _, rt := range []struct{ method, path string }{
 		{"POST", "/accept"}, {"PATCH", ""}, {"DELETE", ""}, {"POST", "/members"}, {"DELETE", "/members/" + joined.id},
-		{"POST", "/rotate"}, {"PUT", "/rotate/items"}, {"POST", "/rotate/commit"}, {"POST", "/links"},
+		{"POST", "/rotate"}, {"GET", "/rotate/items"}, {"PUT", "/rotate/items"}, {"POST", "/rotate/commit"}, {"POST", "/links"},
 	} {
 		if code, _ := stranger.c.do(rt.method, m.path(rt.path), map[string]any{}, true); code != 404 && code != 400 {
 			t.Fatalf("stranger %s %s: %d", rt.method, rt.path, code)
@@ -1594,4 +1594,50 @@ func TestContactsBlob(t *testing.T) {
 		t.Fatalf("get: %d %v", code, out)
 	}
 	checkCounters(e, "after the contacts blob")
+}
+
+// A photo in the trash at a new epoch: the album's list leaves it out, the owner's rotation list has it (every row's
+// id and wrap, owner only), so it gets the new wrap and opens again for members after a restore.
+func TestRotationListHasTrashedRows(t *testing.T) {
+	e, p := sharingEnv(t, 1)
+	owner, member := p[0], p[1]
+	m := e.newShare(owner, "album")
+	m.join(member, roleAdd)
+	mine, theirs := e.readyItem(owner.c), e.readyItem(member.c)
+	m.add(owner, 1, mine)
+	m.add(member, 1, theirs)
+	member.c.do("POST", "/api/items/trash", map[string]any{"item_ids": []string{theirs}}, true)
+	if rows, _ := m.items(owner); len(rows) != 1 {
+		t.Fatalf("the album's list shows the trashed photo: %v", rows)
+	}
+	if code, _ := member.c.do("GET", m.path("/rotate/items"), nil, false); code != 404 {
+		t.Fatalf("a member reads the rotation list: %d", code)
+	}
+	if code, _ := owner.c.do("GET", m.path("/rotate/items?after=nope"), nil, false); code != 400 {
+		t.Fatalf("a bad cursor: %d", code)
+	}
+	code, out := owner.c.do("GET", m.path("/rotate/items"), nil, false)
+	if code != 200 || out["next"] != "" {
+		t.Fatalf("rotation list: %d %v", code, out)
+	}
+	got := map[string]bool{}
+	for _, x := range out["items"].([]any) {
+		it := x.(map[string]any)
+		if len(it) != 2 || it["key_wrap"] == "" {
+			t.Fatalf("row carries more than id and wrap: %v", it)
+		}
+		got[it["id"].(string)] = true
+	}
+	if !got[mine] || !got[theirs] || len(got) != 2 {
+		t.Fatalf("rotation list: %v", got)
+	}
+	// paged by id
+	defer func(n int) { rotateListPage = n }(rotateListPage)
+	rotateListPage = 1
+	_, first := owner.c.do("GET", m.path("/rotate/items"), nil, false)
+	next := first["next"].(string)
+	_, second := owner.c.do("GET", m.path("/rotate/items?after="+next), nil, false)
+	if len(first["items"].([]any)) != 1 || len(second["items"].([]any)) != 1 || second["items"].([]any)[0].(map[string]any)["id"] == next {
+		t.Fatalf("pages: %v %v", first, second)
+	}
 }

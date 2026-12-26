@@ -1,14 +1,17 @@
 // Share links, the owner's side (docs/SHARING.md sections 4.1 to 4.3): make a link for an album or for a few photos
 // picked in the library, with an optional expiry and password; copy it again later; list and revoke. Only the owner
 // makes links (section 16, decision 2). Every change goes with a new roster the owner's device signs; the server checks
-// it says exactly what the change does. Revoking an album link makes a new key due (section 3.8): rotate.ts.
+// it says exactly what the change does. Revoking an album link makes a new key due (section 3.8), made at once by the
+// one rotation driver, shares.ts's rotate (which takes each link's K_L from ownerLinkKey here).
 //
-// Self-contained on purpose: the shared-album work (WP3/WP4) brings its own share store; this module reads
-// GET /api/shares itself and needs nothing of it.
+// It reads GET /api/shares itself and checks each roster as this owner's own (ownRoster); the shares store
+// (shares.ts) makes an album's share (createShare, addPlanned) and is loaded again after a change, so the album shows
+// as shared and photos added to it later go into the share. The signing key comes from sigkey.ts.
 import { api } from "../api";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
-import { kemKeyPair } from "../crypto/sealed";
-import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL, wipeSigningKeys, type SigningKeys } from "../crypto/sign";
+import { fingerprint, sign, SIGN_LABEL, type SigningKeys } from "../crypto/sign";
+import { signingReady } from "../sigkey";
+import { addPlanned, createShare as createShareFor, loadShares as reloadShareStore, planAdd, rotateShareById, sharesNow } from "../shares";
 import {
   checkRoster, decryptShareName, encodeRoster, encryptShareName, encryptSharedMeta, hash32, newShareKey, openOwnShareKey, origFor,
   sharedMetaOf, wrapOwnShareKey, wrapShareItemKey, type Roster, type RosterLink, type ShareKind,
@@ -74,34 +77,9 @@ const SHARE_ADD_BATCH = 500; // the server's limit per PUT /api/shares/{id}/item
 
 // ---- the signing key ----
 
-type MeWithSig = Me & { sig_pubkey?: string; identity_sig?: string };
-
-/**
- * The account's signing keys (from the master key), published with the identity statement when the server has none
- * (section 2.3). A different one on the server is never replaced here: that needs the password (the shared-album work
- * shows the warning and the way back); making a link then stops with the reason.
- */
-export async function signingKeysReady(s: Sodium, master: Uint8Array, me: MeWithSig): Promise<SigningKeys> {
-  const keys = signingKeys(s, master);
-  const pk = b64(s, keys.pk);
-  if (me.sig_pubkey === pk) return keys;
-  if (me.sig_pubkey) {
-    wipeSigningKeys(s, keys);
-    throw new Error("Your sharing key on the server isn't the one your devices make. Links can't be made until it is put right.");
-  }
-  try {
-    const kem = kemKeyPair(s, master);
-    s.memzero(kem.sk);
-    if (me.kem_pubkey !== b64(s, kem.pk)) await api("PUT", "/api/me/kem-pubkey", { kem_pubkey: b64(s, kem.pk) });
-    const sig = sign(s, keys, SIGN_LABEL.identity, identityPayload(me.user.id, me.user.email, keys.pk, unb64(s, me.pubkey), kem.pk));
-    await api("PUT", "/api/me/sig-pubkey", { sig_pubkey: pk, identity_sig: b64(s, sig) });
-    if (mem.me === me) { (me as MeWithSig).sig_pubkey = pk; me.kem_pubkey = b64(s, kem.pk); }
-    return keys;
-  } catch (e) {
-    wipeSigningKeys(s, keys);
-    throw e;
-  }
-}
+/** The account's signing keys for a roster, as sigkey.ts holds them for this unlock (published there when the server
+ *  has none; a different one on the server stops it). The one publisher of the key: sigkey.ts. */
+export const signingKeysReady = (s: Sodium): Promise<SigningKeys> => signingReady(s);
 
 // ---- rosters ----
 
@@ -251,7 +229,7 @@ export async function createSelectionLink(items: Item[], name: string, o: LinkOp
   const s = await getSodium();
   const picked = shareable(items);
   if (!picked.length) throw new Error("None of these photos can be shared.");
-  const keys = await signingKeysReady(s, master, me);
+  const keys = await signingKeysReady(s);
   const shareKey = newShareKey(s);
   const id = newId();
   let made = false;
@@ -267,48 +245,49 @@ export async function createSelectionLink(items: Item[], name: string, o: LinkOp
     throw e;
   } finally {
     s.memzero(shareKey);
-    wipeSigningKeys(s, keys);
+    storeChanged();
   }
 }
 
+/** The shares store (shares.ts) loads again after a change here, when it is in use: the album then shows as shared. */
+const storeChanged = () => { if (sharesNow()) void reloadShareStore().catch(() => {}); };
+
 /**
  * A link for an album. The album's share is used when it is shared already (its key from the owner's copy, a new
- * album key first if one is due); otherwise the album becomes a share with nobody in it (section 4.1) and its own
- * photos go in. `items`: the album's photos as the library holds them.
+ * album key first if one is due); otherwise the album becomes a share with nobody in it (section 4.1), made and filled
+ * as "Share…" does (shares.ts createShare and addPlanned: places as chosen, a video with a place without places only as
+ * its still). From then on it is a shared album: photos added to it later go into the share too. `items`: the album's
+ * photos as the library holds them.
  */
 export async function createAlbumLink(album: { id: string; name: string }, items: Item[], o: LinkOptions, onProgress?: (text: string) => void): Promise<{ url: string; linkId: string }> {
   const { master, me } = need();
   const s = await getSodium();
-  const keys = await signingKeysReady(s, master, me);
+  const keys = await signingKeysReady(s);
+  const owned = async () => (await loadShares()).find((x) => x.id === album.id && x.state === "owner");
+  let sh = await owned();
+  if (sh && (sh.needs_rotation || sh.next_epoch)) {
+    onProgress?.("Securing the album…");
+    await rotateShareById(album.id);
+    sh = await owned();
+  }
+  if (!sh) {
+    const made = await createShareFor(album);
+    const places = !!o.includePlaces;
+    const plan = planAdd(items, places, "preview");
+    if (plan.add.length) {
+      onProgress?.("Adding the photos…");
+      await addPlanned(made, plan, places);
+    }
+    sh = await owned();
+    if (!sh) throw new Error("The album was shared but couldn't be opened again. Try again.");
+  }
+  const shareKey = openOwnShareKey(s, unb64(s, sh.key), master, sh.id, sh.epoch);
   try {
-    let sh = (await loadShares()).find((x) => x.id === album.id && x.state === "owner");
-    if (sh && (sh.needs_rotation || sh.next_epoch)) {
-      onProgress?.("Securing the album…");
-      const { rotateShare } = await import("./rotate");
-      await rotateShare(album.id);
-      sh = (await loadShares()).find((x) => x.id === album.id && x.state === "owner");
-    }
-    if (!sh) {
-      const shareKey = newShareKey(s);
-      try {
-        const r = await createShare(s, keys, master, me.user.id, album.id, "album", album.name, shareKey);
-        onProgress?.("Adding the photos…");
-        await addRows(s, shareable(items), shareKey, album.id, 1, !!o.includePlaces);
-        const l = await addLink(s, keys, master, album.id, 1, shareKey, r, o);
-        return { url: l.url, linkId: l.id };
-      } finally {
-        s.memzero(shareKey);
-      }
-    }
-    const shareKey = openOwnShareKey(s, unb64(s, sh.key), master, sh.id, sh.epoch);
-    try {
-      const l = await addLink(s, keys, master, sh.id, sh.epoch, shareKey, ownRoster(s, keys, sh, me.user.id), o);
-      return { url: l.url, linkId: l.id };
-    } finally {
-      s.memzero(shareKey);
-    }
+    const l = await addLink(s, keys, master, sh.id, sh.epoch, shareKey, ownRoster(s, keys, sh, me.user.id), o);
+    return { url: l.url, linkId: l.id };
   } finally {
-    wipeSigningKeys(s, keys);
+    s.memzero(shareKey);
+    storeChanged();
   }
 }
 
@@ -316,29 +295,25 @@ export async function createAlbumLink(album: { id: string; name: string }, items
 
 /**
  * Revokes a link: the server deletes it and ends its sessions at once. A selection's last link takes the selection
- * with it. An album link's holders had the album key, so the album then gets a new one (rotate.ts), right away.
- * rotated false: the new key couldn't be made now (it is tried again with the next link change); droppedLinks: links
- * with a password whose owner copy is of the first form (no K_L), which had to go with the new key.
+ * with it. An album link's holders had the album key, so the album then gets a new one right away (shares.ts rotate,
+ * the one rotation driver). rotated false: the new key couldn't be made now (it is tried again at the next unlock or
+ * link change); droppedLinks: links with a password whose owner copy is of the first form (no K_L), which had to go.
  */
-export async function revokeLink(shareId: string, linkId: string, onProgress?: (text: string) => void): Promise<{ rotated: boolean; droppedLinks: number }> {
-  const { master, me } = need();
+export async function revokeLink(shareId: string, linkId: string, onProgress?: (text: string) => void): Promise<{ rotated: boolean; droppedLinks: number; error?: string }> {
+  const { me } = need();
   const s = await getSodium();
   const sh = (await loadShares()).find((x) => x.id === shareId && x.state === "owner");
   if (!sh?.links?.some((l) => l.id === linkId)) return { rotated: true, droppedLinks: 0 }; // gone already
-  const keys = await signingKeysReady(s, master, me);
-  try {
-    const prev = ownRoster(s, keys, sh, me.user.id);
-    const body = signRoster(s, keys, nextRoster(prev, { links: prev.links.filter((l) => l.linkId !== linkId) }));
-    await api("DELETE", `/api/shares/${shareId}/links/${linkId}`, body);
-  } finally {
-    wipeSigningKeys(s, keys);
-  }
-  if (sh.kind !== "album") return { rotated: true, droppedLinks: 0 };
+  const keys = await signingKeysReady(s);
+  const prev = ownRoster(s, keys, sh, me.user.id);
+  const body = signRoster(s, keys, nextRoster(prev, { links: prev.links.filter((l) => l.linkId !== linkId) }));
+  await api("DELETE", `/api/shares/${shareId}/links/${linkId}`, body);
+  if (sh.kind !== "album") { storeChanged(); return { rotated: true, droppedLinks: 0 }; }
   onProgress?.("Securing the album…");
   try {
-    const { rotateShare } = await import("./rotate");
-    return { rotated: true, ...(await rotateShare(shareId)) };
-  } catch {
-    return { rotated: false, droppedLinks: 0 };
+    return { rotated: true, ...(await rotateShareById(shareId)) };
+  } catch (e) {
+    storeChanged();
+    return { rotated: false, droppedLinks: 0, error: e instanceof Error ? e.message : undefined };
   }
 }

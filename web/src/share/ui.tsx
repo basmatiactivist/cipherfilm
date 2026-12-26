@@ -29,8 +29,10 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wr
 const roleText = (r: Role | "owner" | "view" | "add") => (r === "owner" ? "Owner" : r === ROLE.add || r === "add" ? "Can view and add" : "Can view");
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-/** WP5's link management, shown in the owner's people panel when set. */
-let linksPanel: ((share: Share, done: () => void) => VNode) | null = null;
+/** The album's links in the owner's people panel (links.tsx, loaded when the panel opens: linksPanel's shape). */
+const AlbumLinksPanel = lazy(() => import("./links").then((m) => m.AlbumLinksPanel), () => <Loading inline label="Loading links…" />);
+let linksPanel: ((share: Share, done: () => void) => VNode) | null = (share, done) => <AlbumLinksPanel album={{ id: share.id, name: share.name }} onChanged={done} />;
+/** Another links section (tests, or none: null). */
 export function setLinksPanel(f: typeof linksPanel) { linksPanel = f; }
 
 /** Whether the server has sharing (an older one doesn't send /api/me's "sharing"), and it is on for the account. */
@@ -352,7 +354,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
               <p>Someone lost access to this album. It needs a new key before anyone can be invited.</p>
               {rotating && <p role="status">{rotating}</p>}
               <ErrorLine text={rotError} />
-              <button class="btn small" disabled={!!rotating} onClick={async () => { setRotError(""); setRotating("Making the new key…"); try { await rotate(share, (d, t) => setRotating(`Making the new key: ${d} of ${t}…`)); } catch (e) { setRotError(msg(e)); } finally { setRotating(""); } }}>Make the new key</button>
+              <button class="btn small" disabled={!!rotating} onClick={async () => { setRotError(""); setRotating("Making the new key…"); try { const r = await rotate(share, (d, t) => setRotating(`Making the new key: ${d} of ${t}…`)); if (r.droppedLinks) p.setNote(`The album has a new key. ${plural(r.droppedLinks, "link with a password")} made by an older version had to be revoked; make ${r.droppedLinks === 1 ? "it" : "them"} again if needed.`); } catch (e) { setRotError(msg(e)); } finally { setRotating(""); } }}>Make the new key</button>
             </div>
           )}
           <ul class="people">
@@ -366,7 +368,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
           {share.unsigned.length > 0 && <p class="warning small">The server lists {plural(share.unsigned.length, "account")} as {share.unsigned.length === 1 ? "a member" : "members"} that the owner never added. {share.unsigned.length === 1 ? "It gets" : "They get"} nothing from this device.</p>}
           {owner && !share.frozen && !pending && (<><h3>Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} /></>)}
           {owner && share.frozen && <p class="small">Sharing is turned off on this server, so no one can be invited.</p>}
-          {owner && linksPanel && (<><h3>Links</h3>{linksPanel(share, () => {})}</>)}
+          {owner && linksPanel && share.kind === "album" && linksPanel(share, () => {})}
         </>
       )}
     </Dialog>

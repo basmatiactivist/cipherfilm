@@ -1,9 +1,7 @@
 // The owner's link management (docs/SHARING.md section 4): a dialog to make a link for an album or for photos picked in
 // the library, with an optional expiry and password; the album's links with Copy and Revoke; and the list of all of
-// the account's links for Account › Shared links. Exported for the album's owner menu, which the shared-album work
-// (WP3/WP4) builds: it opens <LinksDialog target={{ kind: "album", … }} />, or shows linksPanel in the owner's people
-// panel (share/ui.tsx's setLinksPanel slot: setLinksPanel(linksPanel)).
-import type { VNode } from "preact";
+// the account's links for Account › Shared links. The library opens <LinksDialog> for an album that isn't shared yet or
+// for a selection; a shared album's owner finds AlbumLinksPanel in its people panel (share/ui.tsx loads it lazily).
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { Loader, Loading } from "../loader";
@@ -57,7 +55,7 @@ export function LinkList(p: { shareId?: string; refresh?: number; empty?: string
     try {
       const r = await revokeLink(l.shareId, l.id, (t) => setNote(t));
       setNote(r.rotated ? (r.droppedLinks ? `Link revoked. The album has a new key; ${plural(r.droppedLinks, "link with a password", "links with a password")} had to go too. Make them again if needed.` : "Link revoked.")
-        : "Link revoked. The album's new key couldn't be made yet; it is tried again next time.");
+        : `Link revoked. The album's new key couldn't be made yet${r.error ? ` (${r.error.replace(/\.$/, "")})` : ""}; it is tried again at your next unlock.`);
       setAsking("");
       await load();
       p.onChanged?.();
@@ -221,11 +219,6 @@ export function AlbumLinksPanel(p: { album: { id: string; name: string }; items?
     </section>
   );
 }
-
-/** The shape of share/ui.tsx's setLinksPanel slot (WP3): a shared album's links in its owner's people panel. Its
- *  share is already shared, so no photos are needed to make a link. */
-export const linksPanel = (share: { id: string; name: string }, done: () => void): VNode =>
-  <AlbumLinksPanel album={{ id: share.id, name: share.name }} onChanged={done} />;
 
 /** Account › Shared links: every link the account made, albums and selections. Loaded when opened (the same markup
  *  as the Account page's other accordions). */

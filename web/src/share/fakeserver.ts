@@ -147,6 +147,7 @@ export class FakeServer {
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") { sh.rows.get(m[1])!.meta_enc = body.meta_enc; return json(204); }
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})$/)) && method === "DELETE") { sh.rows.delete(m[1]); return json(204); }
     if (rest === "/rotate" && method === "POST") { sh.next_epoch = body.epoch; sh.staged = new Map(); return json(204); }
+    if (rest === "/rotate/items" && method === "GET") return json(200, { items: [...sh.rows.values()].map((r) => ({ id: r.id, key_wrap: r.key_wrap })), next: "" });
     if (rest === "/rotate/items") {
       if (this.onRotateItems) { const f = this.onRotateItems; this.onRotateItems = null; f(); }
       for (const it of body.items) sh.staged.set(it.id, it.key_wrap);

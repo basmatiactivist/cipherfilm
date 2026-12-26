@@ -37,6 +37,9 @@ const (
 	rotateBatch       = 2000
 )
 
+// rotateListPage: rows per page of the owner's rotation list (a variable for the tests)
+var rotateListPage = 2000
+
 const sharingSchema = `
 CREATE TABLE IF NOT EXISTS shares (
   id TEXT PRIMARY KEY,
@@ -232,6 +235,7 @@ func (a *App) shareRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/shares/{id}/items/{item}/segments/{n}", a.auth(false, a.shareBlob("seg")))
 	m.HandleFunc("POST /api/shares/{id}/thumbs", a.auth(false, a.shareThumbs))
 	m.HandleFunc("POST /api/shares/{id}/rotate", a.auth(false, a.rotateStart))
+	m.HandleFunc("GET /api/shares/{id}/rotate/items", a.auth(false, a.listing(a.rotateRows)))
 	m.HandleFunc("PUT /api/shares/{id}/rotate/items", a.auth(false, a.rotateItems))
 	m.HandleFunc("POST /api/shares/{id}/rotate/commit", a.auth(false, a.rotateCommit))
 	m.HandleFunc("POST /api/shares/{id}/links", a.auth(false, a.createLink))
@@ -1532,6 +1536,43 @@ func (a *App) rotateStart(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// rotateRows lists every row of the share with its wrap, for the owner's new epoch, paged by item id (?after=<id>):
+// photos in the trash and unfinished ones too, which the album's list leaves out but whose rows the commit needs a new
+// wrap for (a photo restored from the trash must open under the new key). Only ids and wraps: nothing the owner's
+// device doesn't already hold for the rows it can see.
+func (a *App) rotateRows(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	sh, ok := a.ownedShare(w, a.db, r, u)
+	if !ok {
+		return
+	}
+	after := r.URL.Query().Get("after")
+	if after != "" && !idRe.MatchString(after) {
+		fail(w, 400, "invalid request")
+		return
+	}
+	rows, err := a.db.QueryContext(r.Context(), `SELECT item_id, key_wrap FROM share_items WHERE share_id=? AND item_id > ? ORDER BY item_id LIMIT ?`, sh.ID, after, rotateListPage)
+	if err != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	defer rows.Close()
+	out := []map[string]string{}
+	for rows.Next() {
+		var id, wrap string
+		if rows.Scan(&id, &wrap) == nil {
+			out = append(out, map[string]string{"id": id, "key_wrap": wrap})
+		}
+	}
+	if !donePage(w, rows) {
+		return
+	}
+	next := ""
+	if len(out) == rotateListPage {
+		next = out[len(out)-1]["id"]
+	}
+	writeJSON(w, 200, map[string]any{"items": out, "next": next})
 }
 
 // rotateItems stores rows' wraps under the new key. They count toward the photos' owners' storage like the rest of the

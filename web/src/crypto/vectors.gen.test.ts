@@ -54,3 +54,39 @@ test.skipIf(!process.env.WRITE_VECTORS)("write vectors", async () => {
   }));
   expect(files.length).toBe(4);
 }, 60_000);
+
+// Sharing (docs/SHARING.md section 13.2), fixed inputs. The "sign" part: the account's signing key from a master key,
+// an identity statement, a plain signed message and a safety code. ML-DSA signatures in libsodium are hedged, so a new
+// run changes those bytes (everything else stays). Skipped unless WRITE_SHARING_VECTORS names an output file:
+//   WRITE_SHARING_VECTORS=../tools/decrypt/testdata/sharing.json npx vitest run src/crypto/vectors.gen.test.ts
+test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async () => {
+  const { signingKeys, fingerprint, identityPayload, safetyCode, sign, SIGN_LABEL } = await import("./sign");
+  const { kemKeyPair } = await import("./sealed");
+  const { CTX, subkey } = await import("./kdf");
+  const seq = (start: number, n: number) => Uint8Array.from({ length: n }, (_, i) => (start + 7 * i) & 0xff);
+  const hex = (u: Uint8Array) => Buffer.from(u).toString("hex");
+  const master = seq(0x21, 32);
+  const keys = signingKeys(s, master);
+  const x25519 = s.crypto_scalarmult_base(seq(0x41, 32));
+  const kem = kemKeyPair(s, master).pk;
+  const identity = { user_id: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", email: "  Anna.Vector@Example.org " };
+  const payload = identityPayload(identity.user_id, identity.email, keys.pk, x25519, kem);
+  const message = { label: "cipherfilm/test/v1", payload: seq(0x61, 40) };
+  const fpA = fingerprint(s, keys.pk);
+  const fpB = fingerprint(s, signingKeys(s, seq(0x81, 32)).pk);
+  const out = {
+    comment: "Sharing vectors (docs/SHARING.md section 13.2), written by web/src/crypto/vectors.gen.test.ts with libsodium " + s.sodium_version_string() + ". The ML-DSA half of each signature is randomised (hedged): checkers verify it, they don't compare it.",
+    sign: {
+      master_key: hex(master),
+      ed_seed: hex(subkey(s, master, CTX.signEd, 1)),
+      ml_seed: hex(subkey(s, master, CTX.signMl, 1)),
+      sig_pubkey: b64(s, keys.pk),
+      fp: hex(fpA),
+      identity: { ...identity, pubkey: b64(s, x25519), kem_pubkey: b64(s, kem), payload: b64(s, payload), sig: b64(s, sign(s, keys, SIGN_LABEL.identity, payload)) },
+      message: { label: message.label, payload: hex(message.payload), sig: b64(s, sign(s, keys, message.label, message.payload)) },
+      pair: { fp_a: hex(fpA), fp_b: hex(fpB), code: safetyCode(s, fpA, fpB) },
+    },
+  };
+  writeFileSync(process.env.WRITE_SHARING_VECTORS!, JSON.stringify(out, null, 2) + "\n");
+  expect(keys.pk.length).toBe(1345);
+});

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import v from "../../tools/decrypt/testdata/handoff.json";
 
 // Android's own passkey dialog: an ordinary answer (a second step) gets only what a sign-in needs from the server, and
 // nothing an extension gave goes back to it (a server could otherwise ask for the PRF secret that opens a passkey's copy
 // of the master key).
 const native = vi.hoisted(() => ({ asked: [] as any[], made: [] as any[], prf: { enabled: true } as any, refuse: false }));
 // the browser route (passkeyHandoff.ts): whether it is remembered for the host, and what went through it
-const hand = vi.hoisted(() => ({ viaPage: [] as string[], server: "https://photos.example.org" }));
+const hand = vi.hoisted(() => ({ viaPage: [] as string[], server: "https://photos.example.org", keys: undefined as any, page: null as null | ((keys: any) => Promise<any>) }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
   default: {
     passkeyCreate: async (json: string) => {
@@ -26,7 +27,7 @@ vi.mock("./passkeyHandoff", async (orig) => {
   return {
     hostOf: real.hostOf, privateHost: real.privateHost,
     viaBrowser: real.viaBrowser,
-    viaBrowserPasskey: async (srv: string) => { hand.viaPage.push(srv); return {}; },
+    viaBrowserPasskey: async (srv: string, _op: string, _o: unknown, _p: unknown, keys?: unknown) => { hand.viaPage.push(srv); hand.keys = keys; return hand.page ? hand.page(keys) : {}; },
   };
 });
 vi.mock("./twoStep", () => ({ passkeyFor: () => true, passkeyTrouble: (e: { code?: string }) => (e?.code === "ERR_PASSKEY" ? "server" : "other") }));
@@ -180,5 +181,69 @@ describe("the unlock's way through the browser (its page sees the secret that op
     expect(hand.viaPage).toEqual([]);
     native.refuse = false;
     pk.setAskBrowser(null);
+  });
+});
+
+// The hand-off's one-time keys (docs/CRYPTO.md section 5): X-Wing from a page of this version, X25519 only from a
+// server whose page is from before; the page is simulated with the web's own code (crypto/handoff.ts).
+describe("the secret through the browser", () => {
+  const options = { challenge: "abc", rpId: "nas.local", allowCredentials: [{ id: "k", type: "public-key" }] };
+  const b64u = (s: any, u: Uint8Array) => s.to_base64(u, s.base64_variants.URLSAFE_NO_PADDING);
+  const unb64u = (s: any, v: string) => s.from_base64(v, s.base64_variants.URLSAFE_NO_PADDING);
+
+  it("sends both one-time keys and opens what a page of this version sealed with X-Wing", async () => {
+    const { getSodium } = await import("@crypto/sodium");
+    const { handoffSeal, HANDOFF_XPK_B64_LEN } = await import("@crypto/handoff");
+    const s = await getSodium();
+    const secret = s.randombytes_buf(32);
+    hand.server = "https://nas.local";
+    hand.page = async (keys) => {
+      const sealed = handoffSeal(s, secret, { pk: unb64u(s, keys.pk), xpk: unb64u(s, keys.xpk) });
+      expect(Object.keys(sealed)).toEqual(["sealed_prf3"]);
+      return { id: "k", response: {}, sealed_prf3: b64u(s, sealed.sealed_prf3) };
+    };
+    const got = await pk.passkeyWithSecret(options);
+    expect(hand.keys.pk).toHaveLength(43);
+    expect(hand.keys.xpk).toHaveLength(HANDOFF_XPK_B64_LEN);
+    expect(s.to_hex(got.secret!)).toBe(s.to_hex(secret));
+    // the sealed secret never goes on with the answer to the server
+    expect(got.answer).toEqual({ id: "k", response: {} });
+    // a fresh pair for every request
+    const first = hand.keys.xpk;
+    await pk.passkeyWithSecret(options);
+    expect(hand.keys.xpk).not.toBe(first);
+  });
+
+  it("still opens the X25519 form of a server whose page is from before, and nothing else", async () => {
+    const { getSodium } = await import("@crypto/sodium");
+    const { handoffSeal, sealPrf } = await import("@crypto/handoff");
+    const s = await getSodium();
+    const secret = s.randombytes_buf(32);
+    hand.server = "https://nas.local";
+    // an older page knows only pk
+    hand.page = async (keys) => ({ id: "k", response: {}, sealed_prf: b64u(s, handoffSeal(s, secret, { pk: unb64u(s, keys.pk) }).sealed_prf) });
+    let got = await pk.passkeyWithSecret(options);
+    expect(s.to_hex(got.secret!)).toBe(s.to_hex(secret));
+    expect(got.answer).toEqual({ id: "k", response: {} });
+    // sealed to another key, or nothing sealed: no secret
+    hand.page = async () => ({ id: "k", response: {}, sealed_prf3: b64u(s, sealPrf(s, secret, (await import("@crypto/handoff")).handoffKeyPair(s).pk)) });
+    got = await pk.passkeyWithSecret(options);
+    expect(got.secret).toBeNull();
+    expect(got.answer).toEqual({ id: "k", response: {} });
+    hand.page = async () => ({ id: "k", response: {}, sealed_prf3: "not base64!" });
+    expect((await pk.passkeyWithSecret(options)).secret).toBeNull();
+    hand.page = async () => ({ id: "k", response: {} });
+    expect((await pk.passkeyWithSecret(options)).secret).toBeNull();
+    hand.page = null;
+    hand.server = "https://photos.example.org";
+  });
+
+  it("opens the committed vector (tools/decrypt/testdata/handoff.json)", async () => {
+    const { getSodium } = await import("@crypto/sodium");
+    const s = await getSodium();
+    const kp = s.crypto_box_keypair();
+    const secret = pk.openHandoffSecret(s, { sealed3: v.sealed_prf3 }, kp, { pk: unb64u(s, v.kem_pubkey), sk: s.from_hex(v.kem_sk) });
+    expect(s.to_hex(secret!)).toBe(v.prf);
+    expect(pk.openHandoffSecret(s, { sealed3: v.sealed_prf3 }, kp, { pk: unb64u(s, v.kem_pubkey), sk: s.randombytes_buf(32) })).toBeNull();
   });
 });

@@ -1210,7 +1210,7 @@ export function PasskeyHandoff() {
       <p class="small">{location.host}</p>
       <ErrorLine text={error} />
       <div class="row">
-        <button class="btn" disabled={busy} onClick={() => run(async () => back(h.pk ? await unlockAnswer(h.options, h.pk) : h.op === "get" ? await pk.getPasskey(h.options) : await pk.createPasskey(h.options)))}>
+        <button class="btn" disabled={busy} onClick={() => run(async () => back(pk.unlocks(h) ? await unlockAnswer(h.options, h) : h.op === "get" ? await pk.getPasskey(h.options) : await pk.createPasskey(h.options)))}>
           {busy ? L.waiting : h.op === "get" ? L.use : L.create}
         </button>
         <button class="btn secondary" onClick={() => back(null, "cancelled")}>{L.cancel}</button>
@@ -1220,16 +1220,20 @@ export function PasskeyHandoff() {
 }
 
 /** An unlock for an app (passkey unlock): the passkey's answer, and its secret for the PRF salt sealed to the app's
- *  one-time public key (crypto_box_seal), so it never travels in the clear in the address back to the app. The answer
- *  itself carries no extension results (credentialJSON); the app takes "sealed_prf" off before it goes to the server. */
-async function unlockAnswer(options: Record<string, unknown>, appKey: string): Promise<Record<string, unknown>> {
+ *  one-time public key (crypto/handoff.ts: X-Wing, or X25519 for an app from before), so it never travels in the clear
+ *  in the address back to the app. The answer itself carries no extension results (credentialJSON); the app takes
+ *  "sealed_prf3" (and "sealed_prf") off before it goes to the server. */
+async function unlockAnswer(options: Record<string, unknown>, h: pk.Handoff): Promise<Record<string, unknown>> {
   const { getSodium, unb64 } = await import("./crypto/sodium");
   const { prfSalt } = await import("./crypto/account");
+  const { handoffSeal } = await import("./crypto/handoff");
   const s = await getSodium();
+  const keys = { ...(h.xpk ? { xpk: unb64(s, h.xpk) } : {}), ...(h.pk ? { pk: unb64(s, h.pk) } : {}) };
   const { answer, secret } = await pk.getPasskeyWithSecret(options, prfSalt(s));
   if (!secret) throw new Error(pk.NO_SECRET);
   try {
-    return { ...answer, sealed_prf: pk.toB64u(s.crypto_box_seal(secret, unb64(s, appKey))) };
+    const sealed = handoffSeal(s, secret, keys);
+    return { ...answer, ...Object.fromEntries(Object.entries(sealed).map(([k, v]) => [k, pk.toB64u(v)])) };
   } finally {
     s.memzero(secret);
   }

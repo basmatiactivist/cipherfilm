@@ -164,7 +164,13 @@ test.describe.serial("accounts", () => {
     await b.page.getByLabel("New password", { exact: true }).fill(BOB_PW2);
     await b.page.getByLabel("Repeat new password").fill(BOB_PW2);
     await b.page.getByRole("button", { name: "Change password" }).click();
-    await expect(b.page.getByText("Password changed.")).toBeVisible({ timeout: 30_000 });
+    // the new password comes with a new recovery key: shown first, both stored on Continue; the old key stops
+    // working, so the recovery test below uses the new one
+    await expect(b.page.getByRole("heading", { name: "Save your new recovery key" })).toBeVisible({ timeout: 30_000 });
+    const before = bobWords;
+    bobWords = await saveKey(b.page);
+    expect(bobWords).not.toEqual(before);
+    await expect(b.page.getByText("Password changed. Your new recovery key is saved.")).toBeVisible({ timeout: 30_000 });
 
     await a.page.reload();
     await expect(a.page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();

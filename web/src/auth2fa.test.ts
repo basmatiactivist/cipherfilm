@@ -41,6 +41,7 @@ vi.mock("./api", async () => {
 vi.mock("./crypto/account", () => ({
   normEmail: (e: string) => e.trim().toLowerCase(),
   loginProof: async (_s: unknown, password: string) => { kek.last = new Uint8Array([7, 7, 7]); return { auth: `auth:${password}`, kek: kek.last }; },
+  loginProofs: async (_s: unknown, password: string) => { kek.last = new Uint8Array([7, 7, 7]); return { auth: `auth:${password}`, kek: kek.last, raise: null }; },
   unlockMasterKey: (_s: unknown, _e: string, k: Uint8Array, wrapped: string) => { if (!k.some((b) => b)) throw new Error("zeroed key"); return new Uint8Array([Number(wrapped.slice(1))]); },
 }));
 vi.mock("./cache", () => ({ clearCaches: () => {} }));

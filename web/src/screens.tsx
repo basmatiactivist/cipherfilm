@@ -81,7 +81,8 @@ export function Invite({ token, onKeys, nav }: { token: string; onKeys: (k: auth
 
 /** Shows a new recovery key; a replacement is stored only on Continue, after "I've saved it", so until then the
  *  previous key keeps working. A new account's key was stored with the account (auth.PendingKey). */
-export function RecoveryKey({ pending, onDone, title = "Save your recovery key", replacing = false }: { pending: auth.PendingKey; onDone: () => void; title?: string; replacing?: boolean }) {
+export function RecoveryKey({ pending, onDone, title = "Save your recovery key", replacing = false, lead = "The only way back in if you forget your password." }:
+  { pending: auth.PendingKey; onDone: () => void; title?: string; replacing?: boolean; lead?: string }) {
   const { words, email } = pending;
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -96,7 +97,7 @@ export function RecoveryKey({ pending, onDone, title = "Save your recovery key",
   const file = `Cipherfilm recovery key for ${email}\n\n${words.map((w, i) => `${i + 1}. ${w}`).join("\n")}\n\nKeep this somewhere safe and private. Anyone with it can reset your password.\n`;
   return (
     <Card title={title} sealed wide>
-      <p class="lead">The only way back in if you forget your password.</p>
+      <p class="lead">{lead}</p>
       <ol class="words" aria-label="Recovery key, 24 words in order">
         {words.map((w, i) => <li key={i}><span class="n">{i + 1}</span>{w}</li>)}
       </ol>
@@ -170,7 +171,14 @@ export function Recover({ nav, onKeys }: { nav: Nav; onKeys: (k: auth.PendingKey
 /** open: the panel a notice led to ("devices", "2fa", "signin", "password" or "recovery"). */
 export function Account({ open }: { open?: string }) {
   const [kit, setKit] = useState<auth.PendingKey | null>(null);
+  // a password change shows its new recovery key first, and is stored with it on Continue
+  const [pwKit, setPwKit] = useState<auth.PendingKey | null>(null);
+  const [changed, setChanged] = useState(false);
   if (kit) return <RecoveryKey pending={kit} title="Save your new recovery key" replacing onDone={() => setKit(null)} />;
+  if (pwKit) {
+    return <RecoveryKey pending={pwKit} title="Save your new recovery key" replacing onDone={() => { setPwKit(null); setChanged(true); }}
+      lead="Your new password comes with a new recovery key. Once you continue, the password changes and your old recovery key stops working." />;
+  }
   return (
     <div class="settings">
       <section class="panel profile" aria-label="You">
@@ -188,7 +196,7 @@ export function Account({ open }: { open?: string }) {
       <TwoFactorPanel open={open === "2fa"} />
       <SigninPasskeysPanel open={open === "signin"} />
       <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />
-      <ChangePassword open={open === "password"} />
+      <ChangePassword open={open === "password" || changed} changed={changed} onKey={(k) => { setChanged(false); setPwKit(k); }} />
       <DevicesPanel open={open === "devices"} />
       <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
@@ -225,31 +233,27 @@ function MemoriesPanel() {
   );
 }
 
-function ChangePassword({ open }: { open?: boolean }) {
+/** The new password and a new recovery key go together: the key is shown next (onKey), and both are stored once it is
+ *  saved, with the second step while two-step sign-in is on. */
+function ChangePassword({ open, changed, onKey }: { open?: boolean; changed?: boolean; onKey: (k: auth.PendingKey) => void }) {
   const [cur, setCur] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
-  const [done, setDone] = useState(false);
   const { busy, error, setError, run } = useAction();
-  const step = useSecondStep();
-  const go = (withPasskey = false) => {
-    setDone(false);
+  const go = () => {
     const p = passwordProblem(pw, pw2);
     if (p) return setError(p);
-    run(() => step.send(async (sec) => { await auth.changePassword(cur, pw, sec); setCur(""); setPw(""); setPw2(""); step.setCode(""); setDone(true); }, withPasskey));
+    run(async () => onKey(await auth.changePassword(cur, pw)));
   };
   return (
     <Acc icon="lock" title="Change password" sub="Signs out your other devices" open={open}>
-      <p>Your photos stay as they are. Your other devices are signed out.</p>
-      {/* the passkey's challenge only once the form is used, not each time Account opens */}
-      <form onFocusIn={step.warm} onSubmit={(e) => { e.preventDefault(); go(); }}>
+      <p>Your photos stay as they are. Your other devices are signed out, and you get a new recovery key: the old one stops working.</p>
+      <form onSubmit={(e) => { e.preventDefault(); go(); }}>
         <Field label="Current password" id="current" type="password" value={cur} onInput={setCur} autocomplete="current-password" />
         <NewPasswordFields label="New password" pw={pw} setPw={setPw} pw2={pw2} setPw2={setPw2} />
-        {step.field}
         <ErrorLine text={error} />
-        {done && <p class="ok" role="status">Password changed.</p>}
-        <Submit busy={busy} label="Change password" busyLabel="Changing…" />
-        {step.passkey && <button type="button" class="btn secondary" disabled={busy || !cur || !pw} onClick={() => go(true)}>Change password with a passkey</button>}
+        {changed && <p class="ok" role="status">Password changed. Your new recovery key is saved.</p>}
+        <Submit busy={busy} label="Change password" busyLabel="Creating keys…" />
       </form>
     </Acc>
   );
@@ -971,6 +975,7 @@ function describe(a: AuditEntry, myEmail: string): { icon: IconName; text: any; 
     case "turned off two-step sign-in": return { icon: "key", text: <>{who} turned off two-step sign-in</> };
     case "made new recovery codes": return { icon: "key", text: <>{who} made new recovery codes for two-step sign-in</> };
     case "made a new recovery key": return { icon: "key", text: <>{who} made a new recovery key</> };
+    case "strengthened the password hash": return { icon: "key", text: <>{who}'s password is now stored more strongly</> };
     case "signed out every device": return { icon: "logout", text: <>{who} signed out every device of {t}{a.detail ? ", and they delete what they keep" : ""}</>, warn: !!a.detail };
   }
   return { icon: "info", text: <>{who} {a.action}{a.target ? <> · {t}</> : null}{a.detail ? <span class="small"> ({a.detail})</span> : null}</> };

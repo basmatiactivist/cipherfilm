@@ -1,6 +1,6 @@
 import type { Sodium } from "./sodium";
 import { b64, unb64 } from "./sodium";
-import { CTX, KdfParams, newKdfParams, subkey } from "./kdf";
+import { CTX, DEFAULT_KDF, KdfParams, newKdfParams, subkey } from "./kdf";
 import { deriveAsync } from "./kdf-async";
 import { LABEL, open, seal } from "./wrap";
 import { keyToWords, wordsToKey } from "./recovery";
@@ -72,6 +72,42 @@ export async function rewrapForPassword(s: Sodium, email: string, masterKey: Uin
   s.memzero(authKey);
   s.memzero(kek);
   return out;
+}
+
+// ---- raising the password hash's settings at sign-in (server/kdfupgrade.go, docs/CRYPTO.md section 1) ----
+
+/** The settings an account below the default is raised to: the default where it is weaker, its own where it is
+ *  stronger, with a new salt. null when the account isn't below the default (nothing to raise). */
+export function raisedKdf(s: Sodium, k: KdfParams): KdfParams | null {
+  if (k.ops >= DEFAULT_KDF.ops && k.mem >= DEFAULT_KDF.mem) return null;
+  return newKdfParams(s, Math.max(k.ops, DEFAULT_KDF.ops), Math.max(k.mem, DEFAULT_KDF.mem));
+}
+
+/** A raise to send with a sign-in: the stronger settings and the proof made with them from the same password (body),
+ *  and the key that wraps the master key under them (kek, zeroed by the caller). */
+export interface Raise { body: { new_kdf: KdfParams; new_auth: string }; kek: Uint8Array }
+
+/** The sign-in's proof and, for an account below the default, its raise (derived side by side where it can). */
+export async function loginProofs(s: Sodium, password: string, kdf: KdfParams): Promise<{ auth: string; kek: Uint8Array; raise: Raise | null }> {
+  const up = raisedKdf(s, kdf);
+  const [cur, next] = await Promise.all([deriveAsync(password, kdf), up ? deriveAsync(password, up) : null]);
+  const auth = b64(s, cur.authKey);
+  s.memzero(cur.authKey);
+  if (!next || !up) return { auth, kek: cur.kek, raise: null };
+  const raise = { body: { new_kdf: up, new_auth: b64(s, next.authKey) }, kek: next.kek };
+  s.memzero(next.authKey);
+  return { auth, kek: cur.kek, raise };
+}
+
+/** The master key wrapped under the raised settings' key, checked by opening it again before it is sent. */
+export function wrapForRaise(s: Sodium, email: string, masterKey: Uint8Array, kek: Uint8Array): string {
+  const owner = normEmail(email);
+  const blob = seal(s, masterKey, kek, LABEL.masterPw, owner);
+  const back = open(s, blob, kek, LABEL.masterPw, owner);
+  const same = back.length === masterKey.length && s.memcmp(back, masterKey);
+  s.memzero(back);
+  if (!same) throw new Error("the new wrap didn't check out");
+  return b64(s, blob);
 }
 
 /** Step 1 of recovery: the proof sent to the server. */

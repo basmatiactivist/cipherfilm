@@ -1102,7 +1102,7 @@ worker's allow-list of base paths), `web/src/share/ui.tsx` (invitations, "Shared
 people panel, safety code, the add question), Account › Sharing and the administrator's switches in
 `web/src/screens.tsx`, `web/src/jpegmeta.ts` (thumbnails and previews drawn by the app keep no APPn or comment
 segment). Tests: `web/src/share/*.test.ts` against a server held in memory (`share/fakeserver.ts`), `jpegmeta.test.ts`,
-the worker's base path in `sw.test.ts`. E2E flows 1 to 5: `e2e/zzzzzzzzzzzsharing.spec.ts` (written, not run yet).
+the worker's base path in `sw.test.ts`. E2E flows 1 to 5: `e2e/zzzzzzzzzzzsharing.spec.ts`, run by `make e2e` since the integration.
 Deviations and limits:
 - The web has no translations, so no `t()` strings; English only.
 - An owner's shared album opens as the shared album (all members' photos); its private `album_items` keep the
@@ -1128,7 +1128,7 @@ the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/l
 "omit"`, a per-tab `forget`). Server: `POST /api/link/open` also answers the share's id (needed for the ADs); a static
 test that `/s` gets the app's headers unchanged; a password link's owner copy holds `f ‖ K_L` (105 B, §4.2, as on
 Android), so links with a password get the new key at a rotation too (server takes 73 or 105 bytes; vectors
-`owner_copy_kl`; the Go tools read both). e2e flow 6: `e2e/zzzzzzzzzzzsharelinks.spec.ts`. The two open points (photos in the trash at a rotation, an album
+`owner_copy_kl`; the Go tools read both). e2e flow 6: `e2e/zzzzzzzzzzzsharelinks.spec.ts` (run by `make e2e`; the expiry checked by hand once, the server clock moved in the database). The two open points (photos in the trash at a rotation, an album
 made a share for its link and photos added later) were settled in the integration below.
 
 **Integration of WP3–WP5 and WP7 (2026-12-26).**

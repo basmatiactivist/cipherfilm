@@ -7,7 +7,7 @@ import { openMenuItem } from "./nav";
 const ADMIN = "admin@example.org";
 const ADMIN_PW = pw("admin");
 const SAM = "sam@example.org", TESS = "tess@example.org", UMA = "uma@example.org";
-const PW: Record<string, string> = { [SAM]: pw("sam"), [TESS]: pw("tess"), [UMA]: pw("uma") };
+const PW: Record<string, string> = { [ADMIN]: ADMIN_PW, [SAM]: pw("sam"), [TESS]: pw("tess"), [UMA]: pw("uma") };
 const ALBUM = "Summer";
 
 async function newPage(browser: Browser) {
@@ -72,7 +72,7 @@ async function upload(page: Page, files: { name: string; mimeType: string; buffe
 }
 
 async function openShared(page: Page, name = ALBUM) {
-  await page.getByRole("button", { name: "Albums" }).click();
+  await page.getByRole("button", { name: "Albums", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(name) }).first().click();
   await expect(page.locator("h1.pagetitle")).toHaveText(name);
 }
@@ -80,8 +80,14 @@ async function openShared(page: Page, name = ALBUM) {
 /** Opens the photo by its file name in the shared album's grid and reads its details. */
 async function details(page: Page, name: string) {
   await page.getByRole("button", { name: new RegExp(name) }).first().click();
-  await page.getByRole("button", { name: /Details|Info/ }).click().catch(() => {});
+  await page.getByRole("button", { name: "Show info" }).click();
   return page.locator(".lightbox");
+}
+
+// Escape closes the info panel first, then the viewer
+async function closeViewer(page: Page) {
+  for (let i = 0; i < 3 && await page.locator("dialog.lightbox[open]").count(); i++) await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.lightbox[open]")).toHaveCount(0);
 }
 
 test.describe.serial("shared albums", () => {
@@ -92,7 +98,10 @@ test.describe.serial("shared albums", () => {
     for (const who of [SAM, TESS, UMA]) {
       await openMenuItem(a.page, "Admin");
       await a.page.getByLabel("Their e-mail").fill(who);
+      const before = Object.values(links);
       await a.page.getByRole("button", { name: "Create invite link" }).click();
+      // the field shows the new link once it is made (until then the one before)
+      await expect.poll(async () => { const v = await a.page.getByLabel("Invite link").inputValue().catch(() => ""); return !!v && !before.includes(v); }).toBe(true);
       links[who] = await a.page.getByLabel("Invite link").inputValue();
     }
     await a.ctx.close();
@@ -106,7 +115,7 @@ test.describe.serial("shared albums", () => {
       await page.getByRole("button", { name: "Continue" }).click();
       if (who === SAM) {
         await upload(page, await jpegs(page, ["sam-1.jpg", "sam-2.jpg"]));
-        await page.getByRole("button", { name: "Albums" }).click();
+        await page.getByRole("button", { name: "Albums", exact: true }).click();
         await page.getByLabel("New album name").fill(ALBUM);
         await page.getByRole("button", { name: "Create album" }).click();
         await page.getByRole("button", { name: "Timeline" }).click();
@@ -122,7 +131,7 @@ test.describe.serial("shared albums", () => {
   test("flow 1: sam shares with tess, who compares the code and accepts, and adds two photos", async ({ browser }) => {
     const sam = await newPage(browser);
     await signIn(sam.page, SAM);
-    await sam.page.getByRole("button", { name: "Albums" }).click();
+    await sam.page.getByRole("button", { name: "Albums", exact: true }).click();
     await sam.page.getByRole("button", { name: new RegExp(ALBUM) }).click();
     await sam.page.getByRole("button", { name: "Share…" }).click();
     await sam.page.getByRole("button", { name: "Add" }).click(); // the album's photos, places off
@@ -132,20 +141,20 @@ test.describe.serial("shared albums", () => {
       await sam.page.getByLabel("Their e-mail").fill(who);
       await sam.page.getByLabel("They can").selectOption({ label: role });
       await sam.page.getByRole("button", { name: "Next" }).click();
-      await expect(sam.page.getByLabel("Safety code")).toBeVisible();
+      await expect(sam.page.locator("p.safetycode")).toBeVisible();
       await sam.page.getByRole("button", { name: new RegExp(`^Invite ${who}`) }).click();
       await expect(sam.page.getByText(who).first()).toBeVisible();
     }
     const samCode = await sam.page.locator(".person", { hasText: TESS }).getByRole("button", { name: /Safety code/ }).click()
-      .then(() => sam.page.getByLabel("Safety code").innerText());
+      .then(async () => (await sam.page.locator("p.safetycode").innerText()).replace(/\s/g, ""));
 
     const tess = await newPage(browser);
     await signIn(tess.page, TESS);
-    await tess.page.getByRole("button", { name: "Albums" }).click();
+    await tess.page.getByRole("button", { name: "Albums", exact: true }).click();
     const inv = tess.page.getByRole("region", { name: /invitation/i }).or(tess.page.locator(".invitations"));
     await expect(inv.getByText(`“${ALBUM}”`)).toBeVisible({ timeout: 30_000 });
     await inv.getByRole("button", { name: "Compare safety code" }).click();
-    expect(await tess.page.getByLabel("Safety code").innerText()).toBe(samCode);
+    await expect(tess.page.locator("p.safetycode")).toHaveText(samCode);
     await tess.page.getByRole("button", { name: "The codes match" }).click();
     await inv.getByRole("button", { name: "Accept" }).click();
     await expect(tess.page.locator("h1.pagetitle")).toHaveText(ALBUM);
@@ -195,7 +204,7 @@ test.describe.serial("shared albums", () => {
     await expect(lb.getByText(/Shared without its original file/)).toBeVisible();
     await expect(lb.getByRole("button", { name: /map/i })).toHaveCount(0);
     await expect(lb.getByRole("button", { name: "Download", exact: true })).toBeVisible();
-    await sam.page.keyboard.press("Escape");
+    await closeViewer(sam.page);
     lb = await details(sam.page, "placed-on");
     await expect(lb.getByText(/Shared without its original file/)).toHaveCount(0);
     await expect(lb.getByRole("button", { name: "Download original" })).toBeVisible();
@@ -220,7 +229,7 @@ test.describe.serial("shared albums", () => {
     await details(tess.page, "sam-1");
     await expect(tess.page.getByRole("button", { name: "Remove from album" })).toHaveCount(0);
     // tess's photos are still in their library
-    await tess.page.keyboard.press("Escape");
+    await closeViewer(tess.page);
     await tess.page.getByRole("button", { name: "Timeline" }).click();
     await expect(tess.page.getByRole("button", { name: /tess-2/ })).toBeVisible();
     await tess.ctx.close();
@@ -245,7 +254,7 @@ test.describe.serial("shared albums", () => {
 
     const tess = await newPage(browser);
     await signIn(tess.page, TESS);
-    await tess.page.getByRole("button", { name: "Albums" }).click();
+    await tess.page.getByRole("button", { name: "Albums", exact: true }).click();
     await expect(tess.page.getByRole("list", { name: "Shared with you" })).toHaveCount(0);
     await tess.page.getByRole("button", { name: "Timeline" }).click();
     await expect(tess.page.getByRole("button", { name: /tess-1/ })).toBeVisible();
@@ -253,7 +262,7 @@ test.describe.serial("shared albums", () => {
 
     const uma = await newPage(browser);
     await signIn(uma.page, UMA);
-    await uma.page.getByRole("button", { name: "Albums" }).click();
+    await uma.page.getByRole("button", { name: "Albums", exact: true }).click();
     await uma.page.locator(".invitations").getByRole("button", { name: "Accept" }).click();
     await expect(uma.page.locator("h1.pagetitle")).toHaveText(ALBUM);
     await expect(uma.page.locator(".tile").first()).toBeVisible({ timeout: 30_000 });

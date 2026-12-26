@@ -3,7 +3,7 @@ import { archived } from "@edit/folders";
 import { NoticesButton } from "../NoticesButton";
 import { FlatList, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from "react-native";
 import { router } from "expo-router";
-import { Appbar, Button, FAB, Portal, Text, TextInput } from "react-native-paper";
+import { Appbar, Button, FAB, List, Portal, Text, TextInput } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NAV_HEIGHT, NavBar } from "../NavBar";
 import { Icon } from "../icons";
@@ -20,6 +20,10 @@ import { CardRow } from "../CardRow";
 import { tripTitle, useTrips } from "../trips";
 import { highlights } from "@memories/recap";
 import { savedAs } from "@memories/trips";
+import { refreshShares, useShares } from "../sharesStore";
+import type { Share } from "../shares";
+import { useSession } from "../session";
+import { serverShares } from "../sigkey";
 
 const GAP = 12;
 // Favorites sits first in the grid, like an album
@@ -36,7 +40,14 @@ export default function Albums() {
   const { albums, error, loading } = useAlbums();
   const { items } = useLibrary();
   const [creating, setCreating] = useState(false);
-  useEffect(() => { refreshAlbums(); if (!items) refreshLibrary(); }, []);
+  // shared albums (docs/SHARING.md section 3.3): invitations on top, the albums shared with this account after its own
+  const { me } = useSession();
+  const { shares } = useShares();
+  const sharing = serverShares(me);
+  useEffect(() => { refreshAlbums(); if (!items) refreshLibrary(); if (sharing) refreshShares().catch(() => {}); }, []);
+  const invitations = (shares ?? []).filter((x) => x.state === "invited" && x.kind === "album");
+  const withMe = (shares ?? []).filter((x) => x.state === "joined" && x.kind === "album");
+  const ownShares = useMemo(() => new Map((shares ?? []).filter((x) => x.state === "owner").map((x) => [x.id, x])), [shares]);
   const byId = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
   // suggested albums: trips found on this phone (trips.ts), under the person's own albums
   const trips = useTrips(items);
@@ -57,14 +68,19 @@ export default function Albums() {
               <Appbar.Action icon="user" accessibilityLabel={t("Account")} onPress={() => router.push("/account")} />
       </Appbar.Header>
       <FlatList
-        data={albums ? [FAVORITES, ARCHIVE, LOCKED, ...albums] : []}
+        data={albums ? [FAVORITES, ARCHIVE, LOCKED, ...albums, ...withMe.map(asAlbum)] : []}
         key={cols}
         numColumns={cols}
         keyExtractor={(a) => a.id}
         columnWrapperStyle={cols > 1 ? { gap: GAP } : undefined}
         contentContainerStyle={{ paddingHorizontal: 16 + inset.left, paddingBottom: inset.bottom + NAV_HEIGHT + 96, gap: 20, flexGrow: 1 }}
-        refreshControl={<RefreshControl refreshing={loading && !!albums} onRefresh={() => { refreshAlbums(); refreshLibrary(); }} colors={[th.colors.primary]} progressBackgroundColor={th.colors.elevation.level1} />}
-        ListHeaderComponent={error ? <Problem>{error}</Problem> : undefined}
+        refreshControl={<RefreshControl refreshing={loading && !!albums} onRefresh={() => { refreshAlbums(); refreshLibrary(); if (sharing) refreshShares().catch(() => {}); }} colors={[th.colors.primary]} progressBackgroundColor={th.colors.elevation.level1} />}
+        ListHeaderComponent={error || invitations.length ? (
+          <>
+            {error ? <Problem>{error}</Problem> : null}
+            {invitations.length ? <Invitations list={invitations} /> : null}
+          </>
+        ) : undefined}
         ListFooterComponent={albums ? (
           <>
             {!albums.length && !error ? <Empty onCreate={() => setCreating(true)} /> : null}
@@ -78,8 +94,10 @@ export default function Albums() {
           if (a === FAVORITES) return <Special title={t("Favorites")} icon="heart" size={size} items={(items ?? []).filter((i) => i.favorite && !i.broken)} onPress={() => router.push("/favorites")} />;
           if (a === ARCHIVE) return <Special title={t("Archive")} icon="archive" size={size} items={archived(items ?? [])} onPress={() => router.push("/archive")} />;
           if (a === LOCKED) return <Special title={t("Locked folder")} icon="lock" size={size} onPress={() => router.push("/locked")} />;
+          const theirs = withMe.find((x) => x.id === a.id);
+          if (theirs) return <SharedCover share={theirs} size={size} />;
           const shown = a.itemIds.map((id) => byId.get(id)).filter((i): i is Item => !!i && !i.broken);
-          return <Cover album={a} cover={shown[shown.length - 1]} count={shown.length} size={size} />;
+          return <Cover album={a} cover={shown[shown.length - 1]} count={shown.length} size={size} share={ownShares.get(a.id)} />;
         }}
       />
       <FAB icon="plus" label={t("New album")} onPress={() => setCreating(true)} accessibilityLabel={t("Create an album")}
@@ -91,7 +109,46 @@ export default function Albums() {
   );
 }
 
-function Cover({ album, cover, count, size }: { album: Album; cover?: Item; count: number; size: number }) {
+const asAlbum = (x: Share): Album => ({ id: x.id, name: x.name, itemIds: [] });
+
+/** The invitations waiting for this account: each opens the invitation (checked first) with Accept and Decline. */
+function Invitations({ list }: { list: Share[] }) {
+  const th = useAppTheme();
+  return (
+    <View style={{ marginTop: 8, borderRadius: radius.card, backgroundColor: th.colors.primaryContainer }}>
+      <List.Subheader style={{ color: th.colors.onPrimaryContainer }}>{t("Invitations")}</List.Subheader>
+      {list.map((x) => (
+        <List.Item key={x.id} title={x.problem ? t("An invitation that couldn't be verified") : x.name} description={t("From {email}", { email: x.ownerEmail })}
+          onPress={() => router.push({ pathname: "/shared/[id]", params: { id: x.id } })}
+          left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="users" color={th.colors.primary} /></View>} />
+      ))}
+    </View>
+  );
+}
+
+/** A shared album someone else owns: the owner and a small shared mark (its photos load when it is opened). */
+function SharedCover({ share, size }: { share: Share; size: number }) {
+  const th = useAppTheme();
+  return (
+    <Pressable onPress={() => router.push({ pathname: "/shared/[id]", params: { id: share.id } })} accessibilityRole="button"
+      accessibilityLabel={t("{name}, shared by {email}", { name: share.name || t("Shared album"), email: share.ownerEmail })} style={{ width: size }}>
+      {({ pressed }) => (
+        <>
+          <View style={[st.cover, { width: size, height: size, backgroundColor: th.colors.surfaceVariant, opacity: pressed ? 0.85 : 1 }]}>
+            <Icon name="albums" size={32} color={th.colors.onSurfaceVariant} />
+            <View style={[st.badge, { backgroundColor: th.colors.background }]}><Icon name="users" size={18} color={th.colors.primary} /></View>
+          </View>
+          <Text numberOfLines={1} style={[text.name, { marginTop: 8 }]}>{share.problem ? t("Shared album") : share.name}</Text>
+          <Text variant="bodySmall" numberOfLines={1} style={{ color: share.problem ? th.colors.error : th.colors.onSurfaceVariant }}>
+            {share.problem ? t("Couldn't be verified") : t("From {email}", { email: share.ownerEmail })}
+          </Text>
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+function Cover({ album, cover, count, size, share }: { album: Album; cover?: Item; count: number; size: number; share?: Share }) {
   const th = useAppTheme();
   const thumb = cover?.has_thumb && !cover.broken ? cover.id : undefined;
   return (
@@ -100,9 +157,12 @@ function Cover({ album, cover, count, size }: { album: Album; cover?: Item; coun
         <>
           <View style={[st.cover, { width: size, height: size, backgroundColor: th.colors.surfaceVariant, opacity: pressed ? 0.85 : 1 }]}>
             {thumb ? <ThumbView item={thumb} style={StyleSheet.absoluteFill} /> : <Icon name="albums" size={32} color={th.colors.onSurfaceVariant} />}
+            {share ? <View style={[st.badge, { backgroundColor: th.colors.background }]}><Icon name="users" size={18} color={th.colors.primary} /></View> : null}
           </View>
           <Text numberOfLines={1} style={[text.name, { marginTop: 8 }]}>{album.name}</Text>
-          <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{tn(count, "{n} item", "{n} items")}</Text>
+          <Text variant="bodySmall" numberOfLines={1} style={{ color: th.colors.onSurfaceVariant }}>
+            {tn(count, "{n} item", "{n} items")}{share ? ` · ${t("Shared")}` : ""}
+          </Text>
         </>
       )}
     </Pressable>

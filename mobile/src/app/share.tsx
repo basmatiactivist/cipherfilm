@@ -13,6 +13,7 @@ import { anyHolder, keepRunning, letGo } from "../keepAlive";
 import { session, useSession } from "../session";
 import { galleryWhy, noteRemoved, noteSafe, updateOffer } from "../freeSpaceOffer";
 import { refreshLibrary } from "../libraryStore";
+import { setPendingAdd } from "../sharesStore";
 import { takePicked } from "../pending";
 import { Problem, useAppTheme } from "../ui";
 import { Icon } from "../icons";
@@ -29,7 +30,9 @@ export default function ShareScreen() {
   const theme = useAppTheme();
   const inset = useSafeAreaInsets();
   const { phase, me } = useSession();
-  const { from } = useLocalSearchParams<{ from?: string }>();
+  // toShare: picked in a shared album ("Add photos › From this phone"): uploaded into the library, then offered there
+  const { from, toShare } = useLocalSearchParams<{ from?: string; toShare?: string }>();
+  const uploaded = useRef<string[]>([]);
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [problem, setProblem] = useState<string>();
   const [note, setNote] = useState<string>();
@@ -98,11 +101,12 @@ export default function ShareScreen() {
         patch(job.file.uri, { state: "working" });
         showUploads(++started, list.length, overall(), true);
         try {
-          await uploadShared(job.file, (done) => {
+          const id = await uploadShared(job.file, (done) => {
             patch(job.file.uri, { done });
             doneBytes.set(job.file.uri, done);
             showUploads(started, list.length, overall());
           }, signal.current);
+          uploaded.current.push(id);
           patch(job.file.uri, { state: "done", done: job.file.size });
           doneBytes.set(job.file.uri, Math.max(1, job.file.size));
           results.set(job.file.uri, true);
@@ -130,6 +134,7 @@ export default function ShareScreen() {
     if (summary) N.backupNotify(summary.title, summary.text, 0, false);
     forgetShare(); // handled: a lock now doesn't bring the same files up again after the unlock
     refreshLibrary();
+    if (toShare && uploaded.current.length) setPendingAdd(toShare, uploaded.current);
     setFinished(true);
     // picked here: straight to Android's own confirmation (one for all, with previews), only for files that are safely
     // on the server and that Android lets us remove; failed ones always stay. A share waits for Remove from phone.
@@ -177,6 +182,8 @@ export default function ShareScreen() {
   const close = () => {
     signal.current.cancelled = true;
     forgetShare();
+    // back to the shared album, which offers what was uploaded (sharesStore.ts pending)
+    if (toShare && router.canGoBack()) { router.back(); return; }
     if (router.canDismiss()) router.dismissAll();
     router.replace("/library");
   };

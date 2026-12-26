@@ -1345,6 +1345,9 @@ The server keeps the accepted version and when (`users.sharing_rules`, `users.sh
 `POST /api/shares/{id}/links` answer 403 `{code: "sharing_rules", rules_version}` until the current version is
 accepted; the apps then show the rules and try once more. Raising the version asks everyone again. Declining an
 invitation, leaving, removing, revoking and stopping sharing need no rules: no one is held in a share by them.
+Adding photos to an album one is already in isn't gated either: the apps also add in the background (uploads into a
+shared album), where a refusal couldn't ask. Someone who shared before 2.16 sees the rules at their next share,
+invitation, accept or link.
 
 | Route | Body → answer |
 |---|---|
@@ -1354,8 +1357,10 @@ invitation, leaving, removing, revoking and stopping sharing need no rules: no o
 ### 17.2 Blocking a person
 
 From an invitation, from a shared album's people (also the owner, for a member), and listed with Unblock under
-Account › Sharing. Only someone one shares with (owner or member of a share both are in, invited or joined) can be
-blocked; a block already made is kept.
+Account › Sharing. Only someone who did something toward one in a share can be blocked: the owner of a share one is
+in (an invitation counts: they sent it), or someone who joined a share one owns or is in. Someone one only invited,
+who never joined, can't be blocked or reported (cancel the invitation instead), so an inviter can't report a person
+for nothing they did. A block already made is kept.
 
 | Route | Body → answer |
 |---|---|
@@ -1379,9 +1384,9 @@ What a block does (table `blocks(user_id, blocked_id, at)`, both cascading with 
 
 "Report…" next to a person (invitation, people of an album) and "Report album…" for a member (reports the owner, with
 the share). The report holds: the reporter and the reported account, the share id (optional; both must be in that
-share), a reason (`child_safety` "Sexualises minors", `illegal` "Abusive or illegal content", `harassment`, `spam`,
+share, and the reported person must own it or have joined it), a reason (`child_safety` "Sexualises minors", `illegal` "Abusive or illegal content", `harassment`, `spam`,
 `other` "Something else") and an optional note (at most 500 characters, line breaks allowed, no other control
-characters). **Never photos, names or keys**: the server has none to give. "Also block" blocks right after.
+characters, no text-direction marks). **Never photos, names or keys**: the server has none to give. "Also block" blocks right after.
 
 | Route | Who | Body → answer |
 |---|---|---|
@@ -1390,6 +1395,8 @@ characters). **Never photos, names or keys**: the server has none to give. "Also
 | `POST /api/admin/reports/{id}` | admin | `{action: "dismiss"}` or `{action: "sharing_off"}` (turns sharing off for the reported account, the per-account switch, and closes the report) → 200 |
 
 The same report again while the first is open is kept once, with the newer note. Handled reports go after 180 days.
+Reports outlive the accounts they name: they keep the e-mail of both sides from when they were sent, and the
+administrators' list shows "… (deleted account)" for an account deleted since.
 The activity log's sharing part gets "reported someone" (reporter, reported, reason; never the note); the
 administrators' part "dismissed a report about" and "turned sharing off" (detail "report").
 

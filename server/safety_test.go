@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -378,16 +381,72 @@ func TestReportsAreLimited(t *testing.T) {
 	if code, _ := m1.c.do("POST", "/api/reports", map[string]any{"user_id": owner.id, "reason": "spam"}, true); code != 429 {
 		t.Fatalf("over the limit: %d", code)
 	}
-	// account deletion takes blocks and reports along
+	// account deletion takes the blocks along, but the reports stay for the administrators, with the e-mail
 	m1.block(owner.id)
 	admin := owner
 	if code, _ := admin.c.do("DELETE", "/api/admin/users/"+m1.id, nil, true); code != 200 {
 		t.Fatal("delete")
 	}
-	var n int
-	e.app.db.QueryRow(`SELECT (SELECT COUNT(*) FROM reports) + (SELECT COUNT(*) FROM blocks)`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("left: %d", n)
+	var blocks, reports int
+	e.app.db.QueryRow(`SELECT (SELECT COUNT(*) FROM blocks), (SELECT COUNT(*) FROM reports)`).Scan(&blocks, &reports)
+	if blocks != 0 || reports != 1 { // the same open report again is kept once
+		t.Fatalf("left: %d blocks, %d reports", blocks, reports)
+	}
+	code, out := admin.c.do("GET", "/api/admin/reports", nil, true)
+	list, _ := out["reports"].([]any)
+	if code != 200 || len(list) != 1 || !strings.Contains(strOr(list[0].(map[string]any)["reporter"].(map[string]any)["email"]), "(deleted account)") {
+		t.Fatalf("admin list after the deletion: %d %v", code, out)
+	}
+	if code, _ := admin.c.do("POST", "/api/admin/reports/"+strOr(list[0].(map[string]any)["id"]), map[string]any{"action": "dismiss"}, true); code/100 != 2 {
+		t.Fatalf("dismiss after the deletion: %d", code)
+	}
+}
+
+// Someone only invited, who never joined, can't be blocked or reported by the inviter: a report names only people
+// who did something (sent an invitation, owned or joined an album). The invitee can report the inviter.
+func TestReportAndBlockNeedSomeoneWhoActed(t *testing.T) {
+	e, p := sharingEnv(t, 1)
+	owner, m1 := p[0], p[1]
+	a := e.newShare(owner, "album")
+	a.invite(m1, roleView)
+	for _, body := range []map[string]any{{"user_id": m1.id, "reason": "child_safety"}, {"user_id": m1.id, "share_id": a.id, "reason": "child_safety"}} {
+		if code, _ := owner.c.do("POST", "/api/reports", body, true); code != 404 {
+			t.Fatalf("report of someone only invited %v: %d", body, code)
+		}
+	}
+	if code, _ := owner.block(m1.id); code != 404 {
+		t.Fatalf("block of someone only invited: %d", code)
+	}
+	if code, out := m1.c.do("POST", "/api/reports", map[string]any{"user_id": owner.id, "share_id": a.id, "reason": "spam"}, true); code != 201 {
+		t.Fatalf("the invitee reports the inviter: %d %v", code, out)
+	}
+	if code, out := m1.c.do("POST", a.path("/accept"), nil, true); code != 200 {
+		t.Fatalf("accept: %d %v", code, out)
+	}
+	if code, out := owner.c.do("POST", "/api/reports", map[string]any{"user_id": m1.id, "reason": "harassment"}, true); code != 201 {
+		t.Fatalf("report after joining: %d %v", code, out)
+	}
+}
+
+// Parallel reports can't pass the daily limit together.
+func TestReportLimitHoldsInParallel(t *testing.T) {
+	e, p := sharingEnv(t, 1)
+	owner, m1 := p[0], p[1]
+	e.newShare(owner, "album").invite(m1, roleView)
+	var wg sync.WaitGroup
+	var ok atomic.Int32
+	for i := 0; i < 3*reportsPerDay; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if code, _ := m1.c.do("POST", "/api/reports", map[string]any{"user_id": owner.id, "reason": "spam", "text": fmt.Sprint(i)}, true); code == 201 {
+				ok.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if n := ok.Load(); n > reportsPerDay {
+		t.Fatalf("%d reports went through, limit %d", n, reportsPerDay)
 	}
 }
 
@@ -401,7 +460,7 @@ func TestSafetyMigrationRunsTwice(t *testing.T) {
 }
 
 func TestCleanReportText(t *testing.T) {
-	for in, want := range map[string]bool{"": true, "  hi  ": true, "a\nb": true, "a\rb": false, "a\u2028b": false, "a\tb": false, "\xff": false} {
+	for in, want := range map[string]bool{"": true, "  hi  ": true, "a\nb": true, "a\rb": false, "a\u2028b": false, "a\u202eb": false, "a\u2066b": false, "a\tb": false, "\xff": false} {
 		if _, ok := cleanReportText(in); ok != want {
 			t.Errorf("%q: %v", in, ok)
 		}

@@ -290,7 +290,7 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
           </label>
         )}
         {owner && !m.self && m.state !== "left" && !confirm && <button class="btn secondary small warn" onClick={() => setConfirm(true)}><Icon name="x" size={18} />Remove…<span class="sr"> {m.email}</span></button>}
-        {!m.self && !confirm && safety.buttons}
+        {!m.self && !confirm && m.state !== "invited" && safety.buttons /* someone only invited did nothing to block or report (server/safety.go related) */}
       </div>
     </li>
   );

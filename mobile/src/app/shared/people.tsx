@@ -232,7 +232,7 @@ function MemberDialog({ sh, m, onClose, run, busy, removing: removeFirst, onBloc
                   <RadioButton.Item label={t("Can view and add")} value="add" position="leading" labelStyle={{ textAlign: "left" }} disabled={!!busy} />
                 </RadioButton.Group>
               ) : null}
-              <PersonActions onBlock={onBlock} onReport={onReport} />
+              {m.state !== "invited" ? <PersonActions onBlock={onBlock} onReport={onReport} /> : null}
             </>
           )}
         </ScrollView>

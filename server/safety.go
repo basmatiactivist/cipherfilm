@@ -46,10 +46,14 @@ CREATE TABLE IF NOT EXISTS blocks (
   PRIMARY KEY (user_id, blocked_id)
 );
 CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_id);
+-- reports outlive the accounts they name (no ON DELETE CASCADE): a report about someone who then deletes their
+-- account stays for the administrators, with the e-mail it was sent about.
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
-  reporter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  reported_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reporter_id TEXT NOT NULL,
+  reported_id TEXT NOT NULL,
+  reporter_email TEXT NOT NULL DEFAULT '',
+  reported_email TEXT NOT NULL DEFAULT '',
   share_id TEXT NOT NULL DEFAULT '',
   reason TEXT NOT NULL,
   text TEXT NOT NULL DEFAULT '',
@@ -155,14 +159,24 @@ func (a *App) acceptRules(w http.ResponseWriter, r *http.Request, u *user, s *se
 
 // ---- blocking ----
 
-// related: the two accounts are in a share together (as owner or member, invited or joined).
-func related(q queryRower, a, b string) bool {
+// related: the other account did something toward this one in a share: it owns a share this account is in (an
+// invitation counts: it was sent), or it joined a share this account owns or is in. Someone this account only
+// invited, who never joined, is not related: a block or a report names only people who acted (audit of 2.16).
+func related(q queryRower, me, other string) bool {
 	var n int
 	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE
 		(s.owner_id=? AND EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)) OR
-		(s.owner_id=? AND EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)) OR
-		(EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?) AND EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?))`,
-		a, b, b, a, a, b).Scan(&n)
+		(EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined') AND
+		 (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)))`,
+		other, me, other, me, me).Scan(&n)
+	return n > 0
+}
+
+// actedIn: the account owns the share or joined it (an open invitation alone is not enough).
+func actedIn(q queryRower, shareID, userID string) bool {
+	var n int
+	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined'))`,
+		shareID, userID, userID).Scan(&n)
 	return n > 0
 }
 
@@ -276,7 +290,7 @@ func cleanReportText(t string) (string, bool) {
 		return "", false
 	}
 	for _, c := range t {
-		if c != '\n' && (unicode.IsControl(c) || c == '\u2028' || c == '\u2029') {
+		if c != '\n' && (unicode.IsControl(c) || c == '\u2028' || c == '\u2029' || unicode.Is(unicode.Bidi_Control, c)) {
 			return "", false
 		}
 	}
@@ -315,7 +329,7 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u *user, s *session
 		return
 	}
 	if req.ShareID != "" {
-		if !inShare(a.db, req.ShareID, u.ID) || !inShare(a.db, req.ShareID, req.UserID) {
+		if !inShare(a.db, req.ShareID, u.ID) || !actedIn(a.db, req.ShareID, req.UserID) {
 			fail(w, 404, "not found")
 			return
 		}
@@ -323,24 +337,24 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u *user, s *session
 		fail(w, 404, "not found")
 		return
 	}
-	if !a.reports.allowed(u.ID) {
+	if !a.reports.take(u.ID) { // counted at once, so parallel requests can't pass the daily limit together
 		fail(w, 429, "too many reports today, try again tomorrow")
 		return
 	}
 	var n int
 	if a.db.QueryRow(`SELECT COUNT(*) FROM reports WHERE reporter_id=? AND state='open'`, u.ID).Scan(&n); n >= maxOpenReports {
+		a.reports.give(u.ID)
 		fail(w, 429, "too many open reports; the administrators haven't looked at them yet")
 		return
 	}
-	a.reports.fail(u.ID) // counts every report sent
 	now := a.now()
 	a.db.Exec(`DELETE FROM reports WHERE state<>'open' AND handled_at<?`, now.Add(-reportsKeptHandled).Unix())
 	// the same report again while the first is open: kept once (with the newer text)
 	res, err := a.db.Exec(`UPDATE reports SET reason=?, text=?, at=? WHERE reporter_id=? AND reported_id=? AND share_id=? AND state='open'`,
 		req.Reason, text, now.Unix(), u.ID, req.UserID, req.ShareID)
 	if rowsAffected(res, err) == 0 {
-		if _, err := a.db.Exec(`INSERT INTO reports(id,reporter_id,reported_id,share_id,reason,text,at) VALUES (?,?,?,?,?,?,?)`,
-			newReportID(), u.ID, req.UserID, req.ShareID, req.Reason, text, now.Unix()); err != nil {
+		if _, err := a.db.Exec(`INSERT INTO reports(id,reporter_id,reported_id,reporter_email,reported_email,share_id,reason,text,at) VALUES (?,?,?,?,?,?,?,?,?)`,
+			newReportID(), u.ID, req.UserID, u.Email, email, req.ShareID, req.Reason, text, now.Unix()); err != nil {
 			fail(w, 500, "server error")
 			return
 		}
@@ -358,8 +372,9 @@ type reportPerson struct {
 // adminReports lists the reports, open ones first, newest first.
 func (a *App) adminReports(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	rows, err := a.db.Query(`SELECT r.id, r.at, r.reason, r.text, r.share_id, r.state, r.handled_by, r.handled_at,
-		a.id, a.email, a.sharing_off, b.id, b.email, b.sharing_off, COALESCE(o.email,'')
-		FROM reports r JOIN users a ON a.id=r.reporter_id JOIN users b ON b.id=r.reported_id
+		r.reporter_id, COALESCE(a.email, r.reporter_email || ' (deleted account)'), COALESCE(a.sharing_off,0),
+		r.reported_id, COALESCE(b.email, r.reported_email || ' (deleted account)'), COALESCE(b.sharing_off,0), COALESCE(o.email,'')
+		FROM reports r LEFT JOIN users a ON a.id=r.reporter_id LEFT JOIN users b ON b.id=r.reported_id
 		LEFT JOIN shares s ON s.id=r.share_id LEFT JOIN users o ON o.id=s.owner_id
 		ORDER BY r.state<>'open', r.at DESC, r.id LIMIT ?`, adminReportsListed)
 	if err != nil {
@@ -395,7 +410,7 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 	}
 	id := r.PathValue("id")
 	var reported, email string
-	if !idRe.MatchString(id) || a.db.QueryRow(`SELECT r.reported_id, u.email FROM reports r JOIN users u ON u.id=r.reported_id WHERE r.id=?`, id).Scan(&reported, &email) != nil {
+	if !idRe.MatchString(id) || a.db.QueryRow(`SELECT r.reported_id, COALESCE(u.email, r.reported_email) FROM reports r LEFT JOIN users u ON u.id=r.reported_id WHERE r.id=?`, id).Scan(&reported, &email) != nil {
 		fail(w, 404, "not found")
 		return
 	}
@@ -441,9 +456,9 @@ func carrySafety(tx *sql.Tx) error {
 		`INSERT OR IGNORE INTO main.blocks(user_id,blocked_id,at) SELECT user_id,blocked_id,at FROM prev.blocks
 			WHERE user_id IN (SELECT id FROM main.users) AND blocked_id IN (SELECT id FROM main.users)`,
 		`DELETE FROM main.reports`,
-		`INSERT OR IGNORE INTO main.reports(id,reporter_id,reported_id,share_id,reason,text,at,state,handled_by,handled_at)
-			SELECT id,reporter_id,reported_id,share_id,reason,text,at,state,handled_by,handled_at FROM prev.reports
-			WHERE reporter_id IN (SELECT id FROM main.users) AND reported_id IN (SELECT id FROM main.users)`,
+		// every report, also about or from an account the restored data lacks: reports outlive accounts
+		`INSERT OR IGNORE INTO main.reports(id,reporter_id,reported_id,reporter_email,reported_email,share_id,reason,text,at,state,handled_by,handled_at)
+			SELECT id,reporter_id,reported_id,reporter_email,reported_email,share_id,reason,text,at,state,handled_by,handled_at FROM prev.reports`,
 	} {
 		if _, err := tx.Exec(q); err != nil {
 			return err

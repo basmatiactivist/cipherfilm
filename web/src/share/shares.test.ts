@@ -116,6 +116,19 @@ describe("sharing an album", () => {
     expect(items[0].addedBy).toBe(member.id);
   });
 
+  it("photos added after the album list loaded again still open (the key isn't the wiped copy of the load before)", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(owner);
+    await loadShares();
+    await addPlanned(shareById(ALBUM)!, planAdd([photo(21)], false), false);
+    expect((await loadShareItems(shareById(ALBUM)!)).map((i) => i.broken ?? false)).toEqual([false]);
+    await loadShares(); // opens K_S again, the copy before is wiped
+    await addPlanned(shareById(ALBUM)!, planAdd([photo(22)], false), false);
+    const got = await loadShareItems(shareById(ALBUM)!);
+    expect(got.map((i) => i.id).sort()).toEqual([photo(21).id, photo(22).id].sort());
+    expect(got.some((i) => i.broken)).toBe(false);
+  });
+
   it("leaving takes the member's photos out", async () => {
     await sharedWithMember(ROLE.add);
     await addPlanned(shareById(ALBUM)!, planAdd([photo(4)], false), false);

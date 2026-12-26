@@ -294,12 +294,19 @@ function decryptRows(s: Sodium, share: Share, key: Uint8Array, known: Map<string
 export async function loadShareItems(share: Share): Promise<Item[]> {
   if (share.state === "invited" || share.problem) return [];
   const s = await getSodium();
-  const key = keyOf(share);
+  keyOf(share);
   let e = items.get(share.id);
   if (!e || e.epoch !== share.epoch) {
     e?.sync.forget();
     const known = new Map<string, { wrap: string; meta: string; item: Item }>();
-    const sync = new ListSync<Item>({ path: `/api/shares/${share.id}/items`, get: (p) => api<Page>("GET", p), decrypt: (raw) => decryptRows(s, share, key, known, raw as RawRow[]), order: byCapture });
+    const epoch = share.epoch;
+    // the key is looked up at each page, not kept: every load of the list opens K_S again and wipes the copy before
+    const keyNow = () => {
+      const k = keys.get(share.id);
+      if (!k || k.epoch !== epoch) throw new ShareError("This shared album couldn't be opened. Reload the page and try again.");
+      return k.key;
+    };
+    const sync = new ListSync<Item>({ path: `/api/shares/${share.id}/items`, get: (p) => api<Page>("GET", p), decrypt: (raw) => decryptRows(s, share, keyNow(), known, raw as RawRow[]), order: byCapture });
     e = { epoch: share.epoch, sync, known };
     items.set(share.id, e);
   }
@@ -507,7 +514,7 @@ async function rotateOnce(share: Share, onProgress?: (done: number, total: numbe
     if (!again || again.problem || again.state !== "owner") throw new ShareError("This album isn't shared any more.");
     share = again;
   }
-  const old = keyOf(share);
+  keyOf(share);
   const next = share.epoch + 1;
   if (next > MAX_EPOCH) throw new ShareError("This album can't get a new key any more.");
   // every member the server lists now gets a grant, sealed to the key the owner signed for them before
@@ -528,6 +535,8 @@ async function rotateOnce(share: Share, onProgress?: (done: number, total: numbe
   });
   // the links' keys first: one that can't be opened stops the rotation before anything is sent
   const linkKeys = new Map<string, Uint8Array>();
+  // a copy: a list load meanwhile (live updates) wipes the stored key, and this one is needed until the commit
+  const old = keyOf(share).slice();
   const k2 = newShareKey(s);
   try {
     for (const { l } of signedLinks) {
@@ -584,6 +593,7 @@ async function rotateOnce(share: Share, onProgress?: (done: number, total: numbe
     }
   } finally {
     s.memzero(k2);
+    s.memzero(old);
     for (const k of linkKeys.values()) s.memzero(k);
   }
 }

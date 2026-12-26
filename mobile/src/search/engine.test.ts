@@ -15,7 +15,8 @@ vi.mock("./models", () => ({ modelTag: (c: string, f: boolean) => `${c}/${f ? "f
 
 const { analyzeBytes, needsText } = await import("./engine");
 const { getSodium } = await import("@crypto/sodium");
-const { entryText, OCR_TAG, openIndexEntry, sealIndexEntry, TEXT_BYTES } = await import("@crypto/search");
+const { entryText, OCR_TAG, openIndexEntry, TEXT_BYTES } = await import("@crypto/search");
+const { sealIndexEntry } = await import("@crypto/v2fixture");
 
 describe("analyzeBytes", () => {
   it("stores an empty entry for an unusable picture, and wipes the bytes", async () => {

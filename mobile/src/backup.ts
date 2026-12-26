@@ -39,9 +39,9 @@ export interface Config {
   /** the account's public key, checked against its private key when backup was turned on */
   pubkey: string;
   /** the account's X-Wing public key, computed from the master key (never taken from the server), pinned only where
-   *  this server knows version 3 (its bundle has kem_pubkey): set, new item keys are sealed with version 3
+   *  this server knows version 3 (its bundle has kem_pubkey): new item keys are sealed to it with version 3
    *  (docs/CRYPTO.md section 3); absent (an older server, or backup turned on by an older version and not unlocked
-   *  since), version 2 as before */
+   *  since), backup pauses until the next unlock pins it (never version 2) */
   kemPubkey?: string;
   wifiOnly: boolean; chargingOnly: boolean;
   /** when a folder is added: also its photos already on the phone, or only new ones */
@@ -186,7 +186,8 @@ const EMPTY = () => t("The file is empty (0 bytes).");
 const SIGNED_OUT = () => t("You were signed out. Sign in to continue the backup.");
 const CANT_CONNECT = () => t("Can't connect to the server. Trying again in a few minutes.");
 /** The server's answer lacks what it offered before (the X-Wing key's field): nothing is uploaded with weaker keys. */
-const SERVER_OLD = () => t("The server no longer supports the newer encryption. Backup paused until it does again.");
+const SERVER_OLD = () => t("The server doesn't support the newer encryption. Backup is paused until it does.");
+const NOT_PINNED = () => t("Open Cipherfilm and unlock it once to finish setting up the newer encryption. Backup is paused until then.");
 
 /** Whether a run may start now, and if not, why (in plain words). Manual runs ignore Wi-Fi and charging. */
 export function blocker(c: Config, manual: boolean): string | undefined {
@@ -280,10 +281,14 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     };
 
     const s = await getSodium();
-    const pk = unb64(s, c.pubkey);
-    // version 3 once the X-Wing key is pinned, never version 2 again after that (crypto/sealed3.ts backgroundSealTo)
-    const sealTo = backgroundSealTo(s, pk, c.kemPubkey, me);
-    if (!sealTo) { console.log("backup: the server no longer offers version 3 keys"); status.problem = SERVER_OLD(); return; }
+    // only version 3, to the pinned X-Wing key; without one, or with a server that can't take version 3, nothing is
+    // uploaded (never version 2), and the Backup screen says why (crypto/sealed3.ts backgroundSealTo)
+    const sealTo = backgroundSealTo(s, c.kemPubkey, me);
+    if (typeof sealTo === "string") {
+      console.log(`backup: paused, no version 3 (${sealTo})`);
+      status.problem = sealTo === "server" ? SERVER_OLD() : NOT_PINNED();
+      return;
+    }
     const kept = await readJson<{ userId?: string; prints?: string[] }>(KNOWN(), {});
     const known = new Set(kept.userId === c.userId && Array.isArray(kept.prints) ? kept.prints : []);
     // uploaded by a run that died before its account check: confirmed now (this session still belongs to c.userId,

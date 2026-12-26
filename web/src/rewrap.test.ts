@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountMe } from "./test-account";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
-import { encryptMeta, kemKeyPair, newItemKey, openSealedItemKeyV3, sealItemKey, sealItemKeyV3, wrapItemKey } from "./crypto/item";
+import { encryptMeta, kemKeyPair, newItemKey, openSealedItemKeyV3, sealItemKeyV3, wrapItemKey } from "./crypto/item";
+import { sealItemKey } from "./crypto/v2fixture";
 import { RESEAL_AFTER_S, resealDue, resealV3, rewrapV1 } from "./crypto/reseal";
 
 // Leftover version-2 item keys are sealed again to the account's X-Wing key (version 3) by the unlocked browser

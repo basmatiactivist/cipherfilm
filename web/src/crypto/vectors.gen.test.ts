@@ -7,7 +7,8 @@ import { beforeAll, expect, test } from "vitest";
 import { getSodium, b64, Sodium } from "./sodium";
 import { newKdfParams } from "./kdf";
 import { createAccount } from "./account";
-import { encryptAlbumName, encryptMeta, encryptPreview, newItemKey, sealItemKey, wrapItemKey } from "./item";
+import { encryptAlbumName, encryptMeta, encryptPreview, newItemKey, wrapItemKey } from "./item";
+import { sealItemKey } from "./v2fixture";
 import { encryptSegment } from "./file";
 
 let s: Sodium;

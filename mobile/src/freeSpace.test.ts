@@ -28,7 +28,8 @@ vi.mock("./session", () => ({ onSignOut: () => {} }));
 const { alreadyIn } = await import("./freeSpace");
 const { noteOwnUpload } = await import("./ownUploads");
 const { getSodium, b64 } = await import("@crypto/sodium");
-const { newItemKey, sealItemKey, wrapItemKey } = await import("@crypto/item");
+const { newItemKey, wrapItemKey } = await import("@crypto/item");
+const { sealItemKey } = await import("@crypto/v2fixture");
 type Item = Parameters<typeof alreadyIn>[1][number];
 
 const id = (n: number) => n.toString(16).padStart(32, "0");

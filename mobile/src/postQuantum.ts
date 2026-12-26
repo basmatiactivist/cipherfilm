@@ -1,13 +1,13 @@
 // Once per unlock (the master key is here): the account's X-Wing key (docs/CRYPTO.md section 3, version 3) is computed
 // from the master key and
 //  - pinned for the background backup and the background search indexer, where they are on for this account and
-//    server (an install that turned them on before version 3 seals with version 2 until this ran once), and
+//    server (an install that turned them on before version 3 pauses them until this ran once: never version 2), and
 //  - set on the server when the bundle's kem_pubkey is missing or isn't the one computed here (quietly: tried again at
 //    the next unlock).
 // The server's kem_pubkey is never pinned: a server that sent another key would otherwise get the new uploads sealed
 // to a key of its own. A server from before version 3 (its bundle has no kem_pubkey field at all) gets none of this:
 // nothing is set there and nothing pinned. A key pinned earlier stays pinned: a bundle that drops the field doesn't
-// take the phone back to version 2 (the background then pauses instead, crypto/sealed3.ts backgroundSealTo); only
+// take the phone back to anything (the background then pauses, crypto/sealed3.ts backgroundSealTo); only
 // another account or server (where backup and search are turned on again) starts without it.
 import { getSodium } from "@crypto/sodium";
 import { pinnableKem, serverHasKem } from "./crypto/sealed3";

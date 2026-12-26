@@ -75,7 +75,7 @@ const srv = vi.hoisted(() => ({
   hook: (_method: string, _path: string, _who: string): Response | void | Promise<Response | void> => {},
   items: 0,
   wraps: [] as string[], // the wrapped item keys sent with finalize
-  kem: false, // the server knows version 3: its bundle has kem_pubkey
+  kem: true, // the server knows version 3: its bundle has kem_pubkey
 }));
 vi.mock("expo/fetch", () => ({
   fetch: async (url: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}) => {
@@ -112,19 +112,23 @@ async function load() {
   const { getSodium, b64 } = await import("@crypto/sodium");
   const s = await getSodium();
   const pubkey = b64(s, s.crypto_box_keypair().publicKey);
+  const { kemKeyPair } = await import("@crypto/sealed");
+  KEM_PK = b64(s, kemKeyPair(s, new Uint8Array(32).fill(5)).pk);
   return { session, backup, api, pubkey };
 }
+/** The X-Wing key the backup has pinned (crypto/sealed3.ts): every 2.15+ app pins one at unlock. */
+let KEM_PK = "";
 
 const SERVER = "https://a.test";
 const photos = (n: number) => Array.from({ length: n }, (_, k) => ({ id: k + 1, uri: `content://m/${k + 1}`, name: `IMG_${k + 1}.jpg`, size: 10, mime: "image/jpeg" }));
-const config = (pubkey: string, server = SERVER) => ({ enabled: true, server, userId: "alice", email: "alice@x.test", pubkey, wifiOnly: false, chargingOnly: false, includeExisting: true, folders: { cam: { name: "Camera", after: 0 } } });
+const config = (pubkey: string, server = SERVER) => ({ enabled: true, server, userId: "alice", email: "alice@x.test", pubkey, kemPubkey: KEM_PK as string | undefined, wifiOnly: false, chargingOnly: false, includeExisting: true, folders: { cam: { name: "Camera", after: 0 } } });
 
 describe("automatic backup", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     store.clear(); files.clear();
     store.set("cf.server", SERVER);
-    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], kem: false });
+    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], kem: true });
     notes.length = 0;
     media.splice(0, media.length, ...photos(3));
   });
@@ -186,59 +190,62 @@ describe("automatic backup", () => {
     expect((await backup.loadStatus()).problem).toBeUndefined();
   });
 
-  it("seals new item keys with version 3 once the X-Wing key is pinned, and never with version 2 again after that", async () => {
+  it("seals new item keys only with version 3, to the pinned X-Wing key; without one, paused with the reason, never version 2", async () => {
     const { session, backup } = await load();
     const { getSodium, b64, unb64 } = await import("@crypto/sodium");
     const { kemKeyPair } = await import("@crypto/sealed");
     const s = await getSodium();
     const x = s.crypto_box_keypair();
     const kem = kemKeyPair(s, new Uint8Array(32).fill(5));
-    srv.kem = true;
     await session.start();
-    // turned on by a version before version 3: X25519 only
-    await backup.saveConfig(config(b64(s, x.publicKey)));
+    // turned on by a version before version 3 (no X-Wing key pinned): nothing is uploaded until the next unlock pins it
+    await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: undefined });
     media.splice(0, media.length, ...photos(1));
     let run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97]]);
-    // the next unlock pinned the X-Wing key (postQuantum.ts): from now on version 3, which the X-Wing pair opens
+    expect(srv.wraps).toEqual([]);
+    expect(srv.log.filter((l) => l.startsWith("create") || l.startsWith("finalize"))).toEqual([]);
+    expect((await backup.loadStatus()).problem).toBe("Open Cipherfilm and unlock it once to finish setting up the newer encryption. Backup is paused until then.");
+    // the next unlock pinned the X-Wing key (postQuantum.ts): version 3, which the X-Wing pair opens
     await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: b64(s, kem.pk), folders: { cam: { name: "Camera", after: 0 } } });
-    media.splice(0, media.length, ...photos(2).slice(1));
     run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps).toHaveLength(2);
-    const w = unb64(s, srv.wraps[1]);
+    expect(srv.wraps).toHaveLength(1);
+    const w = unb64(s, srv.wraps[0]);
     expect([w[0], w.length]).toEqual([3, 1209]);
     const { openSealedItemKeyV3 } = await import("@crypto/item");
-    expect(openSealedItemKeyV3(s, w, kem, "2".padStart(32, "0")).length).toBe(32);
+    expect(openSealedItemKeyV3(s, w, kem, "1".padStart(32, "0")).length).toBe(32);
+    expect((await backup.loadStatus()).problem).toBeUndefined();
     // the server's /api/me drops kem_pubkey (one that wants version 2 again, or rolled back): nothing is uploaded,
     // the backup says why, and the pin stays
     srv.kem = false;
     await backup.saveConfig({ ...config(b64(s, x.publicKey)), kemPubkey: b64(s, kem.pk), folders: { cam: { name: "Camera", after: 0 } } });
-    media.splice(0, media.length, ...photos(3).slice(2));
+    media.splice(0, media.length, ...photos(2).slice(1));
     srv.log = [];
     run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps).toHaveLength(2);
+    expect(srv.wraps).toHaveLength(1);
     expect(srv.log.filter((l) => l.startsWith("create") || l.startsWith("finalize"))).toEqual([]);
-    expect((await backup.loadStatus()).problem).toBe("The server no longer supports the newer encryption. Backup paused until it does again.");
+    expect((await backup.loadStatus()).problem).toBe("The server doesn't support the newer encryption. Backup is paused until it does.");
     expect((await backup.loadConfig())!.kemPubkey).toBe(b64(s, kem.pk));
   });
 
-  it("with a server from before version 3 and nothing pinned, version 2 as before", async () => {
+  it("with a server from before version 3 and nothing pinned: paused, never version 2", async () => {
     const { session, backup } = await load();
-    const { getSodium, b64, unb64 } = await import("@crypto/sodium");
+    const { getSodium, b64 } = await import("@crypto/sodium");
     const s = await getSodium();
+    srv.kem = false;
     await session.start();
-    await backup.saveConfig(config(b64(s, s.crypto_box_keypair().publicKey)));
+    await backup.saveConfig({ ...config(b64(s, s.crypto_box_keypair().publicKey)), kemPubkey: undefined });
     media.splice(0, media.length, ...photos(1));
     const run = backup.runBackup("app");
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
-    expect(srv.wraps.map((w) => [unb64(s, w)[0], unb64(s, w).length])).toEqual([[2, 97]]);
+    expect(srv.wraps).toEqual([]);
+    expect((await backup.loadStatus()).problem).toBe("The server doesn't support the newer encryption. Backup is paused until it does.");
   });
 
   it("an empty file (0 bytes) is skipped at once and named, and the files after it are backed up", async () => {

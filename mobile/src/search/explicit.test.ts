@@ -75,7 +75,6 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
 vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32), sk: new Uint8Array(32) }) }));
 vi.mock("@crypto/search", () => ({
   openIndexEntry: (_s: unknown, blob: Uint8Array) => dec(blob[0] === 2 ? blob.subarray(1) : blob), // 2: a version 2 entry
-  sealIndexEntry: (_s: unknown, e: unknown) => new TextEncoder().encode(JSON.stringify(e)),
   decryptPeople: () => (st.explicit ? { explicit: true } : {}),
   entryText: (e: { t?: string }) => (e.t ?? "").trim(),
 }));

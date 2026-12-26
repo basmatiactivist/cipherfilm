@@ -1,7 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountMe } from "./test-account";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
-import { decryptMeta, encryptMeta, kemKeyPair, newItemKey, sealItemKey, sealItemKeyV3, wrapItemKey } from "./crypto/item";
+import { decryptMeta, encryptMeta, kemKeyPair, newItemKey, sealItemKeyV3, wrapItemKey } from "./crypto/item";
+import { sealItemKey } from "./crypto/v2fixture";
 
 // Archive and locked folder (edit/folders.ts): the folder is written only inside the encrypted metadata, as its next
 // version, and a locked item never reaches the list the other views read. The server is a stand-in; crypto is real.

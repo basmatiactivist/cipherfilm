@@ -457,7 +457,7 @@ export async function startSearch(library: Item[]) {
     // copy, nor a pin that depends on the user id the server reports). A server whose bundle has no kem_pubkey field
     // can't take version 3: nothing is written then (only searched), never version 2 (docs/CRYPTO.md section 3)
     const refuse = !serverHasKem(me);
-    const sealTo: SealTo = { pk, kemPk: kem!.pk };
+    const sealTo: SealTo = { kemPk: kem!.pk };
     if (refuse) { console.log("search index: the server doesn't offer version 3 entries; not indexing"); todo.length = 0; set({ message: INDEX_PAUSED() }); }
     const work = async () => {
       while (!refuse && todo.length && live()) {
@@ -734,7 +734,6 @@ const RESEAL_BATCH = 20;
  *  seal changes (the server learns nothing new). Stops at once when the library changed, on a lock, offline, or when
  *  another device became the indexer; what is left is done at the next run. */
 export async function resealV2(s: Sodium, items: Item[], cache: Cache, sealTo: SealTo, faces: boolean, live: () => boolean, master: Uint8Array): Promise<"done" | "stopped" | "notIndexer"> {
-  if (!sealTo.kemPk) return "done";
   const todo = v2Entries(items, cache.entries).slice(0, RESEAL_RUN);
   let n = 0, result: "done" | "stopped" | "notIndexer" = "done";
   for (const it of todo) {

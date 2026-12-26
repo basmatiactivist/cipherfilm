@@ -127,6 +127,12 @@ test.describe.serial("accounts", () => {
       await expect(box).toBeChecked({ checked: on });
     };
     await stayUnlocked(true);
+    // the open key is kept a moment after the switch (keep.ts writes it to IndexedDB); a reload right away would come too early
+    await expect.poll(() => page.evaluate(() => new Promise<number>((ok) => {
+      const r = indexedDB.open("cf-keep", 1);
+      r.onsuccess = () => { const q = r.result.transaction("k").objectStore("k").getAllKeys(); q.onsuccess = () => { ok(q.result.length); r.result.close(); }; };
+      r.onerror = () => ok(-1);
+    }))).toBe(1);
     await page.reload();
     await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("heading", { name: "Unlock your library" })).toHaveCount(0);

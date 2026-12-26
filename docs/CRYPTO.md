@@ -181,7 +181,9 @@ link          f = 32 random bytes, only in the URL fragment (/s#base64url(f), 43
               K_L = base, or with a password BLAKE2b-256(key = base, "cipherfilm link password v1" ||
                     Argon2id(32, NFC(password), salt(16), ops, mem))
               access = KDF(K_L, "LINKAUTH", 1); the server stores SHA-256(lookup) and SHA-256(access)
-              wrapped = wrap(K_S, K_L, "wrap/link/key", link_id ":" epoch); owner copy = wrap(f, master, "wrap/link/own", link_id)
+              wrapped = wrap(K_S, K_L, "wrap/link/key", link_id ":" epoch)
+              owner copy = wrap(f || K_L, master, "wrap/link/own", link_id), 105 B (never the password; the first
+                    form, f alone in 73 B, is still read: for a link with a password it has no K_L)
 
 contacts      wrap(pad(JSON, 1024), KDF(master, "CONTACTS", 0), "blob/contacts", user_id)
               {"v": n, "c": {"<user_id>": {"e", "k": b64 sig_pubkey, "at", "ok"}}}; v rises at every write

@@ -7,9 +7,10 @@
 // signing key whose fingerprint the owner signed into the roster: nobody the owner didn't add gets the key, and the
 // server can't swap anyone's key. Someone the server lists whom the roster doesn't name stops the rotation.
 //
-// A link with a password can't get the new key: its key K_L needs the password, which the owner's device doesn't keep
-// (the owner's copy holds only f). Such links are revoked first, and the caller is told how many (see the report in
-// docs/SHARING.md section 4.3).
+// Every link gets the new key under its own K_L, which the owner's copy holds next to f (f || K_L under the master
+// key; the password itself is kept nowhere), so links with a password come along without asking. Only the first,
+// 73-byte owner copy of a link with a password has no K_L: such a link is revoked first, and the caller is told how
+// many (docs/SHARING.md section 4.3).
 import { api, ApiError } from "../api";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { fingerprint, identityPayload, SIGN_LABEL, verify, wipeSigningKeys, type SigningKeys } from "../crypto/sign";
@@ -17,7 +18,7 @@ import {
   decryptShareName, encryptShareName, hash32, MAX_EPOCH, newShareKey, openOwnShareKey, sealGrant, unwrapShareItemKey, wrapOwnShareKey,
   wrapShareItemKey, type Roster,
 } from "../crypto/share";
-import { linkKeyFrom, openLinkOwnerCopy, wrapLinkKey } from "../crypto/link";
+import { LINK_OWNER_COPY_LEN, openLinkOwnerKeys, wrapLinkKey } from "../crypto/link";
 import { mem } from "../state";
 import { loadShares, nextRoster, ownRoster, signingKeysReady, signRoster, type ShareMemberOut, type ShareOut } from "./linkowner";
 
@@ -73,15 +74,21 @@ export function memberKemKey(s: Sodium, m: ShareMemberOut, rosterFp: Uint8Array)
   return kem;
 }
 
+/** Whether an owner copy is the f || K_L form (105 bytes); the length alone tells, nothing is opened. */
+const hasLinkKey = (s: Sodium, ownerCopy: string): boolean => {
+  try { return unb64(s, ownerCopy).length === LINK_OWNER_COPY_LEN; } catch { return false; }
+};
+
 /** One go at the new key; throws "again" when the share changed under it (the caller starts over). */
 async function once(s: Sodium, keys: SigningKeys, master: Uint8Array, ownerId: string, id: string, io: RotateApi): Promise<{ droppedLinks: number }> {
   let sh = await io.share(id);
   if (!sh) throw new RotationError("This album isn't shared any more.");
   if (!sh.needs_rotation && !sh.next_epoch) return { droppedLinks: 0 };
   let prev = ownRoster(s, keys, sh, ownerId);
-  // links with a password can't be carried over (see above): revoked first, each with its own roster
+  // every link's owner copy holds its K_L (f || K_L), so links with a password come along too. Only the first,
+  // 73-byte form of a link with a password (f alone) can't: such a link is revoked first, with its own roster.
   let dropped = 0;
-  for (const l of (sh.links ?? []).filter((x) => x.has_password)) {
+  for (const l of (sh.links ?? []).filter((x) => x.has_password && !hasLinkKey(s, x.owner_copy))) {
     const next = nextRoster(prev, { links: prev.links.filter((x) => x.linkId !== l.id) });
     await io.revokeLink(id, l.id, signRoster(s, keys, next));
     prev = next;
@@ -114,11 +121,15 @@ async function once(s: Sodium, keys: SigningKeys, master: Uint8Array, ownerId: s
     const rlinks: Roster["links"] = [];
     for (const l of sh.links ?? []) {
       const entry = prev.links.find((x) => x.linkId === l.id);
-      if (!entry || l.has_password) throw new RotationError("The links of this album changed meanwhile. Try again.");
-      const f = openLinkOwnerCopy(s, unb64(s, l.owner_copy), master, l.id);
-      const kl = linkKeyFrom(s, f);
-      const wrapped = wrapLinkKey(s, newKey, kl, l.id, epoch);
-      s.memzero(f); s.memzero(kl);
+      if (!entry || entry.hasPassword !== l.has_password) throw new RotationError("The links of this album changed meanwhile. Try again.");
+      let ks: { f: Uint8Array; linkKey: Uint8Array };
+      try {
+        ks = openLinkOwnerKeys(s, unb64(s, l.owner_copy), master, l.id, l.has_password);
+      } catch {
+        throw new RotationError("A link of this album couldn't be opened with your key. Revoke it, then try again.");
+      }
+      const wrapped = wrapLinkKey(s, newKey, ks.linkKey, l.id, epoch);
+      s.memzero(ks.f); s.memzero(ks.linkKey);
       links[l.id] = b64(s, wrapped);
       rlinks.push({ ...entry, keyHash: hash32(s, wrapped) });
     }
@@ -159,7 +170,7 @@ async function once(s: Sodium, keys: SigningKeys, master: Uint8Array, ownerId: s
   }
 }
 
-/** Gives the share a new key if one is due; returns how many links with a password had to go. */
+/** Gives the share a new key if one is due; returns how many links with a password had to go (only old owner copies). */
 export async function rotateShare(id: string, io: RotateApi = serverApi): Promise<{ droppedLinks: number }> {
   const master = mem.masterKey, me = mem.me;
   if (!master || !me) throw new Error("Unlock your library first.");

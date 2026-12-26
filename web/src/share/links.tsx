@@ -1,7 +1,9 @@
 // The owner's link management (docs/SHARING.md section 4): a dialog to make a link for an album or for photos picked in
 // the library, with an optional expiry and password; the album's links with Copy and Revoke; and the list of all of
 // the account's links for Account › Shared links. Exported for the album's owner menu, which the shared-album work
-// (WP3/WP4) builds: it opens <LinksDialog target={{ kind: "album", … }} />.
+// (WP3/WP4) builds: it opens <LinksDialog target={{ kind: "album", … }} />, or shows linksPanel in the owner's people
+// panel (share/ui.tsx's setLinksPanel slot: setLinksPanel(linksPanel)).
+import type { VNode } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { Loader, Loading } from "../loader";
@@ -201,6 +203,29 @@ export function LinksDialog(p: { target: LinkTarget; onClose: () => void }) {
     </dialog>
   );
 }
+
+/** An album's links inline, for the owner's people panel of a shared album: the list, and a new link. */
+export function AlbumLinksPanel(p: { album: { id: string; name: string }; items?: Item[]; onChanged?: () => void }) {
+  const [made, setMade] = useState("");
+  const [making, setMaking] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const target: LinkTarget = { kind: "album", album: p.album, items: p.items ?? [] };
+  return (
+    <section class="linkspanel" aria-labelledby={`links-${p.album.id}`}>
+      <h3 id={`links-${p.album.id}`}><Icon name="link" size={18} />Links</h3>
+      <p class="small">People without an account can view and download what a link shows.</p>
+      <LinkList shareId={p.album.id} refresh={refresh} empty="No links to this album yet." onChanged={p.onChanged} />
+      {made ? <MadeLink url={made} onAnother={() => { setMade(""); setMaking(true); }} /> :
+        making ? <NewLinkForm target={target} onMade={(u) => { setMade(u); setMaking(false); setRefresh((n) => n + 1); p.onChanged?.(); }} /> :
+          <div class="row"><button class="btn" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
+    </section>
+  );
+}
+
+/** The shape of share/ui.tsx's setLinksPanel slot (WP3): a shared album's links in its owner's people panel. Its
+ *  share is already shared, so no photos are needed to make a link. */
+export const linksPanel = (share: { id: string; name: string }, done: () => void): VNode =>
+  <AlbumLinksPanel album={{ id: share.id, name: share.name }} onChanged={done} />;
 
 /** Account › Shared links: every link the account made, albums and selections. Loaded when opened (the same markup
  *  as the Account page's other accordions). */

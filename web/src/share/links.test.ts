@@ -8,11 +8,11 @@ import { encryptSegment } from "../crypto/file";
 import { kemKeyPair } from "../crypto/sealed";
 import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL } from "../crypto/sign";
 import { decodeRoster, hash32, openGrant, openOwnShareKey, sealGrant, unwrapShareItemKey, wrapShareItemKey, ROLE } from "../crypto/share";
-import { parseLinkFragment } from "../crypto/link";
+import { linkKey, linkKeyFrom, parseLinkFragment, wrapLinkOwnerCopy } from "../crypto/link";
 import { mem, type Me } from "../state";
 import type { Item } from "../items";
 import { TestServer } from "./testserver";
-import { createAlbumLink, createSelectionLink, linkAddress, loadMyLinks, nextRoster, revokeLink, signingKeysReady, signRoster } from "./linkowner";
+import { createAlbumLink, createSelectionLink, linkAddress, loadMyLinks, nextRoster, ownerLinkKey, revokeLink, signingKeysReady, signRoster } from "./linkowner";
 import { rotateShare, RotationError, serverApi } from "./rotate";
 import { findLink, LinkError, listItems, openLink, originalBytes, previewBytes, thumbsBatch } from "./linkclient";
 
@@ -197,7 +197,7 @@ async function addMember(shareId: string) {
 }
 
 describe("revoking an album link gives the album a new key", () => {
-  test("other links and members get the new key; the revoked one and links with a password stop", async () => {
+  test("other links (with a password too) and members get the new key; the revoked one stops", async () => {
     const album = { id: "c".repeat(32), name: "Summer" };
     const photos = [item(), item()];
     const gone = await createAlbumLink(album, photos, { days: 7 });
@@ -207,12 +207,18 @@ describe("revoking an album link gives the album a new key", () => {
     const oldHolder = await holder(gone.url);
 
     const progress: string[] = [];
-    expect(await revokeLink(album.id, gone.linkId, (t) => progress.push(t))).toEqual({ rotated: true, droppedLinks: 1 });
+    expect(await revokeLink(album.id, gone.linkId, (t) => progress.push(t))).toEqual({ rotated: true, droppedLinks: 0 });
     expect(progress).toEqual(["Securing the album…"]);
     const sh = srv.shares.get(album.id)!;
     expect(sh.epoch).toBe(2);
     expect(sh.needs_rotation).toBe(false);
-    expect([...sh.links.keys()]).toEqual([kept.linkId]);
+    expect([...sh.links.keys()].sort()).toEqual([withPw.linkId, kept.linkId].sort());
+    // the link with a password came along from the owner's copy (f || K_L), and still wants its password
+    expect(unb64(s, sh.links.get(withPw.linkId)!.owner_copy)).toHaveLength(105);
+    const p = await holder(withPw.url, "secret pw");
+    expect(p.link.epoch).toBe(2);
+    expect(p.items.filter((i) => !i.broken).length).toBe(2);
+    await expect(holder(withPw.url, "secret pX")).rejects.toMatchObject({ problem: "wrong" });
     // the link that stays opens at the new epoch; every photo's key opens under the new album key
     const k = await holder(kept.url);
     expect(k.link.epoch).toBe(2);
@@ -225,10 +231,37 @@ describe("revoking an album link gives the album a new key", () => {
     await expect(listItems(oldHolder.link)).rejects.toMatchObject({ problem: "ended" });
     const [id, row] = [...sh.rows][0];
     expect(() => unwrapShareItemKey(s, unb64(s, row.key_wrap), oldHolder.link.shareKey, album.id, 1, id)).toThrow();
-    await expect(findLink(s, parseLinkFragment(s, new URL(withPw.url).hash)!)).rejects.toMatchObject({ problem: "gone" });
     // the roster the owner signed lists exactly what is left
     const r = decodeRoster(unb64(s, sh.roster));
-    expect([r.epoch, r.members.map((x) => x.userId), r.links.map((x) => x.linkId)]).toEqual([2, [MEMBER], [kept.linkId]]);
+    expect([r.epoch, r.members.map((x) => x.userId), r.links.map((x) => x.linkId).sort()]).toEqual([2, [MEMBER], [withPw.linkId, kept.linkId].sort()]);
+    expect(r.links.find((x) => x.linkId === withPw.linkId)!.hasPassword).toBe(true);
+  });
+
+  test("a link with a password whose owner copy is the first form (f alone) is revoked first, and counted", async () => {
+    const album = { id: "c".repeat(32), name: "Summer" };
+    const gone = await createAlbumLink(album, [item()], { days: 7 });
+    const old = await createAlbumLink(album, [], { days: 7, password: "secret pw" });
+    const kept = await createAlbumLink(album, [], { days: 0 });
+    const l = srv.shares.get(album.id)!.links.get(old.linkId)!;
+    l.owner_copy = b64(s, wrapLinkOwnerCopy(s, parseLinkFragment(s, new URL(old.url).hash)!, master, old.linkId));
+    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 1 });
+    const sh = srv.shares.get(album.id)!;
+    expect([sh.epoch, [...sh.links.keys()]]).toEqual([2, [kept.linkId]]);
+    await expect(findLink(s, parseLinkFragment(s, new URL(old.url).hash)!)).rejects.toMatchObject({ problem: "gone" });
+  });
+
+  test("ownerLinkKey (the shape of the shared-album rotation's link hook) gives K_L from either form", async () => {
+    const album = { id: "c".repeat(32), name: "Summer" };
+    const a = await createAlbumLink(album, [item()], { days: 7, password: "secret pw" });
+    const b = await createAlbumLink(album, [], { days: 7 });
+    const raw = (id: string) => { const x = srv.shares.get(album.id)!.links.get(id)!; return { id, has_password: !!x.kdf, owner_copy: x.owner_copy }; };
+    const fa = parseLinkFragment(s, new URL(a.url).hash)!;
+    const x = srv.shares.get(album.id)!.links.get(a.linkId)!;
+    const kla = await linkKey(s, fa, "secret pw", x.kdf as never);
+    expect(b64(s, await ownerLinkKey(s, raw(a.linkId)))).toBe(b64(s, kla));
+    expect(b64(s, await ownerLinkKey(s, raw(b.linkId)))).toBe(b64(s, linkKeyFrom(s, parseLinkFragment(s, new URL(b.url).hash)!)));
+    x.owner_copy = b64(s, wrapLinkOwnerCopy(s, fa, master, a.linkId));
+    await expect(ownerLinkKey(s, raw(a.linkId))).rejects.toThrow(/older version/);
   });
 
   test("photos added under the old key meanwhile get the new one before the commit goes through", async () => {

@@ -14,7 +14,7 @@ import {
   sharedMetaOf, wrapOwnShareKey, wrapShareItemKey, type Roster, type RosterLink, type ShareKind,
 } from "../crypto/share";
 import {
-  linkAccess, linkKey, linkLookup, linkUrl, newLinkKdf, newLinkSecret, openLinkOwnerCopy, wrapLinkKey, wrapLinkOwnerCopy,
+  linkAccess, linkKey, linkLookup, linkUrl, newLinkKdf, newLinkSecret, openLinkOwnerCopy, openLinkOwnerKeys, wrapLinkKey, wrapLinkOwnerCopy,
 } from "../crypto/link";
 import { mem, type Me } from "../state";
 import type { Item } from "../items";
@@ -166,6 +166,25 @@ export async function linkAddress(shareId: string, linkId: string): Promise<stri
   }
 }
 
+/**
+ * The key a link's holders open K_S with, from the owner's copy (f || K_L; the first form: f alone, made into K_L for a
+ * link without a password). The shape of shares.ts's setLinkKeyForEpoch (WP3): setLinkKeyForEpoch(ownerLinkKey). A
+ * link with a password in the first form throws: it has to be revoked and made again.
+ */
+export async function ownerLinkKey(s: Sodium, link: { id: string; has_password: boolean; owner_copy: string }): Promise<Uint8Array> {
+  const { master } = need();
+  let ks: { f: Uint8Array; linkKey: Uint8Array };
+  try {
+    ks = openLinkOwnerKeys(s, unb64(s, link.owner_copy), master, link.id, link.has_password);
+  } catch {
+    throw new Error(link.has_password
+      ? "This album has a link with a password made by an older version, which can't get the new key. Revoke the link and make a new one."
+      : "A link of this album couldn't be opened with your key. Revoke it, then try again.");
+  }
+  s.memzero(ks.f);
+  return ks.linkKey;
+}
+
 // ---- making ----
 
 /** What a photo adds to a share: its key under the share key, the shared copy of its metadata, whether the original
@@ -217,7 +236,7 @@ async function addLink(s: Sodium, keys: SigningKeys, master: Uint8Array, shareId
     const link: RosterLink = { linkId: id, keyHash: hash32(s, wrapped), expiresAt, hasPassword: !!kdf };
     await api("POST", `/api/shares/${shareId}/links`, {
       id, lookup: b64(s, linkLookup(s, f)), access: b64(s, linkAccess(s, kl)), kdf, wrapped_key: b64(s, wrapped),
-      owner_copy: b64(s, wrapLinkOwnerCopy(s, f, master, id)), expires_at: expiresAt, ...signRoster(s, keys, nextRoster(prev, { links: [...prev.links, link] })),
+      owner_copy: b64(s, wrapLinkOwnerCopy(s, f, master, id, undefined, kl)), expires_at: expiresAt, ...signRoster(s, keys, nextRoster(prev, { links: [...prev.links, link] })),
     });
     return { url: linkUrl(s, location.origin, f), id };
   } finally {
@@ -299,7 +318,7 @@ export async function createAlbumLink(album: { id: string; name: string }, items
  * Revokes a link: the server deletes it and ends its sessions at once. A selection's last link takes the selection
  * with it. An album link's holders had the album key, so the album then gets a new one (rotate.ts), right away.
  * rotated false: the new key couldn't be made now (it is tried again with the next link change); droppedLinks: links
- * with a password that had to go with the new key.
+ * with a password whose owner copy is of the first form (no K_L), which had to go with the new key.
  */
 export async function revokeLink(shareId: string, linkId: string, onProgress?: (text: string) => void): Promise<{ rotated: boolean; droppedLinks: number }> {
   const { master, me } = need();

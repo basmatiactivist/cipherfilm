@@ -7,7 +7,7 @@ import { b64, getSodium, Sodium, unb64 } from "./sodium";
 import { CTX, subkey } from "./kdf";
 import {
   checkLinkKdf, linkAccess, linkKey, linkKeyFrom, linkLookup, linkUrl, newLinkKdf, newLinkSecret, openLinkKey, openLinkOwnerCopy,
-  parseLinkFragment, wrapLinkKey, wrapLinkOwnerCopy,
+  parseLinkFragment, wrapLinkKey, wrapLinkOwnerCopy, LINK_OWNER_COPY_LEN, openLinkOwnerKeys,
 } from "./link";
 
 const all = JSON.parse(readFileSync(new URL("../../../tools/decrypt/testdata/sharing.json", import.meta.url), "utf8"));
@@ -72,6 +72,19 @@ describe("link keys", () => {
     expect(hex(openLinkOwnerCopy(s, o, m, LINK))).toBe(hex(f));
     expect(() => openLinkOwnerCopy(s, o, m, "4".repeat(32))).toThrow();
     expect(() => openLinkOwnerCopy(s, o, s.randombytes_buf(32), LINK)).toThrow();
+    // f || K_L: what every link is made with now; the password is never in it
+    const pkl = s.randombytes_buf(32); // stands for a K_L made with a password
+    const o2 = wrapLinkOwnerCopy(s, f, m, LINK, undefined, pkl);
+    expect(o2.length).toBe(LINK_OWNER_COPY_LEN);
+    expect(hex(openLinkOwnerCopy(s, o2, m, LINK))).toBe(hex(f));
+    const ks = openLinkOwnerKeys(s, o2, m, LINK, true);
+    expect([hex(ks.f), hex(ks.linkKey)]).toEqual([hex(f), hex(pkl)]);
+    expect(() => openLinkOwnerKeys(s, o2, m, "4".repeat(32), true)).toThrow();
+    expect(() => openLinkOwnerKeys(s, o2, s.randombytes_buf(32), LINK, true)).toThrow();
+    // the first form: K_L made from f for a link without a password, refused for one with
+    expect(hex(openLinkOwnerKeys(s, o, m, LINK, false).linkKey)).toBe(hex(kl));
+    expect(() => openLinkOwnerKeys(s, o, m, LINK, true)).toThrow(/no link key/);
+    expect(() => wrapLinkOwnerCopy(s, f, m, LINK, undefined, new Uint8Array(31))).toThrow();
     // the owner copy isn't a link key and the other way round: different labels
     expect(() => openLinkKey(s, wrapLinkOwnerCopy(s, K, kl, LINK), kl, LINK, 2)).toThrow();
   });
@@ -116,6 +129,9 @@ describe("vectors (tools/decrypt/testdata/sharing.json, link)", () => {
       expect(hex(openLinkKey(s, unb64(s, l.wrapped_key), kl, l.link_id, epoch))).toBe(all.share.share_key);
       expect(b64(s, wrapLinkOwnerCopy(s, f, master(), l.link_id, seq(n, 24)))).toBe(l.owner_copy);
       expect(hex(openLinkOwnerCopy(s, unb64(s, l.owner_copy), master(), l.link_id))).toBe(l.f);
+      expect(b64(s, wrapLinkOwnerCopy(s, f, master(), l.link_id, seq(n + 0x10, 24), kl))).toBe(l.owner_copy_kl);
+      const ks = openLinkOwnerKeys(s, unb64(s, l.owner_copy_kl), master(), l.link_id, name === "password");
+      expect([hex(ks.f), hex(ks.linkKey)]).toEqual([l.f, l.k_l]);
       if (name === "password") await expect(linkKey(s, f, l.password + "!", l.kdf).then(hex)).resolves.not.toBe(l.k_l);
     }, 30_000);
   }

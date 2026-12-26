@@ -68,16 +68,17 @@ type shareVectors struct {
 }
 
 type linkVector struct {
-	F          string `json:"f"`
-	LinkID     string `json:"link_id"`
-	Lookup     string `json:"lookup"`
-	Base       string `json:"base"`
-	KL         string `json:"k_l"`
-	Access     string `json:"access"`
-	WrappedKey string `json:"wrapped_key"`
-	OwnerCopy  string `json:"owner_copy"`
-	Password   string `json:"password"`
-	KDF        *struct {
+	F           string `json:"f"`
+	LinkID      string `json:"link_id"`
+	Lookup      string `json:"lookup"`
+	Base        string `json:"base"`
+	KL          string `json:"k_l"`
+	Access      string `json:"access"`
+	WrappedKey  string `json:"wrapped_key"`
+	OwnerCopy   string `json:"owner_copy"`
+	OwnerCopyKL string `json:"owner_copy_kl"`
+	Password    string `json:"password"`
+	KDF         *struct {
 		Salt string `json:"salt"`
 		Ops  uint32 `json:"ops"`
 		Mem  uint32 `json:"mem"`
@@ -305,8 +306,11 @@ func TestShareLinks(t *testing.T) {
 		if k, err := openLinkKey(w, kl, lv.LinkID, all.Share.Epoch); err != nil || !bytes.Equal(k, ks) {
 			t.Fatalf("%s: wrapped key (%v)", name, err)
 		}
-		if g, err := openLinkOwnerCopy(sgB64(t, lv.OwnerCopy), master, lv.LinkID); err != nil || !bytes.Equal(g, f) {
+		if g, k, err := openLinkOwnerCopy(sgB64(t, lv.OwnerCopy), master, lv.LinkID); err != nil || !bytes.Equal(g, f) || k != nil {
 			t.Fatalf("%s: owner copy (%v)", name, err)
+		}
+		if g, k, err := openLinkOwnerCopy(sgB64(t, lv.OwnerCopyKL), master, lv.LinkID); err != nil || !bytes.Equal(g, f) || !bytes.Equal(k, kl) {
+			t.Fatalf("%s: owner copy with K_L (%v)", name, err)
 		}
 		if _, err := openLinkKey(w, kl, lv.LinkID, all.Share.Epoch+1); err == nil {
 			t.Fatalf("%s: wrapped key opened for another epoch", name)
@@ -314,7 +318,7 @@ func TestShareLinks(t *testing.T) {
 		if _, err := openLinkKey(w, kl, all.Share.ShareID, all.Share.Epoch); err == nil {
 			t.Fatalf("%s: wrapped key opened for another link", name)
 		}
-		if _, err := openLinkOwnerCopy(sgB64(t, lv.OwnerCopy), kl, lv.LinkID); err == nil {
+		if _, _, err := openLinkOwnerCopy(sgB64(t, lv.OwnerCopy), kl, lv.LinkID); err == nil {
 			t.Fatalf("%s: owner copy opened without the master key", name)
 		}
 		if lv.KDF != nil {

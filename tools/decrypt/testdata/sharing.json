@@ -130,7 +130,8 @@
       "k_l": "97017f2be0e4c425ed82ae584d85a126b8f17b9910e07e6d099431de971ab102",
       "access": "fb2e676dc7aabb319151f06aecca62c437104055e8dbff65a442238c4a2717e5",
       "wrapped_key": "AQYNFBsiKTA3PkVMU1phaG92fYSLkpmgp1EDzILLHwiPdMq_qL0NezgA5t_be1KWyYolo9B9s_W1NJWjbfTmpTgDyDJSyhXTMA",
-      "owner_copy": "AQkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqtUPs5lkIunD8MgOEANvw44uITRzcqyFw_0FmtHl7A_0vhESu47PZX2n1qTeSY82Kw"
+      "owner_copy": "AQkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqtUPs5lkIunD8MgOEANvw44uITRzcqyFw_0FmtHl7A_0vhESu47PZX2n1qTeSY82Kw",
+      "owner_copy_kl": "ARkgJy41PENKUVhfZm10e4KJkJeepayzukw-xKdQVoH3FHwzTxEehSdWJYctgTakuK9-D2n_QXgSKhX3Ab8NV9qG-Fv8mUhsG4iuT3rXKMgNYDy94m-uZb1IpUjy69Ic6ivrRTlGiVm4"
     },
     "password": {
       "f": "f1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3ca",
@@ -142,6 +143,7 @@
       "access": "ecfca2e4649512716d264f33ab3e14395d39ec5ed117cb1a754ac13c4d0c0b69",
       "wrapped_key": "AQcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqEnegkbfYGQTw5CGNWKLFbhmRexZ2TXGd4XnstdUKm8T2oP9lvfYztck4-0jkgryTg",
       "owner_copy": "AQoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq3xFJ3rJXnokmFIr6y18EMJTtNlRLfIClpIeYdLozspuaDrzGBPRE0v466ErtpuToQ",
+      "owner_copy_kl": "ARohKC82PURLUllgZ251fIOKkZifpq20u-8W7v5XkaRlOQokK1SFbPJLVsMqJ_mJPYmbXcalwEyszt6Gy0rHihRTcT5cbjVw0UK1sRRKTMYmu0joxeLsZ5ocWXMj6W73Ri29YHJZsKh4",
       "password": "Sommer im Garten ü",
       "kdf": {
         "salt": "MTg_Rk1UW2JpcHd-hYyTmg",

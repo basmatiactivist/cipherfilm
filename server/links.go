@@ -401,7 +401,7 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	lookup, access := digest32(req.Lookup), digest32(req.Access)
 	now := a.now()
 	if !idRe.MatchString(req.ID) || lookup == "" || access == "" || (req.KDF != nil && !req.KDF.valid()) ||
-		checkLen(req.WrappedKey, wrappedLen) != nil || checkLen(req.OwnerCopy, wrappedLen) != nil ||
+		checkLen(req.WrappedKey, wrappedLen) != nil || (checkLen(req.OwnerCopy, ownerCopyLen) != nil && checkLen(req.OwnerCopy, wrappedLen) != nil) ||
 		req.ExpiresAt < 0 || (req.ExpiresAt != 0 && (req.ExpiresAt <= now.Unix() || req.ExpiresAt > now.Add(maxLinkExpiry).Unix())) {
 		fail(w, 400, "invalid request")
 		return

@@ -6,6 +6,7 @@ import * as auth from "./auth";
 import { mem } from "./state";
 import { mapProvider, mapProviderLong, PRIVACY_URL, setMapOn, useMapOn } from "./map/consent";
 import { setMemoriesOn, useMemoriesOn } from "./memories/setting";
+import { keepOn, onKeepChange } from "./keep";
 import { openReviewsMenu } from "./memories/reviews";
 import { browserAlertsPossible, setBrowserAlerts, useBrowserAlerts } from "./noticeAlerts";
 import { Loader, Loading } from "./loader";
@@ -197,6 +198,7 @@ export function Account({ open }: { open?: string }) {
       <SigninPasskeysPanel open={open === "signin"} />
       <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />
       <ChangePassword open={open === "password" || changed} changed={changed} onKey={(k) => { setChanged(false); setPwKit(k); }} />
+      <ReloadPanel />
       <DevicesPanel open={open === "devices"} />
       <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
@@ -229,6 +231,18 @@ function MemoriesPanel() {
       <h3>Custom reviews</h3>
       <p class="hint">A search you save, played as a story daily, weekly or monthly, with other photos each time. Shared by your devices, encrypted so the server can't read it.</p>
       <div class="row"><button class="btn secondary" onClick={openReviewsMenu}>Custom reviews…</button></div>
+    </Acc>
+  );
+}
+
+/** Staying unlocked across a reload of the tab (keep.ts): off unless chosen, for this browser only. */
+function ReloadPanel() {
+  const [on, setOn] = useState(keepOn);
+  useEffect(() => onKeepChange(() => setOn(keepOn())), []);
+  return (
+    <Acc icon="lock" title="Reload" sub={on ? "Stays unlocked in this browser" : "Asks for the password"}>
+      <label class="check"><input type="checkbox" checked={on} onChange={(e) => void auth.setStayUnlocked((e.target as HTMLInputElement).checked)} /> Stay unlocked when this tab reloads</label>
+      <p class="hint">Otherwise a reload asks for your password again. While on, the browser stores your key, encrypted, on this computer; leave it off on a shared computer. Only this browser, not your other devices.</p>
     </Acc>
   );
 }

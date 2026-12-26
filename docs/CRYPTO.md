@@ -153,8 +153,11 @@ Failure policy: any AEAD failure aborts decryption for that object, nothing is r
 
 ## 6. Session key storage (web)
 
-`masterKey` lives in the page's memory (`web/src/state.ts`, on the main thread), never in storage in the clear. To
-survive a reload of the same tab (`web/src/keep.ts`), it is encrypted at unlock with AES-256-GCM under a random,
+`masterKey` lives in the page's memory (`web/src/state.ts`, on the main thread), never in storage in the clear. By
+default a reload asks for the password again and nothing below is written. Only when "Stay unlocked when this tab
+reloads" is switched on under Account › Reload (a choice of this browser, stored in its `localStorage` as
+`cf-keep-reload`, never sent to the server; off unless chosen, also for browsers that kept keys before the setting
+existed) does the key survive a reload of the same tab (`web/src/keep.ts`): it is encrypted at unlock with AES-256-GCM under a random,
 non-extractable WebCrypto key made for that tab and unlock and kept in IndexedDB under a random id (the user id as
 associated data). The ciphertext stays in the page's memory and is written to that tab's `sessionStorage` only on
 pagehide; the next page takes it out at once, deletes that AES key, and checks that the key opens the account's private
@@ -169,6 +172,13 @@ holds (tabs closed while unlocked) and deletes those still unheld 30 seconds lat
 tab can take its own first. A key that is still being stored when the tab locks is deleted. Limit: a tab closed
 or a browser quit while unlocked leaves its key and ciphertext on disk until 30 seconds after the next page of the app starts
 (docs/THREAT_MODEL.md).
+
+While the setting is off, unlocking keeps nothing, pagehide writes nothing (and removes a slot that is there), a page
+finding a slot refuses it and deletes its AES key, and every page start deletes the `sessionStorage` slot and all AES
+keys in IndexedDB, so what an earlier version or an earlier choice left behind goes at the next page of the app.
+Switching it off deletes this tab's slot and every tab's AES key at once; the other open tabs see the change (storage
+event) and drop the key they hold in memory. Switching it on keeps the key that is open now, so the next reload already
+finds it.
 
 ## 7. Randomness and memory hygiene
 

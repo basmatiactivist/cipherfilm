@@ -3,6 +3,7 @@ import sodium from "libsodium-wrappers-sumo";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pw } from "./creds";
+import { stayUnlockedOnReload } from "./nav";
 
 // Search by what is in a photo: the Android app stores an image vector per photo in the index, sealed to the
 // account's public key. Here two photos get the text vectors of "dog" and "city at night" (LAION's ViT-B/32, the one
@@ -55,6 +56,7 @@ test.describe.serial("search by what is in a photo", () => {
   test("the words become a vector in the browser and rank the photo that shows them first", async ({ browser }) => {
     test.setTimeout(180_000);
     const ctx = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+    await stayUnlockedOnReload(ctx);
     const page = await ctx.newPage();
     await signIn(page);
 
@@ -67,7 +69,7 @@ test.describe.serial("search by what is in a photo", () => {
     for (const [i, v] of [REF["dog"], REF["city at night"], mix.map((x) => x / norm)].entries()) await putEntry(page, me, items[i].id, "laionb32/1", v);
 
     // a fresh sign-in reads the index; the settings say what can be searched
-    await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
+    await page.reload(); // stays unlocked: switched on for this browser above, the tab keeps the key (web/src/keep.ts)
     await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     const all = await page.locator("button.tile").count();
     const search = page.getByLabel("Search your photos");
@@ -144,6 +146,7 @@ test.describe.serial("search by what is in a photo", () => {
     const allow = (on: boolean) => admin.request.patch(`/api/admin/users/${carolId}`, { headers: { "X-CSRF-Token": am.csrf }, data: { nsfw: on } });
 
     const ctx = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+    await stayUnlockedOnReload(ctx);
     const page = await ctx.newPage();
     await signIn(page);
     const me = await (await page.request.get("/api/me")).json();
@@ -201,6 +204,7 @@ test.describe.serial("search by what is in a photo", () => {
   test("text in photos and combined search: words the indexing device read are found, filters show as chips", async ({ browser }) => {
     test.setTimeout(180_000);
     const ctx = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+    await stayUnlockedOnReload(ctx);
     const page = await ctx.newPage();
     await signIn(page);
     const me = await (await page.request.get("/api/me")).json();
@@ -310,6 +314,7 @@ test.describe.serial("item keys sealed to the account", () => {
     test.setTimeout(120_000);
     await sodium.ready;
     const ctx = await browser.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+    await stayUnlockedOnReload(ctx);
     const page = await ctx.newPage();
     await signIn(page);
     // the browser sets the account's X-Wing public key after unlocking: 1216 bytes
@@ -324,7 +329,7 @@ test.describe.serial("item keys sealed to the account", () => {
     expect((await storedKey(page, v3)).length).toBe(1209);
     expect((await storedKey(page, v2))[0]).toBe(2);
 
-    await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
+    await page.reload(); // stays unlocked: switched on for this browser above, the tab keeps the key (web/src/keep.ts)
     await expect(page.getByRole("button", { name: "Open sealed-v3.png, no preview" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: "Open sealed-v2.png, no preview" })).toBeVisible();
     await expect(page.locator(`button.tile[data-id="${v3}"]`)).toHaveCount(1);

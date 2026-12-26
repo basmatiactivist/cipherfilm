@@ -26,6 +26,7 @@ describe("what a reload keeps on disk", () => {
   const master = new Uint8Array(32).fill(7);
   let records: Map<string, KeptRecord>;
   let session: Map<string, string>;
+  let local: Map<string, string>;
   let held: Set<string>;
   let nav = "reload";
 
@@ -51,12 +52,18 @@ describe("what a reload keeps on disk", () => {
   beforeEach(() => {
     records = new Map();
     session = new Map();
+    local = new Map([["cf-keep-reload", "1"]]); // switched on under Account (the tests of the default are below)
     held = new Set();
     nav = "reload";
     vi.stubGlobal("sessionStorage", {
       getItem: (k: string) => session.get(k) ?? null,
       setItem: (k: string, v: string) => { session.set(k, v); },
       removeItem: (k: string) => { session.delete(k); },
+    });
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => local.get(k) ?? null,
+      setItem: (k: string, v: string) => { local.set(k, v); },
+      removeItem: (k: string) => { local.delete(k); },
     });
     vi.stubGlobal("navigator", {
       locks: {
@@ -181,5 +188,111 @@ describe("what a reload keeps on disk", () => {
     await a.keepKey("u2", master);
     await a.forgetKeptForGood();
     expect(records.size).toBe(0);
+  });
+
+  // ---- "Stay unlocked when this tab reloads" (Account): off unless chosen ----
+
+  it("is off unless chosen, also for a browser that kept keys before the setting existed", async () => {
+    local.clear();
+    expect((await page()).keepOn()).toBe(false);
+    local.set("cf-keep-reload", "0");
+    expect((await page()).keepOn()).toBe(false);
+  });
+
+  it("off: nothing is kept at unlock or written when the page goes away, and a reload asks for the password", async () => {
+    local.clear();
+    const a = await page();
+    await a.keepKey(user, master);
+    a.onPageHide();
+    expect(records.size).toBe(0);
+    expect(session.size).toBe(0);
+    closeAllBut();
+    expect(await (await page()).keptKey(user)).toBeNull();
+  });
+
+  it("after the update (off): what the earlier version kept is deleted at once and not used", async () => {
+    const old = await page(); // the earlier version kept the key without asking
+    await old.keepKey(user, master);
+    old.onPageHide();
+    expect(session.size).toBe(1);
+    expect(records.size).toBe(1);
+    closeAllBut();
+    local.clear(); // the new version: off
+    const b = await page();
+    b.dropIfOff(); // what the page does when it starts
+    await settle();
+    expect(session.size).toBe(0);
+    expect(records.size).toBe(0);
+    expect(await b.keptKey(user)).toBeNull();
+  });
+
+  it("off: keptKey refuses and deletes a slot it finds, also when the page start didn't", async () => {
+    const old = await page();
+    await old.keepKey(user, master);
+    old.onPageHide();
+    closeAllBut();
+    local.clear();
+    const b = await page();
+    expect(await b.keptKey(user)).toBeNull();
+    expect(session.size).toBe(0);
+    expect(records.size).toBe(0);
+  });
+
+  it("on: keeps as before", async () => {
+    const a = await page();
+    expect(a.keepOn()).toBe(true);
+    a.dropIfOff(); // does nothing when on
+    await a.keepKey(user, master);
+    a.onPageHide();
+    closeAllBut();
+    const b = await page();
+    b.dropIfOff();
+    expect(await b.keptKey(user)).toEqual(master);
+  });
+
+  it("switching off deletes what is kept: this tab's key, every tab's AES key, and a slot already written", async () => {
+    const other = await page();
+    await other.keepKey(user, master);
+    const a = await page();
+    await a.keepKey(user, master);
+    a.onPageHide(); // a slot is there (say, the page was kept in the back-forward cache and came back)
+    expect(session.size).toBe(1);
+    const seen = vi.fn();
+    const off = a.onKeepChange(seen);
+    a.setKeepOn(false);
+    await settle();
+    expect(local.has("cf-keep-reload")).toBe(false);
+    expect(seen).toHaveBeenCalledTimes(1);
+    off();
+    expect(session.size).toBe(0);
+    expect(records.size).toBe(0);
+    a.onPageHide(); // and nothing is written afterwards
+    expect(session.size).toBe(0);
+    closeAllBut();
+    expect(await (await page()).keptKey(user)).toBeNull();
+  });
+
+  it("switching off while a key is still being kept keeps nothing", async () => {
+    const a = await page();
+    const p = a.keepKey(user, master);
+    local.clear(); // another tab switched it off in that moment
+    await p;
+    await settle();
+    a.onPageHide();
+    expect(records.size).toBe(0);
+    expect(session.size).toBe(0);
+  });
+
+  it("switching on again keeps from the next unlock", async () => {
+    local.clear();
+    const a = await page();
+    await a.keepKey(user, master);
+    expect(records.size).toBe(0);
+    a.setKeepOn(true);
+    expect(local.get("cf-keep-reload")).toBe("1");
+    await a.keepKey(user, master);
+    a.onPageHide();
+    closeAllBut();
+    expect(await (await page()).keptKey(user)).toEqual(master);
   });
 });

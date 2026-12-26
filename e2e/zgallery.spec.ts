@@ -1,6 +1,6 @@
 import { expect, Page, test, Browser } from "@playwright/test";
 import { pw } from "./creds";
-import { openMenuItem } from "./nav";
+import { openMenuItem, stayUnlockedOnReload } from "./nav";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -16,6 +16,7 @@ const heic = readFileSync(join(__dirname, "fixtures/sample.heic"));
 
 async function newPage(browser: Browser, opts = {}) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, ...opts });
+  await stayUnlockedOnReload(ctx);
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("[pageerror]", e.message));
   return { ctx, page };
@@ -176,7 +177,7 @@ test.describe.serial("gallery", () => {
       return n;
     });
     expect(made).toBe(400);
-    await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
+    await page.reload(); // stays unlocked: switched on for this browser (newPage), the tab keeps the key (web/src/keep.ts)
     await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Show them" }).click(); // unreadable items are hidden until asked for
     const inDom = await page.locator("button.tile").count();

@@ -19,6 +19,7 @@ import { uploadFile, type Shared } from "./upload";
 import { keepRunning, letGo } from "./keepAlive";
 import { RunProgress, type LiveProgress } from "./backupProgress";
 import { progressText, waitingText } from "./notifyText";
+import { noteSafe, updateOffer } from "./freeSpaceOffer";
 import { isPlayBuild } from "./store";
 import { fingerprint } from "./prints";
 import { noteOwnUpload } from "./ownUploads";
@@ -572,6 +573,8 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     N.backupNotifyCancel();
     const summary = backupSummary(done, gaveUp, status.problem);
     if (summary && current()) N.backupNotify(summary.title, summary.text, 0, false);
+    // the originals are still in the gallery: the Photos and Backup screens suggest Free up space (freeSpaceOffer.ts)
+    if (done && current()) await updateOffer((o) => noteSafe(o, c.userId, done));
     const big = status.needsYou?.length ?? 0;
     if (big && current() && trigger !== "manual") {
       N.backupNotify(tn(big, "A large video is waiting", "{n} large videos are waiting"), tn(big, "Open Cipherfilm › Backup and tap Back up now to upload it.", "Open Cipherfilm › Backup and tap Back up now to upload them."), 0, false);

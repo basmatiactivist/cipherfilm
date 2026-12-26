@@ -468,6 +468,19 @@ describe("automatic backup", () => {
     expect(notes.filter((n) => !n[2])).toEqual([["Backup done", "3 photos and videos backed up.", false]]);
   });
 
+  it("counts what it backed up for the free-up-space suggestion, as a number only", async () => {
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig(config(pubkey));
+    await backup.runBackup("app");
+    const saved = files.get("/doc/free-space-offer.json")!;
+    expect(JSON.parse(saved)).toMatchObject({ pending: 3, fresh: 3 });
+    expect(saved).not.toMatch(/IMG_|content:/);
+    // nothing new: no change
+    await backup.runBackup("app");
+    expect(JSON.parse(files.get("/doc/free-space-offer.json")!).pending).toBe(3);
+  });
+
   // The reported case: with three files under way the notification said 23, then 20, then 23 again, as each file's
   // progress showed its own number. A file that finishes late must not pull the number back.
   it("the notification's n of m never goes back while files finish out of order", async () => {

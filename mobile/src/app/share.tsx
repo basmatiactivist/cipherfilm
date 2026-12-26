@@ -10,7 +10,8 @@ import N from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { describe, fmtSize, shareSummary, showUploads, SignedOut, uploadShared, uploadsSummary, type Shared } from "../upload";
 import { anyHolder, keepRunning, letGo } from "../keepAlive";
-import { useSession } from "../session";
+import { session, useSession } from "../session";
+import { galleryWhy, noteRemoved, noteSafe, updateOffer } from "../freeSpaceOffer";
 import { refreshLibrary } from "../libraryStore";
 import { takePicked } from "../pending";
 import { Problem, useAppTheme } from "../ui";
@@ -121,6 +122,10 @@ export default function ShareScreen() {
       if (!anyHolder()) N.backupNotifyCancel();
     }
     const ok = [...results.values()].filter(Boolean).length;
+    // the originals are still on this phone: Photos suggests Free up space later if they stay (freeSpaceOffer.ts)
+    const safe = list.filter((j) => results.get(j.file.uri) && j.file.deletable).length;
+    const owner = session().me?.user.id;
+    if (safe && owner && !signal.current.cancelled) await updateOffer((o) => noteSafe(o, owner, safe));
     const summary = signal.current.cancelled ? null : uploadsSummary(ok, results.size - ok, stoppedByLock);
     if (summary) N.backupNotify(summary.title, summary.text, 0, false);
     forgetShare(); // handled: a lock now doesn't bring the same files up again after the unlock
@@ -156,6 +161,8 @@ export default function ShareScreen() {
     // into the phone's own trash, as Free up space does: restorable for 30 days
     const ok = await away(() => N.trashFromLibrary(uris));
     setRemoved(ok);
+    const owner = session().me?.user.id;
+    if (ok && owner) await updateOffer((o) => noteRemoved(o, owner, uris.length));
     setNote(ok ? tn(uris.length, "Moved {n} item to the phone's trash.", "Moved {n} items to the phone's trash.") : t("Kept on this phone."));
   }
 
@@ -191,6 +198,7 @@ export default function ShareScreen() {
                 ? (failed.length ? t("{done} of {n} uploaded, {failed} failed.", { done: done.length, n: all.length, failed: failed.length }) : t("{done} of {n} uploaded.", { done: done.length, n: all.length }))
                 : tn(all.length, "Encrypting and uploading {n} file. Keep the app open.", "Encrypting and uploading {n} files. Keep the app open.")}
             </Text>
+            {finished && !removed && deletable.length ? <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginBottom: 8 }}>{galleryWhy()}</Text> : null}
             {finished || asking ? null : <ProgressBar progress={progress} color={theme.colors.primary} style={{ height: 5, borderRadius: 3, backgroundColor: theme.colors.outlineVariant }} />}
           </>
         ) : !problem ? (

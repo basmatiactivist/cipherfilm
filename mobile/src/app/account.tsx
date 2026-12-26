@@ -227,6 +227,7 @@ export default function Account() {
           <Dialog.Title>{t("Lock when you leave the app")}</Dialog.Title>
           <Dialog.Content>
             <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("Backup keeps running while locked.")}</Text>
+            <Text variant="bodySmall" style={{ marginBottom: 8, color: th.colors.onSurfaceVariant }}>{t("\"Immediately\" or \"Lock when the screen turns off\" protects your photos best.")}</Text>
             <RadioButton.Group value={String(auto.after)} onValueChange={(v) => { setAutoLock({ after: Number(v) }); setPickLock(false); }}>
               {CHOICES.map((c) => <RadioButton.Item key={c.after} label={c.label} value={String(c.after)} />)}
             </RadioButton.Group>

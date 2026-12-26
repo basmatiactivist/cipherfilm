@@ -115,6 +115,13 @@ export const deBackup: Record<string, string> = {
 
   // Free up space (app/free-space.tsx)
   "Free up space": "Speicher freigeben",
+  // the suggestion after a backup (FreeSpaceCard.tsx, freeSpaceOffer.ts)
+  "{n} backed-up photo or video is still on this phone": "{n} gesichertes Foto oder Video ist noch auf diesem Handy",
+  "{n} backed-up photos and videos are still on this phone": "{n} gesicherte Fotos und Videos sind noch auf diesem Handy",
+  "Photos left in the phone's gallery aren't protected by Cipherfilm.": "Fotos, die in der Galerie des Handys bleiben, schützt Cipherfilm nicht.",
+  "Don't ask again": "Nicht mehr fragen",
+  "Suggest after a backup": "Nach einem Backup vorschlagen",
+  "A note on Photos when backed-up photos are still on this phone, at most once a week.": "Ein Hinweis unter Fotos, wenn gesicherte Fotos noch auf diesem Handy sind, höchstens einmal pro Woche.",
   "All of them": "Alle",
   "Older than 30 days": "Älter als 30 Tage",
   "Older than 3 months": "Älter als 3 Monate",

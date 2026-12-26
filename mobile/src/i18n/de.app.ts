@@ -122,6 +122,7 @@ export const deApp: Record<string, string> = {
   "Unknown": "Unbekannt",
   "Server version": "Server-Version",
   "Backup keeps running while locked.": "Das Backup läuft auch im gesperrten Zustand weiter.",
+  "\"Immediately\" or \"Lock when the screen turns off\" protects your photos best.": "„Sofort“ oder „Sperren, wenn sich der Bildschirm ausschaltet“ schützt Ihre Fotos am besten.",
   "Your photos stay in Cipherfilm. This phone deletes its copy of your library, its settings and its saved key, and backup stops. You need your password to sign in again.": "Ihre Fotos bleiben in Cipherfilm. Dieses Handy löscht seine Kopie Ihrer Bibliothek, seine Einstellungen und den gespeicherten Schlüssel, und das Backup endet. Zum erneuten Anmelden brauchen Sie Ihr Passwort.",
   "Sign out and change address": "Abmelden und Adresse ändern",
   "Delete your account?": "Ihr Konto löschen?",

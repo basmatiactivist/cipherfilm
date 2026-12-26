@@ -7,6 +7,12 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Android: after a backup or an upload from the phone, Photos and the Backup screen suggest Free up space with a
+  quiet card, because photos left in the phone's gallery aren't protected by Cipherfilm. Not now hides it for a
+  week; it can be turned off for good (docs/SEARCH.md).
+- Android: the auto-lock choice says that "Immediately" or locking when the screen turns off protects best.
+
 ### Security
 - Android: notifications never name a file any more, not even once the phone is unlocked: the backup and upload
   progress shows how far and how fast, and a stopped backup points to the Backup screen for the reason. On the

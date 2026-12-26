@@ -22,6 +22,7 @@ import { FAMILY as family, TEXT_MODELS, TOKENIZER } from "./search/rank";
 import * as tf from "./twofactor";
 import * as pk from "./passkeys";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unusedDevices } from "./devices";
+import { SharedLinksPanel } from "./share/links";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 
 type Nav = (to: string) => void;
@@ -196,6 +197,7 @@ export function Account({ open }: { open?: string }) {
       <SearchPanel />
       <MemoriesPanel />
       {mem.me!.map && <MapPanel />}
+      <SharedLinksPanel />
       <h2 class="sethead">Security</h2>
       <TwoFactorPanel open={open === "2fa"} />
       <SigninPasskeysPanel open={open === "signin"} />

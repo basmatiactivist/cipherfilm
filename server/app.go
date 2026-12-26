@@ -79,6 +79,13 @@ type App struct {
 	acceptMu   sync.Mutex               // one invite acceptance at a time (see inviteAccept)
 	adminMu    sync.Mutex               // serialises admin changes to accounts (see adminGuard)
 	live       *hub                     // the open live-update streams (events.go)
+	lookups    *limiter                 // account lookups for sharing, per session (sharekeys.go)
+	linkOpens  *limiter                 // share-link params and opens, per source (links.go)
+	linkWrong  *limiter                 // wrong share-link access proofs, per link, 15 minutes
+	linkWrongD *limiter                 // the same, per day
+	linkReqs   *limiter                 // requests of a share-link session, per minute
+	linkBusy   inFlight                 // requests of a share-link session at once
+	linkSess   *linkHub                 // the share-link sessions (links.go)
 	now        func() time.Time
 }
 
@@ -93,6 +100,7 @@ type user struct {
 	ID, Email, Role, Status                string
 	KDF, AuthHash, Pubkey                  string
 	KEMPubkey                              string // X-Wing public key (sealed blobs version 3), '' until a client set it
+	SigPubkey, IdentitySig                 string // the sharing key and its identity statement (sharekeys.go), '' until set
 	WrappedMasterPW, WrappedMasterRecovery string
 	WrappedPrivkey, RecoveryHash           string
 	CreatedAt                              int64
@@ -112,8 +120,8 @@ func (u *user) twoFactor() bool { return u.TOTPSecret != "" || u.Passkeys > 0 }
 type session struct {
 	IDHash, UserID, CSRF, Pub string
 	AppVersion                string // what the Android app said it is (X-CF-App), "" for anything else or an older app
-	Created                   int64 // when this device signed in
-	renewed                   bool  // its expiry moved forward: the cookie is sent again with the new lifetime
+	Created                   int64  // when this device signed in
+	renewed                   bool   // its expiry moved forward: the cookie is sent again with the new lifetime
 }
 
 func newApp(dataDir string) (*App, error) {
@@ -170,6 +178,12 @@ func newApp(dataDir string) (*App, error) {
 		reserved:   map[string]int64{},
 		lists:      map[string]chan struct{}{},
 		live:       newHub(time.Now()),
+		lookups:    newLimiter(15*time.Minute, lookupsPerWindow),
+		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
+		linkWrong:  newLimiter(linkOpenWindow, linkWrongShort),
+		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),
+		linkReqs:   newLimiter(time.Minute, linkReqsPerMinute),
+		linkSess:   newLinkHub(),
 	}
 	// Without PUBLIC_HOSTS a page on any name that resolves to the app (DNS rebinding) is served as its own origin,
 	// and could pick its own X-Forwarded-For; the header is then not trusted at all.
@@ -419,8 +433,8 @@ func (a *App) lookupSession(token string, touch bool) (*user, *session, error) {
 func (a *App) userBy(where string, arg any) (*user, error) {
 	var u user
 	err := a.db.QueryRow(`SELECT id,email,role,status,kdf,auth_hash,pubkey,kem_pubkey,wrapped_master_pw,wrapped_master_recovery,wrapped_privkey,recovery_hash,created_at,nsfw,indexer,totp_secret,totp_pending,totp_last,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days,device_epoch FROM users WHERE `+where, arg).
-		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.KEMPubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch)
+		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id),device_idle_days,device_epoch,sig_pubkey,identity_sig FROM users WHERE `+where, arg).
+		Scan(&u.ID, &u.Email, &u.Role, &u.Status, &u.KDF, &u.AuthHash, &u.Pubkey, &u.KEMPubkey, &u.WrappedMasterPW, &u.WrappedMasterRecovery, &u.WrappedPrivkey, &u.RecoveryHash, &u.CreatedAt, &u.NSFW, &u.Indexer, &u.TOTPSecret, &u.TOTPPending, &u.TOTPLast, &u.Passkeys, &u.IdleDays, &u.DeviceEpoch, &u.SigPubkey, &u.IdentitySig)
 	if err != nil {
 		return nil, err
 	}

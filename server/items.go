@@ -196,8 +196,12 @@ func (a *App) owned(w http.ResponseWriter, r *http.Request, u *user) (*ownedItem
 // usedBytesSQL is the storage an account takes: its files plus its encrypted index entries and documents, which live
 // in app.db. id is the SQL expression for the account's id. It sums the whole library, so requests read the counter
 // users.used_bytes instead (usage.go); this full sum sets the counter at start and serves the admin reports.
+//
+// An item's rows in shares (its key wrap and shared metadata, and a new wrap during a key change, docs/SHARING.md
+// §6.1) count toward the item's owner, inside the items sum so the account's id appears there only once.
 func usedBytesSQL(id string) string {
-	return `(COALESCE((SELECT SUM(stored_bytes) FROM items WHERE user_id=` + id + `),0)
+	return `(COALESCE((SELECT SUM(stored_bytes + COALESCE((SELECT SUM(` + shareRowBytes("si") + `) FROM share_items si WHERE si.item_id=items.id),0))
+		FROM items WHERE user_id=` + id + `),0)
 		+ COALESCE((SELECT SUM(LENGTH(data_enc)) FROM item_index WHERE user_id=` + id + `),0)
 		+ COALESCE((SELECT SUM(LENGTH(data_enc)) FROM user_blobs WHERE user_id=` + id + `),0))`
 }
@@ -578,6 +582,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 			return
 		}
 		a.changed(u.ID, tItems)
+		a.pingShares(a.sharesOfItems([]string{it.ID})...) // members see the new thumbnail or preview
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
 }
@@ -742,6 +747,8 @@ func (a *App) putMeta(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 		return
 	}
 	a.changed(u.ID, tItems)
+	// the owner's other devices rewrite the shared copies (docs/SHARING.md §3.6); the members' only learn of it then
+	a.pingShares(a.sharesOfItems([]string{it.ID})...)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -1028,6 +1035,8 @@ func (a *App) janitor() {
 		a.pruneAlbumTombstones()
 		a.sweepOrphans()
 		a.pruneNotices()
+		a.pruneLinks()
+		a.pruneShareTombstones()
 		time.Sleep(time.Hour)
 	}
 }
@@ -1108,8 +1117,9 @@ func (a *App) trashItems(toTrash bool) func(http.ResponseWriter, *http.Request, 
 			fail(w, 500, "server error")
 			return
 		}
-		// albums list only what is not in the trash
+		// albums list only what is not in the trash; nor do shares (docs/SHARING.md §3.5)
 		a.changed(u.ID, tItems|tTrash|tAlbums)
+		a.pingShares(a.sharesOfItems(req.ItemIDs)...)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
 }
@@ -1174,6 +1184,7 @@ func (a *App) purgeTrash(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		return
 	}
 	ids := req.ItemIDs
+	shares := a.sharesOfItems(ids) // before the rows go with the items
 	removed := 0
 	for _, id := range ids {
 		res, err := a.db.Exec(`DELETE FROM items WHERE id=? AND user_id=? AND trashed_at IS NOT NULL`, id, u.ID)
@@ -1184,6 +1195,7 @@ func (a *App) purgeTrash(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	if removed > 0 {
 		a.changed(u.ID, tTrash)
+		a.pingShares(shares...)
 	}
 	writeJSON(w, 200, map[string]int{"removed": removed})
 }
@@ -1204,10 +1216,12 @@ func (a *App) purgeExpiredTrash() {
 	rows.Close()
 	for i, id := range ids {
 		// the condition again: the item may have been restored from the trash since the select
+		shares := a.sharesOfItems([]string{id})
 		res, err := a.db.Exec(`DELETE FROM items WHERE id=? AND trashed_at IS NOT NULL AND trashed_at < ?`, id, cutoff)
 		if rowsAffected(res, err) == 1 {
 			a.removeBlobs(id)
 			a.changed(users[i], tTrash)
+			a.pingShares(shares...)
 		}
 	}
 	if len(ids) > 0 {

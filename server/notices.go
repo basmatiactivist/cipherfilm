@@ -47,12 +47,20 @@ const (
 	// the person made a new recovery key: shown like the changes to two-step sign-in (a recovery key planted with a
 	// stolen session and password would outlast a password change)
 	noticeRecoveryKey = "recovery_key"
+
+	// sharing (docs/SHARING.md §6.3), with the other person's e-mail as actor; shown on every device of the person and
+	// dismissed for the account
+	noticeShareInvited = "share_invited" // to the invitee
+	noticeShareJoined  = "share_joined"  // to the owner
+	noticeShareLeft    = "share_left"    // to the owner
+	noticeShareRemoved = "share_removed" // to the removed member
 )
 
 // the kinds a notice can have (checked here; the table has no CHECK, so a new kind needs no table rebuild)
 var noticeKinds = map[string]bool{noticeSignIn: true, noticeTwoFactorReset: true, noticePasswordUsed: true,
 	noticeTOTPAdded: true, noticeTOTPRemoved: true, noticePasskeyAdded: true, noticePasskeyRemoved: true, noticePasskeyUnlock: true,
-	noticeRecoveryCodes: true, noticeTwoFactorOff: true, noticeRecoveryKey: true}
+	noticeRecoveryCodes: true, noticeTwoFactorOff: true, noticeRecoveryKey: true,
+	noticeShareInvited: true, noticeShareJoined: true, noticeShareLeft: true, noticeShareRemoved: true}
 
 // factorKinds are the notices about the person's own changes to two-step sign-in and the recovery key (SQL list for
 // shownTo).
@@ -69,13 +77,24 @@ func (a *App) notify(userID, kind, device, pub string) {
 	a.changed(userID, tNotices)
 }
 
+// notifyActor stores a sharing notice naming the other person (actor, their e-mail) and tells the account's devices.
+func (a *App) notifyActor(userID, kind, actor string) {
+	if a.addNoticeBy(userID, kind, "", "", actor) != 0 {
+		a.changed(userID, tNotices)
+	}
+}
+
 // addNotice stores a notice and prunes the account's old ones; it returns the new notice's id (0 if none was stored).
 func (a *App) addNotice(userID, kind, device, pub string) int64 {
+	return a.addNoticeBy(userID, kind, device, pub, "")
+}
+
+func (a *App) addNoticeBy(userID, kind, device, pub, actor string) int64 {
 	if !noticeKinds[kind] {
 		return 0
 	}
 	now := a.now()
-	res, err := a.db.Exec(`INSERT INTO notices(user_id,kind,device,session_pub,at) VALUES (?,?,?,?,?)`, userID, kind, device, pub, now.Unix())
+	res, err := a.db.Exec(`INSERT INTO notices(user_id,kind,device,session_pub,at,actor) VALUES (?,?,?,?,?,?)`, userID, kind, device, pub, now.Unix(), actor)
 	if err != nil {
 		return 0
 	}
@@ -156,7 +175,7 @@ func (a *App) listNotices(w http.ResponseWriter, r *http.Request, u *user, s *se
 	out := []map[string]any{}
 	// a sign-in is news only to devices that were signed in before it; an admin's reset to every device
 	cond, args := a.shownTo(u, s)
-	rows, err := a.db.Query(`SELECT id,kind,device,at FROM notices WHERE user_id=? AND `+cond+` ORDER BY id DESC LIMIT 20`,
+	rows, err := a.db.Query(`SELECT id,kind,device,at,actor FROM notices WHERE user_id=? AND `+cond+` ORDER BY id DESC LIMIT 20`,
 		append([]any{u.ID}, args...)...)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -165,9 +184,13 @@ func (a *App) listNotices(w http.ResponseWriter, r *http.Request, u *user, s *se
 	defer rows.Close()
 	for rows.Next() {
 		var id, at int64
-		var kind, device string
-		if rows.Scan(&id, &kind, &device, &at) == nil {
-			out = append(out, map[string]any{"id": id, "kind": kind, "device": device, "at": at})
+		var kind, device, actor string
+		if rows.Scan(&id, &kind, &device, &at, &actor) == nil {
+			n := map[string]any{"id": id, "kind": kind, "device": device, "at": at}
+			if actor != "" { // only sharing notices have one; the others are as before
+				n["actor"] = actor
+			}
+			out = append(out, n)
 		}
 	}
 	writeJSON(w, 200, map[string]any{"notices": out})

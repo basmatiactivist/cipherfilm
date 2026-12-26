@@ -94,6 +94,7 @@ func forgetEmail(x interface {
 		`DELETE FROM audit_log WHERE ` + selfService + ` AND actor=?`,
 		`UPDATE audit_log SET actor='a deleted account' WHERE actor=?`,
 		`UPDATE audit_log SET target='a deleted account' WHERE target=?`,
+		`UPDATE notices SET actor='a deleted account' WHERE actor=?`, // others' sharing notices that named it
 	} {
 		if _, err := x.Exec(q, email); err != nil {
 			return err
@@ -105,7 +106,9 @@ func forgetEmail(x interface {
 // audit records an administrative event: who did what to whom. Metadata only, never content.
 // selfService matches the entries people write about their own devices. They are kept, and shown, apart from the
 // administrative ones, so however many of them someone writes, they never push an admin's actions out of the log.
-const selfService = `action IN ('signed out a device','signed out other devices','signed out unused devices','turned on two-step sign-in','turned off two-step sign-in','made new recovery codes','made a new recovery key','added a passkey','removed a passkey','added an authenticator app','removed the authenticator app','added a sign-in passkey','removed a sign-in passkey','recovered the account')`
+const selfService = `action IN ('signed out a device','signed out other devices','signed out unused devices','turned on two-step sign-in','turned off two-step sign-in','made new recovery codes','made a new recovery key','added a passkey','removed a passkey','added an authenticator app','removed the authenticator app','added a sign-in passkey','removed a sign-in passkey','recovered the account',
+	'shared an album with','removed someone from a shared album','left a shared album of','joined a shared album of','stopped sharing an album',
+	'made a share link','revoked a share link','changed their sharing key')`
 
 func (a *App) audit(actor, action, target, detail string) {
 	a.db.Exec(`INSERT INTO audit_log(at,actor,action,target,detail) VALUES (?,?,?,?,?)`, a.now().Unix(), actor, action, target, detail)

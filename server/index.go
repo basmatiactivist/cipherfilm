@@ -32,7 +32,7 @@ var modelNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // explicit search) and the custom reviews (saved searches played as stories, docs/MEMORIES.md). Anything else is
 // refused, so an account cannot pile up rows under names of its own; both stores also count toward the storage limit
 // (usedBytesSQL, usage.go).
-var blobNames = map[string]topic{"people": tPeople, "reviews": tReviews}
+var blobNames = map[string]topic{"people": tPeople, "reviews": tReviews, "contacts": tContacts}
 
 // The index has one model family for everyone: LAION's OpenCLIP ViT-B/32 (docs/SEARCH.md, docs/MODELS.md). Entries of
 // MobileCLIP S2 ("mcs2", and those from before 1.9.0 without a tag, which were MobileCLIP's too) are no longer written:

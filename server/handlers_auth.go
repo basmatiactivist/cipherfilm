@@ -43,6 +43,9 @@ func (a *App) routes() http.Handler {
 	a.twoFactorRoutes(m)
 	a.passkeyRoutes(m)
 	a.noticeRoutes(m)
+	a.shareKeyRoutes(m)
+	a.shareRoutes(m)
+	a.linkRoutes(m)
 	m.HandleFunc("GET /api/admin/users", a.auth(true, a.adminListUsers))
 	m.HandleFunc("DELETE /api/admin/invites/{id}", a.auth(true, a.adminRevokeInvite))
 	m.HandleFunc("PATCH /api/admin/settings", a.auth(true, a.adminPatchSettings))
@@ -81,6 +84,11 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 		// a signed-in Android app of the account is older than 2.15.0 or doesn't say its version: the clients then
 		// don't seal leftover item keys again with version 3, which such an app can't open (appversion.go)
 		"old_android_apps": a.oldAndroidApps(u.ID),
+		// sharing (docs/SHARING.md): the account's published signing key and identity statement ("" until a client set
+		// them), and whether sharing is on for it; their presence says the server can share
+		"sig_pubkey":   u.SigPubkey,
+		"identity_sig": u.IdentitySig,
+		"sharing":      a.sharingFor(u.ID),
 	}
 	if a.mapConf != nil {
 		b["map"] = a.mapConf // the base map's styles; absent when the operator turned the map off

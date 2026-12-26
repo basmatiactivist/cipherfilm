@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // from the master key and never taken from the server, and set on the server when the bundle's copy is missing or
 // another. Real crypto; the server, the session and the stored settings are stand-ins.
 const st = vi.hoisted(() => ({
-  me: { user: { id: "alice" }, kem_pubkey: "" } as { user: { id: string }; kem_pubkey?: string },
+  me: { user: { id: "alice" }, kem_pubkey: "" } as { user: { id: string; email?: string }; wrapped_privkey?: string; kem_pubkey?: string },
   master: null as Uint8Array | null,
   puts: [] as string[],
   fail: false,
@@ -16,12 +16,20 @@ vi.mock("./session", () => ({
   session: () => ({ me: st.me, masterKey: st.master }),
   onWipe: (f: () => void) => { st.wipe = f; },
 }));
+const ch = vi.hoisted(() => ({ secret: null as Uint8Array | null, accountPk: null as Uint8Array | null, answers: [] as string[] }));
 vi.mock("./api", () => ({
   server: () => "https://a.test",
-  api: async (method: string, path: string, body: { kem_pubkey: string }) => {
-    if (method !== "PUT" || path !== "/api/me/kem-pubkey") throw new Error(`unexpected ${method} ${path}`);
+  api: async (method: string, path: string, body: { kem_pubkey: string; possession?: string }) => {
+    const { getSodium: sodium, b64: enc } = await import("@crypto/sodium");
+    const s = await sodium();
     if (st.fail) throw new Error("offline");
+    if (method === "POST" && path === "/api/me/kem-pubkey/challenge") {
+      ch.secret = s.randombytes_buf(32);
+      return { challenge: enc(s, s.crypto_box_seal(ch.secret, ch.accountPk!)) };
+    }
+    if (method !== "PUT" || path !== "/api/me/kem-pubkey") throw new Error(`unexpected ${method} ${path}`);
     st.puts.push(body.kem_pubkey);
+    ch.answers.push(body.possession ?? "");
   },
 }));
 vi.mock("./backup", () => ({
@@ -33,13 +41,16 @@ vi.mock("./search/settings", () => ({
   saveSettings: async (p: Record<string, unknown>) => { st.settings = { ...st.settings, ...p }; return st.settings; },
 }));
 
-import { getSodium, b64 } from "@crypto/sodium";
+import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { kemKeyPair } from "@crypto/sealed";
+import { kemPossessionMac } from "@crypto/sign";
+import { seal, LABEL } from "@crypto/wrap";
 import { afterUnlock } from "./postQuantum";
 
 const MASTER = new Uint8Array(32).fill(8);
 let ours = "";
 let theirs = "";
+let account = { email: "", wrapped_privkey: "" };
 
 describe("the X-Wing key after an unlock", () => {
   beforeEach(async () => {
@@ -47,8 +58,12 @@ describe("the X-Wing key after an unlock", () => {
     ours = b64(s, kemKeyPair(s, MASTER).pk);
     theirs = b64(s, kemKeyPair(s, new Uint8Array(32).fill(1)).pk);
     st.wipe(); // a new unlock
+    // the account's X25519 key pair, its private key under the master key (what the challenge is sealed to)
+    const kp = s.crypto_box_keypair();
+    ch.accountPk = kp.publicKey; ch.secret = null; ch.answers = [];
+    account = { email: "alice@a.test", wrapped_privkey: b64(s, seal(s, kp.privateKey, MASTER, LABEL.privkey, "alice@a.test")) };
     Object.assign(st, {
-      me: { user: { id: "alice" }, kem_pubkey: "" }, master: MASTER.slice(), puts: [], fail: false,
+      me: { user: { id: "alice", email: account.email }, wrapped_privkey: account.wrapped_privkey, kem_pubkey: "" }, master: MASTER.slice(), puts: [], fail: false,
       config: { enabled: true, server: "https://a.test", userId: "alice", pubkey: "x25519" },
       settings: { enabled: true, server: "https://a.test/", userId: "alice", pubkey: "x25519" },
     });
@@ -59,6 +74,13 @@ describe("the X-Wing key after an unlock", () => {
     expect(st.config!.kemPubkey).toBe(ours);
     expect(st.settings.kemPubkey).toBe(ours);
     expect(st.puts).toEqual([ours]);
+  });
+
+  it("sets it with the answer to the server's challenge, for this key (a session alone can't)", async () => {
+    await afterUnlock();
+    const s = await getSodium();
+    expect(ch.answers).toHaveLength(1);
+    expect(unb64(s, ch.answers[0])).toEqual(kemPossessionMac(s, ch.secret!, "alice", unb64(s, ours)));
   });
 
   it("never pins the server's key when it isn't the account's own", async () => {

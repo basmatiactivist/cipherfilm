@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"golang.org/x/crypto/nacl/box"
 )
 
 // The version-3 blobs of docs/CRYPTO.md (sealed blobs, version 3), made with libsodium.
@@ -88,6 +90,36 @@ func TestKEMPubkeyMigration(t *testing.T) {
 	}
 }
 
+// kemProofFor answers a challenge for the X-Wing key as the account's device does: opens the secret with the
+// account's private key (the bundle's) and MACs the key being set.
+func (c *client) kemProofFor(b map[string]any, kem string) string {
+	c.e.t.Helper()
+	code, out := c.do("POST", "/api/me/kem-pubkey/challenge", nil, true)
+	if code != 200 {
+		c.e.t.Fatalf("kem challenge: %d %v", code, out)
+	}
+	sealed, _ := b64.DecodeString(out["challenge"].(string))
+	pk, _ := b64.DecodeString(b["pubkey"].(string))
+	priv, ok := accountKeys.Load(b["pubkey"].(string))
+	if !ok {
+		c.e.t.Fatal("no private key for this account")
+	}
+	secret, ok := box.OpenAnonymous(nil, sealed, (*[32]byte)(pk), priv.(*[32]byte))
+	if !ok || len(secret) != 32 {
+		c.e.t.Fatal("the challenge doesn't open with the account's key")
+	}
+	_, me := c.do("GET", "/api/me", nil, false)
+	kp, _ := b64.DecodeString(kem)
+	return b64.EncodeToString(possessionMACFor(labelKEMPossession, secret, me["user"].(map[string]any)["id"].(string), kp))
+}
+
+// setKEM sets the account's X-Wing key with the answer to a challenge.
+func (c *client) setKEM(b map[string]any, kem string) (int, map[string]any) {
+	c.e.t.Helper()
+	p := c.kemProofFor(b, kem)
+	return c.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": kem, "possession": p}, true)
+}
+
 func TestKEMPubkeyIsSetAndInTheBundle(t *testing.T) {
 	e := newEnv(t)
 	admin, ab := e.setupAdmin("admin@x.org")
@@ -111,11 +143,33 @@ func TestKEMPubkeyIsSetAndInTheBundle(t *testing.T) {
 	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk}, false); code != 403 {
 		t.Fatalf("without CSRF: %d", code)
 	}
+	if code, _ := e.client().do("POST", "/api/me/kem-pubkey/challenge", nil, true); code != 401 {
+		t.Fatalf("challenge signed out: %d", code)
+	}
+	// the session alone (a stolen one, or a 2.15.0 app) never sets a first key
+	if code, out := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk}, true); code != 403 || out["code"] != "possession" {
+		t.Fatalf("first key with the session alone: %d %v", code, out)
+	}
+	// nor with a wrong answer, an answer for another key, or one of another session
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk, "possession": b64.EncodeToString(randBytes(32))}, true); code != 403 {
+		t.Fatalf("a made-up answer: %d", code)
+	}
+	forOther := admin.kemProofFor(ab, rb(kemPubkeyLen))
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk, "possession": forOther}, true); code != 403 {
+		t.Fatalf("an answer for another key: %d", code)
+	}
+	other := e.login("admin@x.org", ab)
+	stolen := other.kemProofFor(ab, pk)
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk, "possession": stolen}, true); code != 403 {
+		t.Fatalf("another session's answer: %d", code)
+	}
 	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != "" {
 		t.Fatalf("refused changes stored a key: %v", out["kem_pubkey"])
 	}
-	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk}, true); code != 204 {
-		t.Fatalf("set: %d", code)
+	// an answer is used up by the PUT it comes with
+	p := admin.kemProofFor(ab, pk)
+	if code, out := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk, "possession": p}, true); code != 204 {
+		t.Fatalf("set: %d %v", code, out)
 	}
 	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != pk || out["pubkey"] != ab["pubkey"] {
 		t.Fatalf("/api/me after setting: %v", out["kem_pubkey"])
@@ -124,18 +178,58 @@ func TestKEMPubkeyIsSetAndInTheBundle(t *testing.T) {
 	if code, out := e.client().do("POST", "/api/auth/login", map[string]any{"email": "admin@x.org", "auth": ab["auth"]}, false); code != 200 || out["kem_pubkey"] != pk {
 		t.Fatalf("login bundle: %d %v", code, out["kem_pubkey"])
 	}
-	// overwriting is allowed: a client corrects a wrong one
-	other := rb(kemPubkeyLen)
-	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": other}, true); code != 204 {
-		t.Fatalf("overwrite: %d", code)
+	// the same key again takes the session alone (an app setting it at every unlock) and changes nothing
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": pk}, true); code != 204 {
+		t.Fatalf("the same key again: %d", code)
 	}
-	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != other {
-		t.Fatal("not overwritten")
+	// replacing it: never with the session alone, nor with the answer used before
+	repl := rb(kemPubkeyLen)
+	for _, body := range []map[string]any{{"kem_pubkey": repl}, {"kem_pubkey": repl, "possession": p}} {
+		if code, _ := admin.do("PUT", "/api/me/kem-pubkey", body, true); code != 403 {
+			t.Fatalf("replace without a proof: %d", code)
+		}
+	}
+	// with a wrong password: refused
+	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": repl, "current_auth": rb(32)}, true); code != 403 && code != 401 {
+		t.Fatalf("replace with a wrong password: %d", code)
+	}
+	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != pk {
+		t.Fatal("replaced without a proof")
+	}
+	// with the possession answer (a device holding the master key correcting a wrong one)
+	if code, out := admin.setKEM(ab, repl); code != 204 {
+		t.Fatalf("replace with the answer: %d %v", code, out)
+	}
+	// or with the password
+	back := rb(kemPubkeyLen)
+	if code, out := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": back, "current_auth": ab["auth"]}, true); code != 204 {
+		t.Fatalf("replace with the password: %d %v", code, out)
+	}
+	if _, out := admin.do("GET", "/api/me", nil, false); out["kem_pubkey"] != back {
+		t.Fatal("not replaced")
 	}
 	// one account's key is its own
 	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
 	if _, out := bob.do("GET", "/api/me", nil, false); out["kem_pubkey"] != "" {
 		t.Fatalf("bob sees %v", out["kem_pubkey"])
+	}
+}
+
+// With two-step sign-in on, replacing the X-Wing key with the password also takes the second step.
+func TestKEMPubkeyReplaceWithPasswordTakesTheSecondStep(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	if code, _ := admin.setKEM(ab, rb(kemPubkeyLen)); code != 204 {
+		t.Fatal("first key")
+	}
+	e.pinClock()
+	_, rc := e.enable2FA(admin, ab)
+	repl := rb(kemPubkeyLen)
+	if code, out := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": repl, "current_auth": ab["auth"]}, true); code != 403 || out["code"] != stepUpRequired {
+		t.Fatalf("replaced with the password alone while two-step sign-in is on: %d %v", code, out)
+	}
+	if code, out := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": repl, "current_auth": ab["auth"], "code": rc[0]}, true); code != 204 {
+		t.Fatalf("with the second step: %d %v", code, out)
 	}
 }
 
@@ -419,17 +513,17 @@ func TestRewrapIsACompareAndSwap(t *testing.T) {
 // A key set after the backup stays after a restore; one from the backup is kept when the replaced data has none.
 func TestRestoreKeepsTheKEMPubkey(t *testing.T) {
 	e := newEnv(t)
-	admin, _ := e.setupAdmin("admin@x.org")
-	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	admin, ab := e.setupAdmin("admin@x.org")
+	bob, bb := e.acceptInvite(e.invite(admin, "bob@x.org"))
 	kb := rb(kemPubkeyLen)
-	if code, _ := bob.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": kb}, true); code != 204 {
+	if code, _ := bob.setKEM(bb, kb); code != 204 {
 		t.Fatal(code)
 	}
 	if err := runBackup(e.app.dataDir); err != nil {
 		t.Fatal(err)
 	}
 	ka := rb(kemPubkeyLen)
-	if code, _ := admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": ka}, true); code != 204 {
+	if code, _ := admin.setKEM(ab, ka); code != 204 {
 		t.Fatal(code)
 	}
 	app2 := restoredApp(t, e)

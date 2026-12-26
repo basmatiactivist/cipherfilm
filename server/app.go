@@ -71,6 +71,7 @@ type App struct {
 	waLogin    *challengeStore  // sign-ins with a passkey alone, per token (signinpasskeys.go)
 	waOpen     *challengeStore  // signed-in sessions unlocking with a passkey, per session (signinpasskeys.go)
 	sigProof   *challengeStore  // proofs that a session's device holds the account's private key, per session (sharekeys.go)
+	kemProof   *challengeStore  // the same, before the session sets the X-Wing key (handlers_auth.go putKEMPubkey)
 	pkBegin    *limiter         // challenges for a sign-in with a passkey alone, per source (every sign-in page asks one)
 	paramsIP   *limiter         // answers of /api/auth/params per source (handlers_auth.go authParams)
 	resMu      sync.Mutex       // guards reserved
@@ -181,6 +182,7 @@ func newApp(dataDir string) (*App, error) {
 		waLogin:    newChallengeStore(),
 		waOpen:     newChallengeStore(),
 		sigProof:   newChallengeStore(),
+		kemProof:   newChallengeStore(),
 		pkBegin:    newSourceLimiter(15*time.Minute, 300),
 		paramsIP:   newSourceLimiter(15*time.Minute, params),
 		now:        time.Now,

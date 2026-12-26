@@ -124,7 +124,7 @@ func TestRestoreKeepsTheSharingSwitches(t *testing.T) {
 
 // shareState reads what the restore must take whole from the replaced database for one share.
 type shareState struct {
-	epoch, seq, rev, rot  int64
+	epoch, seq, rev, rot   int64
 	roster, sig, ownerWrap string
 }
 

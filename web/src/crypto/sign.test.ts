@@ -8,7 +8,7 @@ import { CTX, subkey } from "./kdf";
 import { kemKeyPair } from "./sealed";
 import {
   ED_SIG_LEN, fingerprint, id16, identityPayload, ML_CONTEXT, SIG_LEN, SIG_PUBKEY_LEN, SIGN_LABEL, safetyCode, sign, signedMessage,
-  possessionMac, possessionProof, signingKeys, verify, wipeSigningKeys,
+  kemPossessionMac, kemPossessionProof, possessionMac, possessionProof, signingKeys, verify, wipeSigningKeys,
 } from "./sign";
 
 const v = JSON.parse(readFileSync(new URL("../../../tools/decrypt/testdata/sharing.json", import.meta.url), "utf8")).sign;
@@ -174,6 +174,19 @@ describe("the possession proof of a first signing key (section 2.3)", () => {
   test("matches the server's MAC", () => {
     const secret = new Uint8Array(32).map((_, i) => i);
     expect(s.to_hex(possessionMac(s, secret, "a".repeat(32), new Uint8Array(1345).fill(7)))).toBe("cb408c6cecc416e3b82066f753ca28a6d18d3e41cd7728b04c7137f3658c1eed");
+    // the X-Wing key's, under its own label (server/shares_test.go TestPossessionMAC too)
+    expect(s.to_hex(kemPossessionMac(s, secret, "a".repeat(32), new Uint8Array(1216).fill(7)))).toBe("6f7d6a4a743f1ce39ffdb73ca5beb986bb7688ac8b7aa7c2bf45a4c9fa61c12e");
+  });
+
+  test("the X-Wing key's answer opens the challenge and is for that key only", () => {
+    const pair = s.crypto_box_keypair();
+    const kp = { pk: pair.publicKey, sk: pair.privateKey };
+    const secret = s.randombytes_buf(32);
+    const kem = new Uint8Array(1216).fill(5);
+    const answer = kemPossessionProof(s, s.crypto_box_seal(secret, kp.pk), kp, "b".repeat(32), kem);
+    expect(answer).toEqual(kemPossessionMac(s, secret, "b".repeat(32), kem));
+    expect(answer).not.toEqual(possessionMac(s, secret, "b".repeat(32), kem)); // never the signing key's
+    expect(() => kemPossessionProof(s, s.crypto_box_seal(new Uint8Array(16), kp.pk), kp, "b".repeat(32), kem)).toThrow(/possession challenge/);
   });
 
   test("opens only with the account's private key and binds the signing key", () => {

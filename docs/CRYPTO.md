@@ -72,7 +72,15 @@ version 2 (`itemKey(32) || itemId(16)`, and `itemId(16) || sodium_pad(JSON, 512)
 The key pair is derived, not stored: every client that holds the master key computes it, so a password change or a
 recovery keeps it. The server stores only `kem_pubkey` (account bundle, `PUT /api/me/kem-pubkey`); the clients that
 hold the master key set it when it is missing or differs from the one they compute, and the web sends it with a new
-account's key bundle (setup, invite acceptance), so an account has one from the start. The Android background backup
+account's key bundle (setup, invite acceptance), so an account has one from the start. Setting it later, the first
+time or in place of another, takes the answer to a possession challenge (`POST /api/me/kem-pubkey/challenge`: 32
+random bytes sealed to `users.pubkey` with `crypto_box_seal`, kept for the session for 5 minutes, used once;
+`possession = BLAKE2b-256(key = secret, "cipherfilm/kem-possession/v1" ‖ 0 ‖ user_id ‖ 0 ‖ kem_pubkey)`, web/src/crypto/
+sign.ts `kemPossessionProof`, the secret refused unless exactly 32 bytes), or, to replace one, the password proof and
+the second step (`current_auth`, `code`/`passkey`); without either the server answers 403 `possession`. The same key
+again takes the session alone and changes nothing. A 2.15.0 app sends no answer: refused, it leaves the key as it is.
+The challenge is sealed with X25519 alone on purpose: a live, one-time, session-bound proof, of no use once answered
+(docs/THREAT_MODEL.md, "A quantum computer later"). The Android background backup
 pins `kemPk` the same way it pins the X25519 key (only after checking it against the one it derives from the master
 key) and seals new item keys and index entries with version 3; the unlocked app's indexer seals to the `kemPk` it
 computes from the master key. Every reader opens versions 2 and 3.

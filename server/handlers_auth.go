@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/hmac"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("DELETE /api/me", a.auth(false, a.deleteMe))
 	m.HandleFunc("POST /api/auth/recovery-key", a.auth(false, a.newRecoveryKey))
 	m.HandleFunc("GET /api/me/usage", a.auth(false, a.usage))
+	m.HandleFunc("POST /api/me/kem-pubkey/challenge", a.auth(false, a.kemPubkeyChallenge))
 	m.HandleFunc("PUT /api/me/kem-pubkey", a.auth(false, a.putKEMPubkey))
 	m.HandleFunc("POST /api/auth/recover/start", a.recoverStart)
 	m.HandleFunc("POST /api/auth/recover/passkey", a.recoverPasskeyBegin)
@@ -329,25 +331,101 @@ func (a *App) me(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	writeJSON(w, 200, a.sessionBundle(u, s))
 }
 
-// putKEMPubkey stores the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3). The clients derive the
-// key pair from the master key and set the public key when it is missing or differs from the one they compute, so a
-// stored one may be overwritten; the server cannot check it against the master key it never sees.
+// kemPubkeyChallenge is sigPubkeyChallenge's twin for the X-Wing key: a fresh secret sealed to the account's X25519
+// key, which only a device holding the master key opens, answered by the next PUT /api/me/kem-pubkey of the session.
+func (a *App) kemPubkeyChallenge(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	a.possessionChallenge(w, u, s, a.kemProof)
+}
+
+type kemPubkeyReq struct {
+	KEMPubkey   string          `json:"kem_pubkey"`
+	Possession  string          `json:"possession"` // the answer to POST /api/me/kem-pubkey/challenge
+	CurrentAuth string          `json:"current_auth"`
+	Code        string          `json:"code"`
+	Passkey     json.RawMessage `json:"passkey"`
+}
+
+// putKEMPubkey stores the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3), which the phone's
+// background backup and search indexer seal to and the identity statement signs. The clients derive the key pair from
+// the master key and set the public key when it is missing or differs from the one they compute; the server can't
+// check it against the master key it never sees. So a session alone never sets it: the device answers a challenge
+// only the account's X25519 private key opens (kemPubkeyChallenge), for this very key, or, to replace one, gives the
+// password and, with two-step sign-in, the second step, as a password change does. A stolen session alone can't put
+// in a key of its own that the backup would then seal new photos to. The same key again changes nothing and takes
+// the session alone (an older app setting it at unlock); a key that comes with the account at registration needs
+// nothing more either. A 2.15.0 app sends no answer: refused (403 possession), it tries again at its next unlock.
 func (a *App) putKEMPubkey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	var req struct {
-		KEMPubkey string `json:"kem_pubkey"`
-	}
+	var req kemPubkeyReq
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if checkLen(req.KEMPubkey, kemPubkeyLen) != nil {
+	kp, err := b64.DecodeString(req.KEMPubkey)
+	if err != nil || len(kp) != kemPubkeyLen {
 		fail(w, 400, "invalid request")
 		return
 	}
-	if _, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=?`, req.KEMPubkey, u.ID); err != nil {
+	if req.KEMPubkey == u.KEMPubkey {
+		noContent(w)
+		return
+	}
+	if req.Possession != "" {
+		ch := a.kemProof.take(s.IDHash, a.now())
+		got, err := b64.DecodeString(req.Possession)
+		if ch == nil || ch.userID != u.ID || err != nil || !hmac.Equal(got, possessionMACFor(labelKEMPossession, ch.secret, u.ID, kp)) {
+			writeJSON(w, 403, map[string]string{"error": "this device couldn't show it holds your account's key; try again", "code": "possession"})
+			return
+		}
+		// only over what was read: a change that ran meanwhile isn't undone
+		res, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=? AND kem_pubkey=? AND status='active'`, req.KEMPubkey, u.ID, u.KEMPubkey)
+		if rowsAffected(res, err) != 1 {
+			fail(w, 409, "your account changed meanwhile; try again")
+			return
+		}
+		a.keyReplaced(u, u.KEMPubkey != "")
+		noContent(w)
+		return
+	}
+	if req.CurrentAuth == "" {
+		writeJSON(w, 403, map[string]string{"error": "this device couldn't show it holds your account's key; try again", "code": "possession"})
+		return
+	}
+	at, ok := reserve(slot{a.loginAcct, "kemkey|" + s.IDHash, true})
+	if !ok {
+		fail(w, 429, "too many attempts, try later")
+		return
+	}
+	if !a.proofOK(w, r, u, s, at, req.CurrentAuth) {
+		return
+	}
+	if !a.stepUp(w, r, u, s, req.Code, req.Passkey) {
+		return
+	}
+	checked := u.twoFactor()
+	res, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=? AND auth_hash=? AND status='active' AND kem_pubkey=? AND (? OR `+noSecondStep+`)`,
+		req.KEMPubkey, u.ID, u.AuthHash, u.KEMPubkey, checked)
+	if err != nil {
 		fail(w, 500, "server error")
 		return
 	}
+	if rowsAffected(res, nil) != 1 {
+		if !stepUpLate(w, a.db, u.ID, checked) {
+			fail(w, 409, "your account changed meanwhile; try again")
+		}
+		return
+	}
+	at.success()
+	a.keyReplaced(u, u.KEMPubkey != "")
 	noContent(w)
+}
+
+// keyReplaced: a stored X-Wing key was replaced (not set the first time): the people the account shares with load
+// its keys again (its identity statement signs the X-Wing key).
+func (a *App) keyReplaced(u *user, replaced bool) {
+	if !replaced {
+		return
+	}
+	a.changed(u.ID, tShares)
+	a.pingSharesOf(u.ID)
 }
 
 // ---- password change ----

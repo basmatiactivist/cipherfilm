@@ -741,6 +741,7 @@ else 404.
 |---|---|---|
 | `GET /api/me` | self | adds `sig_pubkey`, `identity_sig` (empty if not set) |
 | `POST /api/me/sig-pubkey/challenge` | self | → `{challenge}`: 32 random bytes sealed to `users.pubkey`, kept for this session (5 minutes, one try), §2.3. |
+| `POST /api/me/kem-pubkey/challenge`, `PUT /api/me/kem-pubkey` | self | The X-Wing key the identity statement signs: set or replaced only with the answer to its own challenge (label `cipherfilm/kem-possession/v1`) or the password proof and second step (docs/CRYPTO.md §3); the same value again: 204. |
 | `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, possession?, current_auth?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). No key yet: needs `possession`, the answer to the challenge (§2.3), else 403 `possession`. Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
 | `GET /api/users/lookup?email=` | any signed-in | → `{user_id, email, sig_pubkey, identity_sig, pubkey, kem_pubkey}`; 404 for no account, a disabled one, oneself, or one without `sig_pubkey`. 30 per session per 15 minutes. |
 

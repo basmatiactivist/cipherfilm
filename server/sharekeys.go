@@ -260,6 +260,13 @@ const labelPossession = "cipherfilm/sigkey-possession/v1"
 // it. The first publication of a signing key answers it (possession), so a stolen session alone can't publish a key
 // of its own for an account that has none yet. One open challenge per session, used up by the next PUT.
 func (a *App) sigPubkeyChallenge(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	a.possessionChallenge(w, u, s, a.sigProof)
+}
+
+// possessionChallenge seals a fresh 32-byte secret to the account's X25519 key and keeps it for the session in store
+// (5 minutes, one per session, used up by the next answer). Sealed to X25519 alone on purpose: a live, one-time proof
+// bound to the session, of no use to anyone who records it and breaks X25519 later (docs/THREAT_MODEL.md).
+func (a *App) possessionChallenge(w http.ResponseWriter, u *user, s *session, store *challengeStore) {
 	pub, err := b64.DecodeString(u.Pubkey)
 	if err != nil || len(pub) != 32 {
 		fail(w, 400, "invalid account key")
@@ -275,19 +282,28 @@ func (a *App) sigPubkeyChallenge(w http.ResponseWriter, r *http.Request, u *user
 		fail(w, 500, "server error")
 		return
 	}
-	a.sigProof.put(s.IDHash, &waChallenge{userID: u.ID, secret: secret, expires: a.now().Add(waTTL)}, a.now())
+	store.put(s.IDHash, &waChallenge{userID: u.ID, secret: secret, expires: a.now().Add(waTTL)}, a.now())
 	writeJSON(w, 200, map[string]string{"challenge": b64.EncodeToString(sealed)})
 }
+
+// labelKEMPossession is the context of the same proof for the X-Wing key being set (handlers_auth.go putKEMPubkey).
+const labelKEMPossession = "cipherfilm/kem-possession/v1"
 
 // possessionMAC is the answer to a challenge: BLAKE2b-256 keyed with the secret, over the label, the user id and the
 // signing key being published (web/src/crypto/sign.ts possessionProof).
 func possessionMAC(secret []byte, userID string, sigPubkey []byte) []byte {
+	return possessionMACFor(labelPossession, secret, userID, sigPubkey)
+}
+
+// possessionMACFor is the answer for the key being set under the label: the signing key (labelPossession) or the
+// X-Wing key (labelKEMPossession, web/src/crypto/sign.ts kemPossessionProof).
+func possessionMACFor(label string, secret []byte, userID string, key []byte) []byte {
 	h, _ := blake2b.New256(secret)
-	h.Write([]byte(labelPossession))
+	h.Write([]byte(label))
 	h.Write([]byte{0})
 	h.Write([]byte(userID))
 	h.Write([]byte{0})
-	h.Write(sigPubkey)
+	h.Write(key)
 	return h.Sum(nil)
 }
 

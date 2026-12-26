@@ -59,7 +59,7 @@ type sharer struct {
 func (e *env) publish(c *client, b map[string]any, email string) *sharer {
 	e.t.Helper()
 	kem := randBytes(kemPubkeyLen)
-	if code, out := c.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": b64.EncodeToString(kem)}, true); code != 204 {
+	if code, out := c.setKEM(b, b64.EncodeToString(kem)); code != 204 {
 		e.t.Fatalf("kem key: %d %v", code, out)
 	}
 	s := &sharer{e: e, c: c, b: b, id: e.userID(email), email: email, sg: newSigner(e.t), kem: kem}
@@ -471,7 +471,7 @@ func TestSigPubkey(t *testing.T) {
 	if code, _ := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg), true); code != 400 {
 		t.Fatalf("without a kem key: %d", code)
 	}
-	admin.do("PUT", "/api/me/kem-pubkey", map[string]any{"kem_pubkey": b64.EncodeToString(s.kem)}, true)
+	admin.setKEM(ab, b64.EncodeToString(s.kem))
 	// a statement that doesn't verify: signed by another key, over another e-mail, a flipped byte
 	other := newSigner(t)
 	wrong := s.keyBody(other)
@@ -1813,5 +1813,13 @@ func TestPossessionMAC(t *testing.T) {
 	}
 	if got := hex.EncodeToString(possessionMAC(secret, strings.Repeat("a", 32), sp)); got != "cb408c6cecc416e3b82066f753ca28a6d18d3e41cd7728b04c7137f3658c1eed" {
 		t.Fatalf("possession MAC: %s", got)
+	}
+	// the X-Wing key's (web/src/crypto/sign.test.ts, the same vector)
+	kp := make([]byte, kemPubkeyLen)
+	for i := range kp {
+		kp[i] = 7
+	}
+	if got := hex.EncodeToString(possessionMACFor(labelKEMPossession, secret, strings.Repeat("a", 32), kp)); got != "6f7d6a4a743f1ce39ffdb73ca5beb986bb7688ac8b7aa7c2bf45a4c9fa61c12e" {
+		t.Fatalf("X-Wing key possession MAC: %s", got)
 	}
 }

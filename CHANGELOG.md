@@ -45,6 +45,9 @@ version into the GitHub release notes, so a release cannot be published without 
   which role, its links and its signed member list, so no one comes back joined or with a role taken back, and the
   devices don't refuse the album as an older copy. An album that changed since gets a new key at the owner's next
   unlock (docs/SHARING.md).
+- Setting or replacing your account's post-quantum key on the server now takes proof that the device holds your
+  account's key (or, to replace it, your password and second step), so a stolen session alone can't put in a key the
+  phone's backup would seal new photos to. Apps of 2.15.0 and before can no longer set it; update them.
 - Sharing: "Start a new list" (Account › Sharing) keeps the trusted keys and what was seen of each album from the
   copy that still opens, the server's or the device's; it starts empty only when neither opens.
 - Choosing a longer time before unused devices are signed out no longer lets back in a device that was already signed

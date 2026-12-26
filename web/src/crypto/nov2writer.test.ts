@@ -9,8 +9,14 @@ import * as search from "./search";
 // has no such writer, and no app file (web or Android) seals anything with crypto_box_seal or imports the test-only
 // writers of v2fixture.ts. Readers still open version 2 (crypto.test.ts, xwing.test.ts). Two places may name it: the
 // Android binding of libsodium, and the passkey hand-off page's answer to a 2.15.0 app (handoff.ts), a one-time key
-// kept for that release only and removed in the next (docs/CRYPTO.md).
-const ALLOWED = new Set(["mobile/src/crypto/libsodium.ts", "web/src/crypto/handoff.ts"]);
+// kept for that release only and removed in the next (docs/CRYPTO.md). The two stand-in servers of the sharing tests seal
+// the first-signing-key challenge as the real server does (server/sharekeys.go); no app code runs them.
+const ALLOWED = new Set([
+  "mobile/src/crypto/libsodium.ts",
+  "web/src/crypto/handoff.ts",
+  "web/src/share/fakeserver.ts",
+  "web/src/share/testserver.ts",
+]);
 const root = join(__dirname, "..", "..", "..");
 function files(dir: string, out: string[] = []): string[] {
   for (const n of readdirSync(dir)) {

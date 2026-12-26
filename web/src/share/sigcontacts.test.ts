@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getSodium, type Sodium } from "../crypto/sodium";
-import { verifyIdentity } from "../crypto/contacts";
+import { b64, getSodium, type Sodium } from "../crypto/sodium";
+import { ContactsBlocked, verifyIdentity } from "../crypto/contacts";
 import { mem } from "../state";
 import { replaceSigKey, sigState, syncSigKey } from "../sigkey";
-import { checkIdentity, contactList, contactsRolledBack, loadContacts, markContactCompared, pinContact, safetyCodeWith } from "../contacts";
+import {
+  checkIdentity, contactList, contactsBlocked, contactsRolledBack, loadContacts, markContactCompared, notedRosterSeq, noteRosterSeqsInContacts, pinContact,
+  safetyCodeWith, startContactsAgain,
+} from "../contacts";
+import { forgetShareDevice } from "../shares";
 import { FakeServer, makeAccount, type Account } from "./fakeserver";
 
 let s: Sodium, srv: FakeServer, a: Account, b: Account;
@@ -137,5 +141,83 @@ describe("pinned contacts (§2.6)", () => {
     expect(ab).toEqual(ba);
     expect(ab).toHaveLength(6);
     expect(ab.every((g) => /^\d{5}$/.test(g))).toBe(true);
+  });
+});
+
+describe("a list of pins the server withholds or can't be read (§2.6)", () => {
+  let store: Map<string, string>;
+  beforeEach(() => {
+    store = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); },
+      key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; },
+    });
+  });
+
+  const signOut = () => { forgetShareDevice(); srv.as(a); };
+
+  it("a fresh account with no shares starts with no pins", async () => {
+    srv.as(a);
+    expect((await loadContacts()).c).toEqual({});
+    expect(contactsBlocked()).toBeNull();
+  });
+
+  it("a server copy that doesn't open stops sharing instead of meaning no pins", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    srv.blobs.set(a.id, { data_enc: b64(s, s.randombytes_buf(1200)), version: srv.blobs.get(a.id)!.version });
+    signOut();
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("unreadable");
+    await expect(checkIdentity(b.pub)).rejects.toThrow(ContactsBlocked);
+  });
+
+  it("after a sign-out, a withheld or older document stops sharing: this browser saw one", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    const first = srv.blobs.get(a.id)!;
+    await markContactCompared((await checkIdentity(b.pub))!.id);
+    signOut();
+    srv.blobs.delete(a.id); // 404
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+    signOut();
+    srv.blobs.set(a.id, { ...first, version: 9 }); // the first, older document
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+  });
+
+  it("a device copy opened under another user id the server reports stops sharing", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    srv.as(a);
+    srv.blobs.delete(a.id);
+    mem.me = { ...a.me, user: { ...a.me.user, id: "e".repeat(32) } };
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(["account", "unreadable"]).toContain(contactsBlocked());
+  });
+
+  it("a new browser: no document but a share the account owns or joined stops sharing", async () => {
+    srv.as(a);
+    srv.shares.set("f".repeat(32), { id: "f".repeat(32), kind: "album", owner: a.id, epoch: 1, next_epoch: null, needs_rotation: false, seq: 1, frozen: false,
+      name_enc: "", owner_wrap: "", roster: "", roster_sig: "", members: new Map(), rows: new Map(), staged: new Map() });
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+    // the person's decision: start again, empty, above every version seen
+    await startContactsAgain();
+    expect(contactsBlocked()).toBeNull();
+    expect(srv.blobs.get(a.id)).toBeDefined();
+    signOut();
+    expect((await loadContacts()).c).toEqual({});
+  });
+
+  it("the roster seqs are kept with the account: a new browser refuses an older roster", async () => {
+    srv.as(a);
+    await loadContacts();
+    await noteRosterSeqsInContacts({ ["f".repeat(32)]: 4 });
+    signOut();
+    store.clear(); // a new browser: nothing of this one
+    await loadContacts();
+    expect(notedRosterSeq("f".repeat(32))).toBe(4);
   });
 });

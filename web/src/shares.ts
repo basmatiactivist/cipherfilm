@@ -21,7 +21,7 @@ import { segmentCount } from "./crypto/file";
 import { metaDigest, metaVersion } from "./crypto/metaVersion";
 import { LINK_OWNER_COPY_LEN, wrapLinkKey } from "./crypto/link";
 import type { Identity, PublicKeys } from "./crypto/contacts";
-import { checkIdentityNow, deviceName, forgetDeviceContacts, loadContacts, pinContact } from "./contacts";
+import { checkIdentityNow, deviceName, ensureContacts, forgetDeviceContacts, loadContacts, noteRosterSeqsInContacts, notedRosterSeq, pinContact } from "./contacts";
 import { ownSigning } from "./sigkey";
 import { byCapture, inBatches, isItemId, metaWritten, wellFormed, writable, type Item } from "./items";
 import { kindOfMeta, type ItemMeta } from "./media";
@@ -106,10 +106,25 @@ function seqStore(s: Sodium): { name: string; m: Record<string, number> } {
   seqs = { name, m };
   return seqs;
 }
-/** The highest roster seq this browser saw for a share (0: none); a lower one is a rollback. */
-export const seenSeq = (s: Sodium, id: string) => seqStore(s).m[id] ?? 0;
-/** Records a roster seq that passed its checks. */
+/** The highest roster seq this browser or the account saw for a share (0: none); a lower one is a rollback. The
+ *  account's mark is in its contacts document (contacts.ts), so a new browser, or this one after sign-out, refuses
+ *  an older roster too. */
+export const seenSeq = (s: Sodium, id: string) => Math.max(seqStore(s).m[id] ?? 0, notedRosterSeq(id));
+let pendingSeqs: Record<string, number> = {};
+let flushingSeqs: Promise<void> | null = null;
+/** Resolves once the roster seqs noted so far are in the account's document (or failed to get there). */
+export const rosterSeqsNoted = (): Promise<void> => flushingSeqs ?? Promise.resolve();
+/** Records a roster seq that passed its checks: in this browser at once, in the account's document soon after (one
+ *  write for all noted together). */
 export function noteSeq(s: Sodium, id: string, seq: number) {
+  if (seq > notedRosterSeq(id) && seq > (pendingSeqs[id] ?? 0)) {
+    pendingSeqs[id] = seq;
+    flushingSeqs ??= Promise.resolve().then(async () => {
+      const m = pendingSeqs;
+      pendingSeqs = {}; flushingSeqs = null;
+      await noteRosterSeqsInContacts(m).catch(() => { /* noted again at the next load */ });
+    });
+  }
   const st = seqStore(s);
   if ((st.m[id] ?? 0) >= seq) return;
   st.m[id] = seq;
@@ -355,6 +370,7 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =
  *  people invited next. */
 export async function createShare(album: { id: string; name: string }): Promise<Share> {
   const { master, self } = need();
+  await ensureContacts(); // an owner has a contacts document from now on (where the roster seqs are noted too)
   const s = await getSodium();
   const k = newShareKey(s);
   try {
@@ -424,6 +440,7 @@ export async function stopSharing(share: Share): Promise<void> {
 /** Accepts an invitation that passed its checks: from now on the album's photos are listed for this account. */
 export async function accept(share: Share): Promise<void> {
   if (share.problem || share.state !== "invited") throw new ShareError("This invitation couldn't be verified.");
+  await ensureContacts(); // a member has a contacts document from now on (the owner's pin is in it)
   await api("POST", `/api/shares/${share.id}/accept`);
   await loadShares();
 }

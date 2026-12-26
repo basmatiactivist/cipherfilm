@@ -10,7 +10,11 @@
 import { useSyncExternalStore } from "react";
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
-import { ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts, pin, pinState, verifyIdentity, type ContactsDoc, type Identity, type PinState, type PublicKeys } from "@crypto/contacts";
+import {
+  ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts,
+  noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
+  type ContactsDoc, type ContactsProblem, type ContactsSources, type Identity, type PinState, type PublicKeys, type Seen,
+} from "@crypto/contacts";
 import { fingerprint, safetyCode } from "@crypto/sign";
 import { accountKeyPair } from "@crypto/item";
 import { versionStoreId } from "@crypto/metaVersion";
@@ -26,15 +30,19 @@ export type { Identity, PinState, PublicKeys };
 const PATH = "/api/me/blobs/contacts";
 const DIR = () => new Directory(Paths.document, "cf-contacts");
 
+const SEEN_DIR = () => new Directory(Paths.document, "cf-contacts-seen");
+
 let doc: ContactsDoc | null = null; // the merged document, while unlocked
 let version = 0; // the server's version of its copy (0: none yet)
 let rolledBack = false; // the server handed out an older document than this phone saw
+let blocked: ContactsProblem | null = null; // sharing stops until the person decides (Account › Sharing)
 let loading: Promise<ContactsDoc> | null = null;
 let wipes = 0;
 const subs = new Set<() => void>();
-let snap: { doc: ContactsDoc | null; rolledBack: boolean } = { doc: null, rolledBack: false };
-const emit = () => { snap = { doc, rolledBack }; subs.forEach((f) => f()); };
-onWipe(() => { wipes++; doc = null; version = 0; loading = null; rolledBack = false; emit(); });
+let snap: { doc: ContactsDoc | null; rolledBack: boolean; blocked: ContactsProblem | null } = { doc: null, rolledBack: false, blocked: null };
+const emit = () => { snap = { doc, rolledBack, blocked }; subs.forEach((f) => f()); };
+onWipe(() => { wipes++; doc = null; version = 0; loading = null; rolledBack = false; blocked = null; emit(); });
+export const contactsBlocked = () => blocked;
 export const useContacts = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => snap);
 
 function deviceFile(s: Sodium, u: Unlock): File {
@@ -43,12 +51,34 @@ function deviceFile(s: Sodium, u: Unlock): File {
   return new File(DIR(), `${versionStoreId(pair.pk)}.bin`);
 }
 
-function readDevice(s: Sodium, u: Unlock): ContactsDoc | null {
+/** The marker this phone keeps over sign-outs: this account had a document of version v here (@crypto/contacts). */
+function seenFile(s: Sodium, u: Unlock): File {
+  return new File(SEEN_DIR(), `${seenName(s, u.masterKey)}.bin`);
+}
+function readSeen(s: Sodium, u: Unlock): Seen | null {
   try {
-    const f = deviceFile(s, u);
-    if (!f.exists) return null;
-    return decryptContacts(s, f.bytesSync(), u.masterKey, u.me.user.id, 0);
-  } catch { return null; } // unreadable: the server's copy (and new pins) only
+    const f = seenFile(s, u);
+    return f.exists ? openSeen(s, u.masterKey, f.bytesSync()) : null;
+  } catch { return null; } // damaged: only the server and this phone's copy count
+}
+function writeSeen(s: Sodium, u: Unlock, v: number) {
+  if (v < 1) return;
+  try {
+    const cur = readSeen(s, u);
+    if (cur && cur.u === u.me.user.id && cur.v >= v) return;
+    SEEN_DIR().create({ intermediates: true, idempotent: true });
+    seenFile(s, u).write(sealSeen(s, u.masterKey, { u: u.me.user.id, v: Math.max(v, cur?.v ?? 0) })).catch(() => { /* the next write */ });
+  } catch { /* the next write */ }
+}
+
+function readDevice(s: Sodium, u: Unlock): ContactsSources["device"] {
+  let f: File;
+  try {
+    f = deviceFile(s, u);
+    if (!f.exists) return "none";
+  } catch { return "none"; }
+  // a copy that exists but doesn't open (another user id reported for this account, or damaged) is never "no pins"
+  try { return decryptContacts(s, f.bytesSync(), u.masterKey, u.me.user.id, 0); } catch { return "unreadable"; }
 }
 
 function writeDevice(s: Sodium, u: Unlock, d: ContactsDoc) {
@@ -58,37 +88,96 @@ function writeDevice(s: Sodium, u: Unlock, d: ContactsDoc) {
     DIR().create({ intermediates: true, idempotent: true });
     deviceFile(s, u).write(encryptContacts(s, d, u.masterKey, u.me.user.id)).catch(() => { /* tried again at the next change */ });
   } catch { /* tried again at the next change */ }
+  writeSeen(s, u, d.v);
 }
 
-/** The document: the server's merged with this phone's copy (and written back where they differ). */
+const docOf = (x: ContactsSources["device"] | ContactsSources["server"]): ContactsDoc | null => (typeof x === "object" ? x : null);
+
+function stop(p: ContactsProblem): never {
+  blocked = p;
+  emit();
+  const e = new ContactsBlocked(p);
+  e.message = p === "account"
+    ? t("Sharing is stopped: the server reports your account differently than this device knows it. Contact your administrator.")
+    : t("Sharing is stopped: your list of trusted sharing keys is missing or can't be read. See Account › Sharing.");
+  throw e;
+}
+
+/** The document: the server's merged with this phone's copy (and written back where they differ). A copy that
+ *  doesn't open, or no document where this phone or the account's own shares say there was one, stops sharing
+ *  (ContactsBlocked) instead of giving everyone a fresh first use (docs/SHARING.md section 2.6). */
 export function loadContacts(): Promise<ContactsDoc> {
   if (doc) return Promise.resolve(doc);
   loading ??= (async () => {
     const u = currentUnlock();
     const w = wipes;
     const s = await getSodium();
+    const seen = readSeen(s, u);
     const device = readDevice(s, u);
-    let server: ContactsDoc | null = null;
+    const seenV = Math.max(seen?.v ?? 0, docOf(device)?.v ?? 0);
+    let server: ContactsSources["server"] = "none";
     let at = 0;
     rolledBack = false;
     try {
       const r = await api<{ data_enc: string; version: number }>("GET", PATH);
       at = r.version;
-      server = decryptContacts(s, unb64(s, r.data_enc), u.masterKey, u.me.user.id, device?.v ?? 0);
+      try {
+        server = decryptContacts(s, unb64(s, r.data_enc), u.masterKey, u.me.user.id, seenV);
+      } catch (e) {
+        if (e instanceof ContactsRollback) { rolledBack = true; server = "older"; } // the phone's copy wins
+        else server = "unreadable";
+      }
     } catch (e) {
-      if (e instanceof ContactsRollback) rolledBack = true; // the phone's copy wins; written over the old one below
-      else if (!(e instanceof ApiError && e.status === 404)) throw e;
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
     }
     if (w !== wipes) throw new Error(t("Unlock your library first."));
     version = at;
-    const m = mergeContacts(server, device);
+    const src: ContactsSources = { seen, userId: u.me.user.id, device, server };
+    const problem = contactsProblem(src);
+    if (problem) stop(problem);
+    if (contactsFresh(src)) {
+      // nothing anywhere: a first use, unless the account owns or joined a share (then it pinned or noted before)
+      const listed = await api<{ shares?: unknown }>("GET", "/api/shares").catch((e) => {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return { shares: [] };
+        throw e;
+      });
+      if (sharesContradictFresh(listed?.shares)) stop("missing");
+    }
+    if (w !== wipes) throw new Error(t("Unlock your library first."));
+    blocked = null;
+    const dev = docOf(device);
+    const m = mergeContacts(docOf(server), dev);
     doc = m.doc;
-    if (m.changed || (device && device.v < doc.v) || !device) writeDevice(s, u, doc);
+    if (m.changed || (dev && dev.v < doc.v) || !dev) writeDevice(s, u, doc);
     if (m.changed && doc.v >= 1) await save(s, u, doc).catch(() => { /* the next change writes it */ });
     emit();
     return doc;
   })().finally(() => { loading = null; });
   return loading;
+}
+
+/** Starts the list of trusted keys again, empty, after sharing stopped because it was missing or unreadable: the
+ *  person's decision under Account › Sharing, after the warning. Its version is above every one seen here. */
+export async function startContactsAgain(): Promise<void> {
+  if (blocked !== "missing" && blocked !== "unreadable") throw new Error(t("Your contacts don't need to be started again."));
+  const u = currentUnlock();
+  const s = await getSodium();
+  const seen = readSeen(s, u);
+  const device = readDevice(s, u);
+  let at = 0, serverV = 0;
+  try {
+    const r = await api<{ data_enc: string; version: number }>("GET", PATH);
+    at = r.version;
+    try { serverV = decryptContacts(s, unb64(s, r.data_enc), u.masterKey, u.me.user.id, 0).v; } catch { /* unreadable: written over */ }
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+  }
+  const fresh = restartContacts(Math.max(seen?.v ?? 0, docOf(device)?.v ?? 0, serverV));
+  u.check();
+  const r = await api<{ version: number }>("PUT", PATH, { data_enc: b64(s, encryptContacts(s, fresh, u.masterKey, u.me.user.id)), version: at });
+  version = r.version; doc = fresh; blocked = null; rolledBack = false;
+  writeDevice(s, u, fresh);
+  emit();
 }
 
 async function save(s: Sodium, u: Unlock, d: ContactsDoc): Promise<void> {
@@ -119,6 +208,19 @@ async function change(f: (d: ContactsDoc) => ContactsDoc): Promise<ContactsDoc> 
     }
   }
   throw new Error(t("Couldn't save. Try again."));
+}
+
+/** Makes sure the account has a document (an empty one, version 1, if none yet) before it owns or joins a share:
+ *  from then on no document is a stop, never a first use (loadContacts). */
+export const ensureContacts = async (): Promise<void> => { await change((d) => (d.v >= 1 ? d : { ...d, v: 1 })); };
+
+/** The highest roster seq the account noted for a share (0: none, or not loaded). */
+export const notedRosterSeq = (shareId: string): number => rosterSeqOf(doc, shareId);
+
+/** Notes roster seqs that passed their checks in the account's document, so a new phone, or this one after
+ *  sign-out, refuses an older roster too (section 2.7 point 2). One write for those higher than noted. */
+export async function noteRosterSeqsInContacts(seqs: Record<string, number>): Promise<void> {
+  await change((d) => noteRosterSeqs(d, seqs));
 }
 
 /** The contacts document changed on another device (live update): read again when next needed. */
@@ -208,6 +310,9 @@ export function pinnedPeople(s: Sodium, d: ContactsDoc): Person[] {
 /** The emptied document for a new account (used by the tests). */
 export const freshContacts = emptyContacts;
 
+// the phone's copy goes at the person's own sign-out; the marker (cf-contacts-seen) stays: sealed under a key only
+// the account's master key gives, it says nothing to anyone else, and it keeps a server from treating the next
+// sign-in here as a first use
 onOwnSignOut(() => {
   try { const d = DIR(); if (d.exists) d.delete(); } catch { /* best effort */ }
 });

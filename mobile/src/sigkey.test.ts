@@ -10,18 +10,27 @@ const st = vi.hoisted(() => ({
   calls: [] as [string, string, unknown][],
   blob: null as { data_enc: string; version: number } | null,
   conflictOnce: false,
-  file: null as Uint8Array | null,
+  /** the phone's files by directory/name (the copy of the pins in cf-contacts, the marker in cf-contacts-seen) */
+  files: new Map<string, Uint8Array>(),
+  shares: [] as { state: string }[],
 }));
 vi.mock("expo-file-system", () => {
-  class Dir { exists = true; constructor(..._: unknown[]) {} create() {} delete() { st.file = null; } }
+  class Dir {
+    exists = true; name: string;
+    constructor(_parent: unknown, name: string) { this.name = name; }
+    create() {}
+    delete() { for (const k of [...st.files.keys()]) if (k.startsWith(this.name + "/")) st.files.delete(k); }
+  }
   class F {
-    constructor(..._: unknown[]) {}
-    get exists() { return !!st.file; }
-    bytesSync() { return st.file!; }
-    write(b: Uint8Array) { st.file = b.slice(); return Promise.resolve(); }
+    key: string;
+    constructor(dir: Dir, name: string) { this.key = `${dir.name}/${name}`; }
+    get exists() { return st.files.has(this.key); }
+    bytesSync() { return st.files.get(this.key)!; }
+    write(b: Uint8Array) { st.files.set(this.key, b.slice()); return Promise.resolve(); }
   }
   return { Directory: Dir, File: F, Paths: { document: "doc" } };
 });
+const copyOfPins = () => [...st.files].find(([k]) => k.startsWith("cf-contacts/"))?.[1] ?? null;
 vi.mock("./session", () => ({
   session: () => ({ me: st.me, masterKey: st.master }),
   onWipe: () => {}, onOwnSignOut: () => {}, passwordProof: async () => "proof", refreshMe: async () => null,
@@ -40,6 +49,7 @@ vi.mock("./api", () => {
         st.blob = { data_enc: b.data_enc, version: b.version + 1 };
         return { version: st.blob.version };
       }
+      if (path === "/api/shares") return { shares: st.shares };
       return {};
     },
   };
@@ -47,10 +57,10 @@ vi.mock("./api", () => {
 
 import { b64, getSodium, type Sodium } from "@crypto/sodium";
 import { seal, LABEL } from "@crypto/wrap";
-import { verifyIdentity, encryptContacts, type ContactsDoc } from "@crypto/contacts";
+import { ContactsBlocked, verifyIdentity, encryptContacts, type ContactsDoc } from "@crypto/contacts";
 import { kemKeyPair } from "@crypto/sealed";
 import { identityFor, publishIdentity, sigKeyState } from "./sigkey";
-import { contactsChanged, loadContacts, pinNew, pinPerson } from "./contacts";
+import { contactsBlocked, contactsChanged, loadContacts, notedRosterSeq, noteRosterSeqsInContacts, pinNew, pinPerson, startContactsAgain } from "./contacts";
 
 let s: Sodium;
 beforeAll(async () => { s = await getSodium(); });
@@ -100,13 +110,13 @@ describe("the contacts", () => {
     const sigPubkey = new Uint8Array(1345).fill(k);
     return { userId: String(n).repeat(32).slice(0, 32), email: `p${n}@example.test`, sigPubkey, kemPubkey: new Uint8Array(0), fp: new Uint8Array(32).fill(k) };
   };
-  beforeEach(() => { signIn(); st.blob = null; st.file = null; st.calls = []; contactsChanged(); });
+  beforeEach(() => { signIn(); st.blob = null; st.files.clear(); st.shares = []; st.calls = []; contactsChanged(); });
 
   it("pin on first use, kept on the server and in this phone's copy", async () => {
     await loadContacts();
     await pinNew([person(2)]);
     expect(st.blob?.version).toBe(1);
-    expect(st.file).not.toBeNull();
+    expect(copyOfPins()).not.toBeNull();
     const d = await loadContacts();
     expect(d.c[person(2).userId]?.e).toBe("p2@example.test");
   });
@@ -129,5 +139,64 @@ describe("the contacts", () => {
     contactsChanged();
     const d = await loadContacts();
     expect(Object.keys(d.c).sort()).toEqual([person(2).userId, person(4).userId].sort());
+  });
+
+  // the person's own sign-out deletes the copy of the pins (onOwnSignOut); the marker stays
+  const signOut = () => { for (const k of [...st.files.keys()]) if (k.startsWith("cf-contacts/")) st.files.delete(k); contactsChanged(); };
+
+  it("a server copy that doesn't open stops sharing instead of meaning no pins", async () => {
+    await loadContacts();
+    await pinNew([person(2)]);
+    st.blob = { data_enc: b64(s, s.randombytes_buf(1200)), version: st.blob!.version };
+    signOut();
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("unreadable");
+  });
+
+  it("after the person's sign-out, a withheld document stops sharing: this phone saw one", async () => {
+    await loadContacts();
+    await pinNew([person(2)]);
+    st.blob = null; // 404
+    signOut();
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+  });
+
+  it("this phone's copy opened under another user id the server reports stops sharing", async () => {
+    await loadContacts();
+    await pinNew([person(2)]);
+    st.blob = null;
+    st.me = { ...st.me!, user: { id: "e".repeat(32), email: "me@example.test" } };
+    contactsChanged();
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("account");
+  });
+
+  it("a new phone: no document, but a share the account owns stops sharing until the person starts again", async () => {
+    await loadContacts(); // the load the sign-in started
+    st.shares = [{ state: "owner" }];
+    contactsChanged();
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+    await startContactsAgain();
+    expect(contactsBlocked()).toBeNull();
+    signOut();
+    expect((await loadContacts()).c).toEqual({});
+  });
+
+  it("an invitation alone is a first use: no stop", async () => {
+    await loadContacts();
+    st.shares = [{ state: "invited" }];
+    contactsChanged();
+    expect((await loadContacts()).c).toEqual({});
+  });
+
+  it("the roster seqs are kept with the account, also over a sign-out", async () => {
+    await loadContacts();
+    await noteRosterSeqsInContacts({ ["f".repeat(32)]: 5 });
+    st.files.clear(); // a new phone
+    signOut();
+    await loadContacts();
+    expect(notedRosterSeq("f".repeat(32))).toBe(5);
   });
 });

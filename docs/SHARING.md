@@ -177,6 +177,35 @@ and refuses an older document, so the server can't roll a pin back to "never see
 copy of the pins in its private storage, so a server that withholds the document gets no fresh first use either. `ok`
 is true once the person said they compared the safety code.
 
+**When there is no usable document.** A device loads the pins by one rule (`contactsProblem` in
+`web/src/crypto/contacts.ts`, the same on Android) and stops sharing (no lookup, no invite, no accept, no share opened;
+Account › Sharing says why) instead of starting from no pins when:
+
+- a copy exists but doesn't open: the server's, or the device's own (opened under the user id the server reports, so
+  a server reporting another user id for the account makes it fail too) — "unreadable";
+- no document comes (404), or only one older than seen, while the device's **marker** says this account had one of
+  version `v` here, or the server lists a share the account owns or joined (an owner and a member always have a
+  document: the apps write an empty one, `v` 1, before creating or accepting a share) — "missing";
+- the marker names another user id than the server reports for the account — "account".
+
+The marker is a small sealed note per account, `wrap({"u": user_id, "v": highest v}, KDF(masterKey, "CONTACTS", 0),
+"contacts/seen", "")`, stored under a name made from the same key (`H("cipherfilm/contacts-seen/v1", key)`, 16 bytes),
+in the browser's storage or the phone's private files. Unlike the device's copy of the pins it **stays at sign-out**,
+so signing in again on the same device is never a first use; without the master key it says nothing, not even whose
+it is. Only an invitation (state invited) on an account with no document anywhere is a first use, as it should be.
+
+For a list that is really gone (a server restored from a backup older than the document, a document damaged on disk),
+Account › Sharing offers "Start a new list" after a warning: an empty document with `v` one above every version the
+device saw, so no device of the account takes an older copy over it; a device of the account that still has its copy
+brings its pins back when it merges. Afterwards the person compares the safety codes again.
+
+**Roster high-water marks.** The document also carries `"r": {"<share_id>": seq}`, the highest roster `seq` the
+account's devices accepted per share (§2.7 point 2). A device notes each roster it accepted or signed there too (one
+write for all that went up), merges marks by the higher value, and checks a roster against the higher of its own mark
+and the document's. So a new device or one after sign-out also refuses a roster older than the account saw, and the
+owner's fresh device never takes an old epoch's key as the current one (which would wrap new photos under a key a
+removed member still holds).
+
 **Merging with the device's copy** (`mergeContacts`). Both copies are authentic (only the account's master key writes
 them); either can be behind. Pins only one of them has are kept. Where both pin a person, the one with the higher `v`
 wins: a changed key is pinned only after comparing, which writes a newer document. `ok` stays true if either copy has
@@ -884,8 +913,14 @@ New rows for the scenarios table, and changes to "What the server stores and lea
   forged. Invitations must be accepted, so even a forged-looking one that fails the check is never shown as an album.
 - **Server adds a member or a link without the members knowing.** Members' devices show exactly the signed roster; a
   member without a grant can't read anything.
-- **Server rolls back a roster or contacts document.** Refused by devices that saw a newer one (`seq`, `v`); a new
-  device or one after sign-out accepts the older one.
+- **Server rolls back a roster or contacts document.** Refused by devices that saw a newer one (`seq`, `v`). The
+  roster marks are kept in the contacts document and a marker of the document's version stays on each device over
+  sign-outs (§2.6), so a device after sign-out refuses both, and a new device refuses a roster older than the account
+  saw. Limit: a new device can't tell an older contacts document from the newest (no marker yet), so the server can
+  roll the pins and roster marks back to an older version for it.
+- **Server withholds or damages the contacts document.** Sharing stops ("missing", "unreadable") on a device that saw
+  one, and on any device of an account that owns or joined a share; it never starts from no pins there. Limit: a
+  server that hides the document and every share of the account from a new device makes the account look new to it.
 - **Server misattributes or hides photos.** Possible (adds aren't signed); it can't insert a readable photo (needs
   `K_S`).
 - **Former member.** Cut off by the server at once and by a new key once the owner's device made it; keeps whatever

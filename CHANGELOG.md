@@ -58,6 +58,12 @@ version into the GitHub release notes, so a release cannot be published without 
   file, also when you change it after sharing, since the file still holds the old value. Older videos that were
   never read for a place are asked about when places are left out. Photos an older app put into a shared album are
   offered on the album's screen instead of being added on their own (docs/SHARING.md §3.6).
+- Sharing stops, with the reason under Account › Sharing, when your list of trusted keys is missing on the server or
+  can't be read, instead of starting again from no one: signing in again on the same device, or on a new one for an
+  account that shares, no longer lets the server treat everyone as met for the first time. "Start a new list" is
+  there for a list that is really gone. A new account under the e-mail of someone you share with asks you to compare
+  the safety code again, and the newest member list of each shared album is remembered with your account, so a new
+  device also refuses an older one (docs/SHARING.md §2.6).
 
 ## [2.15.0] - 2026-12-22
 

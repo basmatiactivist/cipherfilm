@@ -8,8 +8,11 @@ import { decryptSegment, segmentCount } from "./crypto/file";
 import { parseRange, sliceFor, spanFor } from "./sw-range";
 import { makeZip, predictLength } from "client-zip";
 import { attachment, dedupe } from "./names";
+import { SW_BASE } from "./swbase";
 
-interface Params { key: string; size: number; count: number; mime: string }
+/** base: where the segments are (swbase.ts: the library's or a shared album's files); missing from a page of
+ *  an older version: the library's */
+interface Params { key: string; size: number; count: number; mime: string; base?: string }
 interface Keyed extends Params { itemKey?: Uint8Array }
 interface Held extends Keyed { owner: string; used: number }
 
@@ -56,7 +59,8 @@ const ITEM_ID = /^[0-9a-f]{32}$/;
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 // the number of segments must fit the size: a smaller one would end a stream early, short of its Content-Length
 const isParams = (p: any): p is Params =>
-  !!p && typeof p.key === "string" && isCount(p.size) && isCount(p.count) && p.count === segmentCount(p.size) && typeof p.mime === "string";
+  !!p && typeof p.key === "string" && isCount(p.size) && isCount(p.count) && p.count === segmentCount(p.size) && typeof p.mime === "string" &&
+  (p.base === undefined || (typeof p.base === "string" && SW_BASE.test(p.base)));
 const isEntry = (e: any): e is Entry =>
   isParams(e) && typeof (e as Entry).id === "string" && ITEM_ID.test((e as Entry).id) && typeof (e as Entry).name === "string" && typeof (e as Entry).mtime === "number";
 
@@ -104,7 +108,8 @@ async function askPage(id: string, clientId: string): Promise<Params | null> {
 
 async function segment(id: string, p: Keyed, n: number): Promise<Uint8Array> {
   // keyed by the item key too: a cached segment is only ever served to a caller that holds the key it was opened with
-  const k = `${id}:${n}:${p.key}`;
+  const base = p.base ?? "/api/items";
+  const k = `${id}:${n}:${p.key}:${base}`;
   const started = generation;
   const hit = cache.get(k);
   if (hit) { cache.delete(k); cache.set(k, hit); return hit; }
@@ -114,7 +119,8 @@ async function segment(id: string, p: Keyed, n: number): Promise<Uint8Array> {
     job = (async () => {
       const s = await getSodium();
       p.itemKey ??= unb64(s, p.key);
-      const res = await fetch(`/api/items/${encodeURIComponent(id)}/segments/${encodeURIComponent(n)}`, { credentials: "same-origin" });
+      if (!SW_BASE.test(base)) throw new Error("segment unavailable");
+      const res = await fetch(`${base}/${encodeURIComponent(id)}/segments/${encodeURIComponent(n)}`, { credentials: "same-origin" });
       if (!res.ok) throw new Error("segment unavailable");
       const plain = decryptSegment(s, p.itemKey, id, n, p.count, p.size, new Uint8Array(await res.arrayBuffer()));
       if (generation !== started) return plain;
@@ -138,7 +144,7 @@ async function serve(event: any, url: URL): Promise<Response> {
     // a lock or sign-out ("clear") while the tab was answering: its answer comes too late to be kept or used
     const started = generation;
     const got = await askPage(id, owner);
-    if (generation === started && isParams(got)) params.set(held(owner, id), (p = { key: got.key, size: got.size, count: got.count, mime: got.mime, owner, used: Date.now() }));
+    if (generation === started && isParams(got)) params.set(held(owner, id), (p = { key: got.key, size: got.size, count: got.count, mime: got.mime, base: got.base, owner, used: Date.now() }));
     schedule();
   }
   if (!p) return new Response("not found", { status: 404 });

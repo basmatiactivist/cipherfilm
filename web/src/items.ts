@@ -1,4 +1,4 @@
-import { api, getBytes, putBytes } from "./api";
+import { api, putBytes } from "./api";
 import { getSodium, b64, unb64, Sodium } from "./crypto/sodium";
 import { cipherLen, decryptSegment, encryptSegment, segmentCount, segmentPlainLen, SEG_PLAIN } from "./crypto/file";
 import { accountKeyPair, decryptMeta, encryptMeta, encryptPreview, encryptThumb, kemKeyPair, newItemKey, unwrapAnyItemKey, unwrapItemKey, wrapItemKey, type KemPair, type KeyPair } from "./crypto/item";
@@ -11,6 +11,7 @@ import { Sha256, SHA256_HEX } from "./crypto/sha256";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "./crypto/metaVersion";
 import { normFolders, withFolder, type Folder } from "./edit/folders";
 import { forgetReseal, kickReseal, noteSealedV2 } from "./rewrap";
+import { fetchFile, srcOf, type ItemSource } from "./source";
 
 /** The first byte of an item key sealed to the X25519 key alone (crypto/item.ts). */
 const SEALED_V2 = 2;
@@ -36,6 +37,15 @@ export interface Item {
   trashed_at?: number;
   purge_at?: number;
   favorite?: boolean;
+  /** Not the account's own library: a shared album's photo (shares.ts), whose key, metadata (the shared copy) and
+   *  files come from the share (source.ts). Never edited, favorited or moved from there. */
+  src?: ItemSource;
+  /** A shared photo whose original this account may not fetch (an image with a place, shared without places): its
+   *  preview stands in for viewing and downloading (docs/SHARING.md §3.6). */
+  noOriginal?: boolean;
+  /** Who added a shared photo (their user id), and when (unix seconds). */
+  addedBy?: string;
+  addedAt?: number;
 }
 
 const need = () => {
@@ -85,7 +95,7 @@ export function forgetDecrypted() {
 
 /** Decrypted metadata comes from whichever client uploaded the item: fields the app relies on get the expected type
  *  (an unexpected one is replaced, not trusted), and anything that isn't an object at all marks the item unreadable. */
-function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
+export function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
   if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("bad metadata");
   if (typeof m.name !== "string") m.name = "item";
   if (typeof m.mime !== "string") m.mime = "";
@@ -158,7 +168,7 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
   return items.sort(byCapture);
 }
 
-const byCapture = (a: Item, b: Item) => (b.meta?.capture_ts ?? b.created_at * 1000) - (a.meta?.capture_ts ?? a.created_at * 1000);
+export const byCapture = (a: Item, b: Item) => (b.meta?.capture_ts ?? b.created_at * 1000) - (a.meta?.capture_ts ?? a.created_at * 1000);
 
 // the library and the trash, each kept current with ?since (sync.ts); the sodium instance is loaded before the first
 let sodium: Sodium | undefined;
@@ -215,7 +225,12 @@ export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
   }
   hw.wrote(it.id, next.mv, metaDigest(enc));
   hw.flush();
+  for (const f of metaWritten) { try { f(it, next); } catch { /* a listener's problem stays its own */ } }
 }
+
+/** Told after an item's metadata was written here (an edit, a new date or place, a move): the shared albums holding
+ *  the item write their copy of it again (shares.ts, docs/SHARING.md §3.6). */
+export const metaWritten = new Set<(it: Item, meta: ItemMeta) => void>();
 
 /**
  * Moves items to the library, the archive or the locked folder (edit/folders.ts). The folder is written inside the
@@ -267,13 +282,15 @@ export async function purgeTrash(ids: string[]): Promise<number> {
 
 /** Decrypt every segment into memory. Fine for photos; the streaming path for large files comes with video/ZIP. */
 export async function fetchOriginal(it: Item, onProgress?: (done: number, total: number) => void): Promise<Blob> {
+  if (it.noOriginal) throw new Error("This photo was shared without its original file.");
   const s = await getSodium();
+  const src = srcOf(it);
   // a count that doesn't fit the size would end the loop early, and a short file would pass for the whole one
   if (!Number.isSafeInteger(it.size) || it.size < 0 || it.segment_count !== segmentCount(it.size)) throw new Error("This file failed verification.");
   const parts: BlobPart[] = [];
   let total = 0;
   for (let i = 0; i < it.segment_count; i++) {
-    const ct = await getBytes(`/api/items/${it.id}/segments/${i}`);
+    const ct = await fetchFile(src, `${src.files}/${it.id}/segments/${i}`);
     const plain = decryptSegment(s, it.itemKey!, it.id, i, it.segment_count, it.size, ct);
     total += plain.length;
     parts.push(plain as BlobPart);

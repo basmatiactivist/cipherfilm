@@ -11,7 +11,7 @@
 // version 1, the storage limit) stop the version 3 ones until then.
 import { getSodium, b64 } from "@crypto/sodium";
 import { kemKeyPair } from "@crypto/sealed";
-import { resealDue, resealV3, rewrapV1 } from "@crypto/reseal";
+import { noOldReaders, resealDue, resealV3, rewrapV1 } from "@crypto/reseal";
 import { api, ApiError } from "./api";
 import { onWipe, session } from "./session";
 import { noteOwnUpload, provablyOwn } from "./ownUploads";
@@ -67,7 +67,8 @@ async function drain(mine: number) {
         try {
           const mine1 = own.has(j.id);
           // not this phone's: version 3, once the phone that uploaded it had its time (and the server takes it)
-          if (!mine1 && (noV3 || !resealDue(j.createdAt))) continue;
+          // and never while an Android app of the account too old to open version 3 is signed in (old_android_apps)
+          if (!mine1 && (noV3 || !noOldReaders(session().me) || !resealDue(j.createdAt))) continue;
           let w: Uint8Array;
           try { w = mine1 ? rewrapV1(s, j.key, master, j.id) : resealV3(s, j.key, kem, j.id); } catch { continue; } // only one that opens to the same key
           const wb = b64(s, w);

@@ -346,6 +346,12 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	// sessions.app_version: the Android app's version as it says (X-CF-App, appversion.go), for oldAndroidApps
+	if !scols["app_version"] {
+		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN app_version TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	// sessions.signin_key: the sign-in passkey (signin_passkeys.id) a session was started with, '' for a password
 	// sign-in; removing that passkey ends the session (signinDelete)
 	if !scols["signin_key"] {

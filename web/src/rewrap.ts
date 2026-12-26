@@ -6,10 +6,11 @@
 // in use, moves its own to version 1 first; the server replaces only a version-2 key, and only if it is still the one
 // it has (409 otherwise: another device was quicker). A few at a time, each once per unlock; 404 and 409 are quiet;
 // 400 (a server from before that takes only version 1), 413 (the storage limit) or a few other failures in a row stop
-// it until the next unlock.
+// it until the next unlock. Nothing at all while the server says a signed-in Android app of the account is older than
+// 2.15.0 or didn't say its version (old_android_apps): such an app can't open version 3 keys.
 import { api, ApiError } from "./api";
 import { kemKeyPair } from "./crypto/sealed";
-import { resealDue, resealV3 } from "./crypto/reseal";
+import { noOldReaders, resealDue, resealV3 } from "./crypto/reseal";
 import { b64, getSodium } from "./crypto/sodium";
 import { mem } from "./state";
 
@@ -32,7 +33,7 @@ const serverHasKem = () => !!mem.me && "kem_pubkey" in mem.me;
 /** An item whose key is version 2 and opened (and its metadata with it): queued once per unlock if old enough. The
  *  key is copied (wiped when done). */
 export function noteSealedV2(id: string, createdAt: number, itemKey: Uint8Array, nowMs = Date.now()) {
-  if (givenUp || seen.has(id) || itemKey.length !== 32 || !serverHasKem() || !resealDue(createdAt, nowMs)) return;
+  if (givenUp || seen.has(id) || itemKey.length !== 32 || !serverHasKem() || !noOldReaders(mem.me) || !resealDue(createdAt, nowMs)) return;
   seen.add(id);
   queue.set(id, { id, key: itemKey.slice() });
 }
@@ -51,6 +52,7 @@ async function drain(mine: number) {
   while (queue.size && !givenUp && mine === gen) {
     const master = mem.masterKey;
     if (!master) return;
+    if (!noOldReaders(mem.me)) { giveUp(); return; } // an older Android app signed in meanwhile
     const batch = [...queue.values()].slice(0, RESEAL_BATCH);
     const kem = kemKeyPair(s, master); // from the master key, never the server's copy of the public key
     try {

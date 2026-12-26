@@ -89,11 +89,25 @@ by a version-1 or a version-3 key, and only if it is still the one the server re
   key (never the server's copy of `kem_pubkey`), so items from a phone that is no longer used don't stay X25519-only.
   Never as version 1: anyone holding the public key, the server included, can make a version-2 key, and version 1
   counts as made by the owner's devices (docs/THREAT_MODEL.md, "Server inserts items"), so a key whose origin a
-  client can't prove stays a sealed one (version 3 is no more than version 2 was: also made with a public key). Only
-  keys whose item the server created more than 30 days ago (`RESEAL_AFTER_S`): a phone still in use moves its own to
-  version 1 first, at its next unlock; once another device has sealed one to version 3, the uploading phone no longer
-  knows it as its own (its record holds the version-2 key it sent) and treats it like any other device's item. The
-  version-3 key is about 1.1 KB larger and counts toward the storage limit (413 when it would go over; the client
+  client can't prove stays a sealed one (version 3 is no more than version 2 was: also made with a public key).
+- Only while no signed-in Android app of the account is older than 2.15.0, the first to open version 3: the app says
+  its version with every request (`X-CF-App`, kept per session, server/appversion.go), and the account bundle says
+  `old_android_apps: true` while any live session of the Android app is older or never said it (2.15.0 and before
+  count as old, so re-sealing waits until every Android app of the account runs this version). The clients re-seal
+  only on an explicit `false`; a server that doesn't say (2.15.0) gets nothing. A browser or the upload tool doesn't
+  count: their readers are served with the server. The version is only the device's word; it only holds back the
+  account's own clients, so a lie gets nobody anything (at worst an old app shows a re-sealed item as one it can't
+  open until it is updated; nothing is deleted).
+- Only keys whose item the server created more than 90 days ago (`RESEAL_AFTER_S`), so the uploading phone, if still
+  in use, moves its own to version 1 first, at its next unlock. Once another device has sealed one to version 3, the
+  uploading phone no longer knows it as its own (its record holds the version-2 key it sent): the photo stays readable
+  everywhere, but Free up space no longer offers its original and the location isn't added from it. Why 90 days and
+  nothing more elaborate: a session ends after at most 30 days unused (a background upload counts as use), and a
+  signed-out phone deletes its own-upload record, so a phone gone that long can't make version 1 anyway; the wait is
+  for a phone that keeps backing up but isn't unlocked, and every phone with version-2 uploads that has run 2.15.0
+  unlocked once has already moved them. Having the server record which session uploaded an item would keep more per
+  item and still be only the server's word.
+- The version-3 key is about 1.1 KB larger and counts toward the storage limit (413 when it would go over; the client
   stops for that unlock, as on a 400 from a 2.15.0 server, which takes only version 1).
 - Every client checks before it sends a new key that it opens, with the master key or the X-Wing pair, back to the
   very item key that opened the item's metadata; a wrong key would make the item unreadable. Two devices moving the

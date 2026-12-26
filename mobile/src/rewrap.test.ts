@@ -10,9 +10,10 @@ const st = vi.hoisted(() => ({
   noted: [] as { id: string; wrapped: string }[],
   answer: (_id: string): number => 204,
   wipe: (() => {}) as (how: "locked" | "ended") => void,
+  oldApps: false as boolean | undefined,
 }));
 vi.mock("./session", () => ({
-  session: () => ({ masterKey: st.master, me: { user: { id: "alice" } } }),
+  session: () => ({ masterKey: st.master, me: { user: { id: "alice" }, old_android_apps: st.oldApps } }),
   onWipe: (f: (how: "locked" | "ended") => void) => { st.wipe = f; },
 }));
 vi.mock("./ownUploads", () => ({
@@ -62,7 +63,7 @@ describe("moving version 2 item keys under the master key", () => {
     vi.useFakeTimers();
     s = await getSodium();
     st.wipe("locked"); // a new unlock
-    Object.assign(st, { master: new Uint8Array(32).fill(6), own: new Set<string>(), posts: [], noted: [], answer: () => 204 });
+    Object.assign(st, { master: new Uint8Array(32).fill(6), own: new Set<string>(), posts: [], noted: [], answer: () => 204, oldApps: false });
     keys.clear(); done = [];
   });
   afterEach(() => { vi.useRealTimers(); });
@@ -194,5 +195,15 @@ describe("moving version 2 item keys under the master key", () => {
     expect(st.posts).toHaveLength(2);
     expect(st.noted).toEqual([]);
     expect(done).toEqual([]);
+  });
+
+  it("no version 3 while an Android app too old for it is signed in (or the server doesn't say), still version 1", async () => {
+    for (const oldApps of [true, undefined]) {
+      st.wipe("locked");
+      Object.assign(st, { posts: [], noted: [], own: new Set([id(9)]), oldApps });
+      note(1, aged()); note(9, aged());
+      await drain();
+      expect(st.posts.map((p) => p.id)).toEqual([id(9)]);
+    }
   });
 });

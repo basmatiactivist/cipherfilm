@@ -47,6 +47,7 @@ vi.mock("./search/models", () => ({
 vi.mock("@crypto/account", () => ({
   normEmail: (e: string) => e.trim().toLowerCase(),
   loginProof: async () => ({ auth: "proof", kek: new Uint8Array(32) }),
+  loginProofs: async () => ({ auth: "proof", kek: new Uint8Array(32), raise: null }),
   unlockMasterKey: () => new Uint8Array(32).fill(1),
 }));
 // three photos in the backup's folder; the first is in the library already and has no search entry yet

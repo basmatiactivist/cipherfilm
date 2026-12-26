@@ -15,6 +15,7 @@ vi.mock("@crypto/sodium", () => ({ getSodium: async () => ({ memzero: (b: Uint8A
 vi.mock("@crypto/account", () => ({
   normEmail: (e: string) => e.trim().toLowerCase(),
   loginProof: async () => { kek.current = new Uint8Array([9, 9, 9]); return { auth: "AUTH", kek: kek.current }; },
+  loginProofs: async () => { kek.current = new Uint8Array([9, 9, 9]); return { auth: "AUTH", kek: kek.current, raise: null }; },
   unlockMasterKey: () => new Uint8Array([1, 2, 3]),
 }));
 vi.mock("@crypto/wrap", () => ({ open: () => new Uint8Array(), LABEL: {} }));

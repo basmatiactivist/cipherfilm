@@ -128,7 +128,8 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
       self: { userId: c.me.id, fp: c.fp, grant }, memberFps: fps,
     });
     const key = mine ? openOwnShareKey(s, unb64(s, raw.key), c.master, raw.id, raw.epoch) : openGrant(s, grant!, c.kemSk(), raw.id, c.me.id, raw.epoch);
-    const name = decryptShareName(s, unb64(s, raw.name_enc), key, raw.id, raw.epoch);
+    let name: string;
+    try { name = decryptShareName(s, unb64(s, raw.name_enc), key, raw.id, raw.epoch); } catch (e) { s.memzero(key); throw e; }
     const members: MemberView[] = view.members.map((m) => {
       const l = listed.get(m.userId);
       const p = people.get(m.userId) ?? null;

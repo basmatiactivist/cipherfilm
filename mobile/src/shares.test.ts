@@ -152,6 +152,27 @@ describe("first-sight pins only after the checks (TOFU)", () => {
     expect(swapped.pins).toEqual([]);
   });
 
+  it("a share key opened before the name fails to decrypt is wiped", () => {
+    const owner = account(1, "o@example.test"), member = account(2, "m@example.test");
+    const key = newShareKey(s);
+    // the roster signs this name's hash, but the name isn't under the key the grant holds
+    const nameEnc = encryptShareName(s, "Summer", newShareKey(s), SHARE, 1);
+    const grant = sealGrant(s, key, unb64(s, member.keys.kem_pubkey), SHARE, member.id, 1);
+    const r = signRoster(s, owner.unlock, { id: SHARE, kind: "album" }, { seq: 2, epoch: 1, nameEnc, members: [{ userId: member.id, fp: member.fp, grantHash: hash32(s, grant), role: ROLE.add }], links: [] });
+    const raw = { ...invitedShare(owner, member, "add", key), name_enc: b64(s, nameEnc), key: b64(s, grant), roster: r.roster, roster_sig: r.roster_sig };
+    const wiped: Uint8Array[] = [];
+    const real = s.memzero.bind(s);
+    const spy = vi.spyOn(s, "memzero").mockImplementation((b: Uint8Array) => { wiped.push(b.slice()); real(b); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const o = openShare(ctxOf(member), raw);
+      expect(o.share.problem).toBe("unverified");
+      expect(o.share.key).toBeUndefined();
+      expect(o.pins).toEqual([]);
+    } finally { spy.mockRestore(); warn.mockRestore(); }
+    expect(wiped.some((b) => b.length === key.length && s.memcmp(b, key))).toBe(true);
+  });
+
   it("\"Mark as compared\" on someone not pinned yet pins them as compared; a pinned key is marked", () => {
     expect(compareStep({ pin: "new" })).toBe("pin");
     expect(compareStep({ pin: "changed" })).toBe("pin");

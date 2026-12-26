@@ -73,7 +73,7 @@ describe("the checks before a key is sent", () => {
     expect(resealDue(now / 1000 - RESEAL_AFTER_S + 1, now)).toBe(false);
     expect(resealDue(0, now)).toBe(false);
     expect(resealDue(Number.NaN, now)).toBe(false);
-    expect(RESEAL_AFTER_S).toBe(30 * 86400);
+    expect(RESEAL_AFTER_S).toBe(90 * 86400);
   });
 });
 
@@ -81,7 +81,7 @@ describe("sealing leftover version 2 keys again with version 3", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     forgetReseal(); // a new unlock
-    mem.me = { ...accountMe(s, master), kem_pubkey: "" } as never;
+    mem.me = { ...accountMe(s, master), kem_pubkey: "", old_android_apps: false } as never;
     mem.masterKey = master;
     Object.assign(st, { posts: [], answer: () => 204, list: [] });
     keys.clear();
@@ -103,6 +103,24 @@ describe("sealing leftover version 2 keys again with version 3", () => {
     await drain();
     expect(st.posts).toEqual([]);
     expect(resealState().queued).toEqual([]);
+  });
+
+  it("nothing while an Android app too old for version 3 is signed in, or the server doesn't say", async () => {
+    (mem.me as any).old_android_apps = true;
+    note(1);
+    delete (mem.me as any).old_android_apps; // a server from before
+    note(2);
+    await drain();
+    expect(st.posts).toEqual([]);
+    expect(resealState().queued).toEqual([]);
+    // one that signs in while keys are queued: the rest waits for a later unlock
+    forgetReseal();
+    (mem.me as any).old_android_apps = false;
+    note(3); note(4);
+    (mem.me as any).old_android_apps = true;
+    await drain();
+    expect(st.posts).toEqual([]);
+    expect(resealState()).toMatchObject({ givenUp: true, queued: [] });
   });
 
   it("each key once per unlock, again after the next unlock; a lock stops it and wipes the keys", async () => {
@@ -165,7 +183,7 @@ describe("the library queues what it opened", () => {
     const items = await import("./items");
     items.forgetDecrypted();
     const me = accountMe(s, master);
-    mem.me = { ...me, kem_pubkey: "" } as never;
+    mem.me = { ...me, kem_pubkey: "", old_android_apps: false } as never;
     mem.masterKey = master;
     const kem = kemKeyPair(s, master);
     const meta = { name: "a.jpg", mime: "image/jpeg", size: 10, lastModified: 1, capture_ts: 1 };

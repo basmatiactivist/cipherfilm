@@ -13,8 +13,13 @@ import type { KemPair } from "./sealed";
 
 /** How long a version-2 key is left to the phone that uploaded it before another client seals it again to version 3
  *  (seconds since the server's created_at): a phone still in use moves its own uploads to version 1 when it is next
- *  unlocked; once another device has moved one to version 3 that phone no longer knows it as its own. */
-export const RESEAL_AFTER_S = 30 * 86400;
+ *  unlocked; once another device has moved one to version 3 that phone no longer knows it as its own (docs/CRYPTO.md
+ *  section 3 says why 90 days). */
+export const RESEAL_AFTER_S = 90 * 86400;
+
+/** Whether the server says no signed-in Android app of the account is too old to open version 3 (older than 2.15.0,
+ *  or one that didn't say its version): only an explicit false counts; a server that doesn't say (2.15.0) never. */
+export const noOldReaders = (me: { old_android_apps?: boolean } | null | undefined): boolean => me?.old_android_apps === false;
 
 /** Whether a version-2 key is old enough for a client other than its uploader (createdAt: the server's, in seconds). */
 export const resealDue = (createdAt: number, nowMs: number = Date.now()): boolean =>

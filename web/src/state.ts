@@ -13,6 +13,9 @@ export interface Me {
   /** the account's X-Wing public key (docs/CRYPTO.md section 3), "" until a client with the master key set it;
    *  older servers don't send it */
   kem_pubkey?: string;
+  /** a signed-in Android app of the account is older than 2.15.0 or didn't say its version (server/appversion.go): no
+   *  leftover item key is sealed again with version 3 meanwhile, which such an app can't open (crypto/reseal.ts) */
+  old_android_apps?: boolean;
   server_version?: string;
   /** the map tab's base map styles (light, dark: tried in order); absent when the server turned the map off (MAP_STYLE) */
   map?: { light: string[]; dark: string[] };

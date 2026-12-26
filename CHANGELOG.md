@@ -11,7 +11,10 @@ version into the GitHub release notes, so a release cannot be published without 
 - Post-quantum for the rest: the Android app's passkey step through the browser now seals the passkey's secret to a
   one-time X-Wing key (an app or server from before still uses the older key until both are updated), and photos an
   earlier version's backup sealed on a phone that is no longer used are sealed again with X-Wing by any unlocked web
-  or Android app of the account, once they are 30 days old (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+  or Android app of the account, once they are 90 days old (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Update every Android app of your account (older phones too): photos are sealed again only while no signed-in
+  Android app is older than this version, because apps before 2.15.0 can't open them. Sign out a phone you no longer
+  use (Account › Devices) so it doesn't hold this back.
 
 ## [2.15.0] - 2026-12-22
 

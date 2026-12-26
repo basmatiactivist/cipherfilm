@@ -998,7 +998,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Compare your safety code with them under Albums before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
           )}
           {view.n === "shared" && sharedNow && !sharedNow.problem && sharedNow.state !== "invited" && (
-            <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} upload={(files, after) => add(files, after)}
+            <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} album={albums.find((a) => a.id === sharedNow.id)} upload={(files, after) => add(files, after)}
               onLeft={() => go({ n: "albums" })} onAlbumChanged={() => { refreshAlbums(); }} setNote={(text) => setNote({ text })} setError={setError} />
           )}
           {view.n === "album" && !album && !albumsLoaded && <Loading label="Opening the album…" />}

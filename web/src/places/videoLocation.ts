@@ -123,6 +123,6 @@ export async function videoLocation(size: number, read: ReadAt): Promise<{ lat: 
   return null;
 }
 
-/** For an upload: the location of a video file. */
-export const fileVideoLocation = (f: Blob) =>
-  videoLocation(f.size, async (offset, length) => new Uint8Array(await f.slice(offset, offset + length).arrayBuffer())).catch(() => null);
+/** For an upload: the location of a video file; null: it holds none; undefined: the file couldn't be read. */
+export const fileVideoLocation = (f: Blob): Promise<{ lat: number; lon: number } | null | undefined> =>
+  videoLocation(f.size, async (offset, length) => new Uint8Array(await f.slice(offset, offset + length).arrayBuffer())).catch(() => undefined);

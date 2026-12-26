@@ -212,7 +212,7 @@ const item = (id: number, kind: Item["kind"], m: Record<string, unknown>, more: 
 describe("adding photos (sections 3.4 and 3.6)", () => {
   it("places off: an image with a place goes without its original, a video with one asks, the rest as they are", () => {
     const gps = { gps: { lat: 47.1, lon: 8.5 } };
-    const list = [item(1, "image", meta(gps)), item(2, "image", meta()), item(3, "video", meta(gps)), item(4, "video", meta())];
+    const list = [item(1, "image", meta(gps)), item(2, "image", meta()), item(3, "video", meta(gps)), item(4, "video", meta({ gps_read: true }))];
     const p = planAdd(list, false, () => true);
     expect(p.rows.map((r) => [r.item.id, r.orig])).toEqual([[hexId(1), 0], [hexId(2), 1], [hexId(4), 1]]);
     expect(p.ask.map((i) => i.id)).toEqual([hexId(3)]);
@@ -227,6 +227,15 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     expect(fileHasPlace(meta({ orig: { gps: { lat: 1, lon: 2 } } }) as unknown as Item["meta"])).toBe(true);
     expect(fileHasPlace(meta({ orig: { gps: null } }) as unknown as Item["meta"])).toBe(false);
     expect(planAdd([item(1, "image", meta({ orig: { gps: { lat: 1, lon: 2 } } }))], false, () => true).rows[0].orig).toBe(0);
+  });
+
+  it("a place moved or a date changed keeps the original back with places on too; a video never read for a place asks", () => {
+    const moved = item(1, "image", meta({ gps: { lat: 5, lon: 6 }, orig: { gps: { lat: 1, lon: 2 } } }));
+    const dated = item(2, "video", meta({ mime: "video/mp4", orig: { capture_ts: 5 }, gps_read: true }));
+    const old = item(3, "video", meta({ mime: "video/mp4" }));
+    const on = planAdd([moved, dated, old], true, () => true);
+    expect(on.rows.map((r) => [r.item.id, r.orig])).toEqual([[hexId(1), 0], [hexId(2), 0], [hexId(3), 1]]);
+    expect(planAdd([old], false, () => true).ask).toEqual([old]);
   });
 
   it("leaves out what can't be added: locked, broken, stale, someone else's, already in the album", () => {
@@ -266,8 +275,26 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
   it("shared metadata is written again only when the item's version is newer, keeping the places choice", () => {
     expect(nextSharedMeta(meta({ mv: 2 }) as never, { mv: 2 })).toBeNull();
     const next = nextSharedMeta(meta({ mv: 3, gps: { lat: 1, lon: 2 } }) as never, { mv: 2 });
-    expect(next?.gps).toBeUndefined();
-    expect(nextSharedMeta(meta({ mv: 3, gps: { lat: 1, lon: 2 } }) as never, { mv: 2, gps: { lat: 0, lon: 0 } })?.gps).toEqual({ lat: 1, lon: 2 });
+    expect(next?.meta.gps).toBeUndefined();
+    // places included: the copy holds the place the photo had before the change
+    const was = meta({ mv: 2, gps: { lat: 0, lon: 0 } }) as never;
+    expect(nextSharedMeta(meta({ mv: 3, gps: { lat: 0, lon: 0 } }) as never, { mv: 2, gps: { lat: 0, lon: 0 } }, was)?.meta.gps).toEqual({ lat: 0, lon: 0 });
+  });
+
+  it("a copy with a place the photo never had (made up with the item key) doesn't turn places on", () => {
+    const own = meta({ mv: 3, gps: { lat: 47.1, lon: 8.2 } }) as never;
+    // the server lists a row whose copy claims a place: not the photo's, so the new copy goes without one
+    expect(nextSharedMeta(own, { mv: 1, gps: { lat: 1, lon: 1 } }, own)?.meta.gps).toBeUndefined();
+  });
+
+  it("a place or date changed after sharing takes the original away from members", () => {
+    const before = meta({ mv: 2, gps: { lat: 1, lon: 2 } }) as never;
+    const moved = meta({ mv: 3, gps: { lat: 5, lon: 6 }, orig: { gps: { lat: 1, lon: 2 } } }) as never;
+    expect(nextSharedMeta(moved, { mv: 2, gps: { lat: 1, lon: 2 } }, before, true)).toMatchObject({ lowerOrig: true, meta: { gps: { lat: 5, lon: 6 } } });
+    const dated = meta({ mv: 3, orig: { capture_ts: 5 } }) as never;
+    expect(nextSharedMeta(dated, { mv: 2 }, meta({ mv: 2 }) as never, true)?.lowerOrig).toBe(true);
+    // nothing in the file changed: the original stays
+    expect(nextSharedMeta(meta({ mv: 3 }) as never, { mv: 2 }, meta({ mv: 2 }) as never, true)?.lowerOrig).toBe(false);
   });
 });
 

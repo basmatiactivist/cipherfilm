@@ -9,7 +9,7 @@ import { kemKeyPair } from "./sealed";
 import { fingerprint, sign, signingKeys, SIGN_LABEL, ED_SIG_LEN } from "./sign";
 import {
   buildRoster, checkRoster, decodeRoster, decryptShareName, decryptSharedMeta, encodeRoster, encryptShareName, encryptSharedMeta,
-  GRANT_LEN, fileHasPlace, hash32, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, unwrapShareItemKey,
+  GRANT_LEN, editedInFile, fileHasPlace, hash32, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type Roster,
 } from "./share";
 
@@ -109,7 +109,7 @@ describe("shared metadata", () => {
   test("the original: kept with places or without a place; an image with one gets 0, a video asks", () => {
     expect(origFor({ gps: { lat: 1, lon: 2 } }, true, "image")).toBe(1);
     expect(origFor({}, false, "image")).toBe(1);
-    expect(origFor({}, false, "video")).toBe(1);
+    expect(origFor({ gps_read: true }, false, "video")).toBe(1);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "image")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "other")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "video")).toBe("ask");
@@ -121,9 +121,33 @@ describe("shared metadata", () => {
     expect(fileHasPlace({ orig: { name: "x" } })).toBe(false);
     expect(fileHasPlace(undefined)).toBe(false);
     expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, false, "image")).toBe(0);
-    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, false, "video")).toBe("ask");
+    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, false, "video")).toBe(0);
     expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, true, "image")).toBe(0);
-    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, true, "video")).toBe("ask");
+    expect(origFor({ orig: { gps: { lat: 1, lon: 2 } } }, true, "video")).toBe(0);
+  });
+
+  test("a place moved keeps the original back, places included or not (the file holds the old one)", () => {
+    const moved = { gps: { lat: 5, lon: 6 }, orig: { gps: { lat: 1, lon: 2 } } };
+    expect(origFor(moved, true, "image")).toBe(0);
+    expect(origFor(moved, true, "video")).toBe(0);
+    expect(origFor(moved, false, "image")).toBe(0);
+    // a place added where the file had none: the file holds nothing
+    expect(origFor({ gps: { lat: 5, lon: 6 }, orig: { gps: null } }, true, "image")).toBe(1);
+  });
+
+  test("a changed date keeps the original back: the file holds the date from before", () => {
+    expect(editedInFile({ orig: { capture_ts: 5 } })).toBe(true);
+    expect(editedInFile({ orig: { gps: null } })).toBe(false);
+    expect(origFor({ orig: { capture_ts: 5 } }, true, "image")).toBe(0);
+    expect(origFor({ orig: { capture_ts: 5 } }, false, "image")).toBe(0);
+    expect(origFor({ orig: { capture_ts: 5 }, gps_read: true }, true, "video")).toBe(0);
+  });
+
+  test("a video whose file was never read for a place asks without places", () => {
+    expect(origFor({}, false, "video")).toBe("ask");
+    expect(origFor({}, true, "video")).toBe(1);
+    expect(origFor({ gps_read: true }, false, "video")).toBe(1);
+    expect(origFor({}, false, "image")).toBe(1);
   });
 
   test("round trip under the item key, bound to share and item; decrypting drops fields outside the list again", () => {

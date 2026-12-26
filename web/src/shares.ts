@@ -12,7 +12,7 @@ import { api, ApiError } from "./api";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
 import {
   checkRoster, decryptShareName, decryptSharedMeta, encodeRoster, encryptShareName, encryptSharedMeta, hash32,
-  MAX_EPOCH, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, unwrapShareItemKey,
+  MAX_EPOCH, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, sharedRewrite, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type Role, type Roster, type RosterLink, type RosterMember, type ShareKind,
 } from "./crypto/share";
 import { FP_LEN, sign, SIGN_LABEL } from "./crypto/sign";
@@ -275,7 +275,7 @@ function decryptRows(s: Sodium, share: Share, key: Uint8Array, known: Map<string
     if (k && k.wrap === x.key_wrap && k.meta === x.meta_enc && k.item.has_thumb === x.has_thumb && k.item.has_preview === x.has_preview && k.item.size === x.size) return k.item;
     const it: Item = {
       id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: !!x.has_thumb, has_preview: !!x.has_preview,
-      src, addedBy: x.added_by, addedAt: x.added_at, noOriginal: !x.orig && x.added_by !== self,
+      src, addedBy: x.added_by, addedAt: x.added_at, noOriginal: !x.orig && x.added_by !== self, sharedOrig: !!x.orig,
     };
     try {
       if (!isItemId(x.id)) throw new Error("bad item id");
@@ -722,11 +722,16 @@ export async function removeFromShare(share: Share, itemId: string): Promise<voi
 
 // ---- keeping the shared copies of the metadata in step (§3.6, §9) ----
 
-/** Writes the shared copy again from the item's (new) metadata, places as the copy had them. */
-async function rewriteShared(s: Sodium, share: Share, shared: Item, meta: ItemMeta): Promise<void> {
-  const places = !!shared.meta?.gps;
-  const enc = b64(s, encryptSharedMeta(s, sharedMetaOf(meta as unknown as Record<string, unknown>, places), shared.itemKey!, share.id, shared.id));
-  await api("PUT", `/api/shares/${share.id}/items/${shared.id}/meta`, { meta_enc: enc, base: shared.base });
+/** Writes the shared copy again from the item's (new) metadata (crypto/share.ts sharedRewrite). Only for a row that is
+ *  this photo's own: the key the row's wrap opens to must be the photo's own item key. The server's `added_by` and its
+ *  list of rows prove nothing: without this check a row it made up with an own photo's id would get that photo's
+ *  private details sealed under a key the server chose (§3.6). Returns whether it wrote. */
+async function rewriteShared(s: Sodium, share: Share, shared: Item, own: Item, prev: ItemMeta | undefined, meta: ItemMeta): Promise<boolean> {
+  if (!own.itemKey || !shared.itemKey || shared.broken || own.src || !s.memcmp(shared.itemKey, own.itemKey)) return false;
+  const r = sharedRewrite(meta as unknown as Record<string, unknown>, prev, shared.meta, !!shared.sharedOrig, kindOfMeta(meta));
+  const enc = b64(s, encryptSharedMeta(s, r.meta, own.itemKey, share.id, shared.id));
+  await api("PUT", `/api/shares/${share.id}/items/${shared.id}/meta`, { meta_enc: enc, base: shared.base, ...(r.lowerOrig ? { orig: 0 } : {}) });
+  return true;
 }
 
 /** The shares whose photos this account can see. */
@@ -735,12 +740,13 @@ const open = () => (list ?? []).filter((x) => !x.problem && (x.state === "owner"
 /** After an own photo's metadata was written here: every share holding it gets the new shared copy. */
 export async function updateSharedCopies(it: Item, meta: ItemMeta): Promise<void> {
   if (it.src || !mem.me) return;
+  const prev = it.meta; // the photo's details before this change (taken before any wait)
   const s = await getSodium();
   const self = mem.me.user.id;
   for (const sh of open()) {
     try {
       const shared = (await loadShareItems(sh)).find((x) => x.id === it.id && x.addedBy === self && !x.broken);
-      if (shared) await rewriteShared(s, sh, shared, meta);
+      if (shared) await rewriteShared(s, sh, shared, it, prev, meta);
     } catch (e) { console.warn("Cipherfilm: a shared album's copy of a photo's details couldn't be updated:", e); }
   }
 }
@@ -748,12 +754,14 @@ let hooked = false;
 const hookEdits = () => { if (!hooked) { hooked = true; metaWritten.add((it, meta) => { void updateSharedCopies(it, meta); }); } };
 
 /**
- * Upkeep at unlock, in the background: the new epochs waiting; the shared copies of own photos whose metadata is
- * behind the item's (an edit from an app of 2.15.0 or before, or one whose update didn't get through); and the repair
- * of §9: own photos in an own shared album that aren't in the share (added by an app of 2.15.0 or before), added with
- * places off (a video with a place as its still only).
+ * Upkeep at unlock, in the background: the new epochs waiting; and the shared copies of own photos whose metadata is
+ * behind the item's (an edit from an app of 2.15.0 or before, or one whose update didn't get through), each only for
+ * a row whose key is the photo's own (rewriteShared).
+ * Photos of an own shared album that aren't in the share (added by an app of 2.15.0 or before, §9) are never added
+ * here: the album's list of photos comes from the server unauthenticated, so a server could name any photo of the
+ * library. missingFromShare finds them, and the album screen offers to add them with the usual question.
  */
-export async function upkeep(library: Item[], albums: { id: string; itemIds: string[] }[], onRotate?: (share: Share, done: number, total: number) => void): Promise<{ rotations: { share: Share; error: string }[] }> {
+export async function upkeep(library: Item[], _albums: { id: string; itemIds: string[] }[] = [], onRotate?: (share: Share, done: number, total: number) => void): Promise<{ rotations: { share: Share; error: string }[] }> {
   const rotations = await runRotations(onRotate);
   const s = await getSodium();
   const self = need().self;
@@ -763,18 +771,21 @@ export async function upkeep(library: Item[], albums: { id: string; itemIds: str
       const shared = await loadShareItems(sh);
       for (const x of shared) {
         const own = x.addedBy === self ? lib.get(x.id) : undefined;
-        if (own && writable(own) && !x.broken && metaVersion(own.meta) > metaVersion(x.meta)) await rewriteShared(s, sh, x, own.meta!);
-      }
-      const album = sh.state === "owner" ? albums.find((a) => a.id === sh.id) : undefined;
-      if (album && sh.canAdd) {
-        const inShare = new Set(shared.map((x) => x.id));
-        const missing = album.itemIds.filter((id) => !inShare.has(id)).map((id) => lib.get(id)).filter((i): i is Item => !!i);
-        const plan = planAdd(missing, false, "preview");
-        if (plan.add.length) { await addPlanned(sh, plan, false); await loadShareItems(sh); }
+        if (own && writable(own) && !x.broken && metaVersion(own.meta) > metaVersion(x.meta)) await rewriteShared(s, sh, x, own, own.meta, own.meta!);
       }
     } catch (e) { console.warn("Cipherfilm: a shared album's upkeep didn't finish:", e); }
   }
   return { rotations };
+}
+
+/** The own photos of an own shared album that aren't in the share (put in the album by an app of 2.15.0 or before):
+ *  offered on the album screen, added only when the person says so (AddDialog). Archived ones are left out. */
+export function missingFromShare(share: Share, album: { itemIds: string[] }, library: Item[], shared: Item[]): Item[] {
+  if (share.state !== "owner" || share.problem || !share.canAdd) return [];
+  const inShare = new Set(shared.map((x) => x.id));
+  const lib = new Map(library.map((i) => [i.id, i]));
+  return album.itemIds.filter((id) => !inShare.has(id)).map((id) => lib.get(id))
+    .filter((i): i is Item => !!i && !i.src && writable(i) && !i.trashed_at && i.meta?.locked !== true && i.meta?.archived !== true);
 }
 
 // ---- lock and sign-out ----

@@ -7,6 +7,7 @@ import { Icon } from "../icons";
 import { Loader, Loading } from "../loader";
 import { copySecret } from "../clipboard";
 import type { Item } from "../items";
+import { origFor } from "../crypto/share";
 import {
   createAlbumLink, createSelectionLink, EXPIRY_CHOICES, linkAddress, loadMyLinks, MIN_LINK_PASSWORD, revokeLink, shareable,
   type LinkOptions, type MyLink,
@@ -106,7 +107,9 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const usable = shareable(p.target.items);
-  const withPlace = usable.filter((i) => i.meta?.gps).length;
+  // the photos the "Include places" choice changes something for: a place, or a video that may hold one in its file
+  const placeMatters = (i: Item) => !!i.meta && origFor(i.meta, false, i.kind) !== origFor(i.meta, true, i.kind);
+  const withPlace = usable.filter(placeMatters).length;
   const left = p.target.items.length - usable.length;
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -151,7 +154,7 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
       {withPlace > 0 && (
         <>
           <label class="check"><input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />Include places</label>
-          {!places && <p class="hint">{plural(withPlace, "photo has", "photos have")} a place. Without places, those are shared as previews, without the original file{usable.some((i) => i.kind === "video" && i.meta?.gps) ? ", and videos with a place only as a still" : ""}.</p>}
+          {!places && <p class="hint">{plural(withPlace, "photo has", "photos have")} a place. Without places, those are shared as previews, without the original file{usable.some((i) => i.kind === "video" && placeMatters(i)) ? ", and videos that may hold a place only as a still" : ""}.</p>}
         </>
       )}
       {p.target.kind === "selection" && left > 0 && <p class="hint">{plural(left, "item", "items")} can't be shared and will be left out.</p>}

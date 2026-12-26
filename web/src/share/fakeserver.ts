@@ -44,6 +44,8 @@ export class FakeServer {
   blobs = new Map<string, { data_enc: string; version: number }>();
   /** every request, for the tests to look at */
   log: { method: string; path: string; body: any }[] = [];
+  /** every write of a shared copy of metadata */
+  metaPuts: { share: string; item: string; orig?: number }[] = [];
   current: Account | null = null;
   /** called at the first PUT of a rotation's items (a test adds a photo meanwhile) */
   onRotateItems: (() => void) | null = null;
@@ -147,7 +149,7 @@ export class FakeServer {
       for (const it of body.items) sh.rows.set(it.id, { id: it.id, kind: "image", size: 1000, segment_count: 1, has_thumb: true, has_preview: true, created_at: 1, added_by: me, added_at: 2, key_wrap: it.key_wrap, meta_enc: it.meta_enc, orig: !!it.orig });
       return json(204);
     }
-    if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") { sh.rows.get(m[1])!.meta_enc = body.meta_enc; return json(204); }
+    if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") { const r = sh.rows.get(m[1])!; r.meta_enc = body.meta_enc; if (body.orig === 0) r.orig = false; this.metaPuts.push({ share: sh.id, item: m[1], orig: body.orig }); return json(204); }
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})$/)) && method === "DELETE") { sh.rows.delete(m[1]); return json(204); }
     if (rest === "/rotate" && method === "POST") { this.startRotation(sh, body.epoch); return json(200, { ok: true, rotation: sh.rotation }); }
     if (rest === "/rotate/items" && method === "GET") return json(200, { items: [...sh.rows.values()].map((r) => ({ id: r.id, key_wrap: r.key_wrap })), next: "" });

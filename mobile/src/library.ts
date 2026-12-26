@@ -28,6 +28,8 @@ import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
 export interface ItemMeta {
   name: string; mime: string; size: number; lastModified: number; capture_ts: number;
   width?: number; height?: number; duration?: number; make?: string; model?: string; gps?: { lat: number; lon: number };
+  /** videos: the file was read for its location at upload (web/src/media.ts); older ones lack it */
+  gps_read?: true;
   /** turned and cropped (@edit/edit); the encrypted original stays as it was */
   edit?: Edit;
   /** the date and place before the person changed them */
@@ -514,7 +516,8 @@ export async function writeMeta(it: Item, meta: ItemMeta, u: Unlock = currentUnl
   // the item's shared copies follow (docs/SHARING.md section 3.6); a failure is repaired at the next unlock
   if (session().me && "sig_pubkey" in session().me!) {
     const key = it.itemKey!.slice();
-    void import("./sharesUpkeep").then((m) => m.ownMetaChanged(it.id, next, key)).catch(() => {}).finally(() => key.fill(0));
+    const prev = it.meta;
+    void import("./sharesUpkeep").then((m) => m.ownMetaChanged(it.id, next, key, prev)).catch(() => {}).finally(() => key.fill(0));
   }
 }
 

@@ -775,8 +775,22 @@ func TestOnlyOwnFinishedUntrashedItemsAndOriginals(t *testing.T) {
 	if code, _ := member.c.do("PUT", m.path("/items/"+good+"/meta"), map[string]any{"meta_enc": newMeta, "base": metaDigest(it["meta_enc"].(string))}, true); code != 200 {
 		t.Fatalf("shared meta: %d", code)
 	}
-	if rows, _ := m.items(viewer); rows[good]["meta_enc"] != newMeta {
+	if rows, _ := m.items(viewer); rows[good]["meta_enc"] != newMeta || rows[good]["orig"] != true {
 		t.Fatal("not stored")
+	}
+	// a place or date changed after sharing: the row loses its original (lowered only, never raised)
+	if code, _ := member.c.do("PUT", m.path("/items/"+good+"/meta"), map[string]any{"meta_enc": rb(320), "base": metaDigest(newMeta), "orig": 1}, true); code != 400 {
+		t.Fatalf("orig raised: %d", code)
+	}
+	lowered := rb(320)
+	if code, _ := member.c.do("PUT", m.path("/items/"+good+"/meta"), map[string]any{"meta_enc": lowered, "base": metaDigest(newMeta), "orig": 0}, true); code != 200 {
+		t.Fatalf("orig lowered: %d", code)
+	}
+	if rows, _ := m.items(viewer); rows[good]["meta_enc"] != lowered || rows[good]["orig"] != false {
+		t.Fatalf("orig not lowered: %v", rows[good])
+	}
+	if code, _ := viewer.c.getRaw(m.path("/items/" + good + "/segments/0")); code != 404 {
+		t.Fatalf("segments after orig lowered: %d", code)
 	}
 	checkCounters(e, "after the share's changes")
 }

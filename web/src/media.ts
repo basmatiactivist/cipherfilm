@@ -19,6 +19,9 @@ export interface ItemMeta {
   make?: string;
   model?: string;
   gps?: { lat: number; lon: number };
+  /** videos: the file was read for its location at upload (none found when gps is absent); older ones lack it, and a
+   *  share then counts them as maybe holding a place (crypto/share.ts origFor) */
+  gps_read?: true;
   /** turned and cropped (edit/edit.ts); the encrypted original stays as it was */
   edit?: Edit;
   /** the date and place before the person changed them */
@@ -59,6 +62,8 @@ export async function readMeta(f: File, dims?: { width: number; height: number; 
   if (kindOf(f) === "video") {
     const g = await fileVideoLocation(f);
     if (g) meta.gps = g;
+    // read to the end: a video without gps then truly has no place in its file (shares go with the original)
+    if (g !== undefined) meta.gps_read = true;
   }
   return meta;
 }

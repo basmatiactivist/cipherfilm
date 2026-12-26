@@ -331,20 +331,26 @@ writes it from the item's decrypted metadata:
 - Always dropped: `orig` (values before an edit), `make`, `model`, `sha256`, `archived`, `locked`, and any field this
   version doesn't know (an allow-list, so a future field doesn't leak by default).
 - `gps`: kept only if the person ticked **"Include places"** in the add dialog. Off by default, remembered per device.
-  A place the person removed from a photo stays out, "Include places" or not, and so does that photo's original
-  (the file still holds the place): members get the preview, a video asks.
+  A place the person removed from a photo stays out, "Include places" or not.
 
 The original file can carry the place too (EXIF GPS in a photo, the location atom in a video). Thumbnails and previews
 don't: the apps draw them anew from pixels (canvas / Android bitmap), so they carry no EXIF. WP4 adds a test that
 asserts this. So:
 
-- `orig = 1` (members may fetch the original's segments) when places are included, or the item's metadata has no
-  `gps`.
+- A photo or video whose place the person **moved or removed**, or whose **date** they changed (`orig.gps` with a
+  place, or `orig.capture_ts`, in its metadata), gets `orig = 0` whatever "Include places" says: the file still holds
+  the place or date from before, which the person replaced. Members get the preview (a video its still).
+- Otherwise `orig = 1` (members may fetch the original's segments) when places are included, or the item's metadata
+  has no `gps`.
 - An **image** with `gps` and places not included gets `orig = 0`: members see and download the preview (up to the
   preview's size), not the original. The dialog says so: "3 photos with a place are shared without their original
   file."
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
-  contains where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
+  may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
+- A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
+  it at upload when they read the file's location atom to the end (and found none). Videos uploaded before 2.6.1
+  were never read, and relocation (docs/MAP.md) reads them only while the map is on, so without places they are
+  asked about like a video with a place.
 
 The server enforces `orig` (no segments for `orig = 0`). A server working together with a member could still give the
 member the full metadata or the original: they hold the item key. The threat model says so.
@@ -354,6 +360,14 @@ replacement. Replaced thumbnails and previews reach members at once (same files,
 writes the item's shared metadata again in every share that holds it (`PUT /api/shares/{id}/items/{item}/meta`, with
 `base` as for items) and keeps `mv` in step. A device of the item's owner compares, at unlock, each shared metadata's
 `mv` with the item's and rewrites those behind (this also repairs edits made from a 2.15.0 app).
+
+Neither the server's `added_by` nor its list of rows is trusted for this: a row is written again only when it is the
+photo's own, that is when its wrap opens to the photo's own item key (web) or its shared copy opens under that key
+(Android). A row the server made up with the id of a photo never shared, under a key it chose, gets nothing. Places
+stay included only when the existing copy holds exactly the place the photo had before the change, so a copy made up
+by someone who holds the item key can't turn places on. When the change moves or removes a place or changes the date
+of a photo whose row gives out the original, the request also sets `orig = 0` (the route only lowers it; an original
+is given out again only by adding the photo again): the file still holds the old value.
 
 ### 3.7 Leaving and removal
 
@@ -664,7 +678,7 @@ else 404.
 | `DELETE /api/shares/{id}/members/{uid}` | owner (anyone but self), or the member self (leave/decline) | → 200; the person's rows in that share go; `needs_rotation`. Notice to the removed person or the owner. The owner sends a new `roster` with it (body `{roster, roster_sig}`); a member leaving sends none, the owner's device signs the next roster at the new epoch. |
 | `GET /api/shares/{id}/items` | owner, joined | `?after=` pages (2,000 rows / 4 MiB, as `/api/items`) or `?since=<cursor>` → `{items: [{id, kind, size, segment_count, has_thumb, has_preview, created_at, added_by: user_id, added_at, key_wrap, meta_enc, orig}], removed: [ids], cursor, next, reset}`. `reset` also after an epoch change. Runs under `listing()`. |
 | `PUT /api/shares/{id}/items` | owner, joined | `{epoch, items: [{id, key_wrap, meta_enc, orig}]}` (≤ 500) → 200. Own, finished, not trashed. 409 `epoch_changed`; 409 `needs_rotation` while a new key is due (someone lost access and still holds the current one: added after the owner's new epoch); 413 over the storage limit. |
-| `PUT /api/shares/{id}/items/{item}/meta` | the item's owner | `{meta_enc, base?}` → 200; 409 when `base` doesn't match (as `putMeta`) |
+| `PUT /api/shares/{id}/items/{item}/meta` | the item's owner | `{meta_enc, base?, orig?}` → 200; 409 when `base` doesn't match (as `putMeta`); `orig: 0` takes the original away from members (only 0 is accepted: never raised here, §3.6) |
 | `DELETE /api/shares/{id}/items/{item}` | share owner: any; member: own | → 200 |
 | `GET /api/shares/{id}/items/{item}/thumb`, `/preview`, `/segments/{n}` | owner, joined | the item's files, as `getBlob`; segments only if `orig = 1` or the caller owns the item |
 | `POST /api/shares/{id}/thumbs` | owner, joined | as `POST /api/items/thumbs`, for that share's items |
@@ -830,7 +844,7 @@ share); an app built without it shows the still.
 |---|---|---|
 | 2.15.0 app of a member | Sees nothing of the share; its library and albums unchanged. | All share data is in new tables and new routes. |
 | 2.15.0 app of the owner: album list | Shows the album as before, with the owner's photos only, under the private name. | The share uses its own name copy and its own item table; `album_items` holds only the owner's photos, as before. |
-| …adds a photo to the shared album | It goes into `album_items` only, not to members. A new-version device of the owner adds it to the share at its next unlock ("repair": own photos in the album but not in the share). | The share needs a wrap under `K_S`, which old apps can't make. |
+| …adds a photo to the shared album | It goes into `album_items` only, not to members. The owner's new-version app shows on the shared album's screen that photos of the album aren't shared yet and offers to add them with the usual question (places, videos); nothing is added without the person (archived photos aren't offered). | The share needs a wrap under `K_S`, which old apps can't make. The album's list of photos comes from the server unauthenticated, so adding from it at unlock would let a server put any photo of the library into a share. |
 | …takes a photo out of the album | The trigger takes it out of the share too. | §6.1 trigger. |
 | …renames the album | Only the private name changes; members keep the old one until renamed from a new device. | Documented limit. |
 | …deletes the album | 409 `album_shared`; the old app shows its usual error. | Protects members from an old device. |

@@ -43,6 +43,8 @@ export interface Item {
   /** A shared photo whose original this account may not fetch (an image with a place, shared without places): its
    *  preview stands in for viewing and downloading (docs/SHARING.md §3.6). */
   noOriginal?: boolean;
+  /** A shared photo's row gives members its original (orig 1), as the server lists it. */
+  sharedOrig?: boolean;
   /** Who added a shared photo (their user id), and when (unix seconds). */
   addedBy?: string;
   addedAt?: number;

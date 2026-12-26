@@ -20,7 +20,7 @@ import { ROLE, type Role } from "../crypto/share";
 import type { Identity, PublicKeys } from "../crypto/contacts";
 import { checkIdentity, pinContact, safetyCodeWith } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, onShares, placesDefault, planAdd, rememberPlaces,
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, placesDefault, planAdd, rememberPlaces,
   removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
 } from "../shares";
 
@@ -179,8 +179,8 @@ export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: 
       {!places && p.uploads && <p class="hint">Photos with a place are shared without their original file, since the place is written in the file itself. Members see and download a full-size copy without it.</p>}
       {askVideos && (
         <fieldset class="choice">
-          <legend>{p.uploads ? "Videos with a place" : `${plural(plan.videosWithPlace, "video")} with a place`}</legend>
-          <p class="small">A video's place is written in the video file, and a video can't be shared without its file.</p>
+          <legend>{p.uploads ? "Videos with a place" : `${plural(plan.videosWithPlace, "video")} that may hold a place`}</legend>
+          <p class="small">A video's place is written in the video file (an older video may hold one the app doesn't show yet), and a video can't be shared without its file.</p>
           <label class="check"><input type="radio" name="vids" checked={videos === "share"} onChange={() => setVideos("share")} /><span>Share {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} anyway, with the place</span></label>
           <label class="check"><input type="radio" name="vids" checked={videos === "leave"} onChange={() => setVideos("leave")} /><span>Leave {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} out</span></label>
         </fieldset>
@@ -381,6 +381,8 @@ export interface SharedAlbumProps {
   share: Share;
   /** the account's own library (what can be added from) */
   library: Item[] | null;
+  /** the owner's own album with the same id (its photos as the server lists them) */
+  album?: { itemIds: string[] };
   /** uploads new files into the library, then calls added with each new item's id */
   upload: (files: File[], added: (id: string) => Promise<void>) => void;
   onLeft: () => void;
@@ -412,6 +414,8 @@ export function SharedAlbum(p: SharedAlbumProps) {
   const emails = useMemo(() => new Map<string, string>([[share.owner.userId, share.owner.email], ...share.members.map((m) => [m.userId, m.email] as [string, string])]), [share]);
   const shown = useMemo(() => (items ?? []).filter((i) => !i.broken), [items]);
   const inShare = useMemo(() => new Set((items ?? []).map((i) => i.id)), [items]);
+  // own album photos not in the share (an older app put them in the album): offered, never added without asking
+  const missing = useMemo(() => (items && p.library && p.album ? missingFromShare(share, p.album, p.library, items) : []), [items, p.library, p.album, share]);
   const canRemove = (it: Item) => owner || it.addedBy === self;
   const removeOne = async (it: Item) => {
     await removeFromShare(share, it.id);
@@ -453,6 +457,9 @@ export function SharedAlbum(p: SharedAlbumProps) {
           <>
             <p class="small sharedby"><Icon name="users" size={16} />{owner ? (share.members.length ? `Shared with ${plural(share.members.length, "person", "people")}` : "Shared, no one invited yet") : `Shared by ${share.owner.email}`} · {roleText(share.role)}</p>
             {share.frozen && <p class="hint">Sharing is turned off on this server: the album can be viewed, but nothing can be added.</p>}
+            {missing.length > 0 && (
+              <p class="hint">{plural(missing.length, "photo")} of your album {missing.length === 1 ? "isn't" : "aren't"} shared yet. <button class="link" onClick={() => setAdding({ items: missing })}>Review and add</button></p>
+            )}
             <div class="row">
               <button class="btn secondary small" onClick={() => setPeople(true)}><Icon name="users" size={18} />{owner ? "People" : "Who's in it"}</button>
               {share.canAdd && <button class="btn small" onClick={() => setPicking(true)}><Icon name="plus" size={18} />Add from library</button>}

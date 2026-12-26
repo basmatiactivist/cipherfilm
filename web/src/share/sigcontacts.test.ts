@@ -34,6 +34,20 @@ describe("the signing key at unlock (§2.2, §2.3)", () => {
     expect(verifyIdentity(s, srv.published.get(a.id)!)).not.toBeNull();
   });
 
+  it("a first key goes with the proof that this browser holds the account's private key; none, and nothing is published", async () => {
+    srv.published.set(a.id, { ...a.pub, sig_pubkey: "", identity_sig: "" });
+    srv.as(a);
+    mem.me = { ...a.me, sig_pubkey: "", identity_sig: "", session_id: "x1p" };
+    await syncSigKey(mem.me, a.master);
+    const put = srv.log.filter((x) => x.path === "/api/me/sig-pubkey").reverse()[0];
+    expect(typeof put.body.possession).toBe("string");
+    expect(srv.log.some((x) => x.path === "/api/me/sig-pubkey/challenge")).toBe(true);
+    // a server stand-in that checks the answer refuses one without it (what a stolen session alone can send)
+    srv.published.set(a.id, { ...a.pub, sig_pubkey: "", identity_sig: "" });
+    const r = srv.handle("PUT", "/api/me/sig-pubkey", { sig_pubkey: put.body.sig_pubkey, identity_sig: put.body.identity_sig });
+    expect(r.status).toBe(403);
+  });
+
   it("is left alone when the server's copy is the same and its statement fits", async () => {
     srv.as(a);
     mem.me = { ...a.me, session_id: "x2" };

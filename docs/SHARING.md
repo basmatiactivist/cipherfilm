@@ -118,7 +118,19 @@ client sets them when missing (like `kem_pubkey`, docs/CRYPTO.md §3) with `PUT 
 the signature itself (Go 1.27 has `crypto/mldsa` and `crypto/ed25519`, §11.3), so garbage can't be published. Because
 the server can't check that the key comes from the master key, **replacing** an existing, different value needs the
 password proof and second step (the existing step-up of `POST /api/auth/password`). This stops a stolen session from
-swapping the account's published key. The account's own clients compare the server's copy with what they compute at
+swapping the account's published key.
+
+A **first** key (the account has none yet) takes a proof that the device holds the account's X25519 private key,
+which only the master key opens (the server set `users.pubkey` at registration and never changes it). The device
+asks `POST /api/me/sig-pubkey/challenge`; the server seals 32 random bytes to `users.pubkey` (`crypto_box_seal`) and
+keeps them for this session, at most 5 minutes, for one try. The device opens them and sends
+`possession = BLAKE2b-256(key = secret, "cipherfilm/sigkey-possession/v1" ‖ 0 ‖ user_id ‖ 0 ‖ sig_pubkey)` with the
+PUT; without a fitting answer the server refuses with 403 `possession`. So a stolen session alone (a cookie, without
+the password or the master key) can't publish a signing key and X-Wing key of its own for an account that has never
+shared, which every contact would then pin at first use and seal album keys to. This was chosen over asking the
+password for the first key: the apps publish it at unlock, invisibly, also after a fingerprint unlock that has no
+password at hand. The same key again (a new statement after the X-Wing key changed) needs no proof: the statement
+verifies only under that key. The account's own clients compare the server's copy with what they compute at
 every unlock and show "Your sharing key on the server isn't the one your devices make" if they differ, with the way to
 put the right one back (password).
 
@@ -701,7 +713,8 @@ else 404.
 | Route | Who | Body → answer |
 |---|---|---|
 | `GET /api/me` | self | adds `sig_pubkey`, `identity_sig` (empty if not set) |
-| `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, current_auth?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
+| `POST /api/me/sig-pubkey/challenge` | self | → `{challenge}`: 32 random bytes sealed to `users.pubkey`, kept for this session (5 minutes, one try), §2.3. |
+| `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, possession?, current_auth?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). No key yet: needs `possession`, the answer to the challenge (§2.3), else 403 `possession`. Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
 | `GET /api/users/lookup?email=` | any signed-in | → `{user_id, email, sig_pubkey, identity_sig, pubkey, kem_pubkey}`; 404 for no account, a disabled one, oneself, or one without `sig_pubkey`. 30 per session per 15 minutes. |
 
 **Shares**
@@ -1054,8 +1067,8 @@ verifies one or two signatures.
 - Every route: 404 for non-members, for invited-only where joined is needed, for other people's items; owner vs
   member rights for removing; only own, finished, untrashed items can be added; `orig = 0` blocks segments.
 - Roster checks: wrong seq, wrong member list, bad signature (Ed25519 part, ML-DSA part, each alone), wrong owner key.
-- `PUT /api/me/sig-pubkey`: bad signature 400, same value 204, different value without proof 409, with proof 204 and an
-  activity-log entry.
+- `PUT /api/me/sig-pubkey`: bad signature 400, a first key without or with a wrong possession answer 403, same value
+  204, different value without proof 409, with proof 204 and an activity-log entry.
 - Triggers: trash/restore/purge/aux replace bump share rev and ping members; `album_items` delete removes the owner's
   share row; member delete and album-link delete set `needs_rotation`; account deletion cascades and leaves no
   tombstones.

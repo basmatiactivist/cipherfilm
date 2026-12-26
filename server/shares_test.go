@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/nacl/box"
 )
 
 // ---- test helpers: a client's signing key, published sharing keys, a model of a share whose roster the tests sign ----
@@ -60,10 +63,31 @@ func (e *env) publish(c *client, b map[string]any, email string) *sharer {
 		e.t.Fatalf("kem key: %d %v", code, out)
 	}
 	s := &sharer{e: e, c: c, b: b, id: e.userID(email), email: email, sg: newSigner(e.t), kem: kem}
-	if code, out := c.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg), true); code != 204 {
+	if code, out := c.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg, "possession", s.proof(s.sg)), true); code != 204 {
 		e.t.Fatalf("sig key: %d %v", code, out)
 	}
 	return s
+}
+
+// proof answers a possession challenge as the account's device does: opens the secret with the account's private key
+// and MACs the signing key being published.
+func (s *sharer) proof(sg *signer) string {
+	s.e.t.Helper()
+	code, out := s.c.do("POST", "/api/me/sig-pubkey/challenge", nil, true)
+	if code != 200 {
+		s.e.t.Fatalf("challenge: %d %v", code, out)
+	}
+	sealed, _ := b64.DecodeString(out["challenge"].(string))
+	pk, _ := b64.DecodeString(s.b["pubkey"].(string))
+	priv, ok := accountKeys.Load(s.b["pubkey"].(string))
+	if !ok {
+		s.e.t.Fatal("no private key for this account")
+	}
+	secret, ok := box.OpenAnonymous(nil, sealed, (*[32]byte)(pk), priv.(*[32]byte))
+	if !ok {
+		s.e.t.Fatal("the challenge doesn't open with the account's key")
+	}
+	return b64.EncodeToString(possessionMAC(secret, s.id, sg.pub))
 }
 
 func (s *sharer) keyBody(sg *signer, kv ...any) map[string]any {
@@ -463,7 +487,20 @@ func TestSigPubkey(t *testing.T) {
 	if code, _ := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg), false); code != 403 {
 		t.Fatalf("without CSRF: %d", code)
 	}
-	if code, out := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg), true); code != 204 {
+	// a first key: only with the answer to a challenge the account's private key opens (a stolen session has none)
+	if code, out := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg), true); code != 403 || out["code"] != "possession" {
+		t.Fatalf("first key without possession: %d %v", code, out)
+	}
+	admin.do("POST", "/api/me/sig-pubkey/challenge", nil, true)
+	if code, out := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg, "possession", rb(32)), true); code != 403 || out["code"] != "possession" {
+		t.Fatalf("first key with a guessed answer: %d %v", code, out)
+	}
+	answer := s.proof(s.sg)
+	if code, out := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(other, "possession", answer), true); code != 403 || out["code"] != "possession" {
+		t.Fatalf("an answer for another key: %d %v", code, out)
+	}
+	answer = s.proof(s.sg)
+	if code, out := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg, "possession", answer), true); code != 204 {
 		t.Fatalf("set: %d %v", code, out)
 	}
 	if code, _ := admin.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg), true); code != 204 {
@@ -1761,5 +1798,20 @@ func TestRotationListHasTrashedRows(t *testing.T) {
 	_, second := owner.c.do("GET", m.path("/rotate/items?after="+next), nil, false)
 	if len(first["items"].([]any)) != 1 || len(second["items"].([]any)) != 1 || second["items"].([]any)[0].(map[string]any)["id"] == next {
 		t.Fatalf("pages: %v %v", first, second)
+	}
+}
+
+// TestPossessionMAC: the same vector as web/src/crypto/sign.test.ts ("matches the server's MAC").
+func TestPossessionMAC(t *testing.T) {
+	secret := make([]byte, 32)
+	for i := range secret {
+		secret[i] = byte(i)
+	}
+	sp := make([]byte, sigPubkeyLen)
+	for i := range sp {
+		sp[i] = 7
+	}
+	if got := hex.EncodeToString(possessionMAC(secret, strings.Repeat("a", 32), sp)); got != "cb408c6cecc416e3b82066f753ca28a6d18d3e41cd7728b04c7137f3658c1eed" {
+		t.Fatalf("possession MAC: %s", got)
 	}
 }

@@ -13,6 +13,9 @@ const st = vi.hoisted(() => ({
   /** the phone's files by directory/name (the copy of the pins in cf-contacts, the marker in cf-contacts-seen) */
   files: new Map<string, Uint8Array>(),
   shares: [] as { state: string }[],
+  sodium: null as import("@crypto/sodium").Sodium | null,
+  pub: null as Uint8Array | null,
+  secret: null as Uint8Array | null,
 }));
 vi.mock("expo-file-system", () => {
   class Dir {
@@ -50,12 +53,18 @@ vi.mock("./api", () => {
         return { version: st.blob.version };
       }
       if (path === "/api/shares") return { shares: st.shares };
+      if (path === "/api/me/sig-pubkey/challenge") {
+        // as the server: a secret sealed to the account's X25519 key
+        st.secret = st.sodium!.randombytes_buf(32);
+        return { challenge: st.sodium!.to_base64(st.sodium!.crypto_box_seal(st.secret, st.pub!), 7) };
+      }
       return {};
     },
   };
 });
 
-import { b64, getSodium, type Sodium } from "@crypto/sodium";
+import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
+import { possessionMac } from "@crypto/sign";
 import { seal, LABEL } from "@crypto/wrap";
 import { ContactsBlocked, verifyIdentity, encryptContacts, type ContactsDoc } from "@crypto/contacts";
 import { kemKeyPair } from "@crypto/sealed";
@@ -63,11 +72,12 @@ import { identityFor, publishIdentity, sigKeyState } from "./sigkey";
 import { contactsBlocked, contactsChanged, loadContacts, notedRosterSeq, noteRosterSeqsInContacts, pinNew, pinPerson, startContactsAgain } from "./contacts";
 
 let s: Sodium;
-beforeAll(async () => { s = await getSodium(); });
+beforeAll(async () => { s = await getSodium(); st.sodium = s; });
 
 function signIn(sig?: string) {
   st.master = s.randombytes_buf(32);
   const kp = s.crypto_box_keypair();
+  st.pub = kp.publicKey;
   st.me = { user: { id: "1".repeat(32), email: "me@example.test" }, wrapped_privkey: b64(s, seal(s, kp.privateKey, st.master, LABEL.privkey, "me@example.test")), kem_pubkey: "x", sig_pubkey: sig ?? "", identity_sig: "" };
   return kp.publicKey;
 }
@@ -83,6 +93,9 @@ describe("the signing key at unlock", () => {
     await publishIdentity();
     expect(st.calls.filter((c) => c[1] === "/api/me/sig-pubkey").map((c) => c[0])).toEqual(["PUT"]);
     expect(sigKeyState()).toBe("ok");
+    // with the proof that this phone holds the account's private key (a first key; a stolen session has none)
+    const put = st.calls.find((c) => c[1] === "/api/me/sig-pubkey")![2] as { possession: string; sig_pubkey: string };
+    expect(unb64(s, put.possession)).toEqual(possessionMac(s, st.secret!, "1".repeat(32), unb64(s, put.sig_pubkey)));
   });
 
   it("notes a different key on the server and never replaces it on its own", async () => {

@@ -6,7 +6,7 @@
 // and offers to put the right one back, which takes the password (and the second step) on the server.
 import { api } from "./api";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
-import { fingerprint, identityPayload, sign, SIGN_LABEL, signingKeys, verify, wipeSigningKeys, type SigningKeys } from "./crypto/sign";
+import { fingerprint, identityPayload, possessionProof, sign, SIGN_LABEL, signingKeys, verify, wipeSigningKeys, type SigningKeys } from "./crypto/sign";
 import { normEmail } from "./crypto/account";
 import { accountKeyPair } from "./crypto/item";
 import { kemKeyPair } from "./crypto/sealed";
@@ -67,6 +67,14 @@ function statementFits(s: Sodium, me: Me, pk: Uint8Array, own: { pub: Uint8Array
   } catch { return false; }
 }
 
+/** The answer to the server's possession challenge for this signing key (crypto/sign.ts possessionProof): a first
+ *  publication takes it. */
+async function possession(s: Sodium, me: Me, master: Uint8Array, sigPk: Uint8Array): Promise<string> {
+  const { challenge } = await api<{ challenge: string }>("POST", "/api/me/sig-pubkey/challenge");
+  const pair = accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
+  try { return b64(s, possessionProof(s, unb64(s, challenge), pair, me.user.id, sigPk)); } finally { s.memzero(pair.sk); }
+}
+
 let doneFor = "";
 
 /** At unlock (after the X-Wing key is in place): publish, check or warn. Once per session; a failure is tried again
@@ -89,7 +97,10 @@ export async function syncSigKey(me: Me, master: Uint8Array): Promise<void> {
     if (!serverKeysFit(s, me, own)) { set("error"); return; }
     if (me.sig_pubkey === mine && statementFits(s, me, keys.pk, own)) { set("ok"); return; }
     const sig = b64(s, identityStatement(s, me, keys, master));
-    await api("PUT", "/api/me/sig-pubkey", { sig_pubkey: mine, identity_sig: sig });
+    // a first key takes the proof that this device holds the account's private key (a new statement for the same key
+    // doesn't, and the server ignores it then)
+    const proof = me.sig_pubkey ? {} : { possession: await possession(s, me, master, keys.pk) };
+    await api("PUT", "/api/me/sig-pubkey", { sig_pubkey: mine, identity_sig: sig, ...proof });
     if (mem.me?.user.id === me.user.id) { mem.me.sig_pubkey = mine; mem.me.identity_sig = sig; }
     set("ok");
   } catch (e) {

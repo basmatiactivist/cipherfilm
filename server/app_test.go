@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/nacl/box"
 )
 
 type env struct {
@@ -98,11 +101,21 @@ func (c *client) do(method, path string, body any, csrf bool) (int, map[string]a
 
 func rb(n int) string { return b64.EncodeToString(randBytes(n)) }
 
+// accountKeys: the X25519 private key of each account key pair bundle made, by its public key (as a client keeps it
+// under the master key), for the tests that answer a possession challenge (sharekeys.go).
+var accountKeys sync.Map
+
 func bundle() map[string]any {
+	pub, priv, err := box.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	pk := b64.EncodeToString(pub[:])
+	accountKeys.Store(pk, priv)
 	return map[string]any{
 		"kdf":  map[string]any{"alg": "argon2id13", "v": 1, "ops": 3, "mem": 64 << 20, "salt": rb(16)},
 		"auth": rb(32), "wrapped_master_pw": rb(wrappedLen), "wrapped_master_recovery": rb(wrappedLen),
-		"wrapped_privkey": rb(wrappedLen), "pubkey": rb(32), "recovery_verifier": rb(32),
+		"wrapped_privkey": rb(wrappedLen), "pubkey": pk, "recovery_verifier": rb(32),
 	}
 }
 

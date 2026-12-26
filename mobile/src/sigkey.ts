@@ -6,7 +6,7 @@
 // server takes only with the password (and the second step).
 import { useSyncExternalStore } from "react";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
-import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL, wipeSigningKeys, type SigningKeys } from "@crypto/sign";
+import { fingerprint, identityPayload, possessionProof, sign, signingKeys, SIGN_LABEL, wipeSigningKeys, type SigningKeys } from "@crypto/sign";
 import { kemKeyPair } from "@crypto/sealed";
 import { accountKeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
@@ -48,6 +48,15 @@ export function identityFor(s: Sodium, master: Uint8Array, me: Me): { sig_pubkey
   }
 }
 
+/** The answer to the server's possession challenge for this phone's signing key (@crypto/sign possessionProof): a
+ *  first publication takes it, so a stolen session alone can't publish a key of its own (section 2.3). */
+export async function possessionFor(s: Sodium, master: Uint8Array, me: Me): Promise<string> {
+  const { challenge } = await api<{ challenge: string }>("POST", "/api/me/sig-pubkey/challenge");
+  const { keys } = ownSigning(s, master);
+  const pair = accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
+  try { return b64(s, possessionProof(s, unb64(s, challenge), pair, me.user.id, keys.pk)); } finally { s.memzero(pair.sk); }
+}
+
 export type KeyState = "unknown" | "ok" | "mismatch" | "off";
 let state: KeyState = "unknown";
 const subs = new Set<() => void>();
@@ -73,7 +82,7 @@ export async function publishIdentity(): Promise<KeyState> {
       setState(same ? "ok" : "mismatch");
       return state;
     }
-    await api("PUT", "/api/me/sig-pubkey", id);
+    await api("PUT", "/api/me/sig-pubkey", { ...id, possession: await possessionFor(s, master, me) });
     if (session().masterKey !== master) return state;
     await refreshMe().catch(() => null);
     setState("ok");

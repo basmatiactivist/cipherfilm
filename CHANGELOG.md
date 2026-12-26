@@ -64,6 +64,9 @@ version into the GitHub release notes, so a release cannot be published without 
   there for a list that is really gone. A new account under the e-mail of someone you share with asks you to compare
   the safety code again, and the newest member list of each shared album is remembered with your account, so a new
   device also refuses an older one (docs/SHARING.md §2.6).
+- A stolen session alone can no longer publish the first sharing key of an account that never shared, which people
+  sharing with it would have trusted: the device must show it holds the account's private key, invisibly, at unlock
+  (docs/SHARING.md §2.3).
 
 ## [2.15.0] - 2026-12-22
 

@@ -2,7 +2,9 @@ package main
 
 import (
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/mldsa"
+	"crypto/rand"
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,6 +14,7 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/blake2b"
+	"golang.org/x/crypto/nacl/box"
 )
 
 // Sharing keys (docs/SHARING.md §2): every account has a signing key pair, Ed25519 + ML-DSA-44, derived from its master
@@ -241,6 +244,7 @@ func (a *App) sharingFor(userID string) bool {
 }
 
 func (a *App) shareKeyRoutes(m *http.ServeMux) {
+	m.HandleFunc("POST /api/me/sig-pubkey/challenge", a.auth(false, a.sigPubkeyChallenge))
 	m.HandleFunc("PUT /api/me/sig-pubkey", a.auth(false, a.putSigPubkey))
 	m.HandleFunc("GET /api/users/lookup", a.auth(false, a.lookupUser))
 	m.HandleFunc("GET /api/admin/sharing", a.auth(true, a.adminSharing))
@@ -248,9 +252,49 @@ func (a *App) shareKeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("PATCH /api/admin/users/{id}/sharing", a.auth(true, a.adminPatchUserSharing))
 }
 
+// labelPossession is the context of the proof that a device holds the account's X25519 private key (§2.3).
+const labelPossession = "cipherfilm/sigkey-possession/v1"
+
+// sigPubkeyChallenge gives the session a fresh secret sealed to the account's X25519 key (users.pubkey, set at
+// registration and never changed): only a device that holds the private key, which only the master key opens, reads
+// it. The first publication of a signing key answers it (possession), so a stolen session alone can't publish a key
+// of its own for an account that has none yet. One open challenge per session, used up by the next PUT.
+func (a *App) sigPubkeyChallenge(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	pub, err := b64.DecodeString(u.Pubkey)
+	if err != nil || len(pub) != 32 {
+		fail(w, 400, "invalid account key")
+		return
+	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	sealed, err := box.SealAnonymous(nil, secret, (*[32]byte)(pub), rand.Reader)
+	if err != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	a.sigProof.put(s.IDHash, &waChallenge{userID: u.ID, secret: secret, expires: a.now().Add(waTTL)}, a.now())
+	writeJSON(w, 200, map[string]string{"challenge": b64.EncodeToString(sealed)})
+}
+
+// possessionMAC is the answer to a challenge: BLAKE2b-256 keyed with the secret, over the label, the user id and the
+// signing key being published (web/src/crypto/sign.ts possessionProof).
+func possessionMAC(secret []byte, userID string, sigPubkey []byte) []byte {
+	h, _ := blake2b.New256(secret)
+	h.Write([]byte(labelPossession))
+	h.Write([]byte{0})
+	h.Write([]byte(userID))
+	h.Write([]byte{0})
+	h.Write(sigPubkey)
+	return h.Sum(nil)
+}
+
 type sigPubkeyReq struct {
 	SigPubkey   string          `json:"sig_pubkey"`
 	IdentitySig string          `json:"identity_sig"`
+	Possession  string          `json:"possession"` // the answer to POST /api/me/sig-pubkey/challenge (a first key)
 	CurrentAuth string          `json:"current_auth"`
 	Code        string          `json:"code"`
 	Passkey     json.RawMessage `json:"passkey"`
@@ -258,9 +302,11 @@ type sigPubkeyReq struct {
 
 // putSigPubkey publishes the account's signing key with its identity statement (§2.3). The server checks the statement
 // over its own copy of the account's id, e-mail, X25519 key and X-Wing key, so nothing that fails to verify is handed
-// out. Setting it when there is none, or the same key again (with a new statement, after the X-Wing key changed), takes
-// the session alone; replacing a different key takes the password and, with two-step sign-in, the second step, as a
-// password change does: the server can't tell that a key comes from the master key, and a stolen session must not
+// out. Setting it when there is none takes the answer to a challenge only the account's private key opens
+// (sigPubkeyChallenge), so a stolen session can't publish a key of its own for an account that has none yet; the same
+// key again (with a new statement, after the X-Wing key changed) takes the session alone, since the statement verifies
+// only under that key; replacing a different key takes the password and, with two-step sign-in, the second step, as
+// a password change does: the server can't tell that a key comes from the master key, and a stolen session must not
 // swap the key contacts pin.
 func (a *App) putSigPubkey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	var req sigPubkeyReq
@@ -282,6 +328,15 @@ func (a *App) putSigPubkey(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if !verifyHybrid(sp, labelIdentity, identityPayload(u.ID, u.Email, sp, pub, kem), sig) {
 		fail(w, 400, "the identity statement doesn't verify")
 		return
+	}
+	if u.SigPubkey == "" {
+		// a first key: the device must show it holds the account's private key (a stolen session doesn't)
+		ch := a.sigProof.take(s.IDHash, a.now())
+		got, err := b64.DecodeString(req.Possession)
+		if ch == nil || ch.userID != u.ID || err != nil || !hmac.Equal(got, possessionMAC(ch.secret, u.ID, sp)) {
+			writeJSON(w, 403, map[string]string{"error": "this device couldn't show it holds your account's key; try again", "code": "possession"})
+			return
+		}
 	}
 	if u.SigPubkey == "" || u.SigPubkey == req.SigPubkey {
 		// only over what was read: a replacement that ran meanwhile isn't undone, and the X-Wing key signed is the

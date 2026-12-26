@@ -71,6 +71,7 @@ type App struct {
 	waLogin    *challengeStore  // sign-ins with a passkey alone, per token (signinpasskeys.go)
 	waOpen     *challengeStore  // signed-in sessions unlocking with a passkey, per session (signinpasskeys.go)
 	pkBegin    *limiter         // challenges for a sign-in with a passkey alone, per source (every sign-in page asks one)
+	paramsIP   *limiter         // answers of /api/auth/params per source (handlers_auth.go authParams)
 	resMu      sync.Mutex       // guards reserved
 	auxMu      sync.Mutex       // pairs a thumbnail or preview count with its file
 	reserved   map[string]int64 // in-flight upload bytes per user
@@ -175,6 +176,7 @@ func newApp(dataDir string) (*App, error) {
 		waLogin:    newChallengeStore(),
 		waOpen:     newChallengeStore(),
 		pkBegin:    newSourceLimiter(15*time.Minute, 300),
+		paramsIP:   newSourceLimiter(15*time.Minute, paramsPerSource),
 		now:        time.Now,
 		reserved:   map[string]int64{},
 		lists:      map[string]chan struct{}{},

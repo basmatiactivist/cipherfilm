@@ -1,6 +1,6 @@
 // @ts-nocheck (uses Node APIs; only ever runs under vitest, never in the browser build)
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as item from "./item";
 import * as search from "./search";
@@ -36,7 +36,8 @@ describe("no version 2 writer", () => {
 
   it("no app code seals with crypto_box_seal or uses the test-only writers", () => {
     const found: string[] = [];
-    for (const dir of ["web/src", "mobile/src"]) {
+    // make test-web mounts web/ alone; the CI web job and a full checkout check mobile/src too
+    for (const dir of ["web/src", "mobile/src"].filter((d) => existsSync(join(root, d)))) {
       for (const f of files(join(root, dir))) {
         const rel = f.slice(root.length + 1);
         const code = readFileSync(f, "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");

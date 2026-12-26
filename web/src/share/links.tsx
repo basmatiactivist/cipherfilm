@@ -12,6 +12,7 @@ import {
   createAlbumLink, createSelectionLink, EXPIRY_CHOICES, linkAddress, loadMyLinks, MIN_LINK_PASSWORD, revokeLink, shareable,
   type LinkOptions, type MyLink,
 } from "./linkowner";
+import { RulesDeclined, withRules } from "./safety";
 
 export type LinkTarget =
   | { kind: "album"; album: { id: string; name: string }; items: Item[] }
@@ -119,11 +120,12 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
     setError(""); setBusy("Making the link…");
     const o: LinkOptions = { days, password: withPw ? pw : undefined, includePlaces: places };
     try {
-      const r = p.target.kind === "album"
-        ? await createAlbumLink(p.target.album, p.target.items, o, setBusy)
-        : await createSelectionLink(usable, name, o);
+      const target = p.target;
+      const r = await withRules(() => target.kind === "album"
+        ? createAlbumLink(target.album, target.items, o, setBusy)
+        : createSelectionLink(usable, name, o));
       p.onMade(r.url);
-    } catch (x) { setError(msg(x)); } finally { setBusy(""); }
+    } catch (x) { if (!(x instanceof RulesDeclined)) setError(msg(x)); } finally { setBusy(""); }
   };
   return (
     <form class="newlink" onSubmit={submit}>

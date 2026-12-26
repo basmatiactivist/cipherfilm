@@ -66,6 +66,10 @@ func (e *env) publish(c *client, b map[string]any, email string) *sharer {
 	if code, out := c.do("PUT", "/api/me/sig-pubkey", s.keyBody(s.sg, "possession", s.proof(s.sg)), true); code != 204 {
 		e.t.Fatalf("sig key: %d %v", code, out)
 	}
+	// the sharing rules, accepted once before sharing (safety.go)
+	if code, out := c.do("POST", "/api/me/sharing/rules", map[string]any{"version": sharingRulesVersion}, true); code != 204 {
+		e.t.Fatalf("rules: %d %v", code, out)
+	}
 	return s
 }
 

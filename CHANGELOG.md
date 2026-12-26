@@ -26,6 +26,13 @@ version into the GitHub release notes, so a release cannot be published without 
   untouched. Revoking an album link gives the album a new key; its other links, those with a password too, keep
   working.
 
+- Safety for sharing, on the web and Android (docs/SHARING.md section 17). Before the first share, invitation or link,
+  a short screen with the sharing rules, accepted once. Block a person from an invitation or an album's people: their
+  invitations and notices no longer reach you, and they aren't told; Account › Sharing lists whom you blocked, with
+  Unblock. Report a person or an album to the administrators of your server, with a reason and a short note (never
+  photos); administrators find reports under Administration › Reports and can dismiss them or turn sharing off for the
+  account.
+
 ### Changed
 - libsodium 1.0.23 on the web (libsodium.js 0.9.0) and in the Android app, with its post-quantum signatures
   (ML-DSA-44), which sharing's signatures use (docs/SHARING.md section 11).

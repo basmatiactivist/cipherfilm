@@ -43,6 +43,7 @@ const paths = {
   calendar: <><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>,
   fingerprint: <><path d="M3.5 9.2a9 9 0 0 1 17 0"/><path d="M6 18.5V12a6 6 0 0 1 12 0v2"/><path d="M17.8 17.6c-.2 1-.5 2-.9 2.9"/><path d="M9 21v-9a3 3 0 0 1 6 0v3.5c0 1.9-.3 3.7-.9 5.5"/><path d="M12 12v4.5"/></>,
   bell: <><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
+  flag: <><path d="M5 21V4" /><path d="M5 4.5h11.5l-2.2 4.2 2.2 4.3H5" /></>,
 } as const;
 
 export type IconName = keyof typeof paths;

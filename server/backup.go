@@ -380,6 +380,9 @@ func carryAccounts(tx *sql.Tx) error {
 	if err := carrySharing(tx); err != nil {
 		return err
 	}
+	if err := carrySafety(tx); err != nil { // blocks, reports, accepted sharing rules (safety.go)
+		return err
+	}
 	for _, e := range disabled {
 		fmt.Println("stays disabled (disabled or deleted after the backup):", e)
 	}

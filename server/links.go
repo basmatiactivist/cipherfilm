@@ -442,6 +442,9 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		sharingOff(w)
 		return
 	}
+	if a.needRules(w, tx, u.ID) {
+		return
+	}
 	if sh.NeedsRot || a.expiredLinkIn(tx, sh) {
 		writeJSON(w, 409, map[string]string{"error": "make the new key first", "code": "needs_rotation"})
 		return

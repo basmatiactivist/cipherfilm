@@ -92,6 +92,9 @@ func (a *App) notify(userID, kind, device, pub string) {
 
 // notifyActor stores a sharing notice naming the other person (actor, their e-mail) and tells the account's devices.
 func (a *App) notifyActor(userID, kind, actor string) {
+	if a.blockedActor(userID, actor) { // the person blocked the actor: not told (safety.go)
+		return
+	}
 	if a.addNoticeBy(userID, kind, "", "", actor) != 0 {
 		a.changed(userID, tNotices)
 	}

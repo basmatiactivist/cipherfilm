@@ -1026,5 +1026,7 @@ No migration of existing data. The pins watcher's libsodium issue closes with WP
 5. **Admin log** keeps the sharing events, as specified (self-hosted family servers; the admin runs the server anyway).
 6. **Leaving takes the member's photos with them**; no "keep a copy" in v1.
 7. **WP8 (export of others' photos) later**, not in the first release.
-8. **Link creation web-only in v1**; Android later.
+8. **Android makes links too** (owner changed this on 2026-12-26): creating, listing and revoking links, with expiry
+   and password, are part of WP7, with the same formats and checks as the web (WP2's link crypto is shared code). The
+   Android link UI hands the link to Android's share sheet; the fragment never goes to the server or a log.
 9. **libsodium 1.0.23** is built in now on this branch; the 7-day cooldown is checked again before any release.

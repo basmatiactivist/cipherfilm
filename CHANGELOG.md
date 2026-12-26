@@ -45,6 +45,8 @@ version into the GitHub release notes, so a release cannot be published without 
   which role, its links and its signed member list, so no one comes back joined or with a role taken back, and the
   devices don't refuse the album as an older copy. An album that changed since gets a new key at the owner's next
   unlock (docs/SHARING.md).
+- Sharing: "Start a new list" (Account › Sharing) keeps the trusted keys and what was seen of each album from the
+  copy that still opens, the server's or the device's; it starts empty only when neither opens.
 - Choosing a longer time before unused devices are signed out no longer lets back in a device that was already signed
   out. An expired album link now makes the album's new key due at once.
 - Sign-in: the address check before sign-in is limited per source, passkey sign-in can no longer be blocked by

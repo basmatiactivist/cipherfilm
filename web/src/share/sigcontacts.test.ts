@@ -4,7 +4,7 @@ import { ContactsBlocked, verifyIdentity } from "../crypto/contacts";
 import { mem } from "../state";
 import { replaceSigKey, sigState, syncSigKey } from "../sigkey";
 import {
-  checkIdentity, contactList, contactsBlocked, contactsRolledBack, loadContacts, markContactCompared, notedRosterSeq, noteRosterSeqsInContacts, pinContact,
+  checkIdentity, contactList, contactsBlocked, contactsRolledBack, forgetContacts, loadContacts, markContactCompared, notedRosterSeq, noteRosterSeqsInContacts, pinContact,
   safetyCodeWith, startContactsAgain,
 } from "../contacts";
 import { forgetShareDevice } from "../shares";
@@ -223,6 +223,39 @@ describe("a list of pins the server withholds or can't be read (§2.6)", () => {
     expect(srv.blobs.get(a.id)).toBeDefined();
     signOut();
     expect((await loadContacts()).c).toEqual({});
+  });
+
+  it("starting a new list when only the server's copy doesn't open keeps this browser's pins and roster marks", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    await noteRosterSeqsInContacts({ ["f".repeat(32)]: 6 });
+    const v = srv.blobs.get(a.id)!.version;
+    srv.blobs.set(a.id, { data_enc: b64(s, s.randombytes_buf(1200)), version: v });
+    forgetContacts(); // a lock: this browser's copy stays
+    srv.as(a);
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("unreadable");
+    await startContactsAgain();
+    expect(contactList().map((c) => c.email)).toEqual(["b@example.org"]);
+    expect(notedRosterSeq("f".repeat(32))).toBe(6);
+    signOut(); // and on the server too: a new browser gets them
+    store.clear();
+    expect(Object.keys((await loadContacts()).c)).toEqual([b.id]);
+    expect(notedRosterSeq("f".repeat(32))).toBe(6);
+  });
+
+  it("starting a new list when only this browser's copy doesn't open keeps the server's pins and roster marks", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    await noteRosterSeqsInContacts({ ["f".repeat(32)]: 3 });
+    for (const [k, v] of store) if (k.startsWith("cf-contacts:")) store.set(k, JSON.stringify({ ...JSON.parse(v), blob: b64(s, s.randombytes_buf(900)) }));
+    forgetContacts();
+    srv.as(a);
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("unreadable");
+    await startContactsAgain();
+    expect(contactList().map((c) => c.email)).toEqual(["b@example.org"]);
+    expect(notedRosterSeq("f".repeat(32))).toBe(3);
   });
 
   it("the roster seqs are kept with the account: a new browser refuses an older roster", async () => {

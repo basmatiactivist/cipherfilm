@@ -96,7 +96,7 @@ export default function Sharing() {
           <Dialog.Title>{t("Start a new list?")}</Dialog.Title>
           <Dialog.Content>
             <Problem>{restartErr}</Problem>
-            <Text variant="bodyMedium">{t("Only start a new, empty list if you know why the old one is gone. Afterwards, compare the safety code again with everyone you share with.")}</Text>
+            <Text variant="bodyMedium">{t("Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, compare the safety code again with everyone you share with.")}</Text>
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setRestart(false)}>{t("Cancel")}</Button>

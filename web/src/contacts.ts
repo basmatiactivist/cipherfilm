@@ -149,10 +149,11 @@ export function loadContacts(force = false): Promise<ContactsDoc> {
 }
 
 /**
- * Starts the list of trusted keys again, empty, after sharing stopped because it was missing or unreadable: the
- * person's decision under Account › Sharing, after the warning that a server hiding the list could then swap keys.
- * Its version is above every one seen here, so no device of the account takes an older copy over it; the pins of
- * another device of the account that still has its copy come back when it merges.
+ * Starts the list of trusted keys again after sharing stopped because it was missing or unreadable: the person's
+ * decision under Account › Sharing, after the warning that a server hiding the list could then swap keys. It keeps
+ * the pins and roster marks of every copy that still opens (the server's, this browser's, the one in memory), and is
+ * empty only when none does. Its version is above every one seen here, so no device of the account takes an older
+ * copy over it; the pins of another device of the account that still has its copy come back when it merges.
  */
 export async function startContactsAgain(): Promise<void> {
   const { master, userId } = need();
@@ -161,7 +162,8 @@ export async function startContactsAgain(): Promise<void> {
   const seen = readSeen(s, master);
   const dev = readDevice(s, master, userId);
   const srv = await fetchServer(s, master, userId, 0).catch(() => ({ doc: "none" as const, version: 0 }));
-  const fresh = restartContacts(Math.max(seen?.v ?? 0, dev.v, docOf(dev.doc)?.v ?? 0, docOf(srv.doc)?.v ?? 0));
+  const held = docMaster === master ? doc : null;
+  const fresh = restartContacts(Math.max(seen?.v ?? 0, dev.v, docOf(dev.doc)?.v ?? 0, docOf(srv.doc)?.v ?? 0, held?.v ?? 0), [docOf(srv.doc), docOf(dev.doc), held]);
   const r = await api<{ version: number }>("PUT", "/api/me/blobs/contacts", { data_enc: b64(s, encryptContacts(s, fresh, master, userId)), version: srv.version });
   if (mem.masterKey !== master) throw new Error("Unlock your library first.");
   doc = fresh; docMaster = master; serverVersion = r.version; blocked = null; rolledBack = false;

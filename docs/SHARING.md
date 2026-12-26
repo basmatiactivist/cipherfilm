@@ -207,9 +207,11 @@ so signing in again on the same device is never a first use; without the master 
 it is. Only an invitation (state invited) on an account with no document anywhere is a first use, as it should be.
 
 For a list that is really gone (a server restored from a backup older than the document, a document damaged on disk),
-Account › Sharing offers "Start a new list" after a warning: an empty document with `v` one above every version the
-device saw, so no device of the account takes an older copy over it; a device of the account that still has its copy
-brings its pins back when it merges. Afterwards the person compares the safety codes again.
+Account › Sharing offers "Start a new list" after a warning: a document with `v` one above every version the device
+saw, so no device of the account takes an older copy over it. It keeps the pins and roster marks of every copy that
+still opens (when only the server's is missing or unreadable, the device's; when only the device's is unreadable, the
+server's), and is empty only when none opens; a device of the account that still has its copy brings its pins back
+when it merges. Afterwards the person compares the safety codes again.
 
 **Roster high-water marks.** The document also carries `"r": {"<share_id>": seq}`, the highest roster `seq` the
 account's devices accepted per share (§2.7 point 2). A device notes each roster it accepted or signed there too (one

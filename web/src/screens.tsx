@@ -944,7 +944,7 @@ function SharingPanel({ open }: { open?: boolean }) {
           <p><strong>Sharing is stopped: your list of trusted keys is {contactsBlocked() === "missing" ? "missing on the server" : "unreadable"}.</strong> Someone with access to the server may have hidden it to swap the key of a person you share with. Try again later, or sign in on a device you used for sharing before.</p>
           {restarting ? (
             <>
-              <p>Only start a new, empty list if you know why the old one is gone. Afterwards, compare the safety code again with everyone you share with.</p>
+              <p>Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, compare the safety code again with everyone you share with.</p>
               <div class="row">
                 <button class="btn danger small" onClick={() => { setErr(""); startContactsAgain().then(() => setRestarting(false), (e) => setErr(e instanceof Error ? e.message : "Couldn't start a new list.")); }}>Start a new list</button>
                 <button class="btn secondary small" onClick={() => setRestarting(false)}>Cancel</button>

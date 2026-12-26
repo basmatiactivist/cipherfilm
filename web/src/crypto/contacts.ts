@@ -246,10 +246,17 @@ export const contactsFresh = (src: ContactsSources): boolean => !src.seen && src
 export const sharesContradictFresh = (shares: unknown): boolean =>
   Array.isArray(shares) && shares.some((x) => !!x && typeof x === "object" && ((x as { state?: unknown }).state === "owner" || (x as { state?: unknown }).state === "joined"));
 
-/** The document to start again with after the person chose to (Account › Sharing): no pins, above every version
- *  seen, so no device takes an older copy over it. */
-export function restartContacts(seenV: number): ContactsDoc {
-  return { v: Math.max(0, seenV) + 1, c: {} };
+/** The document to start again with after the person chose to (Account › Sharing), above every version seen, so no
+ *  device takes an older copy over it: the pins and roster marks of every copy that still opens (the server's or the
+ *  device's, when only the other one is missing or unreadable), merged; no pins only when none opens. Each was
+ *  written under the master key, so either is the account's own. */
+export function restartContacts(seenV: number, readable: (ContactsDoc | null | undefined)[] = []): ContactsDoc {
+  let kept: ContactsDoc | null = null;
+  for (const d of readable) if (d) kept = kept ? mergeContacts(kept, d).doc : d;
+  const doc: ContactsDoc = { v: Math.max(0, seenV, kept?.v ?? 0) + 1, c: {} };
+  for (const [id, x] of Object.entries(kept?.c ?? {})) doc.c[id] = { ...x };
+  if (kept?.r && Object.keys(kept.r).length) doc.r = { ...kept.r };
+  return doc;
 }
 
 function sameDoc(x: Record<string, Contact>, y: Record<string, Contact>): boolean {

@@ -166,6 +166,22 @@ describe("the contacts", () => {
     expect(contactsBlocked()).toBe("unreadable");
   });
 
+  it("starting a new list when only the server's copy doesn't open keeps this phone's pins and roster marks", async () => {
+    await loadContacts();
+    await pinNew([person(2)]);
+    await noteRosterSeqsInContacts({ ["f".repeat(32)]: 7 });
+    st.blob = { data_enc: b64(s, s.randombytes_buf(1200)), version: st.blob!.version };
+    contactsChanged(); // read again (this phone's copy stays)
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("unreadable");
+    await startContactsAgain();
+    expect(contactsBlocked()).toBeNull();
+    signOut(); // the server's new copy holds them too
+    const d = await loadContacts();
+    expect(Object.keys(d.c)).toEqual([person(2).userId]);
+    expect(notedRosterSeq("f".repeat(32))).toBe(7);
+  });
+
   it("after the person's sign-out, a withheld document stops sharing: this phone saw one", async () => {
     await loadContacts();
     await pinNew([person(2)]);

@@ -201,5 +201,16 @@ describe("roster seqs in the document, the device marker, and when loading stops
     expect(sharesContradictFresh([{ state: "invited" }, { state: "joined" }])).toBe(true);
     expect(sharesContradictFresh([{ state: "owner" }])).toBe(true);
     expect(restartContacts(7)).toEqual({ v: 8, c: {} });
+    expect(restartContacts(7, [null, undefined])).toEqual({ v: 8, c: {} });
+    // what still opens is kept: the pins and the roster marks of both copies, merged, above every version seen
+    const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const b = verifyIdentity(s, person("2".repeat(32), "ben@example.org"));
+    const srvDoc: ContactsDoc = { ...pin(s, emptyContacts(), a, 100), r: { ["f".repeat(32)]: 4 } };
+    const devDoc: ContactsDoc = { ...pin(s, pin(s, emptyContacts(), a, 100), b, 200), r: { ["f".repeat(32)]: 9, ["e".repeat(32)]: 2 } };
+    const kept = restartContacts(7, [srvDoc, devDoc]);
+    expect(kept.v).toBe(8);
+    expect(Object.keys(kept.c).sort()).toEqual([a.userId, b.userId]);
+    expect(kept.r).toEqual({ ["f".repeat(32)]: 9, ["e".repeat(32)]: 2 });
+    expect(restartContacts(1, [null, { ...devDoc, v: 12 }]).v).toBe(13);
   });
 });

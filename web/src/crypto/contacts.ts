@@ -158,8 +158,16 @@ export type PinState = "new" | "same" | "changed";
 
 export function pinState(s: Sodium, doc: ContactsDoc, id: Identity): PinState {
   const c = doc.c[id.userId];
-  if (!c) return "new";
-  return c.k === b64(s, id.sigPubkey) ? "same" : "changed";
+  if (c) return c.k === b64(s, id.sigPubkey) ? "same" : "changed";
+  // never pinned under this user id, but the e-mail is pinned under another one: a different account under the same
+  // e-mail (deleted and made again) or a server lying (section 2.6) stops like a changed key, never a silent "new"
+  return sameEmailElsewhere(doc, id).length ? "changed" : "new";
+}
+
+/** The pinned user ids other than this identity's whose e-mail is this identity's. */
+function sameEmailElsewhere(doc: ContactsDoc, id: Identity): string[] {
+  const e = normEmail(id.email);
+  return Object.entries(doc.c).filter(([uid, x]) => uid !== id.userId && normEmail(x.e) === e).map(([uid]) => uid);
 }
 
 /**
@@ -173,7 +181,10 @@ export function pin(s: Sodium, doc: ContactsDoc, id: Identity, now: number, comp
   const entry: Contact = state === "same"
     ? { ...old, e: id.email, ok: old.ok || compared }
     : { e: id.email, k: b64(s, id.sigPubkey), at: Math.floor(now), ok: compared };
-  return { v: doc.v + 1, c: { ...doc.c, [id.userId]: entry } };
+  const c = { ...doc.c, [id.userId]: entry };
+  // compared and confirmed: the e-mail now belongs to this account; an older pin under it goes
+  if (state === "changed") for (const uid of sameEmailElsewhere(doc, id)) delete c[uid];
+  return { v: doc.v + 1, c };
 }
 
 /** "Mark as compared" for a pinned contact whose key is this one. */

@@ -58,6 +58,21 @@ describe("pinning", () => {
     expect(pinState(s, after, a)).toBe("changed");
   });
 
+  test("a new user id under a pinned e-mail is changed, not new; comparing pins it in place of the old one", () => {
+    const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const doc = pin(s, emptyContacts(), a, 100);
+    // the server answers the lookup with another user id, the same e-mail and keys it made
+    const swapped = verifyIdentity(s, person("2".repeat(32), "Anna@Example.org"));
+    expect(pinState(s, doc, swapped)).toBe("changed");
+    expect(() => pin(s, doc, swapped, 200)).toThrow(/safety code/);
+    const after = pin(s, doc, swapped, 200, true);
+    expect(Object.keys(after.c)).toEqual([swapped.userId]);
+    expect(pinState(s, after, swapped)).toBe("same");
+    expect(pinState(s, after, a)).toBe("changed");
+    // someone else entirely is still new
+    expect(pinState(s, doc, verifyIdentity(s, person("3".repeat(32), "bob@example.org")))).toBe("new");
+  });
+
   test("mark as compared: only for the pinned key; pinning the same key again keeps it and the date", () => {
     const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
     let doc = pin(s, emptyContacts(), a, 100);

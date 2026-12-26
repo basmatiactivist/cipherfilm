@@ -194,6 +194,11 @@ then stop everything with that person (no invite, no accept, their roster entrie
 "Anna's sharing key has changed. Compare your safety code with Anna before you go on." Only after the person compares
 the new code and confirms is the new key pinned.
 
+Pins are looked up by user id **and** by e-mail: an identity whose user id was never pinned but whose e-mail is pinned
+under another user id counts as changed too (the same stop, the same comparison), never as new. Otherwise a server
+could hand out a new user id with its own keys under a pinned person's e-mail and be pinned silently. Confirming
+after the comparison pins the new account and drops the old pin under that e-mail.
+
 **Safety code.** For two people A and B:
 
 ```

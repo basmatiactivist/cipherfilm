@@ -59,7 +59,9 @@ the phone shows a notification, also with Cipherfilm closed. There is no push se
 every 15 minutes in the background, when Android lets it run (it keeps doing so after the app is swiped away from the
 recent apps and after a restart; not after **Force stop**, until the app is opened again). Each one comes once, and
 it never shows on the lock screen: the device and the time appear once the phone is unlocked. Allow notifications when the app asks (or under Account ›
-Devices); Account › Security notifications turns them off. Phones with strict battery rules can hold the check back
+Devices); Account › Security notifications turns them off. Shared albums send notices the same way (someone wants to
+share an album with you, someone joined or left one, you were removed), which name neither the person nor the album:
+open the app to see more. Phones with strict battery rules can hold the check back
 for hours: on OPPO, OnePlus and realme (ColorOS) allow Cipherfilm **Auto launch** and, under **Battery**, **Allow
 background activity**; on Xiaomi set **Battery saver** to **No restrictions**.
 
@@ -113,7 +115,7 @@ and the command-line tools below for big imports and exports.
 | File | What for |
 | --- | --- |
 | `cipherfilm-<os>-<arch>` | The command-line tool: imports a big folder encrypted, and exports your library from the server as plain files ([TOOLS.md](TOOLS.md)). macOS, Linux and Windows. |
-| `cipherfilm-decrypt-<os>-<arch>` | Restores your originals from the server's data folder or a backup, without the app ([TOOLS.md](TOOLS.md#getting-your-photos-back-without-the-app)). macOS, Linux and Windows. |
+| `cipherfilm-decrypt-<os>-<arch>` | Restores your originals from the server's data folder or a backup, without the app ([TOOLS.md](TOOLS.md#getting-your-photos-back-without-a-server)). macOS, Linux and Windows. |
 
 On macOS, a downloaded tool is blocked the first time. Make it executable and allow it once:
 

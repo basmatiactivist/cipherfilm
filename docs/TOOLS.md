@@ -26,8 +26,8 @@ Every release has both for macOS (`darwin-arm64` for Apple silicon, `darwin-amd6
   the command line. (`import` still reads `CIPHERFILM_PASSWORD` for older scripts; `export` does not.)
 - With two-step sign-in on, it asks for the code from your authenticator app; a recovery code works too. Passkeys
   need a browser or the phone, so an account whose only second step is a passkey has to type a recovery code (which
-  is then used up), or add an authenticator app in Settings first.
-- The session shows as "cipherfilm CLI" under Settings › Devices, and it signs out at the end, also after Ctrl-C.
+  is then used up), or add an authenticator app under Account › Two-step sign-in first.
+- The session shows as "cipherfilm CLI" under Account › Devices, and it signs out at the end, also after Ctrl-C.
 
 ## Import: upload a large folder
 
@@ -108,7 +108,7 @@ If the server or its container is gone, your data is still enough. `tools/decryp
 program (no network, no Docker, no Cipherfilm code) that restores the original files straight from the data folder.
 
 **Download it now and keep the binary next to your data and your backups.** You can build it again from
-`tools/decrypt` at any time with Go 1.26 or newer.
+`tools/decrypt` at any time with Go 1.27 or newer.
 
 ```bash
 ./cipherfilm-decrypt-darwin-arm64 --list DATA_FOLDER                                  # accounts in it, needs no password
@@ -138,9 +138,12 @@ If a folder holds both a live database and an older snapshot in `backup/`, the n
 
 ## Run it on your Mac (OrbStack)
 
-`deploy/mac-local/` is a ready-made setup for one instance on your own Mac at `https://<name>.orb.local`, reachable only
-from that Mac: a `compose.yaml` (hardened, data in a `data/` folder next to it), a `fotocrypt.sh` helper
-(`start`, `stop`, `status`, `logs`, `backup`, `restore`, `update`, `list`, `export`) and a German `LIES-MICH.md`.
-Create a folder, copy the three files in, build the image once (`docker build -t fotocrypt:local .` in the project) and
-run `./fotocrypt.sh start`. The first-account token is printed in the container log (`./fotocrypt.sh token`).
+`deploy/mac-local/` is a ready-made setup for one instance on your own Mac at `https://fotocrypt.orb.local`, reachable
+only from that Mac: a `compose.yaml` (hardened, data in a `data/` folder next to it), a `fotocrypt.sh` helper
+(`start`, `stop`, `restart`, `status`, `logs`, `open`, `token`, `backup`, `restore`, `update`, `list`, `export`) and a
+German `LIES-MICH.md`. Create a folder, copy the three files in, make the folders `backups/`, `image/` and `tools/`
+next to them, put the release's decrypt tool into `tools/` as `fotocrypt-decrypt-mac-arm64` (Apple silicon) or
+`fotocrypt-decrypt-mac-intel` (for `list` and `export`), build the image once (`docker build -t fotocrypt:local .` in
+the project) and run `./fotocrypt.sh start`. `./fotocrypt.sh token` writes the first-account token from the container
+log into `SETUP-TOKEN.txt`.
 Moving to a server later is a backup, a copy and `scripts/restore.sh`: step by step in [docs/MIGRATION.md](MIGRATION.md).

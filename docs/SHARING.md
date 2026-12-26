@@ -14,7 +14,7 @@ Ed25519 + ML-DSA-44**. The owner chose this (2026-12-26), together with explicit
 fingerprint to compare as an extra. Signing needs libsodium 1.0.23 (§11).
 
 The spec is written so that an implementer can follow it section by section. Where something is decided, the reason
-follows in one or two sentences. Open questions for the owner are in §16.
+follows in one or two sentences. The owner's decisions on the open questions are in §16. Shipped in 2.16.0.
 
 Notation is as in docs/CRYPTO.md: `KDF(key, ctx, id)` = `crypto_kdf_derive_from_key(32, id, ctx, key)`,
 `wrap(pt, key, label, owner)` = the version 1 wrap format of §3 (`0x01 ‖ nonce ‖ AEAD(pt, ad = label ‖ 0x00 ‖ owner)`),
@@ -642,6 +642,8 @@ All in one migration function `migrateSharing(db)` in `server/shares.go`, run fr
 ```sql
 ALTER TABLE users ADD COLUMN sig_pubkey TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN identity_sig TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN sharing_off INTEGER NOT NULL DEFAULT 0;  -- the administrator's per-account switch (§16)
+ALTER TABLE items ADD COLUMN share_bytes INTEGER NOT NULL DEFAULT 0;  -- what the item's share rows take, counted toward its owner
 ALTER TABLE notices ADD COLUMN actor TEXT NOT NULL DEFAULT '';   -- the other person's e-mail, for share notices
 
 CREATE TABLE IF NOT EXISTS shares (
@@ -669,6 +671,7 @@ CREATE TABLE IF NOT EXISTS share_members (
   grant_enc TEXT NOT NULL,
   invited_at INTEGER NOT NULL,
   joined_at INTEGER NOT NULL DEFAULT 0,
+  role INTEGER NOT NULL DEFAULT 2,           -- 1 can view, 2 can view and add (§16)
   PRIMARY KEY (share_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS share_members_user ON share_members(user_id);
@@ -769,6 +772,14 @@ else 404.
 | `POST /api/shares/{id}/links` | owner | `{id, lookup, access, kdf: null or {salt, ops, mem}, wrapped_key, owner_copy, expires_at, roster, roster_sig}` → 201. Server stores SHA-256 of `lookup` and `access`. `kdf` must be within the sign-in KDF range. |
 | `DELETE /api/shares/{id}/links/{lid}` | owner | → 200 (with a new `roster`) |
 
+**Administrators' switches** (§16 decision 4)
+
+| Route | Who | Body → answer |
+|---|---|---|
+| `GET /api/admin/sharing` | admin | → `{enabled, users_off: [{id, email}]}`: the server-wide switch and the accounts with sharing turned off |
+| `PATCH /api/admin/sharing` | admin | `{enabled}` → 200; sharing on or off for the whole server (activity log: "turned sharing on/off", detail "server") |
+| `PATCH /api/admin/users/{id}/sharing` | admin | `{enabled}` → 200; sharing on or off for one account |
+
 **Links** (no session; §4.4)
 
 | Route | Body → answer |
@@ -793,14 +804,15 @@ after the change; `H(grant)` of the changed member must match; the signature mus
 New kinds in notices.go, all with `actor` = the other person's e-mail, shown on every device of the person, dismissed
 account-wide:
 
-| Kind | To | Text (EN / DE) |
+| Kind | To | Text (web / Android, which also has German) |
 |---|---|---|
-| `share_invited` | invitee | "{actor} wants to share an album with you" / "{actor} möchte ein Album mit dir teilen" |
-| `share_joined` | owner | "{actor} joined your shared album" / "{actor} ist deinem geteilten Album beigetreten" |
-| `share_left` | owner | "{actor} left your shared album" / "{actor} hat dein geteiltes Album verlassen" |
-| `share_removed` | removed member | "{actor} removed you from a shared album" / "{actor} hat dich aus einem geteilten Album entfernt" |
+| `share_invited` | invitee | "{actor} invited you to a shared album" / "{actor} wants to share an album with you. Open Albums to accept or decline." |
+| `share_joined` | owner | "{actor} joined your shared album" / "{actor} joined an album you share" |
+| `share_left` | owner | "{actor} left your shared album" / "{actor} left an album you share" |
+| `share_removed` | removed member | "{actor} removed you from a shared album. The photos you added are still in your library." / "You were removed from a shared album" |
 
-The album's name isn't in a notice (the server can't read it); the app shows it after decrypting. Older apps drop
+The texts are made by the apps (web/src/notices.ts, mobile/src/notices.ts), not the server. The album's name isn't in
+a notice (the server can't read it). Older apps drop
 notice kinds they don't know (docs/CRYPTO.md §2 already relies on this; WP1 adds a test on both apps' decoders).
 
 These notices are kept apart from the security notices (sign-in, unfinished password step, two-step changes): the
@@ -901,7 +913,8 @@ of plaintext, 105 bytes sealed, never the password, so a new epoch re-wraps it; 
 an older password link: revoked at the next epoch), screens `app/shared/[id].tsx` (album or invitation),
 `app/shared/people.tsx`, `app/shared/pick.tsx`, `app/sharing.tsx`. Shared photos leave the app through the outbox
 like the library's: the original where `orig = 1`, else the preview as a JPEG. Notifications for the share notices
-are `VISIBILITY_SECRET` and name neither the person nor the album ("Someone wants to share an album with you"); the
+are `VISIBILITY_SECRET` and name neither the person nor the album ("Someone wants to share an album with you. Open
+Cipherfilm to see who."); the
 list behind the bell names the person. Videos play through a new native `videoSourceShared` (segments through the
 share); an app built without it shows the still.
 
@@ -910,8 +923,7 @@ share); an app built without it shows the still.
 - `cipherfilm export` and `cipherfilm-decrypt`: unchanged in this release. They export the account's own items, and
   album folders of the account's own albums with links to its own items (contributors' photos are not in
   `album_items`, and both tools already skip ids they didn't export). A shared album the account owns is still an
-  album folder with the owner's photos. Documented in docs/TOOLS.md: "Photos other people added to your shared albums,
-  and albums others shared with you, are not exported yet."
+  album folder with the owner's photos. Documented in docs/TOOLS.md (Shared albums and share links).
 - `cipherfilm` import: doesn't add to shared albums.
 - Go gets ML-DSA verification and the sharing formats now anyway, for the test vectors (§13.2). WP8 (optional) uses
   them for `--shared` in both tools.
@@ -985,7 +997,7 @@ New rows for the scenarios table, and changes to "What the server stores and lea
 - **Link password guessing.** Online only, rate-limited per link; the server could guess offline only with `f`, which it
   never sees.
 - **E-mail discovery.** Any signed-in person can find out whether an e-mail has an account on this server (lookup,
-  30 per 15 minutes per session). Acceptable for a family server; see §16.
+  30 per 15 minutes per session). Acceptable for a family server.
 - **Administrators** see who shares with whom in the activity log.
 - **Malicious JavaScript** (the hard limit) also covers the link page: a server that ships altered code gets `f` and the
   password.
@@ -998,9 +1010,9 @@ New rows for the scenarios table, and changes to "What the server stores and lea
 libsodium 1.0.23 (released 2026-12-22) adds ML-DSA-44 as `crypto_pqsign_mldsa44_*` (seed key pair, detached sign and
 verify with an optional context up to 255 bytes; public key 1312 B, secret key 2560 B, signature 2420 B) and SLH-DSA.
 It has no hybrid scheme; §2.2 composes one. Its JavaScript change: 64-bit arguments of the WebAssembly exports are
-BigInt, which needs libsodium.js wrappers 0.9.0 or later. Our pins check has a 7-day cooldown, so the earliest day to
-adopt is **2026-12-29**; the pins watcher opens its issue then. Crypto library updates are never merged automatically
-(CHANGELOG policy); this one goes in WP0 by hand.
+BigInt, which needs libsodium.js wrappers 0.9.0 or later. Our pins check has a 7-day cooldown, so the pins watcher's
+earliest day was 2026-12-29; the owner took it in by hand before then (§16 decision 9), and it shipped in 2.16.0. Crypto
+library updates are never merged automatically (CHANGELOG policy).
 
 ### 11.1 Web
 
@@ -1168,7 +1180,7 @@ Native shim bindings (sizes, round trip), shares store, accept flow checks, add 
 Each package is one branch, merged in this order. Each ends with its tests green, docs updated and a CHANGELOG line
 where users see something.
 
-**WP0 — libsodium 1.0.23 and signing primitives** (not before 2026-12-29)
+**WP0 — libsodium 1.0.23 and signing primitives**
 Files: `web/package.json`, `web/package-lock.json`, `web/src/crypto/sodium.ts` (adapter if needed),
 `web/src/vendor.d.ts`, `web/src/crypto/sign.ts` + test, `web/src/crypto/kdf.ts` (new contexts),
 `mobile/modules/cf-native/scripts/build-libsodium.sh`, `…/Sodium.kt`, `…/CfNativeModule.kt`, mobile shim types,
@@ -1246,8 +1258,8 @@ Done: flow 6; the storage-spy test; CSP unchanged (server static test).
 **Done (2026-12-26).** The link page (`web/src/boot.ts`, `web/src/share/linkview.tsx`, `linkclient.ts`,
 `linkmedia.ts`), the owner's links (`web/src/share/linkowner.ts`, `links.tsx`: album and selection links with
 expiry and password, copy, list under Account › Shared links, revoke), a rotation driver for the new epoch after a
-revoke (`web/src/share/rotate.ts`; members' grants to the X-Wing key of an identity statement that verifies under
-the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/link/` segments, `credentials:
+revoke (then `web/src/share/rotate.ts`, merged into `web/src/shares.ts` in the integration below; members' grants
+to the X-Wing key of an identity statement that verifies under the roster's fingerprint), the Service Worker's link token (`X-CF-Link`, `/api/link/` segments, `credentials:
 "omit"`, a per-tab `forget`). Server: `POST /api/link/open` also answers the share's id (needed for the ADs); a static
 test that `/s` gets the app's headers unchanged; a password link's owner copy holds `f ‖ K_L` (105 B, §4.2, as on
 Android), so links with a password get the new key at a rotation too (server takes 73 or 105 bytes; vectors
@@ -1319,7 +1331,7 @@ No migration of existing data. The pins watcher's libsodium issue closes with WP
 8. **Android makes links too** (owner changed this on 2026-12-26): creating, listing and revoking links, with expiry
    and password, are part of WP7, with the same formats and checks as the web (WP2's link crypto is shared code). The
    Android link UI hands the link to Android's share sheet; the fragment never goes to the server or a log.
-9. **libsodium 1.0.23** is built in now on this branch; the 7-day cooldown is checked again before any release.
+9. **libsodium 1.0.23** is built in before the pins check's 7-day cooldown ended; shipped in 2.16.0.
 
 ## 17. Safety: sharing rules, blocking, reports (Google Play's User Generated Content policy)
 

@@ -1315,19 +1315,20 @@ func TestRotationRacesWithAddsAndRemoval(t *testing.T) {
 		ids1 = append(ids1, e.readyItem(m1.c))
 		ids2 = append(ids2, e.readyItem(m2.c))
 	}
-	epoch := m.epoch
+	// the path once, before: remove() replaces the model m while the adds run
+	epoch, items := m.epoch, m.path("/items")
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() { // m1 adds, one at a time
 		defer wg.Done()
 		for _, id := range ids1 {
-			m1.c.do("PUT", m.path("/items"), map[string]any{"epoch": epoch, "items": []any{shareItem(id, 1)}}, true)
+			m1.c.do("PUT", items, map[string]any{"epoch": epoch, "items": []any{shareItem(id, 1)}}, true)
 		}
 	}()
 	go func() { // m2 adds and is removed meanwhile
 		defer wg.Done()
 		for _, id := range ids2 {
-			m2.c.do("PUT", m.path("/items"), map[string]any{"epoch": epoch, "items": []any{shareItem(id, 1)}}, true)
+			m2.c.do("PUT", items, map[string]any{"epoch": epoch, "items": []any{shareItem(id, 1)}}, true)
 		}
 	}()
 	go func() {

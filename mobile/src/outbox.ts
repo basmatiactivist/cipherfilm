@@ -10,6 +10,7 @@ import { decryptSegment } from "@crypto/file";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { getBytes } from "./api";
 import type { Item } from "./library";
+import { itemBase } from "./itemPath";
 import { onWipe, session } from "./session";
 import { away } from "./autolock";
 import { t } from "./i18n";
@@ -64,7 +65,7 @@ export async function decryptTo(dir: Directory, it: Item, used: Set<string>, onB
   const h = f.open();
   try {
     for (let i = 0; i < it.segment_count; i++) {
-      const ct = await getBytes(`/api/items/${it.id}/segments/${i}`);
+      const ct = await getBytes(`${itemBase(it)}/segments/${i}`);
       const plain = decryptSegment(s, it.itemKey, it.id, i, it.segment_count, it.size, ct);
       h.writeBytesSync(plain); // written before the plaintext is wiped below
       onBytes(plain.length);
@@ -88,14 +89,32 @@ const mimeOf = (it: Item) => it.meta?.mime || (it.kind === "video" ? "video/mp4"
  *  removed place is in no part of the file) or, in another format, drawn anew as a JPEG; everything else (videos too)
  *  as the original. The same for photos over the edit limit: they can't be prepared here (copyOf), but never leave
  *  as the original instead unless it is asked for. */
-export function leaving(it: Item, original?: boolean): "edited" | "retag" | "redraw" | "original" {
+export function leaving(it: Item, original?: boolean): "edited" | "retag" | "redraw" | "original" | "preview" {
+  // a shared album's photo whose original the person adding withheld (it has a place): the preview, as members see it
+  if (it.share && !it.share.orig && !it.share.own) return "preview";
   if (original) return "original";
   return leavesAs(it.kind, it.meta, it.stale);
+}
+
+/** The preview as a JPEG file (a shared photo without its original). */
+async function previewTo(dir: Directory, it: Item, used: Set<string>, onBytes: (n: number) => void): Promise<File> {
+  if (!session().masterKey) throw new Error(t("Unlock your library first."));
+  if (!it.itemKey || !it.meta || !(it.has_preview || it.has_thumb)) throw new Error(t("This item couldn't be verified."));
+  const { imageBytes } = await import("./library");
+  const plain = await imageBytes(it);
+  try {
+    const f = new File(dir, safeName((it.meta.name || "").replace(/\.[^.]*$/, "") + ".jpg", it.id, used));
+    f.create();
+    await f.write(plain); // written before the plaintext is wiped below
+    onBytes(it.size);
+    return f;
+  } finally { plain.fill(0); }
 }
 const EDIT_LIMIT = 200 * 1024 * 1024; // edit.ts EDIT_LIMIT: larger pictures aren't decoded or read whole here
 // (edit.ts, with the image manipulator, is loaded only when an edited photo leaves the app)
 const copyOf = async (dir: Directory, it: Item, used: Set<string>, onBytes: (n: number) => void, original?: boolean) => {
   const how = leaving(it, original);
+  if (how === "preview") return previewTo(dir, it, used, onBytes);
   if (how === "original") return decryptTo(dir, it, used, onBytes);
   if (it.size > EDIT_LIMIT) throw new Error(t("“{name}” is too large to prepare with its changes on this phone. Use Share original or Save original in its details to use the file as uploaded.", { name: it.meta?.name ?? "" }));
   const edit = await import("./edit");

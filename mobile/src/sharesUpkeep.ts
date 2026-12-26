@@ -1,0 +1,209 @@
+// What the owner's (and a member's) device does for the shares without being asked (docs/SHARING.md sections 3.6 and
+// 3.8): a new epoch for a share someone lost access to, right after the removal or at the next unlock; and the shared
+// copies of this account's photos' metadata kept in step with the photos' own (an edit here, or on a 2.15.0 app).
+import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
+import {
+  decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, unwrapShareItemKey,
+  wrapOwnShareKey, wrapShareItemKey, type RosterLink, type RosterMember,
+} from "@crypto/share";
+import { linkKeyFrom, wrapLinkKey } from "@crypto/link";
+import { openOwnerCopy } from "./linkOwnerCopy";
+import { metaDigest, metaVersion } from "@crypto/metaVersion";
+import { api, ApiError } from "./api";
+import { currentUnlock, type Unlock } from "./unlock";
+import { baseOf, freshShare, signRoster, ShareNeedsCheck, type Share } from "./shares";
+import type { RawShareItem } from "./shareItems";
+import type { ItemMeta } from "./library";
+import { refreshShares, sharesNow } from "./sharesStore";
+import { t } from "./i18n";
+
+const ROTATE_BATCH = 2000;
+
+/** Every row of a share as the server lists it (the owner sees all). */
+export async function allRows(id: string): Promise<RawShareItem[]> {
+  const out: RawShareItem[] = [];
+  let after = "";
+  for (let i = 0; i < 1000; i++) {
+    const r = await api<{ items: RawShareItem[]; next: string }>("GET", `/api/shares/${id}/items${after ? `?after=${encodeURIComponent(after)}` : ""}`);
+    out.push(...(r.items ?? []));
+    if (!r.next || r.next === after) break;
+    after = r.next;
+  }
+  return out;
+}
+
+/** The links a new epoch can't keep: password links whose owner copy holds f alone (made before the owner copy held
+ *  the link key, or by an app that doesn't write it). Their key needs the password, which no device keeps: revoked. */
+export function unkeptLinksOf(s: Sodium, master: Uint8Array, sh: Share): string[] {
+  return (sh.raw.links ?? []).filter((l) => {
+    if (!l.has_password) return false;
+    try {
+      const c = openOwnerCopy(s, unb64(s, l.owner_copy), master, l.id);
+      s.memzero(c.f);
+      if (c.linkKey) { s.memzero(c.linkKey); return false; }
+      return true;
+    } catch { return true; }
+  }).map((l) => l.id);
+}
+
+/** The roster's next entries at the new epoch: every member's new grant (to the key pinned for them), every link's new
+ *  wrapped key. A member whose key isn't the one the owner signed stops the rotation (compare first, or remove). */
+export function nextEpochParts(s: Sodium, u: Unlock, sh: Share, newKey: Uint8Array, epoch: number) {
+  const b = baseOf(sh);
+  const grants: Record<string, string> = {};
+  const members: RosterMember[] = [];
+  for (const raw of sh.raw.members) {
+    const entry = b.members.find((m) => m.userId === raw.user_id);
+    const view = sh.members.find((m) => m.userId === raw.user_id);
+    const id = view?.person?.identity;
+    if (!entry || !id || view.status !== "ok" || !s.memcmp(id.fp, entry.fp)) throw new ShareNeedsCheck(view?.person ?? { identity: null, pin: "bad", compared: false }, view?.email || raw.email);
+    const g = sealGrant(s, newKey, id.kemPubkey, sh.id, id.userId, epoch);
+    grants[id.userId] = b64(s, g);
+    members.push({ ...entry, grantHash: hash32(s, g) });
+  }
+  const links: Record<string, string> = {};
+  const rlinks: RosterLink[] = [];
+  for (const raw of sh.raw.links ?? []) {
+    const entry = b.links.find((l) => l.linkId === raw.id);
+    if (!entry) throw new Error(t("The album's links changed meanwhile. Try again."));
+    const c = openOwnerCopy(s, unb64(s, raw.owner_copy), u.masterKey, raw.id);
+    const f = c.f;
+    // a password link: the key kept in the owner's copy; without a password: made again from f
+    if (raw.has_password && !c.linkKey) { s.memzero(f); throw new Error(t("The album's links changed meanwhile. Try again.")); }
+    const kl = c.linkKey ?? linkKeyFrom(s, f);
+    try {
+      const w = wrapLinkKey(s, newKey, kl, raw.id, epoch);
+      links[raw.id] = b64(s, w);
+      rlinks.push({ ...entry, keyHash: hash32(s, w) });
+    } finally { s.memzero(f); s.memzero(kl); }
+  }
+  return { grants, members, links, rlinks };
+}
+
+/**
+ * A new epoch for an owned share (section 3.8): password links revoked first, then a new key, every row's item key
+ * wrapped under it, every member's grant and link key made again, one commit. Rows added meanwhile (409 missing) are
+ * wrapped and committed again; a change of members or links meanwhile starts over.
+ */
+export async function rotate(shareId: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let sh = await freshShare(shareId);
+    if (sh.state !== "owner" || !sh.needsRotation) return false;
+    if (!sh.key || !sh.roster || sh.problem) throw new Error(t("This shared album couldn't be verified."));
+    // a password link whose owner copy lacks its key (it would need the password): it stops working at a new epoch
+    for (const lid of unkeptLinksOf(await getSodium(), currentUnlock().masterKey, sh)) {
+      const { revokeLinkOnly } = await import("./shareLinks");
+      await revokeLinkOnly(sh, lid);
+      sh = await freshShare(shareId);
+    }
+    const u = currentUnlock();
+    const s = await getSodium();
+    const epoch = sh.epoch + 1;
+    const old = sh.key!;
+    await api("POST", `/api/shares/${sh.id}/rotate`, { epoch });
+    const key = newShareKey(s);
+    try {
+      const wrapRows = async (rows: RawShareItem[]) => {
+        for (let i = 0; i < rows.length; i += ROTATE_BATCH) {
+          const items = rows.slice(i, i + ROTATE_BATCH).map((r) => {
+            const ik = unwrapShareItemKey(s, unb64(s, r.key_wrap), old, sh.id, sh.epoch, r.id);
+            try { return { id: r.id, key_wrap: b64(s, wrapShareItemKey(s, ik, key, sh.id, epoch, r.id)) }; } finally { s.memzero(ik); }
+          });
+          u.check(key);
+          await api("PUT", `/api/shares/${sh.id}/rotate/items`, { epoch, items });
+        }
+      };
+      await wrapRows(await allRows(sh.id));
+      const parts = nextEpochParts(s, u, sh, key, epoch);
+      const nameEnc = encryptShareName(s, sh.name, key, sh.id, epoch);
+      const body = () => ({
+        epoch, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, key, u.masterKey, sh.id, epoch)), grants: parts.grants, links: parts.links,
+        ...signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
+      });
+      for (let i = 0; i < 5; i++) {
+        try {
+          await api("POST", `/api/shares/${sh.id}/rotate/commit`, body());
+          return true;
+        } catch (e) {
+          const code = e instanceof ApiError ? (e.body as { code?: string; missing?: string[] } | null) : null;
+          if (code?.code === "missing" && code.missing?.length) {
+            const want = new Set(code.missing);
+            await wrapRows((await allRows(sh.id)).filter((r) => want.has(r.id)));
+            continue;
+          }
+          if (code?.code === "members_changed" || code?.code === "roster_seq") break; // start over with the newest share
+          throw e;
+        }
+      }
+    } finally {
+      s.memzero(key);
+    }
+  }
+  throw new Error(t("The album's key couldn't be renewed. It is tried again at the next unlock."));
+}
+
+/** The owned shares that need a new epoch, done now (at unlock, and after a removal or a revoked link). */
+export async function rotatePending(): Promise<void> {
+  const list = sharesNow() ?? (await refreshShares());
+  for (const sh of list) {
+    if (sh.state !== "owner" || !sh.needsRotation) continue;
+    try { await rotate(sh.id); } catch { /* the next unlock */ }
+  }
+}
+
+// ---- shared metadata in step (section 3.6) ----
+
+/** The shared copy an item's metadata makes now, or null when the existing one is current (by its version). Places
+ *  stay included only where the existing copy has one (the choice made when it was added). */
+export function nextSharedMeta(own: ItemMeta, shared: { mv?: number; gps?: unknown }): ReturnType<typeof sharedMetaOf> | null {
+  if (metaVersion(shared) >= metaVersion(own)) return null;
+  return sharedMetaOf(own as unknown as Record<string, unknown>, !!shared.gps);
+}
+
+async function syncRows(s: Sodium, u: Unlock, sh: Share, rows: RawShareItem[], metaOf: (id: string) => { meta: ItemMeta; key: Uint8Array } | null) {
+  for (const r of rows) {
+    if (r.added_by !== u.me.user.id) continue;
+    const own = metaOf(r.id);
+    if (!own) continue;
+    try {
+      const cur = decryptSharedMeta(s, unb64(s, r.meta_enc), own.key, sh.id, r.id);
+      const next = nextSharedMeta(own.meta, cur);
+      if (!next) continue;
+      u.check(own.key);
+      await api("PUT", `/api/shares/${sh.id}/items/${r.id}/meta`, { meta_enc: b64(s, encryptSharedMeta(s, next, own.key, sh.id, r.id)), base: metaDigest(r.meta_enc) });
+    } catch { /* changed meanwhile, or not readable: the next unlock */ }
+  }
+}
+
+/** One own item's metadata changed here (library.ts writeMeta): its copies in the shares are written again. */
+export async function ownMetaChanged(id: string, meta: ItemMeta, key: Uint8Array): Promise<void> {
+  const u = currentUnlock();
+  const s = await getSodium();
+  const list = await refreshShares();
+  for (const sh of list) {
+    if (!sh.key || sh.problem || sh.state === "invited") continue;
+    const rows = (await allRows(sh.id)).filter((r) => r.id === id);
+    if (rows.length) await syncRows(s, u, sh, rows, () => ({ meta, key }));
+  }
+}
+
+/** At unlock: the shared copies behind their item's metadata version are written again. */
+export async function repairSharedMeta(): Promise<void> {
+  const { libraryItems } = await import("./libraryStore");
+  const mine = new Map(libraryItems().filter((i) => i.meta && i.itemKey && !i.stale).map((i) => [i.id, i]));
+  if (!mine.size) return;
+  const u = currentUnlock();
+  const s = await getSodium();
+  for (const sh of sharesNow() ?? []) {
+    if (!sh.key || sh.problem || sh.state === "invited") continue;
+    const rows = await allRows(sh.id).catch(() => [] as RawShareItem[]);
+    await syncRows(s, u, sh, rows, (id) => { const it = mine.get(id); return it ? { meta: it.meta!, key: it.itemKey! } : null; });
+  }
+}
+
+/** Once per unlock (postQuantum.ts), after the signing key is published. */
+export async function afterUnlockShares(): Promise<void> {
+  await refreshShares();
+  await rotatePending();
+  await repairSharedMeta().catch(() => {});
+}

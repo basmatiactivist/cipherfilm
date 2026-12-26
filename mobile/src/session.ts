@@ -34,6 +34,12 @@ export interface Me {
   map?: { light: string[]; dark: string[] };
   /** two-step sign-in is on: a new sign-in asks for a code after the password (older servers don't send it) */
   two_factor?: boolean;
+  /** sharing (docs/SHARING.md): the published signing key and identity statement ("" until a device set them; absent
+   *  on a server without sharing, which hides it here), never trusted as they come (sigkey.ts computes its own) */
+  sig_pubkey?: string;
+  identity_sig?: string;
+  /** sharing is on for this account: the administrator's switches, server-wide and per account */
+  sharing?: boolean;
 }
 
 type Phase = "starting" | "noServer" | "signedOut" | "locked" | "unlocked";

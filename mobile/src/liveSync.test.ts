@@ -14,6 +14,8 @@ vi.mock("./libraryStore", () => ({
 }));
 vi.mock("./albumsStore", () => ({ albumsLoaded: () => st.albumsLoaded, refreshAlbums: async () => { st.calls.push("albums"); } }));
 vi.mock("./upload", () => ({ uploadsRunning: () => st.uploads, onUploadsIdle: (f: () => void) => { st.idle.push(f); } }));
+vi.mock("./sharesStore", () => ({ sharesChanged: () => { st.calls.push("shares"); } }));
+vi.mock("./contacts", () => ({ contactsChanged: () => {} }));
 vi.mock("./noticesStore", () => ({ refreshNotices: async () => { st.calls.push("notices"); } }));
 vi.mock("./search/people", () => ({ peopleChanged: () => { st.calls.push("people"); } }));
 vi.mock("./reviews", () => ({ reviewsChanged: () => { st.calls.push("reviews"); } }));

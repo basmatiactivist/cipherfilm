@@ -47,4 +47,14 @@ export async function afterUnlock(): Promise<void> {
     if (session().masterKey !== master) return; // locked meanwhile
     await pinKem(me, kemPubkey, server());
   } catch { /* the next unlock */ }
+  // sharing (docs/SHARING.md): the signing key published once the X-Wing key is there, then what waits for this
+  // device (a new key for a shared album someone left, the shared copies of edited photos); loaded only when needed
+  // (a server without sharing has no sig_pubkey field: nothing of it is loaded)
+  if (session().masterKey !== master || typeof me.sig_pubkey !== "string") return;
+  try {
+    const { publishIdentity } = await import("./sigkey");
+    await publishIdentity();
+    // in the background: a new epoch for a large album takes a while, and nothing else waits for it
+    void import("./sharesUpkeep").then((m) => m.afterUnlockShares()).catch(() => { /* the next unlock */ });
+  } catch { /* the next unlock */ }
 }

@@ -13,7 +13,7 @@ describe("Account", () => {
     const order = [
       "<StorageView a={storage} compact />",
       'List.Subheader>{t("Photos")}', 't("Backup")', 't("Search and people")', 't("Memories")', 't("Custom reviews")', 't("Map")',
-      't("Duplicates and similar photos")', 't("Free up space")',
+      't("Duplicates and similar photos")', 't("Free up space")', 'title={t("Sharing")}',
       'List.Subheader>{t("Security")}', 't("Two-step sign-in")', 't("Sign in with passkey")', 'title={t("Devices")}', "<NoticeAlertsSwitch",
       "make a new recovery key in Cipherfilm in the browser",
       'List.Subheader>{t("This phone")}', 't("Unlock with fingerprint or face")', 'title={t("Lock when you leave the app")}',

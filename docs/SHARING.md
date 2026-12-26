@@ -756,10 +756,29 @@ Shares the crypto through `@crypto/*`; native libsodium needs the new functions 
 3. Shared album screen (`mobile/src/app/album/[id].tsx` gets a share mode, or a new `share/[id].tsx`): grid, viewer,
    video, save to phone (original or preview as allowed), "Add photos" from the library and from the phone's gallery
    (upload first, as the Upload button does), the places switch, take out own photos (owner: any), leave.
-4. Owner functions on Android: invite, remove, stop sharing, rotation at unlock (rotation must run on any of the
-   owner's devices, so Android needs it too). **Making links: not in v1 on Android**; links open in the browser.
+4. Owner functions on Android: invite (role per member), role changes, remove, rename, stop sharing, rotation at
+   unlock and right after a removal or a revoked link (rotation must run on any of the owner's devices, so Android
+   needs it too). Links (owner decision, §16): make album and selection links with expiry and an optional password,
+   list them, share them again, revoke; handed to Android's share sheet only (never the clipboard, a log, a
+   notification or the server).
 5. Live updates for the new topics (mobile/src/live.ts, liveSync.ts).
 6. Strings EN/DE (`mobile/src/i18n/de.*.ts`), the i18n coverage test.
+
+As built (WP7): `mobile/src/sigkey.ts` (signing key at unlock, publish, "mismatch" warning with Put the right key
+back under Account › Sharing), `contacts.ts` (server document plus the phone's own encrypted copy, named by the
+account's public key, so a rollback or a withheld document gets no fresh first use), `shares.ts` (the checks of §2.7
+per share, the owner's rosters), `sharesStore.ts`, `shareItems.ts` (rows opened with `K_S`; thumbnails decrypted into
+memory only, as the locked folder's, never the encrypted cache folder or the native thumbnail pipeline; previews in
+memory, `cachePolicy="none"`), `shareAdd.ts` + `ShareAddDialog.tsx` (§3.6; a place the person removed in the app
+still counts, as the original file keeps it), `sharesUpkeep.ts` (rotation, shared metadata kept in step with `mv`),
+`shareLinks.ts` + `LinkDialog.tsx`, `linkOwnerCopy.ts` (the owner copy of a password link holds `f ‖ K_L`, 64 bytes
+of plaintext, 105 bytes sealed, never the password, so a new epoch re-wraps it; a copy with `f` alone, 73 bytes, is
+an older password link: revoked at the next epoch), screens `app/shared/[id].tsx` (album or invitation),
+`app/shared/people.tsx`, `app/shared/pick.tsx`, `app/sharing.tsx`. Shared photos leave the app through the outbox
+like the library's: the original where `orig = 1`, else the preview as a JPEG. Notifications for the share notices
+are `VISIBILITY_SECRET` and name neither the person nor the album ("Someone wants to share an album with you"); the
+list behind the bell names the person. Videos play through a new native `videoSourceShared` (segments through the
+share); an app built without it shows the still.
 
 ### 7.4 Command-line tools
 

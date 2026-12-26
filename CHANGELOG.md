@@ -21,6 +21,10 @@ version into the GitHub release notes, so a release cannot be published without 
   password; the key is only in the link, so the server can't open them. Copy, list (Account › Shared links) and
   revoke your links; the link page shows the photos, a viewer and downloads (docs/SHARING.md section 4). Revoking an
   album link gives the album a new key; its other links, those with a password too, keep working.
+- Android: shared albums. Accept invitations after checking who sent them, view, play and save what others share, add
+  your own photos (places stay private unless you include them), invite people, set who may add, remove members,
+  make links with an expiry and an optional password, and compare safety codes under Account › Sharing
+  (docs/SHARING.md).
 
 ### Changed
 - libsodium 1.0.23 on the web (libsodium.js 0.9.0) and in the Android app, with its post-quantum signatures

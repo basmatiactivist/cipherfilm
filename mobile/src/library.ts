@@ -77,7 +77,16 @@ export interface Item {
   trashed_at?: number;
   purge_at?: number;
   favorite?: boolean;
+  /** a photo of a shared album (shareItems.ts): its key opened with the share's key, its metadata the shared copy
+   *  (no place unless the person adding included places), its files under /api/shares/{id}/items/…; the original
+   *  only where `orig` (else members get the preview) */
+  share?: SharedFrom;
 }
+
+export interface SharedFrom { id: string; orig: boolean; addedBy: string; addedAt: number; own: boolean; metaEnc: string }
+
+export { itemBase } from "./itemPath";
+import { itemBase } from "./itemPath";
 
 // what was decrypted already, by id: the server's list after the cached one (and every reload after an upload)
 // decrypts only what is new or changed instead of the whole library again; dropped at every lock and sign-out
@@ -371,6 +380,18 @@ async function limited<T>(fn: () => Promise<T>, wanted: () => boolean): Promise<
 
 // thumbnails for search go out many to a request; one at a time against an older server (the grid's: Thumbs.kt)
 const batcher = new ThumbBatcher((ids) => postForBytes("/api/items/thumbs", { item_ids: ids }), (id, wanted) => limited(() => getBytes(`/api/items/${id}/thumb`), wanted));
+// a shared album's thumbnails, the same way through the share (shareItems.ts); dropped at every lock
+let shareBatchers = new Map<string, ThumbBatcher>();
+function thumbsOf(it: Item): ThumbBatcher {
+  if (!it.share) return batcher;
+  const sid = it.share.id;
+  let b = shareBatchers.get(sid);
+  if (!b) {
+    b = new ThumbBatcher((ids) => postForBytes(`/api/shares/${sid}/thumbs`, { item_ids: ids }), (id, wanted) => limited(() => getBytes(itemBase({ id, share: it.share }) + "/thumb"), wanted));
+    shareBatchers.set(sid, b);
+  }
+  return b;
+}
 
 /** The decrypted JPEG of a thumbnail or preview (the caller zeroes it); the verified ciphertext is kept in the cache,
  *  except for locked items: theirs is neither read from nor written to it (nothing of the locked folder on disk). */
@@ -381,11 +402,12 @@ async function plainBytes(kind: "thumb" | "preview", it: Item, wanted: () => boo
     return (kind === "thumb" ? decryptThumb : decryptPreview)(s, ct, it.itemKey!, it.id);
   };
   const dir = userDir();
-  const f = dir && ID.test(it.id) && !asLocked(it) ? new File(dir, `${kind}-${it.id}`) : null;
+  // a shared album's photos aren't kept on this phone (the cache folder holds the library's own)
+  const f = dir && ID.test(it.id) && !asLocked(it) && !it.share ? new File(dir, `${kind}-${it.id}`) : null;
   if (f?.exists) {
     try { return open(await f.bytes()); } catch { if (session().masterKey) try { f.delete(); } catch { /* damaged copy, fetched again */ } }
   }
-  const ct = kind === "thumb" ? await batcher.get(it.id, wanted) : await limited(() => getBytes(`/api/items/${it.id}/preview`), wanted);
+  const ct = kind === "thumb" ? await thumbsOf(it).get(it.id, wanted) : await limited(() => getBytes(`${itemBase(it)}/preview`), wanted);
   const plain = open(ct); // only verified ciphertext is kept
   if (f) await keep(f, ct);
   return plain;
@@ -401,7 +423,7 @@ export const thumbBytes = (it: Item) => (it.itemKey && it.has_thumb ? plainBytes
 /** The viewer's sharp picture, as a data: URI; the newest dozen stay in memory (not those of locked items: the viewer
  *  page that shows one holds the only copy, gone with it). */
 export function previewUri(it: Item): Promise<string> {
-  const key = pictureKey(it.id, it.meta); // a new version after an edit
+  const key = pictureKey(it.id, it.meta) + (it.share ? `@${it.share.id}` : ""); // a new version after an edit
   const keep = !asLocked(it);
   const hit = keep ? previews.get(key) : undefined;
   if (hit) return Promise.resolve(hit);
@@ -437,7 +459,7 @@ export function prefetchThumbs(items: Item[]) {
     batcher.get(it.id, () => !!session().masterKey).then((ct) => ct.fill(0), () => ahead.delete(it.id));
   }
 }
-export function clearImages() { previews.clear(); inflight.clear(); N.thumbsClearImages(); }
+export function clearImages() { previews.clear(); inflight.clear(); shareBatchers = new Map(); N.thumbsClearImages(); }
 
 /** The item's metadata changed on another device after the copy here was decrypted: the change was not written. */
 export class MetaChanged extends Error {
@@ -489,6 +511,11 @@ export async function writeMeta(it: Item, meta: ItemMeta, u: Unlock = currentUnl
   }
   hw.wrote(it.id, next.mv!, metaDigest(enc));
   hw.flush();
+  // the item's shared copies follow (docs/SHARING.md section 3.6); a failure is repaired at the next unlock
+  if (session().me && "sig_pubkey" in session().me!) {
+    const key = it.itemKey!.slice();
+    void import("./sharesUpkeep").then((m) => m.ownMetaChanged(it.id, next, key)).catch(() => {}).finally(() => key.fill(0));
+  }
 }
 
 /** An item key moved from version 2 (rewrap.ts): the records kept here (list.json) and the item in memory carry the

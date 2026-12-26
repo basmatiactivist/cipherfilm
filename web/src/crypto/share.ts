@@ -1,0 +1,407 @@
+import type { Sodium } from "./sodium";
+import { CTX, subkey } from "./kdf";
+import { open, seal } from "./wrap";
+import { openV3, sealV3, SEALED_V3, SEALED_V3_OVERHEAD, type Fixed } from "./sealed";
+import { FP_LEN, fingerprint, id16, SIGN_LABEL, verify } from "./sign";
+
+// Shared albums (docs/SHARING.md section 2.4 to 2.7): the share key K_S, its epochs, every wrap under it, the grant
+// sealed to a member's X-Wing key, and the roster the owner signs. Integers are big-endian; "epoch" inside an
+// associated data string is decimal. Shared by the web app and Android (@crypto/share).
+//   owner copy    = wrap(K_S, master, "wrap/share/own", share_id ":" epoch)
+//   item key wrap = wrap(itemKey, K_S, "wrap/share/item", share_id ":" epoch ":" item_id)
+//   share name    = wrap(pad(name, 64), KDF(K_S, "SHARENAM", epoch), "share/name", share_id ":" epoch)
+//   shared meta   = wrap(pad(JSON, 256), KDF(itemKey, "SHAREMET", 0), "share/meta", share_id ":" item_id)
+//   grant         = 0x03 || ct(1120) || nonce(24) || AEAD(K_S || u32(epoch) || id16(share_id),
+//                   ad = "sealed/share" 0x00 share_id 0x00 recipient_id 0x00 epoch)
+
+export const SHARE_KEY_LEN = 32;
+export const SHARE_LABEL = {
+  own: "wrap/share/own",
+  item: "wrap/share/item",
+  name: "share/name",
+  meta: "share/meta",
+  grant: "sealed/share",
+} as const;
+const GRANT_PT_LEN = SHARE_KEY_LEN + 4 + 16; // 52
+export const GRANT_LEN = SEALED_V3_OVERHEAD + GRANT_PT_LEN; // 1213
+const NAME_PAD = 64;
+const META_PAD = 256;
+/** u32 in the formats, but the name key's subkey id is an epoch, and libsodium.js takes plain-number ids only up to
+ *  2**31 - 1 (kdf.ts): epochs stay below that (one per removal; never reached). */
+export const MAX_EPOCH = 0x7fffffff;
+/** The roster's size limit, as the server's (maxRosterBytes). */
+export const MAX_ROSTER_BYTES = 64 * 1024;
+
+export const ROLE = { view: 1, add: 2 } as const;
+export type Role = (typeof ROLE)[keyof typeof ROLE];
+export const KIND = { album: 1, selection: 2 } as const;
+export type ShareKind = keyof typeof KIND;
+
+const utf8 = new TextEncoder();
+
+function checkEpoch(epoch: number): void {
+  if (!Number.isInteger(epoch) || epoch < 1 || epoch > MAX_EPOCH) throw new Error("bad epoch");
+}
+
+function checkId(id: string): void {
+  id16(id); // throws for anything but 32 lowercase hex characters
+}
+
+function checkKey(k: Uint8Array): void {
+  if (k.length !== SHARE_KEY_LEN) throw new Error("bad share key");
+}
+
+export function newShareKey(s: Sodium): Uint8Array {
+  return s.randombytes_buf(SHARE_KEY_LEN);
+}
+
+const ownAd = (shareId: string, epoch: number) => { checkId(shareId); checkEpoch(epoch); return `${shareId}:${epoch}`; };
+
+/** The owner's own copy of K_S, under the master key. */
+export function wrapOwnShareKey(s: Sodium, shareKey: Uint8Array, masterKey: Uint8Array, shareId: string, epoch: number, nonce?: Uint8Array): Uint8Array {
+  checkKey(shareKey);
+  return seal(s, shareKey, masterKey, SHARE_LABEL.own, ownAd(shareId, epoch), nonce);
+}
+
+export function openOwnShareKey(s: Sodium, blob: Uint8Array, masterKey: Uint8Array, shareId: string, epoch: number): Uint8Array {
+  const k = open(s, blob, masterKey, SHARE_LABEL.own, ownAd(shareId, epoch));
+  if (k.length !== SHARE_KEY_LEN) throw new Error("bad share key");
+  return k;
+}
+
+// ---- grants (section 2.5) ----
+
+function grantAd(shareId: string, recipientId: string, epoch: number): string {
+  checkId(shareId);
+  checkId(recipientId);
+  checkEpoch(epoch);
+  return `${SHARE_LABEL.grant}\0${shareId}\0${recipientId}\0${epoch}`;
+}
+
+function u32(n: number): Uint8Array {
+  return Uint8Array.of(n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
+}
+
+/** K_S sealed to a member's X-Wing key. kemPk must come from a verified identity statement of a pinned contact. */
+export function sealGrant(s: Sodium, shareKey: Uint8Array, kemPk: Uint8Array, shareId: string, recipientId: string, epoch: number, fixed?: Fixed): Uint8Array {
+  checkKey(shareKey);
+  const ad = grantAd(shareId, recipientId, epoch);
+  const pt = new Uint8Array(GRANT_PT_LEN);
+  pt.set(shareKey);
+  pt.set(u32(epoch), SHARE_KEY_LEN);
+  pt.set(id16(shareId), SHARE_KEY_LEN + 4);
+  try {
+    // sealV3's "label" is the whole associated data; the version 3 format takes it as is
+    return sealV3(s, pt, kemPk, ad, fixed);
+  } finally {
+    s.memzero(pt);
+  }
+}
+
+/** Opens a grant made for this person, share and epoch; anything else fails. */
+export function openGrant(s: Sodium, grant: Uint8Array, kemSk: Uint8Array, shareId: string, recipientId: string, epoch: number): Uint8Array {
+  const ad = grantAd(shareId, recipientId, epoch);
+  if (grant.length !== GRANT_LEN || grant[0] !== SEALED_V3) throw new Error("bad grant");
+  const pt = openV3(s, grant, kemSk, ad);
+  try {
+    if (pt.length !== GRANT_PT_LEN || !s.memcmp(pt.subarray(SHARE_KEY_LEN, SHARE_KEY_LEN + 4), u32(epoch)) ||
+      !s.memcmp(pt.subarray(SHARE_KEY_LEN + 4), id16(shareId))) throw new Error("grant for another share or epoch");
+    return pt.slice(0, SHARE_KEY_LEN);
+  } finally {
+    s.memzero(pt);
+  }
+}
+
+// ---- item keys, name, shared metadata (section 2.4) ----
+
+const itemAd = (shareId: string, epoch: number, itemId: string) => { checkId(itemId); return `${ownAd(shareId, epoch)}:${itemId}`; };
+
+export function wrapShareItemKey(s: Sodium, itemKey: Uint8Array, shareKey: Uint8Array, shareId: string, epoch: number, itemId: string, nonce?: Uint8Array): Uint8Array {
+  if (itemKey.length !== 32) throw new Error("bad item key");
+  checkKey(shareKey);
+  return seal(s, itemKey, shareKey, SHARE_LABEL.item, itemAd(shareId, epoch, itemId), nonce);
+}
+
+export function unwrapShareItemKey(s: Sodium, blob: Uint8Array, shareKey: Uint8Array, shareId: string, epoch: number, itemId: string): Uint8Array {
+  checkKey(shareKey);
+  const k = open(s, blob, shareKey, SHARE_LABEL.item, itemAd(shareId, epoch, itemId));
+  if (k.length !== 32) throw new Error("bad item key");
+  return k;
+}
+
+function nameKey(s: Sodium, shareKey: Uint8Array, epoch: number): Uint8Array {
+  checkKey(shareKey);
+  checkEpoch(epoch);
+  return subkey(s, shareKey, CTX.shareName, epoch);
+}
+
+export function encryptShareName(s: Sodium, name: string, shareKey: Uint8Array, shareId: string, epoch: number, nonce?: Uint8Array): Uint8Array {
+  const k = nameKey(s, shareKey, epoch);
+  try {
+    return seal(s, s.pad(s.from_string(name), NAME_PAD), k, SHARE_LABEL.name, ownAd(shareId, epoch), nonce);
+  } finally {
+    s.memzero(k);
+  }
+}
+
+export function decryptShareName(s: Sodium, blob: Uint8Array, shareKey: Uint8Array, shareId: string, epoch: number): string {
+  const k = nameKey(s, shareKey, epoch);
+  try {
+    return s.to_string(s.unpad(open(s, blob, k, SHARE_LABEL.name, ownAd(shareId, epoch)), NAME_PAD));
+  } finally {
+    s.memzero(k);
+  }
+}
+
+/** What members may see of an item's metadata (section 3.6), an allow-list: a field this version doesn't know never
+ *  leaks by default. `gps` only when the person adding chose "Include places". */
+export const SHARED_META_FIELDS = ["name", "mime", "size", "lastModified", "capture_ts", "width", "height", "duration", "edit", "mv"] as const;
+
+export interface SharedMeta {
+  name: string;
+  mime: string;
+  size: number;
+  lastModified: number;
+  capture_ts: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  edit?: unknown;
+  mv?: number;
+  gps?: { lat: number; lon: number };
+}
+
+/** The shared copy of an item's (decrypted) metadata. */
+export function sharedMetaOf(meta: Record<string, unknown>, includePlaces: boolean): SharedMeta {
+  const out: Record<string, unknown> = {};
+  for (const f of SHARED_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
+  const gps = meta.gps as { lat?: unknown; lon?: unknown } | undefined;
+  if (includePlaces && gps && typeof gps.lat === "number" && typeof gps.lon === "number") out.gps = { lat: gps.lat, lon: gps.lon };
+  return out as unknown as SharedMeta;
+}
+
+/**
+ * May members fetch the original file (section 3.6)? The original can carry the place (EXIF, a video's location
+ * atom), thumbnails and previews don't. 1: yes; 0: no, members get the preview (an image with a place, places not
+ * included); "ask": a video with a place, places not included (its preview is a still): the person decides.
+ */
+export function origFor(meta: { gps?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
+  if (includePlaces || meta.gps == null) return 1;
+  return kind === "video" ? "ask" : 0;
+}
+
+const metaAd = (shareId: string, itemId: string) => { checkId(shareId); checkId(itemId); return `${shareId}:${itemId}`; };
+
+/** Encrypts the shared copy (made with sharedMetaOf). Under the item key, so it needs no change at a new epoch. */
+export function encryptSharedMeta(s: Sodium, meta: SharedMeta, itemKey: Uint8Array, shareId: string, itemId: string, nonce?: Uint8Array): Uint8Array {
+  const k = subkey(s, itemKey, CTX.shareMeta, 0);
+  try {
+    return seal(s, s.pad(s.from_string(JSON.stringify(meta)), META_PAD), k, SHARE_LABEL.meta, metaAd(shareId, itemId), nonce);
+  } finally {
+    s.memzero(k);
+  }
+}
+
+/** Decrypts a shared copy. The allow-list is applied again (gps kept as written), so a field the person adding's
+ *  newer app put in never reaches code that doesn't expect it. */
+export function decryptSharedMeta(s: Sodium, blob: Uint8Array, itemKey: Uint8Array, shareId: string, itemId: string): SharedMeta {
+  const k = subkey(s, itemKey, CTX.shareMeta, 0);
+  let json: unknown;
+  try {
+    json = JSON.parse(s.to_string(s.unpad(open(s, blob, k, SHARE_LABEL.meta, metaAd(shareId, itemId)), META_PAD)));
+  } finally {
+    s.memzero(k);
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("bad shared metadata");
+  return sharedMetaOf(json as Record<string, unknown>, true);
+}
+
+// ---- the roster (section 2.7, with the member's role of section 16) ----
+//   P = id16(share_id) || id16(owner_id) || u8(kind: 1 album, 2 selection) || u64(seq) || u32(epoch) || H(name blob)
+//       || u16(n) || n x [ id16(user_id) || fp(32) || H(grant)(32) || u8(role: 1 view, 2 view and add) ]  by user id
+//       || u16(m) || m x [ id16(link_id) || H(wrapped key)(32) || u64(expires_at, 0 never) || u8(has_password) ]  by link id
+
+export interface RosterMember { userId: string; fp: Uint8Array; grantHash: Uint8Array; role: Role }
+export interface RosterLink { linkId: string; keyHash: Uint8Array; expiresAt: number; hasPassword: boolean }
+export interface Roster {
+  shareId: string;
+  ownerId: string;
+  kind: ShareKind;
+  seq: number;
+  epoch: number;
+  nameHash: Uint8Array;
+  members: RosterMember[];
+  links: RosterLink[];
+}
+
+/** H(x) of the spec: BLAKE2b-256, no key. */
+export const hash32 = (s: Sodium, x: Uint8Array): Uint8Array => s.crypto_generichash(32, x, null);
+
+const toHex = (u: Uint8Array) => Array.from(u, (b) => b.toString(16).padStart(2, "0")).join("");
+
+function u64(n: number): Uint8Array {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error("bad number");
+  const hi = Math.floor(n / 2 ** 32);
+  return new Uint8Array([...u32(hi), ...u32(n >>> 0)]);
+}
+
+/** The roster's bytes. Members and links are sorted here; a duplicate id, a bad role or a size over the limit throws. */
+export function encodeRoster(r: Roster): Uint8Array {
+  checkId(r.shareId);
+  checkId(r.ownerId);
+  checkEpoch(r.epoch);
+  if (!(r.kind in KIND) || r.seq < 1 || r.nameHash.length !== 32) throw new Error("bad roster");
+  const ms = [...r.members].sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
+  const ls = [...r.links].sort((a, b) => (a.linkId < b.linkId ? -1 : a.linkId > b.linkId ? 1 : 0));
+  if (ms.length > 0xffff || ls.length > 0xffff) throw new Error("bad roster");
+  const parts: Uint8Array[] = [id16(r.shareId), id16(r.ownerId), Uint8Array.of(KIND[r.kind]), u64(r.seq), u32(r.epoch), r.nameHash, Uint8Array.of(ms.length >> 8, ms.length & 0xff)];
+  ms.forEach((m, i) => {
+    if ((i > 0 && m.userId === ms[i - 1].userId) || m.userId === r.ownerId) throw new Error("bad roster member");
+    if (m.fp.length !== FP_LEN || m.grantHash.length !== 32 || (m.role !== ROLE.view && m.role !== ROLE.add)) throw new Error("bad roster member");
+    parts.push(id16(m.userId), m.fp, m.grantHash, Uint8Array.of(m.role));
+  });
+  parts.push(Uint8Array.of(ls.length >> 8, ls.length & 0xff));
+  ls.forEach((l, i) => {
+    if ((i > 0 && l.linkId === ls[i - 1].linkId) || l.keyHash.length !== 32) throw new Error("bad roster link");
+    parts.push(id16(l.linkId), l.keyHash, u64(l.expiresAt), Uint8Array.of(l.hasPassword ? 1 : 0));
+  });
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  if (out.length > MAX_ROSTER_BYTES) throw new Error("roster too large");
+  return out;
+}
+
+/** Reads a roster strictly, as the server does: exact length, known kind and roles, ids sorted and unique. */
+export function decodeRoster(p: Uint8Array): Roster {
+  if (p.length > MAX_ROSTER_BYTES) throw new Error("bad roster");
+  let o = 0;
+  const take = (n: number) => {
+    if (o + n > p.length) throw new Error("bad roster");
+    const out = p.subarray(o, o + n);
+    o += n;
+    return out;
+  };
+  const num = (n: number) => take(n).reduce((acc, b) => acc * 256 + b, 0);
+  const shareId = toHex(take(16));
+  const ownerId = toHex(take(16));
+  const kindByte = num(1);
+  const kind = (Object.keys(KIND) as ShareKind[]).find((k) => KIND[k] === kindByte);
+  const hi = num(4);
+  const lo = num(4);
+  if (hi >= 2 ** 21) throw new Error("bad roster"); // beyond a safe integer
+  const seq = hi * 2 ** 32 + lo;
+  const epoch = num(4);
+  const nameHash = take(32).slice();
+  const members: RosterMember[] = [];
+  for (let i = 0, n = num(2); i < n; i++) {
+    const userId = toHex(take(16));
+    const fp = take(32).slice();
+    const grantHash = take(32).slice();
+    const role = num(1);
+    if ((role !== ROLE.view && role !== ROLE.add) || (i > 0 && userId <= members[i - 1].userId) || userId === ownerId) throw new Error("bad roster");
+    members.push({ userId, fp, grantHash, role });
+  }
+  const links: RosterLink[] = [];
+  for (let i = 0, n = num(2); i < n; i++) {
+    const linkId = toHex(take(16));
+    const keyHash = take(32).slice();
+    const eh = num(4);
+    const el = num(4);
+    const hp = num(1);
+    if (eh >= 2 ** 21 || hp > 1 || (i > 0 && linkId <= links[i - 1].linkId)) throw new Error("bad roster");
+    links.push({ linkId, keyHash, expiresAt: eh * 2 ** 32 + el, hasPassword: hp === 1 });
+  }
+  if (o !== p.length || !kind || seq < 1 || epoch < 1) throw new Error("bad roster");
+  return { shareId, ownerId, kind, seq, epoch, nameHash, members, links };
+}
+
+/** A roster from what the owner's device holds: the members' signing keys, grants and roles, the links' wrapped keys. */
+export function buildRoster(s: Sodium, r: {
+  shareId: string; ownerId: string; kind: ShareKind; seq: number; epoch: number; nameEnc: Uint8Array;
+  members: { userId: string; sigPubkey: Uint8Array; grant: Uint8Array; role: Role }[];
+  links: { linkId: string; wrappedKey: Uint8Array; expiresAt: number; hasPassword: boolean }[];
+}): Roster {
+  return {
+    shareId: r.shareId, ownerId: r.ownerId, kind: r.kind, seq: r.seq, epoch: r.epoch, nameHash: hash32(s, r.nameEnc),
+    members: r.members.map((m) => ({ userId: m.userId, fp: fingerprint(s, m.sigPubkey), grantHash: hash32(s, m.grant), role: m.role })),
+    links: r.links.map((l) => ({ linkId: l.linkId, keyHash: hash32(s, l.wrappedKey), expiresAt: l.expiresAt, hasPassword: l.hasPassword })),
+  };
+}
+
+export interface RosterCheckInput {
+  roster: Uint8Array;
+  sig: Uint8Array;
+  /** what the server says of the share */
+  shareId: string;
+  ownerId: string;
+  kind: ShareKind;
+  epoch: number;
+  nameEnc: Uint8Array;
+  /** the owner's sig_pubkey as pinned on this device (or computed, on the owner's own device) */
+  ownerSigPubkey: Uint8Array;
+  /** the highest seq this device saw for the share; 0 if none */
+  seenSeq: number;
+  /** this device's account. A member: its own fingerprint and the grant the server handed over. The owner: no grant. */
+  self: { userId: string; fp: Uint8Array; grant?: Uint8Array };
+  /** fingerprints of the members' current, verified identity statements, by user id; missing: the server no longer
+   *  lists the person (left, or their account was deleted) */
+  memberFps: Map<string, Uint8Array>;
+}
+
+export type MemberStatus = "ok" | "left" | "unverified";
+
+export interface RosterView {
+  roster: Roster;
+  /** this device's role: "owner", or the member's role */
+  role: "owner" | Role;
+  /** every member of the signed roster: "left" when the server no longer lists them (section 2.7, 5), "unverified"
+   *  when their current key isn't the one the owner signed */
+  members: (RosterMember & { status: MemberStatus })[];
+  links: RosterLink[];
+  /** people the server lists as members whom the roster doesn't name: never shown as members, never sent a key */
+  unsigned: string[];
+}
+
+/** Why a roster check failed, so the caller can tell a rollback from a forgery. */
+export class RosterError extends Error {
+  constructor(public readonly reason: "signature" | "rollback" | "mismatch" | "not_member" | "grant" | "name" | "format") {
+    super(`roster refused: ${reason}`);
+  }
+}
+
+/**
+ * Every check a device makes when it loads a share (section 2.7): the owner's signature with the pinned key, no
+ * rollback below the seq this device saw, the share's ids, kind and epoch, its own entry (fingerprint and the grant's
+ * hash), the name blob's hash. Returns what to show: the members and links exactly as signed.
+ */
+export function checkRoster(s: Sodium, c: RosterCheckInput): RosterView {
+  if (!verify(s, c.ownerSigPubkey, SIGN_LABEL.roster, c.roster, c.sig)) throw new RosterError("signature");
+  let r: Roster;
+  try {
+    r = decodeRoster(c.roster);
+  } catch {
+    throw new RosterError("format");
+  }
+  if (r.shareId !== c.shareId || r.ownerId !== c.ownerId || r.kind !== c.kind || r.epoch !== c.epoch) throw new RosterError("mismatch");
+  if (r.seq < c.seenSeq) throw new RosterError("rollback");
+  if (!s.memcmp(r.nameHash, hash32(s, c.nameEnc))) throw new RosterError("name");
+  let role: RosterView["role"];
+  if (c.self.userId === r.ownerId) {
+    role = "owner";
+  } else {
+    const me = r.members.find((m) => m.userId === c.self.userId);
+    if (!me || c.self.fp.length !== FP_LEN || !s.memcmp(me.fp, c.self.fp)) throw new RosterError("not_member");
+    if (!c.self.grant || !s.memcmp(me.grantHash, hash32(s, c.self.grant))) throw new RosterError("grant");
+    role = me.role;
+  }
+  const members = r.members.map((m) => {
+    if (m.userId === c.self.userId) return { ...m, status: "ok" as MemberStatus };
+    const fp = c.memberFps.get(m.userId);
+    const status: MemberStatus = !fp ? "left" : fp.length === FP_LEN && s.memcmp(fp, m.fp) ? "ok" : "unverified";
+    return { ...m, status };
+  });
+  const named = new Set(r.members.map((m) => m.userId));
+  const unsigned = [...c.memberFps.keys()].filter((id) => !named.has(id) && id !== r.ownerId);
+  return { roster: r, role, members, links: r.links, unsigned };
+}

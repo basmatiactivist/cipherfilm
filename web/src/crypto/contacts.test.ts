@@ -1,0 +1,144 @@
+// @ts-nocheck (uses Node APIs; only ever runs under vitest, never in the browser build)
+// The contacts document and pinning (docs/SHARING.md section 2.6): encryption bound to the account, rollback refused,
+// merging with the device's copy, new / same / changed, identity statements, and the committed vector.
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, test } from "vitest";
+import { b64, getSodium, Sodium, unb64 } from "./sodium";
+import { kemKeyPair } from "./sealed";
+import { identityPayload, sign, signingKeys, SIGN_LABEL } from "./sign";
+import {
+  ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts, pin, pinState, verifyIdentity,
+  type ContactsDoc, type PublicKeys,
+} from "./contacts";
+
+const all = JSON.parse(readFileSync(new URL("../../../tools/decrypt/testdata/sharing.json", import.meta.url), "utf8"));
+let s: Sodium;
+beforeAll(async () => { s = await getSodium(); });
+const ME = "a".repeat(32);
+
+function person(userId: string, email: string, master = s.randombytes_buf(32)): PublicKeys {
+  const k = signingKeys(s, master);
+  const pub = s.crypto_scalarmult_base(s.randombytes_buf(32));
+  const kem = kemKeyPair(s, master).pk;
+  const p = identityPayload(userId, email, k.pk, pub, kem);
+  return { user_id: userId, email, sig_pubkey: b64(s, k.pk), identity_sig: b64(s, sign(s, k, SIGN_LABEL.identity, p)), pubkey: b64(s, pub), kem_pubkey: b64(s, kem) };
+}
+
+describe("identity statements", () => {
+  test("a valid one verifies; changing any field or the signature breaks it", () => {
+    const p = person("1".repeat(32), "Anna@Example.org");
+    const id = verifyIdentity(s, p);
+    expect(id).not.toBeNull();
+    expect(id.email).toBe("anna@example.org");
+    expect(id.fp.length).toBe(32);
+    const other = person("2".repeat(32), "bob@example.org");
+    for (const bad of [
+      { ...p, user_id: "2".repeat(32) }, { ...p, email: "bob@example.org" }, { ...p, pubkey: other.pubkey }, { ...p, kem_pubkey: other.kem_pubkey },
+      { ...p, sig_pubkey: other.sig_pubkey }, { ...p, identity_sig: other.identity_sig }, { ...p, identity_sig: "" }, { ...p, kem_pubkey: "AAAA" },
+    ]) expect(verifyIdentity(s, bad)).toBeNull();
+  });
+});
+
+describe("pinning", () => {
+  test("new, then same; another key under the same id is changed and needs comparing", () => {
+    const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    let doc = emptyContacts();
+    expect(pinState(s, doc, a)).toBe("new");
+    doc = pin(s, doc, a, 1767225600);
+    expect(doc.v).toBe(1);
+    expect(doc.c[a.userId]).toEqual({ e: "anna@example.org", k: b64(s, a.sigPubkey), at: 1767225600, ok: false });
+    expect(pinState(s, doc, a)).toBe("same");
+    const again = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    expect(pinState(s, doc, again)).toBe("changed");
+    expect(() => pin(s, doc, again, 1767300000)).toThrow();
+    const after = pin(s, doc, again, 1767300000, true);
+    expect(after.v).toBe(2);
+    expect(after.c[a.userId].ok).toBe(true);
+    expect(pinState(s, after, again)).toBe("same");
+    expect(pinState(s, after, a)).toBe("changed");
+  });
+
+  test("mark as compared: only for the pinned key; pinning the same key again keeps it and the date", () => {
+    const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    let doc = pin(s, emptyContacts(), a, 100);
+    doc = markCompared(s, doc, a);
+    expect(doc.c[a.userId]).toMatchObject({ ok: true, at: 100 });
+    expect(pin(s, doc, a, 999).c[a.userId]).toMatchObject({ ok: true, at: 100 });
+    expect(() => markCompared(s, doc, verifyIdentity(s, person("1".repeat(32), "anna@example.org")))).toThrow();
+  });
+});
+
+describe("the document", () => {
+  const doc = (): ContactsDoc => {
+    const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    return pin(s, pin(s, emptyContacts(), a, 5), verifyIdentity(s, person("2".repeat(32), "bob@example.org")), 6);
+  };
+
+  test("round trip; bound to the account and its master key", () => {
+    const m = s.randombytes_buf(32);
+    const d = doc();
+    const blob = encryptContacts(s, d, m, ME);
+    expect(blob.length).toBe(1 + 24 + 1024 * Math.ceil((JSON.stringify(d).length + 1) / 1024) + 16);
+    expect(decryptContacts(s, blob, m, ME, 0)).toEqual(d);
+    expect(() => decryptContacts(s, blob, m, "b".repeat(32), 0)).toThrow();
+    expect(() => decryptContacts(s, blob, s.randombytes_buf(32), ME, 0)).toThrow();
+  });
+
+  test("rollback: older than the newest this device saw is refused, the same or newer accepted", () => {
+    const m = s.randombytes_buf(32);
+    const d = doc(); // v 2
+    const blob = encryptContacts(s, d, m, ME);
+    expect(decryptContacts(s, blob, m, ME, 2).v).toBe(2);
+    expect(() => decryptContacts(s, blob, m, ME, 3)).toThrow(ContactsRollback);
+  });
+
+  test("refuses malformed content even under the right key", () => {
+    const m = s.randombytes_buf(32);
+    expect(() => encryptContacts(s, { v: 0, c: {} }, m, ME)).toThrow();
+    expect(() => encryptContacts(s, { v: 1, c: { "XY": { e: "a", k: "b", at: 1, ok: false } } }, m, ME)).toThrow();
+    expect(() => encryptContacts(s, { v: 1, c: { ["1".repeat(32)]: { e: "a", k: "short", at: 1, ok: false } } }, m, ME)).toThrow();
+    expect(() => encryptContacts(s, { v: 1.5, c: {} }, m, ME)).toThrow();
+  });
+
+  test("merge: union of pins; the newer document wins a conflict; compared kept for the same key; changed only when needed", () => {
+    const anna = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const anna2 = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const bob = verifyIdentity(s, person("2".repeat(32), "bob@example.org"));
+    const server = pin(s, pin(s, emptyContacts(), anna, 1), bob, 2); // v 2
+    expect(mergeContacts(server, server)).toEqual({ doc: server, changed: false });
+    expect(mergeContacts(server, null)).toEqual({ doc: server, changed: false });
+    // the device pinned Carol but couldn't write it: kept, and the merge must be written with v one higher
+    const carol = verifyIdentity(s, person("3".repeat(32), "carol@example.org"));
+    const device = pin(s, server, carol, 3); // v 3
+    const m = mergeContacts(server, device);
+    expect(m.changed).toBe(true);
+    expect(m.doc.v).toBe(4);
+    expect(Object.keys(m.doc.c).sort()).toEqual(["1".repeat(32), "2".repeat(32), "3".repeat(32)]);
+    // another device compared Anna's new key (newer document): that wins over this device's old pin
+    const elsewhere = pin(s, pin(s, server, anna2, 9, true), bob, 9); // v 4
+    const m2 = mergeContacts(elsewhere, server);
+    expect(m2.changed).toBe(false);
+    expect(pinState(s, m2.doc, anna2)).toBe("same");
+    // compared on this device only, same key: kept
+    const comparedHere = markCompared(s, server, bob);
+    const m3 = mergeContacts(server, comparedHere);
+    expect(m3.doc.c[bob.userId].ok).toBe(true);
+    expect(m3.changed).toBe(true);
+  });
+});
+
+describe("vector (tools/decrypt/testdata/sharing.json, contacts)", () => {
+  test("byte-exact and opens", () => {
+    const c = all.contacts;
+    const seq = (start: number, n: number) => Uint8Array.from({ length: n }, (_, i) => (start + 7 * i) & 0xff);
+    const master = s.from_hex(all.sign.master_key);
+    expect(b64(s, encryptContacts(s, c.doc, master, c.user_id, seq(0x0b, 24)))).toBe(c.blob);
+    expect(decryptContacts(s, unb64(s, c.blob), master, c.user_id, 7)).toEqual(c.doc);
+    expect(() => decryptContacts(s, unb64(s, c.blob), master, c.user_id, 8)).toThrow(ContactsRollback);
+    // the member's identity statement in the vectors verifies, and its key is the pinned one
+    const m = all.share.member;
+    const id = verifyIdentity(s, { user_id: m.user_id, email: m.email, sig_pubkey: m.sig_pubkey, identity_sig: m.identity_sig, pubkey: m.pubkey, kem_pubkey: m.kem_pubkey });
+    expect(id).not.toBeNull();
+    expect(pinState(s, c.doc, id)).toBe("same");
+  });
+});

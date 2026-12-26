@@ -74,8 +74,80 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
   const message = { label: "cipherfilm/test/v1", payload: seq(0x61, 40) };
   const fpA = fingerprint(s, keys.pk);
   const fpB = fingerprint(s, signingKeys(s, seq(0x81, 32)).pk);
+  // ---- shared albums (sections 2.4 to 2.7): fixed keys and nonces, so every byte but the ML-DSA halves is pinned
+  const sh = await import("./share");
+  const ln = await import("./link");
+  const ct = await import("./contacts");
+  const b = (u: Uint8Array) => b64(s, u);
+  const shareId = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+  const ownerId = identity.user_id;
+  const memberMaster = seq(0x81, 32);
+  const member = { user_id: "1a2b3c4d5e6f708192a3b4c5d6e7f809", email: "bob.vector@example.org" };
+  const memberKeys = signingKeys(s, memberMaster);
+  const memberKem = kemKeyPair(s, memberMaster).pk;
+  const memberX25519 = s.crypto_scalarmult_base(seq(0x91, 32));
+  const memberPayload = identityPayload(member.user_id, member.email, memberKeys.pk, memberX25519, memberKem);
+  const epoch = 3;
+  const shareKey = seq(0xa1, 32);
+  const itemId = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0";
+  const itemKey = seq(0xc1, 32);
+  const nonce = (n: number) => seq(n, 24);
+  const grantFixed = { encSeed: seq(0x11, 64), nonce: nonce(0x02) };
+  const grant = sh.sealGrant(s, shareKey, memberKem, shareId, member.user_id, epoch, grantFixed);
+  const shareName = "Familie 🌲 2026";
+  const nameEnc = sh.encryptShareName(s, shareName, shareKey, shareId, epoch, nonce(0x03));
+  const metaIn = {
+    name: "IMG_0042.JPG", mime: "image/jpeg", size: 123456, lastModified: 1767225600000, capture_ts: 1767225600000, width: 4032, height: 3024,
+    make: "Phone", model: "X", gps: { lat: 47.3769, lon: 8.5417 }, sha256: "00".repeat(32), orig: { capture_ts: 1 }, mv: 4, archived: true, future_field: "x",
+  };
+  const metaShared = sh.sharedMetaOf(metaIn, false);
+  const metaWithPlaces = sh.sharedMetaOf(metaIn, true);
+  // links: one without a password, one with (small Argon2 settings at the bottom of the accepted range)
+  const f1 = seq(0xe1, 32);
+  const f2 = seq(0xf1, 32);
+  const link1 = "11111111111111111111111111111111";
+  const link2 = "22222222222222222222222222222222";
+  const kdf = { salt: b(seq(0x31, 16)), ops: 2, mem: 32 * 1024 * 1024 };
+  const password = "Sommer im Garten ü";
+  const { pwhash32 } = await import("./kdf");
+  const { getSumo } = await import("./sodium-sumo");
+  const pw = pwhash32(await getSumo(), password.normalize("NFC"), seq(0x31, 16), kdf.ops, kdf.mem);
+  const kl1 = await ln.linkKey(s, f1);
+  const kl2 = await ln.linkKey(s, f2, password, kdf);
+  const wrapped1 = ln.wrapLinkKey(s, shareKey, kl1, link1, epoch, nonce(0x06));
+  const wrapped2 = ln.wrapLinkKey(s, shareKey, kl2, link2, epoch, nonce(0x07));
+  const other = { userId: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", fp: seq(0x51, 32), grantHash: seq(0x52, 32), role: sh.ROLE.view };
+  const roster = sh.encodeRoster({
+    shareId, ownerId, kind: "album", seq: 5, epoch, nameHash: sh.hash32(s, nameEnc),
+    members: [other, { userId: member.user_id, fp: fingerprint(s, memberKeys.pk), grantHash: sh.hash32(s, grant), role: sh.ROLE.add }],
+    links: [
+      { linkId: link2, keyHash: sh.hash32(s, wrapped2), expiresAt: 1767225600, hasPassword: true },
+      { linkId: link1, keyHash: sh.hash32(s, wrapped1), expiresAt: 0, hasPassword: false },
+    ],
+  });
+  const contactsDoc = { v: 7, c: { [member.user_id]: { e: member.email, k: b(memberKeys.pk), at: 1767225600, ok: false } } };
+  const linkOut = (f: Uint8Array, id: string, kl: Uint8Array, wrapped: Uint8Array, n: number) => ({
+    f: hex(f), link_id: id, url: ln.linkUrl(s, "https://photos.example.org", f), lookup: hex(ln.linkLookup(s, f)), base: hex(subkey(s, f, CTX.linkKey, 1)),
+    k_l: hex(kl), access: hex(ln.linkAccess(s, kl)), wrapped_key: b(wrapped), owner_copy: b(ln.wrapLinkOwnerCopy(s, f, master, id, nonce(n))),
+  });
+  const share = {
+    share_id: shareId, owner_id: ownerId, epoch, share_key: hex(shareKey),
+    member: { ...member, master_key: hex(memberMaster), sig_pubkey: b(memberKeys.pk), fp: hex(fingerprint(s, memberKeys.pk)), pubkey: b(memberX25519), kem_pubkey: b(memberKem), identity_payload: b(memberPayload), identity_sig: b(sign(s, memberKeys, SIGN_LABEL.identity, memberPayload)) },
+    grant: { enc_seed: hex(grantFixed.encSeed), nonce: hex(grantFixed.nonce), blob: b(grant), hash: hex(sh.hash32(s, grant)) },
+    owner_copy: b(sh.wrapOwnShareKey(s, shareKey, master, shareId, epoch, nonce(0x04))),
+    item: { id: itemId, item_key: hex(itemKey), key_wrap: b(sh.wrapShareItemKey(s, itemKey, shareKey, shareId, epoch, itemId, nonce(0x05))) },
+    name: { name: shareName, blob: b(nameEnc), hash: hex(sh.hash32(s, nameEnc)) },
+    meta: { input: metaIn, shared: metaShared, shared_with_places: metaWithPlaces, blob: b(sh.encryptSharedMeta(s, metaShared, itemKey, shareId, itemId, nonce(0x08))) },
+    roster: { payload: b(roster), sig: b(sign(s, keys, SIGN_LABEL.roster, roster)), seq: 5 },
+  };
+  const link = {
+    plain: linkOut(f1, link1, kl1, wrapped1, 0x09),
+    password: { ...linkOut(f2, link2, kl2, wrapped2, 0x0a), password, kdf, pw: hex(pw) },
+  };
+  const contacts = { user_id: ownerId, doc: contactsDoc, blob: b(ct.encryptContacts(s, contactsDoc, master, ownerId, nonce(0x0b))) };
+
   const out = {
-    comment: "Sharing vectors (docs/SHARING.md section 13.2), written by web/src/crypto/vectors.gen.test.ts with libsodium " + s.sodium_version_string() + ". The ML-DSA half of each signature is randomised (hedged): checkers verify it, they don't compare it.",
+    comment: "Sharing vectors (docs/SHARING.md section 13.2), written by web/src/crypto/vectors.gen.test.ts with libsodium " + s.sodium_version_string() + ". The ML-DSA half of each signature is randomised (hedged): checkers verify it, they don't compare it. Everything else is fixed (keys, nonces, the X-Wing encapsulation seed) and byte-exact. The owner is sign.identity (master key sign.master_key).",
     sign: {
       master_key: hex(master),
       ed_seed: hex(subkey(s, master, CTX.signEd, 1)),
@@ -86,7 +158,8 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
       message: { label: message.label, payload: hex(message.payload), sig: b64(s, sign(s, keys, message.label, message.payload)) },
       pair: { fp_a: hex(fpA), fp_b: hex(fpB), code: safetyCode(s, fpA, fpB) },
     },
+    share, link, contacts,
   };
   writeFileSync(process.env.WRITE_SHARING_VECTORS!, JSON.stringify(out, null, 2) + "\n");
   expect(keys.pk.length).toBe(1345);
-});
+}, 60_000);

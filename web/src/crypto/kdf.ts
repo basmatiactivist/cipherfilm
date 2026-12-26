@@ -53,6 +53,17 @@ export function subkey(s: Sodium, key: Uint8Array, ctx: string, id: number): Uin
   return s.crypto_kdf_derive_from_key(32, id, ctx, key);
 }
 
+/** Argon2id over an already normalised password, 32 bytes (share link passwords, crypto/link.ts). Needs the sumo
+ *  build. The parameters are checked against the sign-in range, so a server can't make a device run a huge one. */
+export function pwhash32(s: Sodium, password: string, salt: Uint8Array, ops: number, mem: number): Uint8Array {
+  if (salt.length !== SALT_BYTES || !kdfInRange(ops, mem)) throw new Error("unsupported kdf params");
+  return s.crypto_pwhash(32, password, salt, ops, mem, s.crypto_pwhash_ALG_ARGON2ID13);
+}
+
+/** The range the server accepts for password hashing (server/keys.go minOps..maxMem). */
+export const kdfInRange = (ops: number, mem: number): boolean =>
+  Number.isInteger(ops) && Number.isInteger(mem) && ops >= 2 && ops <= 10 && mem >= 32 * 1024 * 1024 && mem <= 1024 * 1024 * 1024;
+
 /** password -> Argon2id(32 B) -> authKey + KEK (two independent subkeys). Needs the sumo build (getSumo). */
 export function deriveFromPassword(s: Sodium, password: string, p: KdfParams): { authKey: Uint8Array; kek: Uint8Array } {
   if (p.alg !== "argon2id13" || p.v !== 1) throw new Error("unsupported kdf params");

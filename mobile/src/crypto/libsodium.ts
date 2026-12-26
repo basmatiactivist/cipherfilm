@@ -111,6 +111,14 @@ const sodium = {
     }
   },
 
+  // the account's signing key (docs/SHARING.md section 2.2, web/src/crypto/sign.ts)
+  crypto_sign_seed_keypair: (seed: Bytes) => ({ ...N.crypto_sign_seed_keypair(seed), keyType: "ed25519" as const }),
+  crypto_sign_detached: (m: Input, sk: Bytes): Bytes => N.crypto_sign_detached(bytes(m), sk),
+  crypto_sign_verify_detached: (sig: Bytes, m: Input, pk: Bytes): boolean => N.crypto_sign_verify_detached(sig, bytes(m), pk),
+  crypto_pqsign_mldsa44_seed_keypair: (seed: Bytes) => ({ ...N.crypto_pqsign_mldsa44_seed_keypair(seed), keyType: "ml-dsa-44" as const }),
+  crypto_pqsign_mldsa44_detached_ctx: (m: Input, ctx: Input, sk: Bytes): Bytes => N.crypto_pqsign_mldsa44_detached_ctx(bytes(m), bytes(ctx), sk),
+  crypto_pqsign_mldsa44_verify_detached_ctx: (sig: Bytes, m: Input, ctx: Input, pk: Bytes): boolean => N.crypto_pqsign_mldsa44_verify_detached_ctx(sig, bytes(m), bytes(ctx), pk),
+
   crypto_aead_xchacha20poly1305_ietf_encrypt: (m: Input, ad: Input | null, _nsec: null, nonce: Bytes, key: Bytes): Bytes =>
     N.aead_encrypt(bytes(m), ad == null ? null : bytes(ad), nonce, key),
   crypto_aead_xchacha20poly1305_ietf_decrypt: (_nsec: null, c: Bytes, ad: Input | null, nonce: Bytes, key: Bytes): Bytes => {

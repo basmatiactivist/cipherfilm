@@ -1342,6 +1342,7 @@ const PASSKEY_PAGE = {
     waiting: "Waiting…", use: "Use your passkey", create: "Create the passkey", cancel: "Cancel",
     unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
     signsIn: "This can sign the app in to your account. If you didn't just sign in or confirm a change in the Cipherfilm app, cancel.",
+    creates: "This saves a new passkey for this server, which can take the place of one you saved for it before. If you didn't just add a passkey in the Cipherfilm app, cancel.",
   },
   de: {
     nothing: "Die Cipherfilm-App auf Ihrem Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
@@ -1351,6 +1352,7 @@ const PASSKEY_PAGE = {
     waiting: "Warten …", use: "Passkey verwenden", create: "Passkey erstellen", cancel: "Abbrechen",
     unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort. Wenn Sie nicht gerade in der Cipherfilm-App «Passkey verwenden» gewählt oder das Entsperren eingeschaltet haben, brechen Sie ab.",
     signsIn: "Damit kann die App bei Ihrem Konto angemeldet werden. Wenn Sie sich nicht gerade in der Cipherfilm-App angemeldet oder dort eine Änderung bestätigt haben, brechen Sie ab.",
+    creates: "Damit wird ein neuer Passkey für diesen Server gespeichert, der einen früher dafür gespeicherten ersetzen kann. Wenn Sie nicht gerade in der Cipherfilm-App einen Passkey hinzugefügt haben, brechen Sie ab.",
   },
 };
 const L = (typeof navigator !== "undefined" && /^de\b/i.test(navigator.language ?? "")) ? PASSKEY_PAGE.de : PASSKEY_PAGE.en;

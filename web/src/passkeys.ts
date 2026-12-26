@@ -173,14 +173,27 @@ const XPK = /^[A-Za-z0-9_-]{1622}$/;
 export const unlocks = (h: Handoff): boolean => !!(h.pk || h.xpk);
 
 const own = (o: unknown, k: string) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
+/** The account name a passkey made through the hand-off gets in the password manager: always this, never a name from
+ *  the link (which anyone can write), so a link can't plant a passkey under a name of its choice. */
+export const HANDOFF_USER_NAME = "Cipherfilm";
+/** A user handle as the server makes it (server/passkeys.go WebAuthnID: the account id, 32 lowercase hex characters),
+ *  in base64url. */
+const USER_HANDLE = /^[0-9a-f]{32}$/;
+const userHandleOK = (v: unknown): boolean => {
+  if (typeof v !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(v)) return false;
+  try { return USER_HANDLE.test(new TextDecoder().decode(fromB64u(v))); } catch { return false; }
+};
+
 /** Only the fields the server's options have (server/passkeys.go): a link made by someone else can't add a user name
- *  of its choice, extensions or an attestation request to what the browser is asked. */
+ *  of its choice, extensions or an attestation request to what the browser is asked. For a "create", the user's name
+ *  and display name are never the link's (HANDOFF_USER_NAME), and its handle only one of the server's form (else no
+ *  hand-off). */
 function pickOptions(op: "get" | "create", o: J): J {
   const take = (src: J, keys: string[]) => Object.fromEntries(keys.filter((k) => own(src, k)).map((k) => [k, src[k]]));
   if (op === "get") return take(o, ["challenge", "rpId", "allowCredentials", "userVerification", "timeout"]);
   const out = take(o, ["challenge", "pubKeyCredParams", "timeout", "excludeCredentials", "authenticatorSelection"]);
   if (own(o, "rp")) out.rp = take(o.rp as J, ["id", "name"]);
-  if (own(o, "user")) out.user = take(o.user as J, ["id", "name", "displayName"]);
+  out.user = { id: (o.user as J).id, name: HANDOFF_USER_NAME, displayName: HANDOFF_USER_NAME };
   out.attestation = "none";
   return out;
 }
@@ -201,6 +214,8 @@ export function readHandoff(hash: string): Handoff | null {
     // answer then signs in and unlocks, and a link made by someone else must not be able to ask for it bare
     const named = Array.isArray(h.options.allowCredentials) && h.options.allowCredentials.length > 0;
     if (h.op === "get" && !named && !h.pk && !h.xpk) return null;
+    // a passkey is made only for a user handle of the server's form (the name the link gives is never used)
+    if (h.op === "create" && !(h.options.user && typeof h.options.user === "object" && userHandleOK(h.options.user.id))) return null;
     return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), ...(h.pk ? { pk: h.pk } : {}), ...(h.xpk ? { xpk: h.xpk } : {}) };
   } catch { /* not a hand-off */ }
   return null;
@@ -208,9 +223,10 @@ export function readHandoff(hash: string): Handoff | null {
 
 /** What the /passkey page warns of before it asks for the passkey. Any answer to a "get" can sign the app in: the page
  *  can't tell a sign-in passkey's challenge from a second step's, and naming a passkey in the link (which its author
- *  chooses) doesn't make it less, so every "get" is said to sign in; one with the app's one-time key also unlocks. */
-export function handoffWarning(h: Handoff): "unlocks" | "signsIn" | null {
-  if (h.op !== "get") return null;
+ *  chooses) doesn't make it less, so every "get" is said to sign in; one with the app's one-time key also unlocks. A
+ *  "create" makes a passkey for this server in the password manager, which may take the place of one there already. */
+export function handoffWarning(h: Handoff): "unlocks" | "signsIn" | "creates" {
+  if (h.op !== "get") return "creates";
   return unlocks(h) ? "unlocks" : "signsIn";
 }
 

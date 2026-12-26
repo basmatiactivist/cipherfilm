@@ -69,6 +69,8 @@ version into the GitHub release notes, so a release cannot be published without 
   remembers, and a device always records its own edits, so a later edit can't be undone that way (docs/THREAT_MODEL.md).
 - Web: browser notifications no longer show the device, time or person of a notice, only to open Cipherfilm, since
   a locked screen may show them; the details stay in the bell.
+- Web: a passkey the Android app has made through the server's /passkey page is saved under the name "Cipherfilm",
+  never one from the link, only for an account id of the server's form, and the page warns before it saves one.
 - More automatic checks of the code: CodeQL now also reads the Android app's native Kotlin code, the Go tests run
   with the race detector, every change is checked for known vulnerabilities in the Go code's dependencies
   (govulncheck), and the parsers of the server and the command-line tools are fuzzed every week.

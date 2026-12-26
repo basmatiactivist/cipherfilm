@@ -16,6 +16,8 @@ import { ShareAddDialog } from "../../ShareAddDialog";
 import { libraryItems, refreshLibrary } from "../../libraryStore";
 import { pickToShare } from "../../sharePick";
 import { useSession } from "../../session";
+import { notAccepted, withRules } from "../../safety";
+import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 import type { Item } from "../../library";
 
 const ID = /^[0-9a-f]{32}$/;
@@ -38,6 +40,9 @@ export default function SharedAlbum() {
   const [leaving, setLeaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string>();
+  const [reporting, setReporting] = useState(false);
+  // after blocking the owner from here: blocking doesn't take anyone out, leaving does
+  const [afterBlock, setAfterBlock] = useState(false);
   const list = sh ? items.get(sh.id) ?? null : null;
   const inShare = useMemo(() => new Set((list ?? []).map((i) => i.id)), [list]);
 
@@ -93,6 +98,7 @@ export default function SharedAlbum() {
             {sh.state === "joined" ? (
               <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={<Appbar.Action icon="more" accessibilityLabel={t("Album options")} onPress={() => setMenu(true)} />}>
                 <Menu.Item leadingIcon="logout" title={t("Leave album")} onPress={() => { setMenu(false); setLeaving(true); }} />
+                <Menu.Item leadingIcon="flag" title={t("Report album…")} onPress={() => { setMenu(false); setReporting(true); }} />
               </Menu>
             ) : null}
           </Appbar.Header>
@@ -120,6 +126,16 @@ export default function SharedAlbum() {
       <Portal>
         <ShareAddDialog visible={!!adding} share={sh} items={adding ?? []} inShare={inShare} onDismiss={() => setAdding(null)}
           onDone={(m) => { setAdding(null); setNote(m); refreshShareItems(sh.id).catch(() => {}); }} />
+        <ReportDialog person={reporting ? { userId: sh.ownerId, email: sh.ownerEmail } : null} shareId={sh.id} onDismiss={() => setReporting(false)}
+          onSent={(blocked) => { setReporting(false); setNote(reportSentNote(blocked, sh.ownerEmail)); if (blocked) setAfterBlock(true); }} />
+        <Dialog visible={afterBlock} onDismiss={() => setAfterBlock(false)}>
+          <Dialog.Title>{t("Blocked {email}", { email: sh.ownerEmail })}</Dialog.Title>
+          <Dialog.Content><Text variant="bodyMedium">{t("Blocking doesn't take {email} out of this album. Leave it to stop seeing what they add.", { email: sh.ownerEmail })}</Text></Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setAfterBlock(false)}>{t("Close")}</Button>
+            <Button textColor={th.colors.error} onPress={() => { setAfterBlock(false); setLeaving(true); }}>{t("Leave this album")}</Button>
+          </Dialog.Actions>
+        </Dialog>
         <Dialog visible={leaving} onDismiss={() => setLeaving(false)}>
           <Dialog.Title>{t("Leave this album?")}</Dialog.Title>
           <Dialog.Content>
@@ -165,14 +181,21 @@ function Invitation({ sh }: { sh: Share }) {
   const { me } = useSession();
   const [busy, setBusy] = useState<"" | "accept" | "decline">("");
   const [error, setError] = useState<string>();
+  const [info, setInfo] = useState<string>();
+  const [blocking, setBlocking] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const go = async (how: "accept" | "decline") => {
     setBusy(how); setError(undefined);
     try {
-      if (how === "accept") await accept(sh); else await leave(sh, me!.user.id);
+      // the sharing rules first, once per account (safety.ts)
+      if (how === "accept") await withRules(() => accept(sh)); else await leave(sh, me!.user.id);
       await refreshShares();
       if (how === "decline") router.back();
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(""); }
+    } catch (e) { if (!notAccepted(e)) setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(""); }
   };
+  // blocked: the server declined the invitation, it is gone from the list
+  const blocked = () => { setBlocking(false); refreshShares().catch(() => {}); router.back(); };
+  const owner = { userId: sh.ownerId, email: sh.ownerEmail };
   const ok = !sh.problem && !!sh.key;
   const others = sh.members.filter((m) => m.userId !== me?.user.id && m.state !== "left");
   return (
@@ -207,8 +230,18 @@ function Invitation({ sh }: { sh: Share }) {
           <Button mode="outlined" onPress={() => go("decline")} disabled={!!busy} icon={busy === "decline" ? busyIcon : undefined} style={{ flex: 1 }}>{t("Decline")}</Button>
           {ok && !sh.frozen ? <Button mode="contained" onPress={() => go("accept")} disabled={!!busy} icon={busy === "accept" ? busyIcon : undefined} style={{ flex: 1 }}>{t("Accept")}</Button> : null}
         </View>
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <Button mode="text" onPress={() => setBlocking(true)} disabled={!!busy} textColor={th.colors.error}>{t("Block")}</Button>
+          <Button mode="text" onPress={() => setReporting(true)} disabled={!!busy}>{t("Report…")}</Button>
+        </View>
+        {info ? <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }} accessibilityLiveRegion="polite">{info}</Text> : null}
         <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Photos in a shared album are end-to-end encrypted. The server can't see them.")}</Text>
       </ScrollView>
+      <Portal>
+        <BlockDialog person={blocking ? owner : null} onDismiss={() => setBlocking(false)} onBlocked={blocked} />
+        <ReportDialog person={reporting ? owner : null} shareId={sh.id} onDismiss={() => setReporting(false)}
+          onSent={(b) => { setReporting(false); if (b) blocked(); else setInfo(reportSentNote(false, sh.ownerEmail)); }} />
+      </Portal>
     </View>
   );
 }

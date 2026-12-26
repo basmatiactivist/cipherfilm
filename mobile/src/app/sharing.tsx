@@ -18,6 +18,7 @@ import { SafetyCode } from "../SafetyCode";
 import { useSession } from "../session";
 import { SecondStepFields, stepReady, takeStep, useSecondStep, useStepWays } from "../SecondStep";
 import { stepButtons } from "../twoStep";
+import { loadSharing, unblock, type BlockedPerson } from "../safety";
 
 /** Account › Sharing: this account's fingerprint, the people it shares with (pinned keys, compared or not), its links,
  *  and the warning when the server's copy of its sharing key isn't the one its devices make. */
@@ -35,11 +36,23 @@ export default function Sharing() {
   const [person, setPerson] = useState<Person | null>(null);
   const [note, setNote] = useState<string>();
   const [fixing, setFixing] = useState(false);
+  // the people this account blocked (null: loading; the error where they couldn't be loaded)
+  const [blockedPeople, setBlockedPeople] = useState<BlockedPerson[] | null>(null);
+  const [blockedErr, setBlockedErr] = useState<string>();
+  const [unblocking, setUnblocking] = useState("");
+  const loadBlocked = () => loadSharing().then((st) => { setBlockedPeople(st.blocked); setBlockedErr(undefined); },
+    (e) => setBlockedErr(e instanceof Error ? e.message : t("That didn't work.")));
+  const doUnblock = async (p: BlockedPerson) => {
+    setUnblocking(p.userId);
+    try { await unblock(p.userId); setNote(t("Unblocked {email}.", { email: p.email })); await loadBlocked(); }
+    catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setUnblocking(""); }
+  };
   useEffect(() => {
     ownFingerprint().then(setFp, () => {});
     getSodium().then(setS);
     loadContacts().catch(() => {});
     refreshShares().catch(() => {});
+    loadBlocked();
   }, []);
   const people = useMemo(() => (s && doc ? pinnedPeople(s, doc) : null), [s, doc]);
   const links = shares ? linksOf(shares) : [];
@@ -90,6 +103,16 @@ export default function Sharing() {
         <List.Subheader>{t("Your links")}</List.Subheader>
         {!links.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("Make a link from an album's People and links, or select photos and choose More › Make a link.")}</Text> : null}
         {links.map(({ share, link }) => <LinkRow key={link.id} share={share} link={link} title={share.kind === "selection" ? share.name || t("Shared photos") : share.name} onNote={setNote} />)}
+        <Divider style={{ marginTop: 16 }} />
+        <List.Subheader>{t("Blocked people")}</List.Subheader>
+        {blockedErr ? <View style={{ paddingHorizontal: 16 }}><Problem>{blockedErr}</Problem></View>
+          : !blockedPeople ? <Loading inline label={t("Loading…")} />
+          : !blockedPeople.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("No one. People you block can't send you invitations or notices.")}</Text>
+          : blockedPeople.map((p) => (
+            <List.Item key={p.userId} title={p.email}
+              left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="slash" color={th.colors.onSurfaceVariant} /></View>}
+              right={() => <Button compact onPress={() => doUnblock(p)} disabled={!!unblocking} icon={unblocking === p.userId ? busyIcon : undefined}>{t("Unblock")}</Button>} />
+          ))}
       </ScrollView>
       <Portal>
         <Dialog visible={restart} onDismiss={() => setRestart(false)}>

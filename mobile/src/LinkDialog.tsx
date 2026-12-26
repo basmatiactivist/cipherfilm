@@ -14,6 +14,7 @@ import { planLines } from "./ShareAddDialog";
 import { refreshShares } from "./sharesStore";
 import type { LinkView, Share } from "./shares";
 import type { Item } from "./library";
+import { notAccepted, withRules } from "./safety";
 
 const EXPIRIES: { v: Expiry; label: () => string }[] = [
   { v: "1d", label: () => t("1 day") }, { v: "7d", label: () => t("7 days") }, { v: "30d", label: () => t("30 days") }, { v: "never", label: () => t("Never") },
@@ -37,16 +38,21 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
   const [error, setError] = useState<string>();
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => { if (visible) { setExpiry("7d"); setWithPw(false); setPw(""); setName(""); setPlaces(includePlacesPref()); setVideos(false); setBusy(false); setError(undefined); setUrl(null); } }, [visible]);
+  // a link needs the sharing rules accepted (safety.ts): asked when the dialog opens, "Not now" closes it
+  useEffect(() => {
+    if (!visible) return;
+    withRules(async () => {}).catch((e) => { if (notAccepted(e)) onDismiss(); else setError(e instanceof Error ? e.message : t("That didn't work.")); });
+  }, [visible]);
   const plan = selection ? planAdd(selection, places, () => true) : null;
   const make = async () => {
     setBusy(true); setError(undefined);
     try {
       const pass = withPw ? pw : undefined;
-      const u = albumShare ? await makeLink(albumShare.id, expiry, pass)
-        : await makeSelectionLink(selection ?? [], name, expiry, places, pass, videos ? plan?.ask ?? [] : []);
+      const u = await withRules(() => albumShare ? makeLink(albumShare.id, expiry, pass)
+        : makeSelectionLink(selection ?? [], name, expiry, places, pass, videos ? plan?.ask ?? [] : []));
       setUrl(u);
       refreshShares().catch(() => {});
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { if (notAccepted(e)) close(); else setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
   };
   const close = () => { setUrl(null); onDismiss(); };
   return (

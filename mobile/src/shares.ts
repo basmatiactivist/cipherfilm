@@ -346,7 +346,13 @@ export async function invite(shareId: string, f: Found, role: "view" | "add"): P
   const b = baseOf(sh);
   const members = [...b.members, { userId: id.userId, fp: id.fp, grantHash: hash32(s, grant), role: roleOf(role) }];
   const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members, links: b.links });
-  await api("POST", `/api/shares/${sh.id}/members`, { user_id: id.userId, grant: b64(s, grant), ...r });
+  try {
+    await api("POST", `/api/shares/${sh.id}/members`, { user_id: id.userId, grant: b64(s, grant), ...r });
+  } catch (e) {
+    // someone this account blocked (server/safety.go): unblocked in Account › Sharing first
+    if (e instanceof ApiError && e.status === 409 && e.code === "blocked") throw new Error(t("You blocked this person. Unblock them in Account › Sharing first."));
+    throw e;
+  }
   noteSigned(sh.id, sh.roster!.seq + 1);
 }
 

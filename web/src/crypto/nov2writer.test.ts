@@ -1,3 +1,4 @@
+// @ts-nocheck (uses Node APIs; only ever runs under vitest, never in the browser build)
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";

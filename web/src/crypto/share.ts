@@ -180,6 +180,26 @@ export function sharedMetaOf(meta: Record<string, unknown>, includePlaces: boole
   return out as unknown as SharedMeta;
 }
 
+/** Two places the same (both none counts too). */
+export function samePlace(a: unknown, b: unknown): boolean {
+  const p = a as { lat?: unknown; lon?: unknown } | null | undefined, q = b as { lat?: unknown; lon?: unknown } | null | undefined;
+  if (p == null || q == null) return p == null && q == null;
+  return typeof p.lat === "number" && p.lat === q.lat && typeof p.lon === "number" && p.lon === q.lon;
+}
+
+/**
+ * The shared copy written again after the owner's photo's metadata changed (section 3.6), for a row this device
+ * checked is the photo's own (its key opens to the photo's own item key). Places stay included only where the copy
+ * holds exactly the place the photo had before (`prev`; at a catch-up, the photo's current one): a copy someone else
+ * made with a place (a malicious server with a member who has the item key) can't turn places on. `lowerOrig`: the
+ * row gives members its original now but mustn't any more (a place or date changed after sharing: the file still
+ * holds the old one), so the request sets orig 0.
+ */
+export function sharedRewrite(meta: Record<string, unknown>, prev: { gps?: unknown } | null | undefined, shared: { gps?: unknown } | null | undefined, rowOrig: boolean, kind: "image" | "video" | "other"): { meta: SharedMeta; lowerOrig: boolean } {
+  const places = shared?.gps != null && samePlace(shared.gps, prev?.gps);
+  return { meta: sharedMetaOf(meta, places), lowerOrig: rowOrig && origFor(meta, places, kind) === 0 };
+}
+
 /**
  * Whether the item's original file can carry a place: its metadata has one, or had one before the person removed or
  * changed it (the values before an edit, `orig`, keep it: the file itself still holds it). The web and Android ask this.
@@ -192,15 +212,27 @@ export function fileHasPlace(meta: { gps?: unknown; orig?: unknown } | null | un
 
 /**
  * May members fetch the original file (section 3.6)? The original can carry the place (EXIF, a video's location
- * atom), thumbnails and previews don't; "remove place" changes only the metadata, so a place removed counts too
- * (fileHasPlace), and a place removed keeps the original back even when places are included. 1: yes; 0: no, members get the preview (an image with a place, places not included); "ask": a video
- * with a place, places not included (its preview is a still): the person decides.
+ * atom) and the capture date, thumbnails and previews don't. "Remove place" and a changed date or place change only
+ * the metadata, so the file still holds the values from before: a photo or video whose place or date the person
+ * changed or removed (`orig.gps` with a place, `orig.capture_ts`) never goes with its original, "Include places" or
+ * not. A video without a place in its metadata whose file was never read for one (`gps_read`, set at upload since
+ * this version; older videos may hold a location that only relocation finds) counts as one that may have a place.
+ * 1: yes; 0: no, members get the preview (an image with a place, places not included; anything edited as above);
+ * "ask": a video that has or may have a place, places not included (its preview is a still): the person decides.
  */
-export function origFor(meta: { gps?: unknown; orig?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
-  // a place the person removed stays removed, "Include places" or not: the original still carries it
-  const removed = meta.gps == null && fileHasPlace(meta);
-  if (!fileHasPlace(meta) || (includePlaces && !removed)) return 1;
-  return kind === "video" ? "ask" : 0;
+export function origFor(meta: { gps?: unknown; orig?: unknown; gps_read?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
+  if (editedInFile(meta)) return 0;
+  if (fileHasPlace(meta)) return includePlaces ? 1 : kind === "video" ? "ask" : 0;
+  if (kind === "video" && !includePlaces && meta.gps_read !== true) return "ask";
+  return 1;
+}
+
+/** The person changed or removed a place the file holds, or changed the date: the file still has the old value. */
+export function editedInFile(meta: { orig?: unknown } | null | undefined): boolean {
+  const o = meta?.orig;
+  if (!o || typeof o !== "object") return false;
+  const x = o as { gps?: unknown; capture_ts?: unknown };
+  return x.gps != null || typeof x.capture_ts === "number";
 }
 
 const metaAd = (shareId: string, itemId: string) => { checkId(shareId); checkId(itemId); return `${shareId}:${itemId}`; };

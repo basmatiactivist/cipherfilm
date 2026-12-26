@@ -22,6 +22,7 @@ export const FP_LEN = 32;
 /** ML-DSA's own context string (FIPS 204), on top of the label inside the message. */
 export const ML_CONTEXT = "cipherfilm";
 export const SIGN_LABEL = { identity: "cipherfilm/identity/v1", roster: "cipherfilm/roster/v1" } as const;
+const POSSESSION_LABEL = "cipherfilm/sigkey-possession/v1";
 const FP_LABEL = "cipherfilm/fp/v1";
 const PAIR_LABEL = "cipherfilm/pair/v1";
 const X25519_PK_LEN = 32;
@@ -142,4 +143,19 @@ export function identityPayload(userId: string, email: string, sigPubkey: Uint8A
   if (e.length === 0 || e.length > 0xffff) throw new Error("bad e-mail");
   if (sigPubkey.length !== SIG_PUBKEY_LEN || pubkey.length !== X25519_PK_LEN || kemPubkey.length !== KEM_PK_LEN) throw new Error("bad public key");
   return concat(id16(userId), Uint8Array.of(e.length >> 8, e.length & 0xff), e, sigPubkey, pubkey, kemPubkey);
+}
+
+/** The answer to the server's possession challenge (POST /api/me/sig-pubkey/challenge, server/sharekeys.go
+ *  possessionMAC): BLAKE2b-256 keyed with the secret, over the label, the user id and the signing key published. */
+export function possessionMac(s: Sodium, secret: Uint8Array, userId: string, sigPubkey: Uint8Array): Uint8Array {
+  const zero = new Uint8Array(1);
+  return s.crypto_generichash(32, concat(utf8.encode(POSSESSION_LABEL), zero, utf8.encode(userId), zero, sigPubkey), secret);
+}
+
+/** Opens the challenge (a secret sealed to the account's X25519 key, which only the master key opens) and answers it
+ *  for this signing key: a first publication needs it, so a stolen session alone can't publish a key of its own
+ *  (docs/SHARING.md section 2.3). Throws when the challenge isn't sealed to this key pair. */
+export function possessionProof(s: Sodium, challenge: Uint8Array, pair: { pk: Uint8Array; sk: Uint8Array }, userId: string, sigPubkey: Uint8Array): Uint8Array {
+  const secret = s.crypto_box_seal_open(challenge, pair.pk, pair.sk);
+  try { return possessionMac(s, secret, userId, sigPubkey); } finally { s.memzero(secret); }
 }

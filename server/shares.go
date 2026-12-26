@@ -1300,11 +1300,14 @@ func (a *App) putShareMeta(w http.ResponseWriter, r *http.Request, u *user, s *s
 	var req struct {
 		MetaEnc string  `json:"meta_enc"`
 		Base    *string `json:"base"`
+		// Orig 0: members no longer get the original (the place or date was changed after sharing, §3.6). Only ever
+		// lowered here: an original is given out again only by adding the photo again.
+		Orig *int `json:"orig"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if !blobOK(req.MetaEnc, maxMetaBytes) || (req.Base != nil && !sha256Hex.MatchString(*req.Base)) {
+	if !blobOK(req.MetaEnc, maxMetaBytes) || (req.Base != nil && !sha256Hex.MatchString(*req.Base)) || (req.Orig != nil && *req.Orig != 0) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -1329,7 +1332,8 @@ func (a *App) putShareMeta(w http.ResponseWriter, r *http.Request, u *user, s *s
 		return
 	}
 	defer release()
-	res, err := a.db.Exec(`UPDATE share_items SET meta_enc=? WHERE share_id=? AND item_id=? AND meta_enc=?`, req.MetaEnc, sh.ID, iid, old)
+	res, err := a.db.Exec(`UPDATE share_items SET meta_enc=?, orig=CASE WHEN ? THEN 0 ELSE orig END WHERE share_id=? AND item_id=? AND meta_enc=?`,
+		req.MetaEnc, req.Orig != nil, sh.ID, iid, old)
 	if rowsAffected(res, err) != 1 {
 		fail(w, 409, "the item changed meanwhile")
 		return

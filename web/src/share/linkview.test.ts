@@ -14,6 +14,7 @@ import { TestServer } from "./testserver";
 import { createSelectionLink, revokeLink } from "./linkowner";
 import { kemKeyPair } from "../crypto/sealed";
 import { forgetSigning } from "../sigkey";
+import { accountMe } from "../test-account";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(here, "..");
@@ -85,13 +86,13 @@ describe("opening and showing a link", () => {
   /** The owner (another browser) makes a link with two photos. */
   async function made(password?: string) {
     const master = s.randombytes_buf(32);
-    const kp = s.crypto_box_keypair();
     const id = "a".repeat(32);
+    const acct = accountMe(s, master, { id, email: "owner@x.org", role: "user" });
     const kem = b64(s, kemKeyPair(s, master).pk);
-    srv.addUser({ id, email: "owner@x.org", sig_pubkey: "", identity_sig: "", pubkey: b64(s, kp.publicKey), kem_pubkey: kem });
+    srv.addUser({ id, email: "owner@x.org", sig_pubkey: "", identity_sig: "", pubkey: acct.pubkey, kem_pubkey: kem });
     srv.me = id;
     mem.masterKey = master;
-    mem.me = { user: { id, email: "owner@x.org", role: "user" }, pubkey: b64(s, kp.publicKey), kem_pubkey: kem, sig_pubkey: "", session_id: "s1" } as any;
+    mem.me = { user: { id, email: "owner@x.org", role: "user" }, wrapped_privkey: acct.wrapped_privkey, pubkey: acct.pubkey, kem_pubkey: kem, sig_pubkey: "", session_id: "s1" } as any;
     const items = [1, 2].map((i) => {
       const iid = String(i).padStart(32, "0");
       const key = newItemKey(s);

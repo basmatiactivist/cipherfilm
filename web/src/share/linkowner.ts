@@ -21,6 +21,7 @@ import {
 } from "../crypto/link";
 import { mem, type Me } from "../state";
 import type { Item } from "../items";
+import { ensureContacts } from "../contacts";
 
 // ---- what the server says (GET /api/shares, section 6.2) ----
 
@@ -194,6 +195,7 @@ async function addRows(s: Sodium, items: Item[], shareKey: Uint8Array, shareId: 
 
 /** A new share (epoch 1, seq 1, nobody in it): the album's own when shared for a link, or a selection. */
 async function createShare(s: Sodium, keys: SigningKeys, master: Uint8Array, ownerId: string, id: string, kind: ShareKind, name: string, shareKey: Uint8Array) {
+  await ensureContacts(); // an owner has a contacts document from now on (contacts.ts loadContacts)
   const nameEnc = encryptShareName(s, name, shareKey, id, 1);
   const r: Roster = { shareId: id, ownerId, kind, seq: 1, epoch: 1, nameHash: hash32(s, nameEnc), members: [], links: [] };
   await api("POST", "/api/shares", {

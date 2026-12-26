@@ -4,7 +4,7 @@
 // it does: seq one higher, the owner's signature, the links listed exactly.
 import { b64, unb64, type Sodium } from "../crypto/sodium";
 import { decodeRoster, hash32 } from "../crypto/share";
-import { SIGN_LABEL, verify } from "../crypto/sign";
+import { possessionMac, SIGN_LABEL, verify } from "../crypto/sign";
 import { Sha256 } from "../crypto/sha256";
 
 const sha256Hex = (b: Uint8Array): string => new Sha256().update(b).hex();
@@ -36,6 +36,8 @@ export class TestServer {
   private tokens = 0;
   private contacts: { data_enc: string; version: number } | null = null;
 
+  /** the open possession challenge (one session) */
+  challenge: Uint8Array | null = null;
   constructor(private s: Sodium) {}
 
   addUser(u: User) { this.users.set(u.id, u); }
@@ -53,8 +55,17 @@ export class TestServer {
   private session(method: string, p: string[], url: URL, body: any): Response {
     const u = this.users.get(this.me)!;
     if (method === "PUT" && p.join("/") === "me/kem-pubkey") { u.kem_pubkey = body.kem_pubkey; return new Response(null, { status: 204 }); }
+    if (method === "POST" && p.join("/") === "me/sig-pubkey/challenge") {
+      this.challenge = this.s.randombytes_buf(32);
+      return ok({ challenge: b64(this.s, this.s.crypto_box_seal(this.challenge, unb64(this.s, u.pubkey))) });
+    }
     if (method === "PUT" && p.join("/") === "me/sig-pubkey") {
       if (u.sig_pubkey && u.sig_pubkey !== body.sig_pubkey) return err(409, "a different sharing key is set", { code: "sig_key_set" });
+      if (!u.sig_pubkey) {
+        const c = this.challenge;
+        this.challenge = null;
+        if (!c || !body.possession || !this.s.memcmp(unb64(this.s, body.possession), possessionMac(this.s, c, u.id, unb64(this.s, body.sig_pubkey)))) return err(403, "possession", { code: "possession" });
+      }
       u.sig_pubkey = body.sig_pubkey; u.identity_sig = body.identity_sig;
       return new Response(null, { status: 204 });
     }

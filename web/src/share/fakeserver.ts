@@ -3,7 +3,7 @@
 // are the client's, so it checks little itself (a test also plays a server that lies).
 import { b64, unb64, type Sodium } from "../crypto/sodium";
 import { kemKeyPair } from "../crypto/sealed";
-import { identityPayload, sign, signingKeys, SIGN_LABEL } from "../crypto/sign";
+import { identityPayload, possessionMac, sign, signingKeys, SIGN_LABEL } from "../crypto/sign";
 import { decodeRoster } from "../crypto/share";
 import type { PublicKeys } from "../crypto/contacts";
 import { accountMe } from "../test-account";
@@ -44,7 +44,11 @@ export class FakeServer {
   blobs = new Map<string, { data_enc: string; version: number }>();
   /** every request, for the tests to look at */
   log: { method: string; path: string; body: any }[] = [];
+  /** every write of a shared copy of metadata */
+  metaPuts: { share: string; item: string; orig?: number }[] = [];
   current: Account | null = null;
+  /** open possession challenges, per account */
+  challenges = new Map<string, Uint8Array>();
   /** called at the first PUT of a rotation's items (a test adds a photo meanwhile) */
   onRotateItems: (() => void) | null = null;
   /** called at the commit of a rotation, before it is checked (a test starts another device's rotation meanwhile) */
@@ -95,8 +99,19 @@ export class FakeServer {
       this.blobs.set(me, next);
       return json(200, { version: next.version });
     }
+    if (p === "/api/me/sig-pubkey/challenge" && method === "POST") {
+      // as the server: a secret sealed to the account's X25519 key (what it reports as pubkey)
+      const secret = this.s.randombytes_buf(32);
+      this.challenges.set(me, secret);
+      return json(200, { challenge: b64(this.s, this.s.crypto_box_seal(secret, unb64(this.s, this.published.get(me)!.pubkey))) });
+    }
     if (p === "/api/me/sig-pubkey" && method === "PUT") {
       const cur = this.published.get(me)!;
+      if (!cur.sig_pubkey) {
+        const secret = this.challenges.get(me);
+        this.challenges.delete(me);
+        if (!secret || !body.possession || !this.s.memcmp(unb64(this.s, body.possession), possessionMac(this.s, secret, me, unb64(this.s, body.sig_pubkey)))) return json(403, { error: "x", code: "possession" });
+      }
       if (cur.sig_pubkey && cur.sig_pubkey !== body.sig_pubkey && !body.current_auth) return json(409, { error: "x", code: "sig_key_set" });
       this.published.set(me, { ...cur, sig_pubkey: body.sig_pubkey, identity_sig: body.identity_sig });
       return json(204);
@@ -147,7 +162,7 @@ export class FakeServer {
       for (const it of body.items) sh.rows.set(it.id, { id: it.id, kind: "image", size: 1000, segment_count: 1, has_thumb: true, has_preview: true, created_at: 1, added_by: me, added_at: 2, key_wrap: it.key_wrap, meta_enc: it.meta_enc, orig: !!it.orig });
       return json(204);
     }
-    if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") { sh.rows.get(m[1])!.meta_enc = body.meta_enc; return json(204); }
+    if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") { const r = sh.rows.get(m[1])!; r.meta_enc = body.meta_enc; if (body.orig === 0) r.orig = false; this.metaPuts.push({ share: sh.id, item: m[1], orig: body.orig }); return json(204); }
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})$/)) && method === "DELETE") { sh.rows.delete(m[1]); return json(204); }
     if (rest === "/rotate" && method === "POST") { this.startRotation(sh, body.epoch); return json(200, { ok: true, rotation: sh.rotation }); }
     if (rest === "/rotate/items" && method === "GET") return json(200, { items: [...sh.rows.values()].map((r) => ({ id: r.id, key_wrap: r.key_wrap })), next: "" });

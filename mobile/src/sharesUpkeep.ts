@@ -3,7 +3,7 @@
 // copies of this account's photos' metadata kept in step with the photos' own (an edit here, or on a 2.15.0 app).
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
-  decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, unwrapShareItemKey,
+  decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedRewrite, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type RosterLink, type RosterMember,
 } from "@crypto/share";
 import { linkKeyFrom, wrapLinkKey } from "@crypto/link";
@@ -14,6 +14,7 @@ import { currentUnlock, type Unlock } from "./unlock";
 import { baseOf, checkedId, freshShare, noteSigned, signRoster, ShareNeedsCheck, type Share } from "./shares";
 import type { RawShareItem } from "./shareItems";
 import type { ItemMeta } from "./library";
+import { kindOf } from "./kind";
 import { refreshShares, sharesNow } from "./sharesStore";
 import { t } from "./i18n";
 
@@ -49,8 +50,12 @@ export async function allRows(id: string): Promise<RawShareItem[]> {
 /** The links a new epoch can't keep: password links whose owner copy holds f alone (made before the owner copy held
  *  the link key, or by an app that doesn't write it). Their key needs the password, which no device keeps: revoked. */
 export function unkeptLinksOf(s: Sodium, master: Uint8Array, sh: Share): string[] {
+  const signed = baseOf(sh).links;
   return (sh.raw.links ?? []).filter((l) => {
-    if (!l.has_password) return false;
+    // whether a link has a password is what the owner signed, never the server's flag (a link it calls passwordless
+    // would otherwise get the new key under f alone)
+    const entry = signed.find((x) => x.linkId === l.id);
+    if (!entry || !entry.hasPassword) return false;
     try {
       const c = openOwnerCopy(s, unb64(s, l.owner_copy), master, l.id);
       s.memzero(c.f);
@@ -79,11 +84,12 @@ export function nextEpochParts(s: Sodium, u: Unlock, sh: Share, newKey: Uint8Arr
   const rlinks: RosterLink[] = [];
   for (const raw of sh.raw.links ?? []) {
     const entry = b.links.find((l) => l.linkId === raw.id);
-    if (!entry) throw new Error(t("The album's links changed meanwhile. Try again."));
+    // the link as the owner signed it (password, expiry): the server's word for either changes nothing (web: rotateOnce)
+    if (!entry || entry.hasPassword !== !!raw.has_password || entry.expiresAt !== raw.expires_at) throw new Error(t("The album's links changed meanwhile. Try again."));
     const c = openOwnerCopy(s, unb64(s, raw.owner_copy), u.masterKey, raw.id);
     const f = c.f;
     // a password link: the key kept in the owner's copy; without a password: made again from f
-    if (raw.has_password && !c.linkKey) { s.memzero(f); throw new Error(t("The album's links changed meanwhile. Try again.")); }
+    if (entry.hasPassword && !c.linkKey) { s.memzero(f); throw new Error(t("The album's links changed meanwhile. Try again.")); }
     const kl = c.linkKey ?? linkKeyFrom(s, f);
     try {
       const w = wrapLinkKey(s, newKey, kl, raw.id, epoch);
@@ -198,36 +204,44 @@ export async function rotatePending(): Promise<void> {
 // ---- shared metadata in step (section 3.6) ----
 
 /** The shared copy an item's metadata makes now, or null when the existing one is current (by its version). Places
- *  stay included only where the existing copy has one (the choice made when it was added). */
-export function nextSharedMeta(own: ItemMeta, shared: { mv?: number; gps?: unknown }): ReturnType<typeof sharedMetaOf> | null {
+ *  stay included only where the existing copy holds exactly the place the photo had before (`prev`; at a catch-up
+ *  its current one), so a copy someone else made up can't turn places on; a place or date changed after sharing
+ *  takes the original away from members (lowerOrig: the request sets orig 0). The shared rule: @crypto/share
+ *  sharedRewrite. */
+export function nextSharedMeta(own: ItemMeta, shared: { mv?: number; gps?: unknown }, prev: { gps?: unknown } | undefined = own, rowOrig = false): { meta: ReturnType<typeof sharedMetaOf>; lowerOrig: boolean } | null {
   if (metaVersion(shared) >= metaVersion(own)) return null;
-  return sharedMetaOf(own as unknown as Record<string, unknown>, !!shared.gps);
+  return sharedRewrite(own as unknown as Record<string, unknown>, prev, shared, rowOrig, kindOf({ mime: own.mime ?? "", name: own.name ?? "" }));
 }
 
-async function syncRows(s: Sodium, u: Unlock, sh: Share, rows: RawShareItem[], metaOf: (id: string) => { meta: ItemMeta; key: Uint8Array } | null) {
+/** Only rows whose metadata opens under the photo's own item key are written again: the server's added_by proves
+ *  nothing, and a row it made up for a photo can't be opened with that photo's key. */
+async function syncRows(s: Sodium, u: Unlock, sh: Share, rows: RawShareItem[], metaOf: (id: string) => { meta: ItemMeta; key: Uint8Array; prev?: ItemMeta } | null) {
   for (const r of rows) {
     if (r.added_by !== u.me.user.id) continue;
     const own = metaOf(r.id);
     if (!own) continue;
     try {
       const cur = decryptSharedMeta(s, unb64(s, r.meta_enc), own.key, sh.id, r.id);
-      const next = nextSharedMeta(own.meta, cur);
+      const next = nextSharedMeta(own.meta, cur, own.prev ?? own.meta, !!r.orig);
       if (!next) continue;
       u.check(own.key);
-      await api("PUT", `/api/shares/${sh.id}/items/${r.id}/meta`, { meta_enc: b64(s, encryptSharedMeta(s, next, own.key, sh.id, r.id)), base: metaDigest(r.meta_enc) });
+      await api("PUT", `/api/shares/${sh.id}/items/${r.id}/meta`, {
+        meta_enc: b64(s, encryptSharedMeta(s, next.meta, own.key, sh.id, r.id)), base: metaDigest(r.meta_enc), ...(next.lowerOrig ? { orig: 0 } : {}),
+      });
     } catch { /* changed meanwhile, or not readable: the next unlock */ }
   }
 }
 
-/** One own item's metadata changed here (library.ts writeMeta): its copies in the shares are written again. */
-export async function ownMetaChanged(id: string, meta: ItemMeta, key: Uint8Array): Promise<void> {
+/** One own item's metadata changed here (library.ts writeMeta): its copies in the shares are written again. `prev`:
+ *  the metadata before the change. */
+export async function ownMetaChanged(id: string, meta: ItemMeta, key: Uint8Array, prev?: ItemMeta): Promise<void> {
   const u = currentUnlock();
   const s = await getSodium();
   const list = await refreshShares();
   for (const sh of list) {
     if (!sh.key || sh.problem || sh.state === "invited") continue;
     const rows = (await allRows(sh.id)).filter((r) => r.id === id);
-    if (rows.length) await syncRows(s, u, sh, rows, () => ({ meta, key }));
+    if (rows.length) await syncRows(s, u, sh, rows, () => ({ meta, key, prev }));
   }
 }
 

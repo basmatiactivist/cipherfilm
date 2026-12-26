@@ -77,7 +77,7 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
                     value={places} onValueChange={(v) => { setPlaces(v); setIncludePlacesPref(v); }} style={{ paddingHorizontal: 0 }} />
                   {plan ? planLines(plan).map((l) => <Text key={l} variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{l}</Text>) : null}
                   {plan?.ask.length ? (
-                    <SwitchItem title={tn(plan.ask.length, "Share the video with a place anyway", "Share the {n} videos with a place anyway")}
+                    <SwitchItem title={tn(plan.ask.length, "Share the video that may hold a place anyway", "Share the {n} videos that may hold a place anyway")}
                       description={t("A video's file contains where it was filmed. Off: such videos are left out.")} value={videos} onValueChange={setVideos} style={{ paddingHorizontal: 0 }} />
                   ) : null}
                 </>

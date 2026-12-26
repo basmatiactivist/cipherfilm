@@ -4,11 +4,12 @@ import { videoLocation } from "@places/videoLocation";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { bounded } from "./bounded";
 
-export async function videoLocationOf(uri: string, size: number): Promise<{ lat: number; lon: number } | null> {
-  if (!(size > 0)) return null;
+/** null: the file holds none; undefined: it couldn't be read (in time). */
+export async function videoLocationOf(uri: string, size: number): Promise<{ lat: number; lon: number } | null | undefined> {
+  if (!(size > 0)) return undefined;
   try {
     return await bounded(videoLocation(size, (offset, length) => N.readRange(uri, offset, Math.min(length, size - offset))), 30_000);
   } catch {
-    return null;
+    return undefined;
   }
 }

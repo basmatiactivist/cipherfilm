@@ -292,6 +292,7 @@ type waChallenge struct {
 	pending          *webauthn.Credential // a sign-in passkey just made, waiting for its copy of the master key (signinpasskeys.go)
 	name             string               // and the name it gets
 	source           string               // who asked for it (limiterIP), for a sign-in with a passkey alone
+	secret           []byte               // a proof of the account's private key: the secret sealed to it (sharekeys.go)
 	expires          time.Time
 }
 

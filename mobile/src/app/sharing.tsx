@@ -9,7 +9,7 @@ import { Icon } from "../icons";
 import { text } from "../tokens";
 import { busyIcon, Loading } from "../Loader";
 import { t } from "../i18n";
-import { loadContacts, ownFingerprint, pinnedPeople, useContacts, type Person } from "../contacts";
+import { loadContacts, ownFingerprint, pinnedPeople, startContactsAgain, useContacts, type Person } from "../contacts";
 import { putKeyBack, sharingAllowed, useSigKeyState } from "../sigkey";
 import { refreshShares, useShares } from "../sharesStore";
 import { LinkRow } from "../LinkDialog";
@@ -26,7 +26,9 @@ export default function Sharing() {
   const inset = useSafeAreaInsets();
   const { me } = useSession();
   const sig = useSigKeyState();
-  const { doc } = useContacts();
+  const { doc, blocked } = useContacts();
+  const [restart, setRestart] = useState(false);
+  const [restartErr, setRestartErr] = useState<string>();
   const { shares } = useShares();
   const [fp, setFp] = useState("");
   const [s, setS] = useState<Sodium | null>(null);
@@ -56,6 +58,18 @@ export default function Sharing() {
             <Button mode="contained" onPress={() => setFixing(true)} style={{ alignSelf: "flex-start" }}>{t("Put the right key back")}</Button>
           </View>
         ) : null}
+        {blocked === "account" ? (
+          <View style={{ paddingHorizontal: 16, gap: 8 }}>
+            <Problem>{t("Sharing is stopped. The server reports your account differently than this phone knows it. Someone with access to the server may be trying to swap keys. Ask your administrator.")}</Problem>
+          </View>
+        ) : blocked ? (
+          <View style={{ paddingHorizontal: 16, gap: 8 }}>
+            <Problem>{blocked === "missing"
+              ? t("Sharing is stopped: your list of trusted keys is missing on the server. Someone with access to the server may have hidden it to swap the key of a person you share with. Try again later, or sign in on a device you used for sharing before.")
+              : t("Sharing is stopped: your list of trusted keys can't be read. Someone with access to the server may have changed it to swap the key of a person you share with. Try again later, or sign in on a device you used for sharing before.")}</Problem>
+            <Button mode="outlined" onPress={() => { setRestartErr(undefined); setRestart(true); }} style={{ alignSelf: "flex-start" }}>{t("Start a new list")}</Button>
+          </View>
+        ) : null}
         <List.Subheader>{t("Your fingerprint")}</List.Subheader>
         <View style={{ paddingHorizontal: 16 }}>
           <Text variant="bodyLarge" selectable style={{ fontFamily: "monospace" }}>{fp || "…"}</Text>
@@ -78,6 +92,17 @@ export default function Sharing() {
         {links.map(({ share, link }) => <LinkRow key={link.id} share={share} link={link} title={share.kind === "selection" ? share.name || t("Shared photos") : share.name} onNote={setNote} />)}
       </ScrollView>
       <Portal>
+        <Dialog visible={restart} onDismiss={() => setRestart(false)}>
+          <Dialog.Title>{t("Start a new list?")}</Dialog.Title>
+          <Dialog.Content>
+            <Problem>{restartErr}</Problem>
+            <Text variant="bodyMedium">{t("Only start a new, empty list if you know why the old one is gone. Afterwards, compare the safety code again with everyone you share with.")}</Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setRestart(false)}>{t("Cancel")}</Button>
+            <Button onPress={() => { startContactsAgain().then(() => setRestart(false), (e) => setRestartErr(e instanceof Error ? e.message : t("Couldn't save. Try again."))); }}>{t("Start a new list")}</Button>
+          </Dialog.Actions>
+        </Dialog>
         {person ? (
           <Dialog visible onDismiss={() => setPerson(null)}>
             <Dialog.Title>{person.identity!.email}</Dialog.Title>

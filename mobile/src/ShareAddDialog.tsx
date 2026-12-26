@@ -51,7 +51,7 @@ export function ShareAddDialog({ share, items, inShare, visible, onDismiss, onDo
 
   return (
     <Dialog visible={visible} onDismiss={busy === null ? onDismiss : undefined} dismissable={busy === null}>
-      <Dialog.Title>{step === "ask" ? tn(plan.ask.length, "A video with a place", "{n} videos with a place") : tn(count, "Add {n} item?", "Add {n} items?")}</Dialog.Title>
+      <Dialog.Title>{step === "ask" ? tn(plan.ask.length, "A video that may hold a place", "{n} videos that may hold a place") : tn(count, "Add {n} item?", "Add {n} items?")}</Dialog.Title>
       <Dialog.Content>
         <Problem>{error}</Problem>
         {step === "plan" ? (
@@ -62,7 +62,7 @@ export function ShareAddDialog({ share, items, inShare, visible, onDismiss, onDo
             {planLines(plan).map((l) => <Text key={l} variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 6 }}>{l}</Text>)}
           </>
         ) : (
-          <Text variant="bodyMedium">{tn(plan.ask.length, "This video's file contains where it was filmed. Share it anyway, or leave it out?", "These {n} videos' files contain where they were filmed. Share them anyway, or leave them out?")}</Text>
+          <Text variant="bodyMedium">{tn(plan.ask.length, "This video's file may contain where it was filmed. Share it anyway, or leave it out?", "These {n} videos' files may contain where they were filmed. Share them anyway, or leave them out?")}</Text>
         )}
         {busy !== null ? <View style={{ marginTop: 16 }}><ProgressBar progress={busy} indeterminate={!busy} color={th.colors.primary} style={{ height: 5, borderRadius: 3 }} /></View> : null}
       </Dialog.Content>

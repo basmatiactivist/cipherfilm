@@ -7,7 +7,8 @@ import { b64, getSodium, Sodium, unb64 } from "./sodium";
 import { kemKeyPair } from "./sealed";
 import { identityPayload, sign, signingKeys, SIGN_LABEL } from "./sign";
 import {
-  ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts, pin, pinState, verifyIdentity,
+  contactsFresh, contactsProblem, ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts, noteRosterSeqs,
+  openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
   type ContactsDoc, type PublicKeys,
 } from "./contacts";
 
@@ -56,6 +57,21 @@ describe("pinning", () => {
     expect(after.c[a.userId].ok).toBe(true);
     expect(pinState(s, after, again)).toBe("same");
     expect(pinState(s, after, a)).toBe("changed");
+  });
+
+  test("a new user id under a pinned e-mail is changed, not new; comparing pins it in place of the old one", () => {
+    const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const doc = pin(s, emptyContacts(), a, 100);
+    // the server answers the lookup with another user id, the same e-mail and keys it made
+    const swapped = verifyIdentity(s, person("2".repeat(32), "Anna@Example.org"));
+    expect(pinState(s, doc, swapped)).toBe("changed");
+    expect(() => pin(s, doc, swapped, 200)).toThrow(/safety code/);
+    const after = pin(s, doc, swapped, 200, true);
+    expect(Object.keys(after.c)).toEqual([swapped.userId]);
+    expect(pinState(s, after, swapped)).toBe("same");
+    expect(pinState(s, after, a)).toBe("changed");
+    // someone else entirely is still new
+    expect(pinState(s, doc, verifyIdentity(s, person("3".repeat(32), "bob@example.org")))).toBe("new");
   });
 
   test("mark as compared: only for the pinned key; pinning the same key again keeps it and the date", () => {
@@ -140,5 +156,50 @@ describe("vector (tools/decrypt/testdata/sharing.json, contacts)", () => {
     const id = verifyIdentity(s, { user_id: m.user_id, email: m.email, sig_pubkey: m.sig_pubkey, identity_sig: m.identity_sig, pubkey: m.pubkey, kem_pubkey: m.kem_pubkey });
     expect(id).not.toBeNull();
     expect(pinState(s, c.doc, id)).toBe("same");
+  });
+});
+
+describe("roster seqs in the document, the device marker, and when loading stops", () => {
+  const SH = "b".repeat(32);
+  test("roster seqs: kept through encryption, merged by the higher, only ever raised; checked strictly", () => {
+    const m = s.randombytes_buf(32);
+    const d = noteRosterSeqs({ v: 1, c: {} }, { [SH]: 3 });
+    expect(d).toEqual({ v: 2, c: {}, r: { [SH]: 3 } });
+    expect(noteRosterSeqs(d, { [SH]: 2 })).toBe(d);
+    expect(decryptContacts(s, encryptContacts(s, d, m, ME), m, ME, 0)).toEqual(d);
+    expect(rosterSeqOf(d, SH)).toBe(3);
+    const merged = mergeContacts({ v: 5, c: {}, r: { [SH]: 2 } }, { v: 2, c: {}, r: { [SH]: 4 } });
+    expect(merged.changed).toBe(true);
+    expect(merged.doc.r).toEqual({ [SH]: 4 });
+    for (const r of [{ x: 1 }, { [SH]: 0 }, { [SH]: 1.5 }, [1]]) {
+      expect(() => encryptContacts(s, { v: 1, c: {}, r } as never, m, ME)).toThrow();
+    }
+  });
+
+  test("the marker: sealed under the master key, its name too; another key can't open it", () => {
+    const m = s.randombytes_buf(32), other = s.randombytes_buf(32);
+    expect(seenName(s, m)).toMatch(/^[0-9a-f]{32}$/);
+    expect(seenName(s, m)).not.toBe(seenName(s, other));
+    const b = sealSeen(s, m, { u: ME, v: 4 });
+    expect(openSeen(s, m, b)).toEqual({ u: ME, v: 4 });
+    expect(() => openSeen(s, other, b)).toThrow();
+  });
+
+  test("a copy that doesn't open, a missing document after one was seen, another account id: each stops", () => {
+    const doc: ContactsDoc = { v: 3, c: {} };
+    const base = { seen: null, userId: ME, device: "none" as const, server: "none" as const };
+    expect(contactsProblem(base)).toBeNull();
+    expect(contactsFresh(base)).toBe(true);
+    expect(contactsProblem({ ...base, server: "unreadable" })).toBe("unreadable");
+    expect(contactsProblem({ ...base, device: "unreadable", server: doc })).toBe("unreadable");
+    expect(contactsProblem({ ...base, seen: { u: ME, v: 3 } })).toBe("missing");
+    expect(contactsProblem({ ...base, server: "older" })).toBe("missing");
+    expect(contactsProblem({ ...base, seen: { u: ME, v: 3 }, server: "older", device: doc })).toBeNull();
+    expect(contactsProblem({ ...base, seen: { u: ME, v: 3 }, server: doc })).toBeNull();
+    expect(contactsProblem({ ...base, seen: { u: "c".repeat(32), v: 3 }, server: doc })).toBe("account");
+    expect(sharesContradictFresh([{ state: "invited" }])).toBe(false);
+    expect(sharesContradictFresh([{ state: "invited" }, { state: "joined" }])).toBe(true);
+    expect(sharesContradictFresh([{ state: "owner" }])).toBe(true);
+    expect(restartContacts(7)).toEqual({ v: 8, c: {} });
   });
 });

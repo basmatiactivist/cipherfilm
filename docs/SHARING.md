@@ -108,12 +108,29 @@ P = id16(user_id) ‖ u16(len(email)) ‖ email (normalised, UTF-8) ‖ sig_pubk
 identity_sig = sign("cipherfilm/identity/v1", P)
 ```
 
+A device signs the statement only over keys it computes itself: the X25519 key from the account's wrapped private
+key opened with the master key, the X-Wing key and the signing key from the master key, the e-mail the unlock is
+bound to. When the server's copy of the X25519 or X-Wing key differs from those, it signs nothing (and tries again at
+the next unlock), so a server that keeps or hands out another X-Wing key never gets the account's signature over it.
+
 The server stores `users.sig_pubkey` and `users.identity_sig` and hands both out with an account's public keys. A
 client sets them when missing (like `kem_pubkey`, docs/CRYPTO.md §3) with `PUT /api/me/sig-pubkey`. The server checks
 the signature itself (Go 1.27 has `crypto/mldsa` and `crypto/ed25519`, §11.3), so garbage can't be published. Because
 the server can't check that the key comes from the master key, **replacing** an existing, different value needs the
 password proof and second step (the existing step-up of `POST /api/auth/password`). This stops a stolen session from
-swapping the account's published key. The account's own clients compare the server's copy with what they compute at
+swapping the account's published key.
+
+A **first** key (the account has none yet) takes a proof that the device holds the account's X25519 private key,
+which only the master key opens (the server set `users.pubkey` at registration and never changes it). The device
+asks `POST /api/me/sig-pubkey/challenge`; the server seals 32 random bytes to `users.pubkey` (`crypto_box_seal`) and
+keeps them for this session, at most 5 minutes, for one try. The device opens them and sends
+`possession = BLAKE2b-256(key = secret, "cipherfilm/sigkey-possession/v1" ‖ 0 ‖ user_id ‖ 0 ‖ sig_pubkey)` with the
+PUT; without a fitting answer the server refuses with 403 `possession`. So a stolen session alone (a cookie, without
+the password or the master key) can't publish a signing key and X-Wing key of its own for an account that has never
+shared, which every contact would then pin at first use and seal album keys to. This was chosen over asking the
+password for the first key: the apps publish it at unlock, invisibly, also after a fingerprint unlock that has no
+password at hand. The same key again (a new statement after the X-Wing key changed) needs no proof: the statement
+verifies only under that key. The account's own clients compare the server's copy with what they compute at
 every unlock and show "Your sharing key on the server isn't the one your devices make" if they differ, with the way to
 put the right one back (password).
 
@@ -172,6 +189,35 @@ and refuses an older document, so the server can't roll a pin back to "never see
 copy of the pins in its private storage, so a server that withholds the document gets no fresh first use either. `ok`
 is true once the person said they compared the safety code.
 
+**When there is no usable document.** A device loads the pins by one rule (`contactsProblem` in
+`web/src/crypto/contacts.ts`, the same on Android) and stops sharing (no lookup, no invite, no accept, no share opened;
+Account › Sharing says why) instead of starting from no pins when:
+
+- a copy exists but doesn't open: the server's, or the device's own (opened under the user id the server reports, so
+  a server reporting another user id for the account makes it fail too) — "unreadable";
+- no document comes (404), or only one older than seen, while the device's **marker** says this account had one of
+  version `v` here, or the server lists a share the account owns or joined (an owner and a member always have a
+  document: the apps write an empty one, `v` 1, before creating or accepting a share) — "missing";
+- the marker names another user id than the server reports for the account — "account".
+
+The marker is a small sealed note per account, `wrap({"u": user_id, "v": highest v}, KDF(masterKey, "CONTACTS", 0),
+"contacts/seen", "")`, stored under a name made from the same key (`H("cipherfilm/contacts-seen/v1", key)`, 16 bytes),
+in the browser's storage or the phone's private files. Unlike the device's copy of the pins it **stays at sign-out**,
+so signing in again on the same device is never a first use; without the master key it says nothing, not even whose
+it is. Only an invitation (state invited) on an account with no document anywhere is a first use, as it should be.
+
+For a list that is really gone (a server restored from a backup older than the document, a document damaged on disk),
+Account › Sharing offers "Start a new list" after a warning: an empty document with `v` one above every version the
+device saw, so no device of the account takes an older copy over it; a device of the account that still has its copy
+brings its pins back when it merges. Afterwards the person compares the safety codes again.
+
+**Roster high-water marks.** The document also carries `"r": {"<share_id>": seq}`, the highest roster `seq` the
+account's devices accepted per share (§2.7 point 2). A device notes each roster it accepted or signed there too (one
+write for all that went up), merges marks by the higher value, and checks a roster against the higher of its own mark
+and the document's. So a new device or one after sign-out also refuses a roster older than the account saw, and the
+owner's fresh device never takes an old epoch's key as the current one (which would wrap new photos under a key a
+removed member still holds).
+
 **Merging with the device's copy** (`mergeContacts`). Both copies are authentic (only the account's master key writes
 them); either can be behind. Pins only one of them has are kept. Where both pin a person, the one with the higher `v`
 wins: a changed key is pinned only after comparing, which writes a newer document. `ok` stays true if either copy has
@@ -188,6 +234,11 @@ different key means a different account under the same e-mail (deleted and creat
 then stop everything with that person (no invite, no accept, their roster entries count as unverified) and show:
 "Anna's sharing key has changed. Compare your safety code with Anna before you go on." Only after the person compares
 the new code and confirms is the new key pinned.
+
+Pins are looked up by user id **and** by e-mail: an identity whose user id was never pinned but whose e-mail is pinned
+under another user id counts as changed too (the same stop, the same comparison), never as new. Otherwise a server
+could hand out a new user id with its own keys under a pinned person's e-mail and be pinned silently. Confirming
+after the comparison pins the new account and drops the old pin under that e-mail.
 
 **Safety code.** For two people A and B:
 
@@ -331,20 +382,26 @@ writes it from the item's decrypted metadata:
 - Always dropped: `orig` (values before an edit), `make`, `model`, `sha256`, `archived`, `locked`, and any field this
   version doesn't know (an allow-list, so a future field doesn't leak by default).
 - `gps`: kept only if the person ticked **"Include places"** in the add dialog. Off by default, remembered per device.
-  A place the person removed from a photo stays out, "Include places" or not, and so does that photo's original
-  (the file still holds the place): members get the preview, a video asks.
+  A place the person removed from a photo stays out, "Include places" or not.
 
 The original file can carry the place too (EXIF GPS in a photo, the location atom in a video). Thumbnails and previews
 don't: the apps draw them anew from pixels (canvas / Android bitmap), so they carry no EXIF. WP4 adds a test that
 asserts this. So:
 
-- `orig = 1` (members may fetch the original's segments) when places are included, or the item's metadata has no
-  `gps`.
+- A photo or video whose place the person **moved or removed**, or whose **date** they changed (`orig.gps` with a
+  place, or `orig.capture_ts`, in its metadata), gets `orig = 0` whatever "Include places" says: the file still holds
+  the place or date from before, which the person replaced. Members get the preview (a video its still).
+- Otherwise `orig = 1` (members may fetch the original's segments) when places are included, or the item's metadata
+  has no `gps`.
 - An **image** with `gps` and places not included gets `orig = 0`: members see and download the preview (up to the
   preview's size), not the original. The dialog says so: "3 photos with a place are shared without their original
   file."
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
-  contains where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
+  may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
+- A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
+  it at upload when they read the file's location atom to the end (and found none). Videos uploaded before 2.6.1
+  were never read, and relocation (docs/MAP.md) reads them only while the map is on, so without places they are
+  asked about like a video with a place.
 
 The server enforces `orig` (no segments for `orig = 0`). A server working together with a member could still give the
 member the full metadata or the original: they hold the item key. The threat model says so.
@@ -354,6 +411,14 @@ replacement. Replaced thumbnails and previews reach members at once (same files,
 writes the item's shared metadata again in every share that holds it (`PUT /api/shares/{id}/items/{item}/meta`, with
 `base` as for items) and keeps `mv` in step. A device of the item's owner compares, at unlock, each shared metadata's
 `mv` with the item's and rewrites those behind (this also repairs edits made from a 2.15.0 app).
+
+Neither the server's `added_by` nor its list of rows is trusted for this: a row is written again only when it is the
+photo's own, that is when its wrap opens to the photo's own item key (web) or its shared copy opens under that key
+(Android). A row the server made up with the id of a photo never shared, under a key it chose, gets nothing. Places
+stay included only when the existing copy holds exactly the place the photo had before the change, so a copy made up
+by someone who holds the item key can't turn places on. When the change moves or removes a place or changes the date
+of a photo whose row gives out the original, the request also sets `orig = 0` (the route only lowers it; an original
+is given out again only by adding the photo again): the file still holds the old value.
 
 ### 3.7 Leaving and removal
 
@@ -648,7 +713,8 @@ else 404.
 | Route | Who | Body → answer |
 |---|---|---|
 | `GET /api/me` | self | adds `sig_pubkey`, `identity_sig` (empty if not set) |
-| `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, current_auth?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
+| `POST /api/me/sig-pubkey/challenge` | self | → `{challenge}`: 32 random bytes sealed to `users.pubkey`, kept for this session (5 minutes, one try), §2.3. |
+| `PUT /api/me/sig-pubkey` | self | `{sig_pubkey, identity_sig, possession?, current_auth?, code?/passkey?}` → 204. Server verifies `identity_sig` over its own copy of user id, e-mail, `pubkey`, `kem_pubkey` (400 if `kem_pubkey` isn't set yet). No key yet: needs `possession`, the answer to the challenge (§2.3), else 403 `possession`. Same value: 204. Different existing value: needs the password proof and second step, else 409 `sig_key_set`. |
 | `GET /api/users/lookup?email=` | any signed-in | → `{user_id, email, sig_pubkey, identity_sig, pubkey, kem_pubkey}`; 404 for no account, a disabled one, oneself, or one without `sig_pubkey`. 30 per session per 15 minutes. |
 
 **Shares**
@@ -664,7 +730,7 @@ else 404.
 | `DELETE /api/shares/{id}/members/{uid}` | owner (anyone but self), or the member self (leave/decline) | → 200; the person's rows in that share go; `needs_rotation`. Notice to the removed person or the owner. The owner sends a new `roster` with it (body `{roster, roster_sig}`); a member leaving sends none, the owner's device signs the next roster at the new epoch. |
 | `GET /api/shares/{id}/items` | owner, joined | `?after=` pages (2,000 rows / 4 MiB, as `/api/items`) or `?since=<cursor>` → `{items: [{id, kind, size, segment_count, has_thumb, has_preview, created_at, added_by: user_id, added_at, key_wrap, meta_enc, orig}], removed: [ids], cursor, next, reset}`. `reset` also after an epoch change. Runs under `listing()`. |
 | `PUT /api/shares/{id}/items` | owner, joined | `{epoch, items: [{id, key_wrap, meta_enc, orig}]}` (≤ 500) → 200. Own, finished, not trashed. 409 `epoch_changed`; 409 `needs_rotation` while a new key is due (someone lost access and still holds the current one: added after the owner's new epoch); 413 over the storage limit. |
-| `PUT /api/shares/{id}/items/{item}/meta` | the item's owner | `{meta_enc, base?}` → 200; 409 when `base` doesn't match (as `putMeta`) |
+| `PUT /api/shares/{id}/items/{item}/meta` | the item's owner | `{meta_enc, base?, orig?}` → 200; 409 when `base` doesn't match (as `putMeta`); `orig: 0` takes the original away from members (only 0 is accepted: never raised here, §3.6) |
 | `DELETE /api/shares/{id}/items/{item}` | share owner: any; member: own | → 200 |
 | `GET /api/shares/{id}/items/{item}/thumb`, `/preview`, `/segments/{n}` | owner, joined | the item's files, as `getBlob`; segments only if `orig = 1` or the caller owns the item |
 | `POST /api/shares/{id}/thumbs` | owner, joined | as `POST /api/items/thumbs`, for that share's items |
@@ -830,7 +896,7 @@ share); an app built without it shows the still.
 |---|---|---|
 | 2.15.0 app of a member | Sees nothing of the share; its library and albums unchanged. | All share data is in new tables and new routes. |
 | 2.15.0 app of the owner: album list | Shows the album as before, with the owner's photos only, under the private name. | The share uses its own name copy and its own item table; `album_items` holds only the owner's photos, as before. |
-| …adds a photo to the shared album | It goes into `album_items` only, not to members. A new-version device of the owner adds it to the share at its next unlock ("repair": own photos in the album but not in the share). | The share needs a wrap under `K_S`, which old apps can't make. |
+| …adds a photo to the shared album | It goes into `album_items` only, not to members. The owner's new-version app shows on the shared album's screen that photos of the album aren't shared yet and offers to add them with the usual question (places, videos); nothing is added without the person (archived photos aren't offered). | The share needs a wrap under `K_S`, which old apps can't make. The album's list of photos comes from the server unauthenticated, so adding from it at unlock would let a server put any photo of the library into a share. |
 | …takes a photo out of the album | The trigger takes it out of the share too. | §6.1 trigger. |
 | …renames the album | Only the private name changes; members keep the old one until renamed from a new device. | Documented limit. |
 | …deletes the album | 409 `album_shared`; the old app shows its usual error. | Protects members from an old device. |
@@ -860,8 +926,14 @@ New rows for the scenarios table, and changes to "What the server stores and lea
   forged. Invitations must be accepted, so even a forged-looking one that fails the check is never shown as an album.
 - **Server adds a member or a link without the members knowing.** Members' devices show exactly the signed roster; a
   member without a grant can't read anything.
-- **Server rolls back a roster or contacts document.** Refused by devices that saw a newer one (`seq`, `v`); a new
-  device or one after sign-out accepts the older one.
+- **Server rolls back a roster or contacts document.** Refused by devices that saw a newer one (`seq`, `v`). The
+  roster marks are kept in the contacts document and a marker of the document's version stays on each device over
+  sign-outs (§2.6), so a device after sign-out refuses both, and a new device refuses a roster older than the account
+  saw. Limit: a new device can't tell an older contacts document from the newest (no marker yet), so the server can
+  roll the pins and roster marks back to an older version for it.
+- **Server withholds or damages the contacts document.** Sharing stops ("missing", "unreadable") on a device that saw
+  one, and on any device of an account that owns or joined a share; it never starts from no pins there. Limit: a
+  server that hides the document and every share of the account from a new device makes the account look new to it.
 - **Server misattributes or hides photos.** Possible (adds aren't signed); it can't insert a readable photo (needs
   `K_S`).
 - **Former member.** Cut off by the server at once and by a new key once the owner's device made it; keeps whatever
@@ -995,8 +1067,8 @@ verifies one or two signatures.
 - Every route: 404 for non-members, for invited-only where joined is needed, for other people's items; owner vs
   member rights for removing; only own, finished, untrashed items can be added; `orig = 0` blocks segments.
 - Roster checks: wrong seq, wrong member list, bad signature (Ed25519 part, ML-DSA part, each alone), wrong owner key.
-- `PUT /api/me/sig-pubkey`: bad signature 400, same value 204, different value without proof 409, with proof 204 and an
-  activity-log entry.
+- `PUT /api/me/sig-pubkey`: bad signature 400, a first key without or with a wrong possession answer 403, same value
+  204, different value without proof 409, with proof 204 and an activity-log entry.
 - Triggers: trash/restore/purge/aux replace bump share rev and ping members; `album_items` delete removes the owner's
   share row; member delete and album-link delete set `needs_rotation`; account deletion cascades and leaves no
   tombstones.

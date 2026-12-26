@@ -25,7 +25,7 @@ import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unused
 import { SharedLinksPanel } from "./share/links";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 import { onSigState, replaceSigKey, sigState } from "./sigkey";
-import { contactList, contactsRolledBack, loadContacts, onContacts, ownFingerprint } from "./contacts";
+import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
 
 type Nav = (to: string) => void;
 
@@ -915,6 +915,7 @@ function SharingPanel({ open }: { open?: boolean }) {
   const [, tick] = useState(0);
   const [fp, setFp] = useState<string[]>([]);
   const [fixing, setFixing] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [err, setErr] = useState("");
   useEffect(() => {
     const a = onSigState(() => setState(sigState()));
@@ -926,7 +927,7 @@ function SharingPanel({ open }: { open?: boolean }) {
   const list = contactList();
   const off = mem.me!.sharing === false;
   return (
-    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" ? "Your sharing key needs attention" : `${list.length} ${list.length === 1 ? "contact" : "contacts"}`} open={open || state === "mismatch" || undefined}>
+    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" || contactsBlocked() ? "Sharing needs attention" : `${list.length} ${list.length === 1 ? "contact" : "contacts"}`} open={open || state === "mismatch" || !!contactsBlocked() || undefined}>
       {state === "mismatch" && (
         <div class="warning" role="alert">
           <p><strong>Your sharing key on the server isn't the one your devices make.</strong> Someone with access to the server may have changed it, so people who share with you could be sending to the wrong key. Put your own key back.</p>
@@ -934,7 +935,24 @@ function SharingPanel({ open }: { open?: boolean }) {
             : <button class="btn small" onClick={() => setFixing(true)}>Put my key back…</button>}
         </div>
       )}
-      {contactsRolledBack() && <p class="warning small" role="alert">The server sent an older copy of your contacts than this browser has seen. This browser's copy is used.</p>}
+      {contactsRolledBack() && !contactsBlocked() && <p class="warning small" role="alert">The server sent an older copy of your contacts than this browser has seen. This browser's copy is used.</p>}
+      {contactsBlocked() === "account" && (
+        <div class="warning" role="alert"><p><strong>Sharing is stopped.</strong> The server reports your account differently than this browser knows it. Someone with access to the server may be trying to swap keys. Ask your administrator.</p></div>
+      )}
+      {(contactsBlocked() === "missing" || contactsBlocked() === "unreadable") && (
+        <div class="warning" role="alert">
+          <p><strong>Sharing is stopped: your list of trusted keys is {contactsBlocked() === "missing" ? "missing on the server" : "unreadable"}.</strong> Someone with access to the server may have hidden it to swap the key of a person you share with. Try again later, or sign in on a device you used for sharing before.</p>
+          {restarting ? (
+            <>
+              <p>Only start a new, empty list if you know why the old one is gone. Afterwards, compare the safety code again with everyone you share with.</p>
+              <div class="row">
+                <button class="btn danger small" onClick={() => { setErr(""); startContactsAgain().then(() => setRestarting(false), (e) => setErr(e instanceof Error ? e.message : "Couldn't start a new list.")); }}>Start a new list</button>
+                <button class="btn secondary small" onClick={() => setRestarting(false)}>Cancel</button>
+              </div>
+            </>
+          ) : <button class="btn secondary small" onClick={() => setRestarting(true)}>Start a new list…</button>}
+        </div>
+      )}
       {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
       <p>Your sharing fingerprint. People who share with you can compare the safety code shown next to your name with theirs.</p>
       <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>

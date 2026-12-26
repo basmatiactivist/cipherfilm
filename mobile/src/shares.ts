@@ -24,7 +24,8 @@ import { api, ApiError } from "./api";
 import { onOwnSignOut, onWipe } from "./session";
 import { currentUnlock, type Unlock } from "./unlock";
 import { ownSigning } from "./sigkey";
-import { loadContacts, personOf, pinNew, type Identity, type Person, type PublicKeys } from "./contacts";
+import { rosterSeqOf } from "@crypto/contacts";
+import { ensureContacts, loadContacts, notedRosterSeq, noteRosterSeqsInContacts, personOf, pinNew, type Identity, type Person, type PublicKeys } from "./contacts";
 import type { ContactsDoc } from "@crypto/contacts";
 import { t } from "./i18n";
 
@@ -187,6 +188,10 @@ function seenFor(s: Sodium, u: Unlock) {
   return seen;
 }
 function noteSeen(list: { id: string; roster?: { seq: number } }[]) {
+  // the account's own mark, in its contacts document: a new phone, or this one after sign-out, refuses an older roster
+  const marks: Record<string, number> = {};
+  for (const sh of list) { const q = sh.roster?.seq; if (q && q > notedRosterSeq(sh.id)) marks[sh.id] = q; }
+  if (Object.keys(marks).length) noteRosterSeqsInContacts(marks).catch(() => { /* noted again at the next load */ });
   if (!seen) return;
   let changed = false;
   for (const sh of list) {
@@ -227,7 +232,7 @@ export async function loadShares(): Promise<Share[]> {
   const kem: { sk: Uint8Array | null } = { sk: null };
   const c: Ctx = {
     s, me: { id: u.me.user.id, email: normEmail(u.me.user.email) }, master: u.masterKey, sigPk: keys.pk, fp,
-    kemSk: () => (kem.sk ??= kemKeyPair(s, u.masterKey).sk), doc, seen: (id) => st.seqs[id] ?? 0,
+    kemSk: () => (kem.sk ??= kemKeyPair(s, u.masterKey).sk), doc, seen: (id) => Math.max(st.seqs[id] ?? 0, rosterSeqOf(doc, id)),
   };
   const pins: Identity[] = [];
   const list: Share[] = [];
@@ -293,6 +298,7 @@ export async function freshShare(id: string): Promise<Share> {
 /** Makes the share of an album (epoch 1, no members, no links), section 3.1. The album's photos are added after. */
 export async function createShare(id: string, kind: ShareKind, name: string): Promise<void> {
   const u = currentUnlock();
+  await ensureContacts(); // an owner has a contacts document from now on (where the roster seqs are noted too)
   const s = await getSodium();
   const key = newShareKey(s);
   try {
@@ -384,6 +390,7 @@ export const stopSharing = (shareId: string) => api("DELETE", `/api/shares/${che
 /** Accepts an invitation that checked out (only then does the server list its photos to this account). */
 export async function accept(sh: Share): Promise<void> {
   if (sh.state !== "invited" || sh.problem || !sh.key) throw new Error(t("This invitation couldn't be verified."));
+  await ensureContacts(); // a member has a contacts document from now on (the owner's pin is in it)
   await api("POST", `/api/shares/${checkedId(sh.id)}/accept`);
 }
 

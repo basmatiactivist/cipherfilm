@@ -183,13 +183,20 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
 
     const info: Awaited<ReturnType<typeof N.mediaInfo>> = await infoWork;
     // Android reads a video's location only from udta/©xyz; the iPhone's form (a meta box) is read here
-    if (kind === "video" && info.lat == null) Object.assign(info, (await videoLocationOf(f.uri, f.size)) ?? {});
+    // gpsRead: the file's location is known (Android's reader found one, or the reader here read the file to its end)
+    let gpsRead = kind === "video" && info.lat != null;
+    if (kind === "video" && info.lat == null) {
+      const g = await videoLocationOf(f.uri, f.size);
+      if (g) Object.assign(info, g);
+      gpsRead = g !== undefined;
+    }
     const now = Date.now();
     const meta: ItemMeta = {
       name: f.name, mime: f.mime, size: f.size, lastModified: now, capture_ts: info.captureTs ?? now,
       width: info.width ?? dims.width, height: info.height ?? dims.height, duration: info.duration,
       ...(info.make ? { make: info.make } : {}), ...(info.model ? { model: info.model } : {}),
       ...(info.lat != null && info.lon != null ? { gps: { lat: info.lat, lon: info.lon } } : {}),
+      ...(gpsRead ? { gps_read: true as const } : {}),
       ...sha256End(s, hash),
     };
     mine();

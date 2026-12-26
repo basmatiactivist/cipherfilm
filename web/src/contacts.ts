@@ -11,8 +11,9 @@
 import { api, ApiError } from "./api";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
 import {
-  ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts, pin, pinState,
-  verifyIdentity, type ContactsDoc, type Identity, type PinState, type PublicKeys,
+  ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, encryptContacts, markCompared, mergeContacts,
+  noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
+  type ContactsDoc, type ContactsProblem, type ContactsSources, type Identity, type PinState, type PublicKeys, type Seen,
 } from "./crypto/contacts";
 import { safetyCode } from "./crypto/sign";
 import { mem } from "./state";
@@ -38,19 +39,42 @@ const changed = () => { for (const f of listeners) f(); };
 export function onContacts(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }
 export const contactsRolledBack = () => rolledBack;
 
-function readDevice(s: Sodium, master: Uint8Array, userId: string): { doc: ContactsDoc | null; v: number } {
+/** The problem that stops sharing until the person decides (Account › Sharing), or null. */
+let blocked: ContactsProblem | null = null;
+export const contactsBlocked = () => blocked;
+
+const SEEN = "cf-contacts-seen:";
+
+/** The marker this browser keeps over sign-outs: this account had a document of version v here (crypto/contacts.ts). */
+function readSeen(s: Sodium, master: Uint8Array): Seen | null {
   try {
-    const name = STORE + deviceName(s);
-    const raw = JSON.parse(localStorage.getItem(name) ?? "null") as { blob?: unknown; v?: unknown } | null;
-    const v = typeof raw?.v === "number" && Number.isSafeInteger(raw.v) && raw.v > 0 ? raw.v : 0;
-    if (typeof raw?.blob !== "string") return { doc: null, v };
-    return { doc: decryptContacts(s, unb64(s, raw.blob), master, userId, 0), v };
-  } catch { return { doc: null, v: 0 }; } // storage off or damaged: the server's copy alone (this session)
+    const raw = localStorage.getItem(SEEN + seenName(s, master));
+    return raw ? openSeen(s, master, unb64(s, raw)) : null;
+  } catch { return null; } // storage off or damaged: only the server and this browser's copy count
+}
+
+function writeSeen(s: Sodium, master: Uint8Array, userId: string, v: number) {
+  if (v < 1) return;
+  const cur = readSeen(s, master);
+  if (cur && cur.u === userId && cur.v >= v) return;
+  try { localStorage.setItem(SEEN + seenName(s, master), b64(s, sealSeen(s, master, { u: userId, v: Math.max(v, cur?.v ?? 0) }))); } catch { /* storage off */ }
+}
+
+function readDevice(s: Sodium, master: Uint8Array, userId: string): { doc: ContactsSources["device"]; v: number } {
+  let raw: { blob?: unknown; v?: unknown } | null;
+  try {
+    raw = JSON.parse(localStorage.getItem(STORE + deviceName(s)) ?? "null") as { blob?: unknown; v?: unknown } | null;
+  } catch { return { doc: "none", v: 0 }; } // storage off: the server's copy alone (this session)
+  const v = typeof raw?.v === "number" && Number.isSafeInteger(raw.v) && raw.v > 0 ? raw.v : 0;
+  if (!raw || typeof raw.blob !== "string") return { doc: "none", v };
+  // a copy that exists but doesn't open (another user id reported for this account, or damaged) is never "no pins"
+  try { return { doc: decryptContacts(s, unb64(s, raw.blob), master, userId, 0), v }; } catch { return { doc: "unreadable", v }; }
 }
 
 function writeDevice(s: Sodium, master: Uint8Array, userId: string, d: ContactsDoc) {
   if (d.v < 1) return;
   try { localStorage.setItem(STORE + deviceName(s), JSON.stringify({ blob: b64(s, encryptContacts(s, d, master, userId)), v: d.v })); } catch { /* storage off */ }
+  writeSeen(s, master, userId, d.v);
 }
 
 const need = () => {
@@ -59,35 +83,60 @@ const need = () => {
   return { master, userId: me.user.id };
 };
 
-async function fetchServer(s: Sodium, master: Uint8Array, userId: string, seen: number): Promise<{ doc: ContactsDoc | null; version: number }> {
+async function fetchServer(s: Sodium, master: Uint8Array, userId: string, seen: number): Promise<{ doc: ContactsSources["server"]; version: number }> {
   let r: { data_enc: string; version: number };
   try {
     r = await api<{ data_enc: string; version: number }>("GET", "/api/me/blobs/contacts");
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) return { doc: null, version: 0 };
+    if (e instanceof ApiError && e.status === 404) return { doc: "none", version: 0 };
     throw e;
   }
   try {
     return { doc: decryptContacts(s, unb64(s, r.data_enc), master, userId, seen), version: r.version };
   } catch (e) {
-    if (e instanceof ContactsRollback) rolledBack = true;
-    // older than seen, or unreadable: this browser's copy stands, and is written over it
-    return { doc: null, version: r.version };
+    if (e instanceof ContactsRollback) { rolledBack = true; return { doc: "older", version: r.version }; } // this browser's copy stands
+    return { doc: "unreadable", version: r.version };
   }
 }
 
-/** Loads the pins (server and this browser's copy, merged; written back where either was behind). */
+const docOf = (x: ContactsSources["device"] | ContactsSources["server"]): ContactsDoc | null => (typeof x === "object" ? x : null);
+
+/** Stops: the problem is kept (Account › Sharing shows it) and thrown. */
+function stop(p: ContactsProblem): never {
+  blocked = p;
+  changed();
+  throw new ContactsBlocked(p);
+}
+
+/** Loads the pins (server and this browser's copy, merged; written back where either was behind). A copy that
+ *  doesn't open, or no document where this browser or the account's own shares say there was one, stops sharing
+ *  (ContactsBlocked) instead of giving everyone a fresh first use (docs/SHARING.md §2.6). */
 export function loadContacts(force = false): Promise<ContactsDoc> {
   const { master, userId } = need();
   if (!force && doc && docMaster === master) return Promise.resolve(doc);
   if (loading && !force) return loading;
   const p = (async () => {
     const s = await getSodium();
+    const seen = readSeen(s, master);
     const dev = readDevice(s, master, userId);
-    const seen = Math.max(dev.v, dev.doc?.v ?? 0, docMaster === master ? doc?.v ?? 0 : 0);
-    const srv = await fetchServer(s, master, userId, seen);
-    const local = docMaster === master && doc && (!dev.doc || doc.v > dev.doc.v) ? doc : dev.doc;
-    const merged = mergeContacts(srv.doc, local);
+    const held = docMaster === master ? doc : null;
+    const seenV = Math.max(seen?.v ?? 0, dev.v, docOf(dev.doc)?.v ?? 0, held?.v ?? 0);
+    const srv = await fetchServer(s, master, userId, seenV);
+    const src: ContactsSources = { seen, userId, device: dev.doc === "none" && held ? held : dev.doc, server: srv.doc };
+    const problem = contactsProblem(src);
+    if (problem) stop(problem);
+    if (contactsFresh(src)) {
+      // nothing anywhere: a first use, unless the account owns or joined a share (then it pinned or noted before)
+      const listed = await api<{ shares?: unknown }>("GET", "/api/shares").catch((e) => {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return { shares: [] };
+        throw e;
+      });
+      if (sharesContradictFresh(listed?.shares)) stop("missing");
+    }
+    blocked = null;
+    const devDoc = docOf(dev.doc);
+    const local = held && (!devDoc || held.v > devDoc.v) ? held : devDoc;
+    const merged = mergeContacts(docOf(srv.doc), local);
     if (mem.masterKey !== master) throw new Error("Unlock your library first.");
     doc = merged.doc; docMaster = master; serverVersion = srv.version;
     if (merged.changed && (merged.doc.v > 0)) await write(s, master, userId);
@@ -97,6 +146,27 @@ export function loadContacts(force = false): Promise<ContactsDoc> {
   })().finally(() => { if (loading === p) loading = null; });
   loading = p;
   return p;
+}
+
+/**
+ * Starts the list of trusted keys again, empty, after sharing stopped because it was missing or unreadable: the
+ * person's decision under Account › Sharing, after the warning that a server hiding the list could then swap keys.
+ * Its version is above every one seen here, so no device of the account takes an older copy over it; the pins of
+ * another device of the account that still has its copy come back when it merges.
+ */
+export async function startContactsAgain(): Promise<void> {
+  const { master, userId } = need();
+  if (blocked !== "missing" && blocked !== "unreadable") throw new Error("Your contacts don't need to be started again.");
+  const s = await getSodium();
+  const seen = readSeen(s, master);
+  const dev = readDevice(s, master, userId);
+  const srv = await fetchServer(s, master, userId, 0).catch(() => ({ doc: "none" as const, version: 0 }));
+  const fresh = restartContacts(Math.max(seen?.v ?? 0, dev.v, docOf(dev.doc)?.v ?? 0, docOf(srv.doc)?.v ?? 0));
+  const r = await api<{ version: number }>("PUT", "/api/me/blobs/contacts", { data_enc: b64(s, encryptContacts(s, fresh, master, userId)), version: srv.version });
+  if (mem.masterKey !== master) throw new Error("Unlock your library first.");
+  doc = fresh; docMaster = master; serverVersion = r.version; blocked = null; rolledBack = false;
+  writeDevice(s, master, userId, fresh);
+  changed();
 }
 
 async function write(s: Sodium, master: Uint8Array, userId: string): Promise<void> {
@@ -109,7 +179,8 @@ async function write(s: Sodium, master: Uint8Array, userId: string): Promise<voi
     if (!(e instanceof ApiError && e.status === 409)) throw e;
     // another device wrote meanwhile: theirs and ours merged, written once more
     const srv = await fetchServer(s, master, userId, d.v);
-    const merged = mergeContacts(srv.doc, d);
+    if (srv.doc === "unreadable") stop("unreadable");
+    const merged = mergeContacts(docOf(srv.doc), d);
     doc = merged.doc; serverVersion = srv.version;
     writeDevice(s, master, userId, doc);
     if (merged.changed) {
@@ -125,7 +196,9 @@ function update(f: (s: Sodium, d: ContactsDoc) => ContactsDoc): Promise<void> {
     const { master, userId } = need();
     const s = await getSodium();
     const d = await loadContacts();
-    doc = f(s, d);
+    const next = f(s, d);
+    if (next === d) return;
+    doc = next;
     await write(s, master, userId);
     changed();
   });
@@ -149,7 +222,10 @@ export async function checkIdentity(k: PublicKeys): Promise<Checked | null> {
 export function checkIdentityNow(s: Sodium, k: PublicKeys): Checked | null {
   const id = verifyIdentity(s, k);
   if (!id || id.userId !== k.user_id) return null;
-  const d = doc ?? emptyContacts();
+  // never against an empty list in place of one not loaded (or stopped): that would make everyone "new"
+  if (blocked) throw new ContactsBlocked(blocked);
+  if (!doc || docMaster !== mem.masterKey) throw new Error("Your contacts aren't loaded yet. Try again in a moment.");
+  const d = doc;
   const state = pinState(s, d, id);
   return { id, state, compared: state === "same" && !!d.c[id.userId]?.ok };
 }
@@ -163,6 +239,17 @@ export function pinContact(id: Identity, compared = false): Promise<void> {
     return pin(s, d, id, Date.now() / 1000, compared);
   });
 }
+
+/** The highest roster seq the account noted for a share, from the document as loaded (0: none or not loaded). */
+export const notedRosterSeq = (shareId: string): number => (docMaster === mem.masterKey ? rosterSeqOf(doc, shareId) : 0);
+
+/** Notes roster seqs that passed their checks in the account's document, so a new browser, or this one after
+ *  sign-out, refuses an older roster too (§2.7 point 2). One write for those higher than noted; none otherwise. */
+export const noteRosterSeqsInContacts = (seqs: Record<string, number>): Promise<void> => update((_s, d) => noteRosterSeqs(d, seqs));
+
+/** Makes sure the account has a document (an empty one, version 1, if none yet) before it owns or joins a share:
+ *  from then on no document is a stop, never a first use (loadContacts). */
+export const ensureContacts = (): Promise<void> => update((_s, d) => (d.v >= 1 ? d : { ...d, v: 1 }));
 
 /** "Mark as compared" for a pinned key. */
 export const markContactCompared = (id: Identity): Promise<void> => update((s, d) => markCompared(s, d, id));
@@ -186,11 +273,13 @@ export function contactList(): { userId: string; email: string; at: number; comp
 
 /** At lock and sign-out: the document leaves memory (this browser's sealed copy stays until sign-out). */
 export function forgetContacts(): void {
-  doc = null; docMaster = null; serverVersion = 0; loading = null; chain = Promise.resolve(); rolledBack = false;
+  doc = null; docMaster = null; serverVersion = 0; loading = null; chain = Promise.resolve(); rolledBack = false; blocked = null;
   changed();
 }
 
-/** At sign-out: this browser's copies of the pins go too. */
+/** At sign-out: this browser's copies of the pins go too. The marker (cf-contacts-seen:) stays: sealed under a key
+ *  only the account's master key gives, it says nothing to anyone else, and it keeps a server from treating the next
+ *  sign-in here as a first use. */
 export function forgetDeviceContacts(): void {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith(STORE)) localStorage.removeItem(k); }

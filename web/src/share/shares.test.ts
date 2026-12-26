@@ -5,10 +5,10 @@ import { decodeRoster, encryptSharedMeta, ROLE, sharedMetaOf, wrapShareItemKey, 
 import { mem } from "../state";
 import type { Item } from "../items";
 import type { ItemMeta } from "../media";
-import { checkIdentity, contactList, pinContact } from "../contacts";
+import { checkIdentity, contactList, ensureContacts, loadContacts, notedRosterSeq, pinContact } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, planAdd, removeMember, rotate, setRole, shareById,
-  shareKeyOf, ShareError, updateSharedCopies,
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, rotate, setRole, shareById,
+  forgetShareDevice, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
 } from "../shares";
 import { FakeServer, hexId, makeAccount, type Account } from "./fakeserver";
 
@@ -154,6 +154,24 @@ describe("what the client refuses (§2.7)", () => {
     expect((await loadShares())[0].problem).toBe("unverified");
   });
 
+  it("the highest roster seq is kept with the account, so the owner's next browser refuses an older roster too", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const fake = srv.shares.get(ALBUM)!;
+    const old = { roster: fake.roster, roster_sig: fake.roster_sig, seq: fake.seq };
+    await setRole(shareById(ALBUM)!, member.id, ROLE.add);
+    await rosterSeqsNoted();
+    forgetShareDevice(); // the owner signs out: this browser's seqs and copy of the pins go
+    srv.as(owner);
+    await loadContacts();
+    expect(notedRosterSeq(ALBUM)).toBe(old.seq + 1);
+    expect(seenSeq(s, ALBUM)).toBe(old.seq + 1); // what checkRoster refuses anything below
+    fake.roster = old.roster; fake.roster_sig = old.roster_sig; fake.seq = old.seq;
+    srv.as(owner);
+    expect((await loadShares())[0].problem).toBe("unverified");
+  });
+
   it("the owner's own change: a server that takes it and hands out the roster before is caught at once", async () => {
     await sharedWithMember();
     srv.as(owner);
@@ -183,6 +201,8 @@ describe("what the client refuses (§2.7)", () => {
 
   it("a member the server adds that the owner never signed gets nothing and isn't shown", async () => {
     await sharedWithMember();
+    srv.as(other);
+    await ensureContacts(); // the other account has used sharing before (else "joined" with no document stops it)
     srv.shares.get(ALBUM)!.members.set(other.id, { state: "joined", grant: "", role: "add" });
     srv.as(member);
     const [sh] = await loadShares();
@@ -355,7 +375,7 @@ describe("planning what goes in (§3.6)", () => {
   it("places off: photos with a place go without their original; a video with one is asked about", () => {
     const pic = photo(1, { gps: { lat: 1, lon: 1 } });
     const vid = photo(2, { gps: { lat: 1, lon: 1 } }, "video");
-    const plainVid = photo(3, {}, "video");
+    const plainVid = photo(3, { gps_read: true }, "video");
     const locked = photo(4, { locked: true });
     const theirs = { ...photo(5), src: { key: "s:x" } } as Item;
     const broken = { ...photo(6), broken: true } as Item;
@@ -375,11 +395,91 @@ describe("planning what goes in (§3.6)", () => {
     const removed = photo(1, { orig: { gps: { lat: 47, lon: 8 } } } as any);
     const vid = photo(2, { orig: { gps: { lat: 47, lon: 8 } } } as any, "video");
     const plan = planAdd([removed, vid], false);
-    expect(plan.add.map((a) => [a.it.id, a.orig])).toEqual([[removed.id, 0]]);
-    expect(plan.withoutOriginal).toBe(1);
-    expect(plan.leftOut).toEqual([vid]);
+    // the video goes as its still: its file holds the place the person took out
+    expect(plan.add.map((a) => [a.it.id, a.orig])).toEqual([[removed.id, 0], [vid.id, 0]]);
+    expect(plan.withoutOriginal).toBe(2);
+    expect(plan.leftOut).toEqual([]);
     // with places included too: the person took this place out
     expect(planAdd([removed], true).add[0].orig).toBe(0);
+  });
+
+  it("a video never read for a place is asked about without places (its file may hold one)", () => {
+    const old = photo(1, {}, "video");
+    expect(planAdd([old], false).leftOut).toEqual([old]);
+    expect(planAdd([old], true).add).toEqual([{ it: old, orig: 1 }]);
+  });
+
+  it("a place moved after sharing: members keep the new place, but lose the original that holds the old one", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const p = photo(1, { gps: { lat: 3, lon: 4 } });
+    await addPlanned(shareById(ALBUM)!, planAdd([p], true), true);
+    expect(srv.shares.get(ALBUM)!.rows.get(p.id)!.orig).toBe(true);
+    await updateSharedCopies(p, { ...p.meta!, gps: { lat: 9, lon: 9 }, orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as ItemMeta);
+    expect(srv.shares.get(ALBUM)!.rows.get(p.id)!.orig).toBe(false);
+    srv.as(member);
+    await loadShares();
+    const [it] = await loadShareItems(shareById(ALBUM)!);
+    expect(it.meta!.gps).toEqual({ lat: 9, lon: 9 });
+    expect(it.noOriginal).toBe(true);
+  });
+
+  it("a date changed after sharing takes the original away too", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const p = photo(1);
+    await addPlanned(shareById(ALBUM)!, planAdd([p], false), false);
+    await updateSharedCopies(p, { ...p.meta!, capture_ts: 5, orig: { capture_ts: p.meta!.capture_ts }, mv: 2 } as ItemMeta);
+    expect(srv.shares.get(ALBUM)!.rows.get(p.id)!.orig).toBe(false);
+  });
+
+  it("a row the server made up with an own photo's id gets nothing of the photo (its key isn't the photo's)", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(owner);
+    await loadShares();
+    const sh = shareById(ALBUM)!;
+    const secret = photo(7, { gps: { lat: 47.3, lon: 8.5 }, name: "private.jpg" });
+    // the server lists the private photo in the share as the owner's, under a key it (and a member) know
+    const fake = s.randombytes_buf(32);
+    srv.shares.get(ALBUM)!.rows.set(secret.id, {
+      id: secret.id, kind: "image", size: 1000, segment_count: 1, has_thumb: true, has_preview: true, created_at: 1, added_by: owner.id, added_at: 2,
+      key_wrap: b64(s, wrapShareItemKey(s, fake, shareKeyOf(sh), ALBUM, sh.epoch, secret.id)),
+      meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf({ ...secret.meta!, name: "x", gps: { lat: 0, lon: 0 }, mv: 0 } as never, true), fake, ALBUM, secret.id)), orig: true,
+    } as never);
+    await updateSharedCopies(secret, { ...secret.meta!, name: "still-private.jpg", mv: 3 } as ItemMeta);
+    await upkeep([{ ...secret, meta: { ...secret.meta!, mv: 3 } as ItemMeta }], []);
+    expect(srv.metaPuts.filter((x) => x.item === secret.id)).toEqual([]);
+  });
+
+  it("a copy that claims a place the photo never had doesn't turn places on", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const sh = shareById(ALBUM)!;
+    const p = photo(8, { gps: { lat: 47.3, lon: 8.5 } });
+    await addPlanned(sh, planAdd([p], false), false);
+    // the server (with a member who has the photo's key) puts a copy with some place in the row
+    const row = srv.shares.get(ALBUM)!.rows.get(p.id)!;
+    row.meta_enc = b64(s, encryptSharedMeta(s, sharedMetaOf({ ...p.meta!, gps: { lat: 1, lon: 1 } } as never, true), p.itemKey!, ALBUM, p.id));
+    await updateSharedCopies(p, { ...p.meta!, name: "renamed.jpg", mv: 2 } as ItemMeta);
+    srv.as(member);
+    await loadShares();
+    const [it] = await loadShareItems(shareById(ALBUM)!);
+    expect(it.meta!.name).toBe("renamed.jpg");
+    expect(it.meta!.gps).toBeUndefined();
+  });
+
+  it("unlock upkeep never adds album photos the server lists; the album screen offers them", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const sh = shareById(ALBUM)!;
+    const listed = photo(9), archived = photo(10, { archived: true });
+    await upkeep([listed, archived], [{ id: ALBUM, itemIds: [listed.id, archived.id] }]);
+    expect(srv.shares.get(ALBUM)!.rows.size).toBe(0);
+    expect(missingFromShare(sh, { itemIds: [listed.id, archived.id] }, [listed, archived], [])).toEqual([listed]);
   });
 
   it("an edit updates the shared copy, keeping the place out when it was left out", async () => {

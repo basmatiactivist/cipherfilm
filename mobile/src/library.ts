@@ -130,10 +130,11 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     it.base = metaDigest(x.meta_enc);
     const wrapped = unb64(s, x.wrapped_item_key);
     it.itemKey = unwrapAnyItemKey(s, wrapped, master, pair, x.id, kem);
-    // sealed to X25519 alone: moved under the master key (rewrap.ts), if this phone uploaded it and the server can
-    if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey);
     it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id));
     if (it.meta.size !== it.size) throw new Error("size mismatch");
+    // sealed to X25519 alone, and the key opened the metadata: moved off X25519 (rewrap.ts) where the server can, under
+    // the master key if this phone uploaded it, else sealed again to the X-Wing key
+    if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
     it.kind = kindOf(it.meta);
     if (hw && !hw.check(x.id, metaVersion(it.meta), it.base)) {
       // an older version of the metadata than seen before, or another copy at the version seen: the server handed out
@@ -490,9 +491,10 @@ export async function writeMeta(it: Item, meta: ItemMeta, u: Unlock = currentUnl
   hw.flush();
 }
 
-/** An item key moved from version 2 to version 1 (rewrap.ts): the records kept here (list.json) and the item in
- *  memory carry the new wrapped key, so it isn't moved again at the next start, and it counts at once as made by the
- *  owner's devices (ownUploads.ts matchable), as it did as this phone's own upload. */
+/** An item key moved from version 2 (rewrap.ts): the records kept here (list.json) and the item in memory carry the
+ *  new wrapped key, so it isn't moved again at the next start. A version 1 one (this phone's own upload) counts at once
+ *  as made by the owner's devices (ownUploads.ts matchable), as it did as this phone's own upload; a version 3 one is
+ *  sealed to a public key as before and counts as nothing more than it did. */
 export function rewrapped(id: string, wrapped: string) {
   const r = records.get(id);
   if (r) { records.set(id, { ...r, wrapped_item_key: wrapped }); dirty = true; saveList(false); }

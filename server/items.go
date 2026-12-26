@@ -748,11 +748,14 @@ func (a *App) putMeta(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 // rewrapRead runs between reading the stored key and replacing it: the tests change the key there.
 var rewrapRead = func() {}
 
-// rewrapItemKey replaces an item key sealed with version 2 (X25519 alone) by the same key wrapped again under the
-// master key (version 1), so the item no longer rests on X25519 (docs/CRYPTO.md, sealed blobs version 3). The client
-// checked that the new key opens to the same item key; the server can't, and so only ever lets a version-2 key be
-// replaced, never another kind, and only by a version-1 key. The change is made only if the key is still the one read
-// here (a concurrent change answers 409), and reaches the other devices like any other (items_rev_upd).
+// rewrapItemKey replaces an item key sealed with version 2 (X25519 alone) by the same key in a form that doesn't rest on
+// X25519 alone (docs/CRYPTO.md, sealed blobs version 3): wrapped again under the master key (version 1), which the
+// uploading phone sends for its own uploads, or sealed again to the account's X-Wing key (version 3), which any
+// unlocked client of the owner sends for the rest. The client checked that the new key opens to the same item key; the
+// server can't, and so only ever lets a version-2 key be replaced, never another kind, and only by a version-1 or a
+// version-3 key. The change is made only if the key is still the one read here (a concurrent change, such as another
+// device moving the same key first, answers 409), and reaches the other devices like any other (items_rev_upd). A
+// version-3 key is larger: it counts toward the storage limit as at finalize (413 when it would go over).
 func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	it, ok := a.owned(w, r, u)
 	if !ok {
@@ -764,7 +767,8 @@ func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if nk, err := b64.DecodeString(req.WrappedItemKey); err != nil || len(nk) != wrappedLen || nk[0] != 0x01 {
+	nk, err := b64.DecodeString(req.WrappedItemKey)
+	if err != nil || !((len(nk) == wrappedLen && nk[0] == 0x01) || (len(nk) == sealedV3ItemKeyLen && nk[0] == 0x03)) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -782,8 +786,15 @@ func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *
 		writeJSON(w, 409, map[string]string{"error": "not_sealed", "code": "not_sealed"})
 		return
 	}
-	// the key counts toward the storage limit as at finalize; the new one is smaller, so nothing is reserved
+	// the key counts toward the storage limit as at finalize: a version-1 key is smaller (nothing reserved), a
+	// version-3 one larger
 	grow := int64(len(req.WrappedItemKey) - len(old))
+	release, ok := a.reserveBytes(u.ID, grow)
+	if !ok {
+		fail(w, 413, "this would go over your storage limit")
+		return
+	}
+	defer release()
 	res, err := a.db.Exec(`UPDATE items SET wrapped_item_key=?, stored_bytes=MAX(0, stored_bytes+?) WHERE id=? AND user_id=? AND state='ready' AND wrapped_item_key=?`,
 		req.WrappedItemKey, grow, it.ID, u.ID, old)
 	if rowsAffected(res, err) != 1 {

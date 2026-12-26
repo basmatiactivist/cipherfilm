@@ -7,6 +7,12 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Android: after a backup or an upload from the phone, Photos and the Backup screen suggest Free up space with a
+  quiet card, because photos left in the phone's gallery aren't protected by Cipherfilm. Not now hides it for a
+  week; it can be turned off for good (docs/SEARCH.md).
+- Android: the auto-lock choice says that "Immediately" or locking when the screen turns off protects best.
+
 ### Security
 - Changing your password in the browser now also gives you a new recovery key, shown before the change is saved; the
   old recovery key stops working, also one someone else made (docs/CRYPTO.md, docs/THREAT_MODEL.md).
@@ -19,6 +25,9 @@ version into the GitHub release notes, so a release cannot be published without 
   one-time X-Wing key (an app or server from before still uses the older key until both are updated), and photos an
   earlier version's backup sealed on a phone that is no longer used are sealed again with X-Wing by any unlocked web
   or Android app of the account, once they are 30 days old (docs/CRYPTO.md, docs/THREAT_MODEL.md).
+- Android: notifications never name a file any more, not even once the phone is unlocked: the backup and upload
+  progress shows how far and how fast, and a stopped backup points to the Backup screen for the reason. On the
+  lock screen they still show nothing at all; where Android redacts, only "Cipherfilm".
 
 ## [2.15.0] - 2026-12-22
 

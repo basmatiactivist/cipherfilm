@@ -18,6 +18,7 @@ import { expectAway } from "../autolock";
 import { requestNotifications } from "../mediaAccess";
 import { backgroundUse, ownBatteryRules, useOnReturn } from "../deviceState";
 import { Loader, Loading } from "../Loader";
+import { FreeSpaceCard } from "../FreeSpaceCard";
 import { locale, t } from "../i18n";
 
 type MediaFolder = Awaited<ReturnType<typeof N.mediaFolders>>[number];
@@ -182,6 +183,7 @@ export default function Backup() {
           ) : null}
         </View>
         <View style={{ paddingHorizontal: 16 }}><Problem>{error}</Problem></View>
+        {status?.running ? null : <FreeSpaceCard />}
         {disclosure.dialog}
 
         <List.Subheader>{t("Android settings")}</List.Subheader>

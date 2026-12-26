@@ -17,7 +17,9 @@ import N from "../modules/cf-native/src/CfNativeModule";
 import { api, ApiError, remote, type Remote } from "./api";
 import { uploadFile, type Shared } from "./upload";
 import { keepRunning, letGo } from "./keepAlive";
-import { RunProgress, fmtSpeed, type LiveProgress } from "./backupProgress";
+import { RunProgress, type LiveProgress } from "./backupProgress";
+import { progressText, waitingText } from "./notifyText";
+import { noteSafe, updateOffer } from "./freeSpaceOffer";
 import { isPlayBuild } from "./store";
 import { fingerprint } from "./prints";
 import { noteOwnUpload } from "./ownUploads";
@@ -304,7 +306,7 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     if (held) deadline = Infinity;
     const outOfTime = () => Date.now() > deadline || (held && N.keepRunningLost()) || !current();
     // the one progress notification (the foreground service's), updated in place: n of m over the whole run (never
-    // going back while files finish out of order), the oldest file under way, how fast, how far overall
+    // going back while files finish out of order), how far overall and how fast; never a file name (notifyText.ts)
     const progress = new RunProgress(total);
     let shownAt = 0, shown = "";
     const show = (force = false, note?: string) => {
@@ -313,10 +315,9 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
       if (!current()) return; // signed out meanwhile: its notification is gone and stays gone
       const p = progress.get();
       setLive(p);
-      const name = going.values().next().value;
-      if (!name) return; // between files: the next one shows itself
+      if (!going.size) return; // between files: the next one shows itself
       const title = t("Backing up {n} of {total}", { n: p.position, total: p.total });
-      const text = note ?? (p.speed ? `${name} · ${fmtSpeed(p.speed)}` : name);
+      const text = note ?? progressText(p.fraction, p.speed);
       const same = `${title}\n${text}\n${Math.round(p.fraction * 100)}`;
       if (same === shown) return; // nothing new: no update for Android to drop
       shownAt = now; shown = same;
@@ -437,7 +438,7 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
             if (attempt >= 2 || !(e instanceof ApiError) || !(e.status === 0 || e.status >= 500) || outOfTime()) throw e;
             if (halt) throw new Error(HALTED); // the run stops for another reason: no wait, and not this file's failure
             console.log(`backup: upload failed (${e.status}) ${e.detail}; trying again`); // ids only, no names
-            show(true, t("{name} · waiting for the server…", { name: m.name }));
+            show(true, waitingText());
             pausing++;
             settle("due"); // what is done so far counts before the wait
             await new Promise((r) => setTimeout(r, attempt ? 90_000 : 30_000)).finally(() => { pausing--; });
@@ -572,6 +573,8 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     N.backupNotifyCancel();
     const summary = backupSummary(done, gaveUp, status.problem);
     if (summary && current()) N.backupNotify(summary.title, summary.text, 0, false);
+    // the originals are still in the gallery: the Photos and Backup screens suggest Free up space (freeSpaceOffer.ts)
+    if (done && current()) await updateOffer((o) => noteSafe(o, c.userId, done));
     const big = status.needsYou?.length ?? 0;
     if (big && current() && trigger !== "manual") {
       N.backupNotify(tn(big, "A large video is waiting", "{n} large videos are waiting"), tn(big, "Open Cipherfilm › Backup and tap Back up now to upload it.", "Open Cipherfilm › Backup and tap Back up now to upload them."), 0, false);
@@ -579,13 +582,15 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
   }
 }
 
-/** The one notification after a run: what was backed up, what couldn't be, and why it stopped (if it did). Nothing when
- *  nothing happened, so a run every 15 minutes that waits for Wi-Fi doesn't notify each time. */
+/** The one notification after a run: what was backed up, what couldn't be, and that it stopped (if it did). Nothing when
+ *  nothing happened, so a run every 15 minutes that waits for Wi-Fi doesn't notify each time. Not the problem's own
+ *  words: they can name a file ("IMG_1.jpg: …") or be any error's message, and a notification never names one
+ *  (notifyText.ts); the Backup screen says what stopped it. */
 export function backupSummary(done: number, gaveUp: number, problem?: string): { title: string; text: string } | null {
   if (!done && !gaveUp) return null;
   const parts = [done ? tn(done, "{n} photo or video backed up.", "{n} photos and videos backed up.") : ""];
   if (gaveUp) parts.push(tn(gaveUp, "{n} couldn't be backed up.", "{n} couldn't be backed up."));
-  if (problem) parts.push(t("Stopped: {problem}", { problem }));
+  if (problem) parts.push(t("Stopped. Open Cipherfilm › Backup to see why."));
   return { title: gaveUp || problem ? t("Backup incomplete") : t("Backup done"), text: parts.filter(Boolean).join(" ") };
 }
 

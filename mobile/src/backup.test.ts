@@ -456,15 +456,30 @@ describe("automatic backup", () => {
     expect(JSON.parse(files.get("/doc/backup/known.json")!).prints).toHaveLength(srv.log.filter((l) => l.startsWith("finalize")).length);
   });
 
-  it("shows one notification that follows the files, then one summary", async () => {
+  it("shows one notification that follows the run, then one summary, without file names", async () => {
     const { session, backup, pubkey } = await load();
     await session.start();
     await backup.saveConfig(config(pubkey));
     await backup.runBackup("app");
     const ongoing = notes.filter((n) => n[2]);
     expect(ongoing.map((n) => n[0])).toEqual(["Backing up 1 of 3", "Backing up 2 of 3", "Backing up 3 of 3"]);
-    expect(ongoing.map((n) => n[1])).toEqual(["IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg"]);
+    // how far, never which file: a notification never names one (notifyText.ts)
+    for (const n of ongoing) expect(n[1]).toMatch(/^\d+ % done/);
+    expect(JSON.stringify(notes)).not.toMatch(/IMG_/);
     expect(notes.filter((n) => !n[2])).toEqual([["Backup done", "3 photos and videos backed up.", false]]);
+  });
+
+  it("counts what it backed up for the free-up-space suggestion, as a number only", async () => {
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig(config(pubkey));
+    await backup.runBackup("app");
+    const saved = files.get("/doc/free-space-offer.json")!;
+    expect(JSON.parse(saved)).toMatchObject({ pending: 3, fresh: 3 });
+    expect(saved).not.toMatch(/IMG_|content:/);
+    // nothing new: no change
+    await backup.runBackup("app");
+    expect(JSON.parse(files.get("/doc/free-space-offer.json")!).pending).toBe(3);
   });
 
   // The reported case: with three files under way the notification said 23, then 20, then 23 again, as each file's
@@ -518,7 +533,9 @@ describe("automatic backup", () => {
     const { backup } = await load();
     expect(backup.backupSummary(0, 0, "Waiting for Wi-Fi.")).toBeNull();
     expect(backup.backupSummary(1, 0)).toEqual({ title: "Backup done", text: "1 photo or video backed up." });
-    expect(backup.backupSummary(4, 2, "Your storage on the server is full.")).toEqual({ title: "Backup incomplete", text: "4 photos and videos backed up. 2 couldn't be backed up. Stopped: Your storage on the server is full." });
+    expect(backup.backupSummary(4, 2, "Your storage on the server is full.")).toEqual({ title: "Backup incomplete", text: "4 photos and videos backed up. 2 couldn't be backed up. Stopped. Open Cipherfilm › Backup to see why." });
+    // a problem can name a file, or be any error's message: the notification never says it (the Backup screen does)
+    expect(JSON.stringify(backup.backupSummary(1, 1, "IMG_2041.jpg: the server didn't answer"))).not.toContain("IMG_2041");
   });
 
   it("uploads several files at once, and finishes them all", async () => {

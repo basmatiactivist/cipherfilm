@@ -82,7 +82,7 @@ too.
   fingerprint or password each time it opens. Which folder a photo is in is encrypted with its other details, so the
   server isn't told; it can guess some of it from which photos a device fetches ([docs/EDITING.md](docs/EDITING.md)).
 - **Free up space.** Remove photos from the phone once they are in Cipherfilm (ones this phone backed up, or added with
-  the Upload button or the web).
+  the Upload button or the web). After a backup the app suggests it with a quiet card, at most once a week.
 - **Duplicates and similar photos.** Find photos uploaded twice and bursts of nearly the same shot, worked out on
   your device, and move the extras to the trash (web and Android).
 - **Locks itself.** Fingerprint unlock, automatic lock after a time you choose or when the screen turns off, and

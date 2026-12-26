@@ -371,6 +371,18 @@ the web, the upload tool): an item sealed only to the public key could have been
 reason. Optionally only older ones and only some folders. They go to Android's own trash
 (`MediaStore.createTrashRequest`, restorable for 30 days) after the system's confirmation dialog.
 
+**The suggestion after a backup.** The originals a backup leaves in the phone's gallery are the biggest trace of
+the photos on the phone, and Cipherfilm doesn't protect them. So when a backup run, or an upload from the phone (a
+share, Upload in Photos), ends with files confirmed on the server and still on the phone, Photos and the Backup
+screen show a quiet card: how many, the one-line reason, and Free up space, Not now and Don't ask again. It is never
+a dialog or a notification. Not now puts it away for a week, and it comes back after that only if more were
+backed up meanwhile; opening Free up space (from the card or Account) also starts the week and the count again.
+Don't ask again is a switch at the bottom of Free up space ("Suggest after a backup"). The card only leads to Free up
+space, which decides on the server's list as it is then what may be removed (above); the card's number is a count
+of what was uploaded since, nothing more. What the phone keeps for it (`free-space-offer.json` in the app's private
+files) is that count, the account's id and two times, no names; a sign-out deletes all of it except Don't ask again.
+After an upload that can still remove its files ("Remove from phone"), the upload screen gives the same reason.
+
 ## Duplicates and similar photos
 
 Web (account menu) and Android (Account) list photos that are there more than once or look nearly the same, so the

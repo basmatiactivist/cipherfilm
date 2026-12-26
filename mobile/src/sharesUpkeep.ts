@@ -11,7 +11,7 @@ import { openOwnerCopy } from "./linkOwnerCopy";
 import { metaDigest, metaVersion } from "@crypto/metaVersion";
 import { api, ApiError } from "./api";
 import { currentUnlock, type Unlock } from "./unlock";
-import { baseOf, checkedId, freshShare, noteSigned, signRoster, ShareNeedsCheck, type Share } from "./shares";
+import { baseOf, checkedId, freshShare, nextSeq, noteSigned, signRoster, ShareNeedsCheck, type Share } from "./shares";
 import type { RawShareItem } from "./shareItems";
 import type { ItemMeta } from "./library";
 import { kindOf } from "./kind";
@@ -159,14 +159,15 @@ export async function rotate(shareId: string): Promise<boolean> {
       }
       const parts = nextEpochParts(s, u, sh, key, epoch);
       const nameEnc = encryptShareName(s, sh.name, key, sh.id, epoch);
+      const seq = nextSeq(sh);
       const body = () => ({
         epoch, rotation, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, key, u.masterKey, sh.id, epoch)), grants: parts.grants, links: parts.links,
-        ...signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
+        ...signRoster(s, u, sh, { seq, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
       });
       for (let i = 0; i < 5; i++) {
         try {
           await api("POST", `/api/shares/${sh.id}/rotate/commit`, body());
-          noteSigned(sh.id, sh.roster!.seq + 1);
+          noteSigned(sh.id, seq);
           return true;
         } catch (e) {
           if (replacedBy(e)) { await refreshShares().catch(() => {}); return false; }

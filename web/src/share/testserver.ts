@@ -1,7 +1,7 @@
 // For tests only: a stand-in for the server's share and link routes (server/shares.go, server/links.go), enough to run
 // the owner's side (linkowner.ts, shares.ts's rotation) and the link page (linkclient.ts) against each other with real crypto. It
 // keeps what the real server keeps (SHA-256 of lookup and access, the wrapped keys, the roster) and checks rosters as
-// it does: seq one higher, the owner's signature, the links listed exactly.
+// it does: seq above the stored one, the owner's signature, the links listed exactly.
 import { b64, unb64, type Sodium } from "../crypto/sodium";
 import { decodeRoster, hash32 } from "../crypto/share";
 import { possessionMac, SIGN_LABEL, verify } from "../crypto/sign";
@@ -171,7 +171,7 @@ export class TestServer {
     const s = this.s;
     let r;
     try { r = decodeRoster(unb64(s, body.roster)); } catch { return err(400, "bad roster", { code: "bad_roster" }); }
-    if (r.seq !== sh.seq + 1) return err(409, "the share changed meanwhile", { code: "roster_seq" });
+    if (r.seq <= sh.seq) return err(409, "the share changed meanwhile", { code: "roster_seq" });
     const owner = this.users.get(sh.owner)!;
     const ls = [...links].sort((a, b) => (a.id < b.id ? -1 : 1));
     const linksOk = ls.length === r.links.length && ls.every((l, i) => r.links[i].linkId === l.id && b64(s, r.links[i].keyHash) === b64(s, hash32(s, unb64(s, l.wrapped))) &&

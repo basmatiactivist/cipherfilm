@@ -8,7 +8,7 @@ import type { ItemMeta } from "../media";
 import { checkIdentity, contactList, ensureContacts, loadContacts, notedRosterSeq, pinContact } from "../contacts";
 import {
   accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, rotate, setRole, shareById,
-  forgetShareDevice, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
+  forgetShareDevice, noteSeq, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
 } from "../shares";
 import { FakeServer, hexId, makeAccount, type Account } from "./fakeserver";
 
@@ -351,6 +351,23 @@ describe("the new key after a removal (§3.8)", () => {
     await setRole(shareById(ALBUM)!, member.id, ROLE.add).catch(() => {});
     const patch = srv.log.filter((x) => x.method === "PATCH").at(-1)!;
     expect(decodeRoster(unb64(s, patch.body.roster)).seq).toBe(signed + 1);
+  });
+
+  it("the next roster's seq is above every mark the account keeps, also one above the roster (a restore put it back)", async () => {
+    await sharedWithMember(ROLE.view);
+    srv.as(owner);
+    await loadShares();
+    const signed = shareById(ALBUM)!.roster!.seq;
+    noteSeq(s, ALBUM, signed + 7); // another device of the account saw seq + 7 before the server's data went back
+    await setRole(shareById(ALBUM)!, member.id, ROLE.add);
+    const patch = srv.log.filter((x) => x.method === "PATCH").at(-1)!;
+    expect(decodeRoster(unb64(s, patch.body.roster)).seq).toBe(signed + 8);
+    expect(shareById(ALBUM)!.problem).toBeUndefined(); // the share loads again at that seq
+    // and the new key after a removal signs above it as well
+    noteSeq(s, ALBUM, signed + 20);
+    await removeMember(shareById(ALBUM)!, member.id);
+    const commit = srv.log.filter((x) => x.path.endsWith("/rotate/commit")).at(-1)!;
+    expect(decodeRoster(unb64(s, commit.body.roster)).seq).toBe(signed + 22);
   });
 
   it("an add that crosses a new epoch loads the share again and is sent once more", async () => {

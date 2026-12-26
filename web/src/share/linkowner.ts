@@ -11,7 +11,7 @@ import { api } from "../api";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { fingerprint, sign, SIGN_LABEL, type SigningKeys } from "../crypto/sign";
 import { signingReady } from "../sigkey";
-import { addPlanned, createShare as createShareFor, loadShares as reloadShareStore, noteSeq, planAdd, rotateShareById, seenSeq, sharesNow } from "../shares";
+import { addPlanned, createShare as createShareFor, loadShares as reloadShareStore, noteSeq, planAdd, rotateShareById, seenSeq, seqAbove, sharesNow } from "../shares";
 import {
   checkRoster, decryptShareName, encodeRoster, encryptShareName, encryptSharedMeta, hash32, newShareKey, openOwnShareKey, origFor,
   sharedMetaOf, wrapOwnShareKey, wrapShareItemKey, type Roster, type RosterLink, type ShareKind,
@@ -102,8 +102,9 @@ export function signRoster(s: Sodium, keys: SigningKeys, r: Roster): { roster: s
   return { roster: b64(s, p), roster_sig: b64(s, sign(s, keys, SIGN_LABEL.roster, p)) };
 }
 
-/** The roster after a change: seq one higher, the rest as given. */
-export const nextRoster = (r: Roster, change: Partial<Roster>): Roster => ({ ...r, ...change, seq: r.seq + 1 });
+/** The roster after a change: seq one above the roster's and every mark kept for the share (shares.ts seqAbove), the
+ *  rest as given. */
+export const nextRoster = (r: Roster, change: Partial<Roster>): Roster => ({ ...r, ...change, seq: seqAbove(r.shareId, r.seq) });
 
 // ---- reading ----
 
@@ -197,7 +198,7 @@ async function addRows(s: Sodium, items: Item[], shareKey: Uint8Array, shareId: 
 async function createShare(s: Sodium, keys: SigningKeys, master: Uint8Array, ownerId: string, id: string, kind: ShareKind, name: string, shareKey: Uint8Array) {
   await ensureContacts(); // an owner has a contacts document from now on (contacts.ts loadContacts)
   const nameEnc = encryptShareName(s, name, shareKey, id, 1);
-  const r: Roster = { shareId: id, ownerId, kind, seq: 1, epoch: 1, nameHash: hash32(s, nameEnc), members: [], links: [] };
+  const r: Roster = { shareId: id, ownerId, kind, seq: seqAbove(id, 0), epoch: 1, nameHash: hash32(s, nameEnc), members: [], links: [] };
   await api("POST", "/api/shares", {
     id, kind, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, shareKey, master, id, 1)), ...signRoster(s, keys, r),
   });

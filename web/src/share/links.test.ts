@@ -14,7 +14,7 @@ import { mem, type Me } from "../state";
 import type { Item } from "../items";
 import { TestServer } from "./testserver";
 import { createAlbumLink, createSelectionLink, linkAddress, loadMyLinks, nextRoster, ownerLinkKey, revokeLink, signRoster } from "./linkowner";
-import { addPlanned, forgetShares, loadShares as loadShareStore, planAdd, rotateShareById, ShareError } from "../shares";
+import { addPlanned, forgetShares, loadShares as loadShareStore, noteSeq, planAdd, rotateShareById, ShareError } from "../shares";
 import { forgetContacts } from "../contacts";
 import { forgetSigning } from "../sigkey";
 import { findLink, LinkError, listItems, openLink, originalBytes, previewBytes, thumbsBatch } from "./linkclient";
@@ -172,6 +172,15 @@ describe("album links", () => {
     expect(items.map((i) => i.id).sort()).toEqual([...srv.shares.get(album.id)!.rows.keys()].sort());
     const seen = items.find((i) => i.id === later.id)!;
     expect([seen.orig, seen.meta?.gps]).toEqual([false, undefined]); // places off: no place, no original
+  });
+
+  test("the next roster's seq is above every mark the account keeps for the share, not only above the roster", async () => {
+    const album = { id: "c".repeat(32), name: "Summer" };
+    await createAlbumLink(album, [item()], { days: 30 });
+    const r = decodeRoster(unb64(s, srv.shares.get(album.id)!.roster));
+    expect(nextRoster(r, {}).seq).toBe(r.seq + 1);
+    noteSeq(s, album.id, r.seq + 4); // noted by another device of the account meanwhile
+    expect(nextRoster(r, {}).seq).toBe(r.seq + 5);
   });
 
   test("the owner never signs on top of a roster it didn't sign", async () => {

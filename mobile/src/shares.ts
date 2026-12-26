@@ -8,7 +8,8 @@
 // master key, a member's grant with the X-Wing key computed from it. Members shown are exactly the signed ones.
 //
 // Only the owner signs. Each change of theirs (invite, role, removal, rename, link, new epoch) is a new roster with
-// seq one higher, built from the roster as checked here, with what the server still lists.
+// seq above the roster's and every mark kept (seqAbove), built from the roster as checked here, with what the server
+// still lists.
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
   checkRoster, decryptShareName, encodeRoster, encryptShareName, hash32, newShareKey, openGrant, openOwnShareKey, RosterError, ROLE,
@@ -204,6 +205,14 @@ function noteSeen(list: { id: string; roster?: { seq: number } }[]) {
     new File(SEEN_DIR(), `${seen.owner}.json`).write(JSON.stringify(seen.seqs)).catch(() => {});
   } catch { /* this run only */ }
 }
+/** The seq the owner signs next: one above the roster's and above every mark this phone or the account keeps for the
+ *  share (section 2.7), so no device of the account takes the new roster for a rollback, also after a restore put an
+ *  older roster on the server. */
+export function seqAbove(id: string, seq: number): number {
+  return Math.max(seq, seen?.seqs[id] ?? 0, notedRosterSeq(id)) + 1;
+}
+/** The next seq for a change to a checked share of this owner. */
+export const nextSeq = (sh: Pick<Share, "id" | "roster">): number => seqAbove(sh.id, sh.roster!.seq);
 /** The owner's own change went through with this seq: an older roster from the server is a rollback from now on (the
  *  list loaded next could already be one). */
 export function noteSigned(shareId: string, seq: number) { noteSeen([{ id: shareId, roster: { seq } }]); }
@@ -273,7 +282,7 @@ export function baseOf(sh: Share): { members: RosterMember[]; links: RosterLink[
   return { members: sh.roster.members.filter((m) => listed.has(m.userId)), links: sh.roster.links.filter((l) => links.has(l.linkId)) };
 }
 
-/** Signs a roster one seq above the share's, with what the change gives. */
+/** Signs a roster at the seq given (nextSeq: above the share's and every mark kept), with what the change gives. */
 export function signRoster(s: Sodium, u: Unlock, sh: Pick<Share, "id" | "kind">, r: { seq: number; epoch: number; nameEnc: Uint8Array; members: RosterMember[]; links: RosterLink[] }): { roster: string; roster_sig: string } {
   u.check();
   const p = encodeRoster({ shareId: sh.id, ownerId: u.me.user.id, kind: sh.kind, seq: r.seq, epoch: r.epoch, nameHash: hash32(s, r.nameEnc), members: sortById(r.members, (m) => m.userId), links: sortById(r.links, (l) => l.linkId) });
@@ -303,7 +312,7 @@ export async function createShare(id: string, kind: ShareKind, name: string): Pr
   const key = newShareKey(s);
   try {
     const nameEnc = encryptShareName(s, name, key, id, 1);
-    const r = signRoster(s, u, { id, kind }, { seq: 1, epoch: 1, nameEnc, members: [], links: [] });
+    const r = signRoster(s, u, { id, kind }, { seq: seqAbove(id, 0), epoch: 1, nameEnc, members: [], links: [] });
     await api("POST", "/api/shares", { id, kind, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, key, u.masterKey, id, 1)), ...r });
   } finally {
     s.memzero(key);
@@ -345,9 +354,10 @@ export async function invite(shareId: string, f: Found, role: "view" | "add"): P
   const grant = sealGrant(s, key, id.kemPubkey, sh.id, id.userId, sh.epoch);
   const b = baseOf(sh);
   const members = [...b.members, { userId: id.userId, fp: id.fp, grantHash: hash32(s, grant), role: roleOf(role) }];
-  const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members, links: b.links });
+  const seq = nextSeq(sh);
+  const r = signRoster(s, u, sh, { seq, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members, links: b.links });
   await api("POST", `/api/shares/${sh.id}/members`, { user_id: id.userId, grant: b64(s, grant), ...r });
-  noteSigned(sh.id, sh.roster!.seq + 1);
+  noteSigned(sh.id, seq);
 }
 
 /** A new roster with the same members and links, changed by f (a role, the name). */
@@ -359,9 +369,10 @@ async function patchRoster(shareId: string, f: (b: { members: RosterMember[]; li
   const b = baseOf(sh);
   f(b);
   const nameEnc = newName === undefined ? unb64(s, sh.raw.name_enc) : encryptShareName(s, newName, key, sh.id, sh.epoch);
-  const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc, members: b.members, links: b.links });
+  const seq = nextSeq(sh);
+  const r = signRoster(s, u, sh, { seq, epoch: sh.epoch, nameEnc, members: b.members, links: b.links });
   await api("PATCH", `/api/shares/${sh.id}`, newName === undefined ? r : { name_enc: b64(s, nameEnc), ...r });
-  noteSigned(sh.id, sh.roster!.seq + 1);
+  noteSigned(sh.id, seq);
 }
 
 export const setRole = (shareId: string, userId: string, role: "view" | "add") =>
@@ -377,9 +388,10 @@ export async function removeMember(shareId: string, userId: string): Promise<voi
   const u = currentUnlock();
   const s = await getSodium();
   const b = baseOf(sh);
-  const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members.filter((m) => m.userId !== userId), links: b.links });
+  const seq = nextSeq(sh);
+  const r = signRoster(s, u, sh, { seq, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members.filter((m) => m.userId !== userId), links: b.links });
   await api("DELETE", `/api/shares/${sh.id}/members/${checkedId(userId)}`, r);
-  noteSigned(sh.id, sh.roster!.seq + 1);
+  noteSigned(sh.id, seq);
 }
 
 /** Stop sharing: members, their photos in it and the links go; the album stays the owner's, private. */

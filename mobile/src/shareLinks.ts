@@ -12,7 +12,7 @@ import { openOwnerCopy, wrapOwnerCopy } from "./linkOwnerCopy";
 import { hash32, type RosterLink } from "@crypto/share";
 import { api, server } from "./api";
 import { currentUnlock } from "./unlock";
-import { baseOf, createShare, freshShare, noteSigned, signRoster, type LinkView, type Share } from "./shares";
+import { baseOf, createShare, freshShare, nextSeq, noteSigned, signRoster, type LinkView, type Share } from "./shares";
 import { addRows, planAdd } from "./shareAdd";
 import type { Item } from "./library";
 import { away } from "./autolock";
@@ -51,14 +51,15 @@ export async function makeLink(shareId: string, expiry: Expiry, password?: strin
     const exp = expiresAt(expiry);
     const b = baseOf(sh);
     const link: RosterLink = { linkId: lid, keyHash: hash32(s, wrapped), expiresAt: exp, hasPassword: !!pw };
-    const r = signRoster(s, u, sh, { seq: sh.roster.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members, links: [...b.links, link] });
+    const seq = nextSeq(sh);
+    const r = signRoster(s, u, sh, { seq, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members, links: [...b.links, link] });
     await api("POST", `/api/shares/${sh.id}/links`, {
       id: lid, lookup: b64(s, linkLookup(s, f)), access: b64(s, linkAccess(s, kl)), kdf, wrapped_key: b64(s, wrapped),
       // a password link's copy holds K_L next to f (never the password): a new epoch re-wraps it without asking; without
       // a password f alone (K_L comes from f). The web makes the same (linkOwnerCopy.ts)
       owner_copy: b64(s, wrapOwnerCopy(s, f, pw ? kl : null, u.masterKey, lid)), expires_at: exp, ...r,
     });
-    noteSigned(sh.id, sh.roster.seq + 1);
+    noteSigned(sh.id, seq);
     return linkUrl(s, linkOrigin(server()), f);
   } finally {
     s.memzero(kl);
@@ -98,9 +99,10 @@ export async function revokeLinkOnly(sh: Share, linkId: string): Promise<void> {
   const s = await getSodium();
   const b = baseOf(sh);
   if (sh.kind === "selection" && b.links.length <= 1) { await api("DELETE", `/api/shares/${sh.id}/links/${linkId}`, {}); return; }
-  const r = signRoster(s, u, sh, { seq: sh.roster!.seq + 1, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members, links: b.links.filter((l) => l.linkId !== linkId) });
+  const seq = nextSeq(sh);
+  const r = signRoster(s, u, sh, { seq, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members, links: b.links.filter((l) => l.linkId !== linkId) });
   await api("DELETE", `/api/shares/${sh.id}/links/${linkId}`, r);
-  noteSigned(sh.id, sh.roster!.seq + 1);
+  noteSigned(sh.id, seq);
 }
 
 /** Revokes a link, then makes the album's new key (its holders had the old one). */

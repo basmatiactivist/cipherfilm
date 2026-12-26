@@ -150,7 +150,7 @@ export class FakeServer {
       sh.members.delete(m[1]);
       for (const [id, r] of sh.rows) if (r.added_by === m[1]) sh.rows.delete(id);
       sh.needs_rotation = true;
-      if (owner && body) { sh.roster = body.roster; sh.roster_sig = body.roster_sig; sh.seq++; }
+      if (owner && body) { sh.roster = body.roster; sh.roster_sig = body.roster_sig; sh.seq = decodeRoster(unb64(this.s, body.roster)).seq; }
       return json(204);
     }
     if (rest === "/items" && method === "GET") return json(200, { items: [...sh.rows.values()] });

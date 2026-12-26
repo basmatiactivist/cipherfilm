@@ -110,6 +110,10 @@ function seqStore(s: Sodium): { name: string; m: Record<string, number> } {
  *  account's mark is in its contacts document (contacts.ts), so a new browser, or this one after sign-out, refuses
  *  an older roster too. */
 export const seenSeq = (s: Sodium, id: string) => Math.max(seqStore(s).m[id] ?? 0, notedRosterSeq(id));
+/** The seq the owner signs next: one above the roster's and above every mark this browser or the account keeps for
+ *  the share (§2.7), so no device of the account takes the new roster for a rollback, also after a restore put an
+ *  older roster on the server. The marks as loaded with the shares (seenSeq) and noted since. */
+export const seqAbove = (id: string, seq: number): number => Math.max(seq, seqs?.m[id] ?? 0, pendingSeqs[id] ?? 0, notedRosterSeq(id)) + 1;
 let pendingSeqs: Record<string, number> = {};
 let flushingSeqs: Promise<void> | null = null;
 /** Resolves once the roster seqs noted so far are in the account's document (or failed to get there). */
@@ -335,8 +339,8 @@ export const shareItemsNow = (id: string): Item[] | null => items.get(id)?.sync.
 
 // ---- the roster the owner signs at every change ----
 
-/** The roster after a change, from the one signed last: seq one up from the signed roster's (never the server's word
- *  for it), the members and links the server lists now (a member who left is in the last one until the next is
+/** The roster after a change, from the one signed last: seq one up from the signed roster's and every mark kept
+ *  (seqAbove; never the server's word for it), the members and links the server lists now (a member who left is in the last one until the next is
  *  signed), the change applied. Used by WP5 for links. */
 export function nextRoster(share: Share, change: { members?: RosterMember[]; links?: RosterLink[]; nameEnc?: Uint8Array; epoch?: number } = {}, s?: Sodium): Roster {
   if (!share.roster || share.state !== "owner") throw new ShareError("Only the album's owner can change it.");
@@ -345,7 +349,7 @@ export function nextRoster(share: Share, change: { members?: RosterMember[]; lin
   if (change.nameEnc && !s) throw new Error("sodium needed");
   return {
     ...share.roster,
-    seq: share.roster.seq + 1,
+    seq: seqAbove(share.id, share.roster.seq),
     epoch: change.epoch ?? share.epoch,
     nameHash: change.nameEnc ? hash32(s!, change.nameEnc) : share.roster.nameHash,
     members: change.members ?? share.roster.members.filter((m) => listed.has(m.userId)),
@@ -375,7 +379,7 @@ export async function createShare(album: { id: string; name: string }): Promise<
   const k = newShareKey(s);
   try {
     const nameEnc = encryptShareName(s, album.name, k, album.id, 1);
-    const roster: Roster = { shareId: album.id, ownerId: self, kind: "album", seq: 1, epoch: 1, nameHash: hash32(s, nameEnc), members: [], links: [] };
+    const roster: Roster = { shareId: album.id, ownerId: self, kind: "album", seq: seqAbove(album.id, 0), epoch: 1, nameHash: hash32(s, nameEnc), members: [], links: [] };
     await api("POST", "/api/shares", { id: album.id, kind: "album", name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, k, master, album.id, 1)), ...signedRoster(s, roster) });
   } finally {
     s.memzero(k);

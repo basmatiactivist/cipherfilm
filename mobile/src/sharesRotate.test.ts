@@ -7,7 +7,8 @@ vi.mock("expo-file-system", () => {
   class Entry { exists = false; constructor(..._: unknown[]) {} create() {} delete() {} write() { return Promise.resolve(); } textSync() { return ""; } bytesSync() { return new Uint8Array(0); } }
   return { Directory: Entry, File: Entry, Paths: { document: "doc", cache: "cache" } };
 });
-vi.mock("./session", () => ({ onWipe: () => {}, onOwnSignOut: () => {}, onSignOut: () => {}, session: () => ({}), passwordProof: async () => "", refreshMe: async () => null }));
+const signOuts = vi.hoisted(() => [] as (() => void)[]); // what this phone keeps per account (the seqs seen) goes at each test's start
+vi.mock("./session", () => ({ onWipe: () => {}, onOwnSignOut: (f: () => void) => { signOuts.push(f); }, onSignOut: () => {}, session: () => ({}), passwordProof: async () => "", refreshMe: async () => null }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: { base64: () => "" } }));
 vi.mock("./library", () => ({ thumbBytes: async () => new Uint8Array(0) }));
 vi.mock("react-native", () => ({ Share: { share: async () => ({}) }, AppState: { addEventListener: () => ({ remove() {} }) } }));
@@ -22,13 +23,17 @@ vi.mock("./unlock", () => ({ currentUnlock: () => viewer.unlock }));
 vi.mock("./sharesStore", () => ({ refreshShares: async () => { fake.refreshes++; return [fake.open()]; }, sharesNow: () => null }));
 vi.mock("./shares", async (orig) => ({ ...(await orig<typeof import("./shares")>()), freshShare: async () => fake.open() }));
 // the real list load (loadShares) for the seq this phone keeps: contacts and the store's id stood in for
-vi.mock("./contacts", async (orig) => ({ ...(await orig<typeof import("./contacts")>()), loadContacts: async () => (await import("@crypto/contacts")).emptyContacts(), pinNew: async () => {} }));
+const marks = vi.hoisted(() => ({ m: {} as Record<string, number> })); // the account's roster marks (contacts document)
+vi.mock("./contacts", async (orig) => ({
+  ...(await orig<typeof import("./contacts")>()), loadContacts: async () => (await import("@crypto/contacts")).emptyContacts(), pinNew: async () => {},
+  notedRosterSeq: (id: string) => marks.m[id] ?? 0, noteRosterSeqsInContacts: async () => {},
+}));
 vi.mock("@crypto/item", async (orig) => ({ ...(await orig<typeof import("@crypto/item")>()), accountKeyPair: () => ({ pk: new Uint8Array(32).fill(7), sk: new Uint8Array(32) }) }));
 
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL } from "@crypto/sign";
 import { kemKeyPair } from "@crypto/sealed";
-import { encryptShareName, hash32, newShareKey, openOwnShareKey, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
+import { decodeRoster, encryptShareName, hash32, newShareKey, openOwnShareKey, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
 import { emptyContacts, type PublicKeys } from "@crypto/contacts";
 import { ApiError } from "./api";
 import { loadShares, openShare, setRole, signRoster, type Ctx, type RawShare } from "./shares";
@@ -161,6 +166,8 @@ beforeEach(() => {
   viewer = owner;
   rotationDropped.rows = 0;
   items.clear();
+  marks.m = {};
+  for (const f of signOuts) f();
 });
 
 describe("the new key (section 3.8)", () => {
@@ -244,5 +251,28 @@ describe("the seq the owner's own change signed (no rollback right after it)", (
     Object.assign(fake, old); // and rolled back before any load saw seq 3
     const [sh] = await loadShares();
     expect(sh.problem).toBe("unverified");
+  });
+});
+
+describe("the seq the owner signs: above every mark the account keeps (a restore put an older roster back)", () => {
+  const seqOf = (b: { roster: string }) => decodeRoster(unb64(s, b.roster)).seq;
+  it("a role change signs one above the account's mark, not one above the roster", async () => {
+    marks.m[SHARE] = 9; // the roster on the server is seq 2
+    await setRole(SHARE, member.id, "view");
+    const patch = fake.calls.find((c) => c.method === "PATCH")!;
+    expect(seqOf(patch.body)).toBe(10);
+  });
+  it("without a higher mark: one above the roster", async () => {
+    marks.m[SHARE] = 1;
+    await setRole(SHARE, member.id, "view");
+    expect(seqOf(fake.calls.find((c) => c.method === "PATCH")!.body)).toBe(3);
+  });
+  it("the new key's roster too", async () => {
+    marks.m[SHARE] = 20;
+    fake.needs = true;
+    row(1);
+    expect(await rotate(SHARE)).toBe(true);
+    const commit = fake.calls.find((c) => c.path.endsWith("/rotate/commit"))!;
+    expect(seqOf(commit.body)).toBe(21);
   });
 });

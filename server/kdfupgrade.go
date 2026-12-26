@@ -27,6 +27,10 @@ import (
 // the sign-in was checked against (a password change or recovery meanwhile wins). The master key stays the same; only
 // its wrap under the password changes, the recovery wrap is untouched.
 //
+// The account's other devices get no notice of its own: the sign-in that brought it is shown to them already ("New
+// sign-in"), the password stays the same for the person, and a notice of a new kind would be dropped by the apps of
+// 2.15.0 and before, which keep only kinds they know.
+//
 // The server cannot check that the new proof comes from the same password: someone with the full sign-in proof could
 // set a different one this way. That grants nothing new: the same proof is all a password change takes
 // (POST /api/auth/password). The raise is in the activity log.
@@ -34,6 +38,9 @@ import (
 const (
 	raiseTTL = 5 * time.Minute
 	raiseMax = 10000 // open raises on the server at once
+	// the settings new accounts get (web/src/crypto/kdf.ts DEFAULT_KDF): a raise goes to these and no further, so it
+	// can't be used to set settings so costly that a phone with little memory can no longer sign in
+	defaultOps, defaultMem = 3, 64 << 20
 )
 
 // kdfRaise is a raise the sign-in authorised: the account's proof hash and settings it was checked against, the new
@@ -43,6 +50,9 @@ type kdfRaise struct {
 	newKDF                string
 	authSum               [32]byte
 	expires               time.Time
+	// the sign-in checked a second step (two-step sign-in was on): without one, the raise is finished only while
+	// two-step sign-in is still off, as a password change is (changePassword)
+	checked bool
 }
 
 type raiseStore struct {
@@ -81,14 +91,18 @@ func (p *raiseStore) take(sessionHash string, now time.Time) *kdfRaise {
 	return x
 }
 
-// stronger: b costs at least as much as a in time and memory, and more in one of them.
-func stronger(b, a kdfParams) bool {
-	return b.Ops >= a.Ops && b.Mem >= a.Mem && (b.Ops > a.Ops || b.Mem > a.Mem)
+// raisedTo is what settings a raise of cur may set: the default where cur is weaker, cur's own where it is stronger.
+// ok is false when cur isn't below the default (nothing to raise).
+func raisedTo(cur kdfParams) (ops, mem uint32, ok bool) {
+	if cur.Ops >= defaultOps && cur.Mem >= defaultMem {
+		return 0, 0, false
+	}
+	return max(cur.Ops, defaultOps), max(cur.Mem, defaultMem), true
 }
 
 // raiseFor checks a raise sent with a sign-in of u whose password was just found right. nil when none was sent, or
-// when it is not one to leave open (malformed, out of range, not stronger than what the account has): the sign-in goes
-// on as without it, and its answer has no kdf_upgrade.
+// when it is not one to leave open (malformed, the account not below the default, or other settings than exactly
+// raisedTo's, with a salt of its own): the sign-in goes on as without it, and its answer has no kdf_upgrade.
 func raiseFor(u *user, newKDF *kdfParams, newAuth string) *kdfRaise {
 	if newKDF == nil {
 		return nil
@@ -97,11 +111,12 @@ func raiseFor(u *user, newKDF *kdfParams, newAuth string) *kdfRaise {
 	if json.Unmarshal([]byte(u.KDF), &cur) != nil {
 		return nil
 	}
-	if newKDF.validate() != nil || !stronger(*newKDF, cur) || checkLen(newAuth, 32) != nil {
+	ops, mem, ok := raisedTo(cur)
+	if !ok || newKDF.validate() != nil || newKDF.Ops != ops || newKDF.Mem != mem || checkLen(newAuth, 32) != nil {
 		return nil
 	}
 	b, _ := b64.DecodeString(newAuth)
-	return &kdfRaise{userID: u.ID, authHash: u.AuthHash, kdf: u.KDF, newKDF: newKDF.json(), authSum: sha256.Sum256(b)}
+	return &kdfRaise{userID: u.ID, authHash: u.AuthHash, kdf: u.KDF, newKDF: newKDF.json(), authSum: sha256.Sum256(b), checked: u.twoFactor()}
 }
 
 // openRaise leaves the raise a sign-in brought open for the session it started, and says so in the sign-in's answer.
@@ -139,8 +154,10 @@ func (a *App) finishRaise(w http.ResponseWriter, r *http.Request, u *user, s *se
 		fail(w, 400, "invalid request")
 		return
 	}
+	// and, if the sign-in checked no second step, only while two-step sign-in is still off
 	res, err := a.db.Exec(`UPDATE users SET kdf=?, auth_hash=?, wrapped_master_pw=? WHERE id=? AND auth_hash=? AND kdf=? AND status='active'
-		AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=?)`, up.newKDF, ah, req.NewWrappedMasterPW, u.ID, up.authHash, up.kdf, s.IDHash, u.ID)
+		AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=?) AND (? OR `+noSecondStep+`)`,
+		up.newKDF, ah, req.NewWrappedMasterPW, u.ID, up.authHash, up.kdf, s.IDHash, u.ID, up.checked)
 	if err != nil {
 		fail(w, 500, "server error")
 		return

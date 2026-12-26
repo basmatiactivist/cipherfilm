@@ -299,6 +299,17 @@ async function raised(s: Awaited<ReturnType<typeof getSodium>>, email: string, m
   }
 }
 
+/** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
+ *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
+async function postLogin(email: string, auth: string, raise: Raise | null): Promise<Me> {
+  try {
+    return await api<Me>("POST", "/api/auth/login", { email, auth, ...raise?.body });
+  } catch (err) {
+    if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
+    return api<Me>("POST", "/api/auth/login", { email, auth });
+  }
+}
+
 /** Signs in. Returns a code step when the account has two-step sign-in (null when signed in already). An account whose
  *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
 export async function login(email: string, password: string): Promise<CodeStep | null> {
@@ -310,7 +321,7 @@ export async function login(email: string, password: string): Promise<CodeStep |
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await api<Me>("POST", "/api/auth/login", { email: e, auth, ...raise?.body });
+    me = await postLogin(e, auth, raise);
   } catch (err) {
     const pending = pendingToken(err);
     if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw err; }
@@ -418,6 +429,12 @@ export async function checkSession(): Promise<void> {
   if (!sameSession(mem.me, me.user.id, me.session_id)) { replaced(); throw new Error("Signed in elsewhere."); }
 }
 
+/** A password change whose proof no longer fits (the password, or its settings, changed on another device while the
+ *  words were shown): sending it again can't help, it has to start over. */
+export const PASSWORD_CHANGE_ENDED = "Your password or its settings changed on another device meanwhile, so this change can't be saved. Nothing was changed. Start the password change again.";
+/** The password changed, but an older server kept the old recovery key: the words shown don't work. */
+export const KEY_NOT_KEPT = "Your password was changed, but this server kept your old recovery key, so the words shown don't work. Make a new recovery key under Account.";
+
 /** Changes the password, and makes a new recovery key with it: the key is shown first (PendingKey), and commit()
  *  stores both at once, with the second step while two-step sign-in is on. Until then the old password and the old
  *  recovery key keep working; after, the old recovery key no longer does, whoever made it. */
@@ -439,14 +456,27 @@ export async function changePassword(current: string, next: string): Promise<Pen
     }
   };
   let done = false;
+  let notKept = false; // stored, but the old recovery key kept: said again on every Continue
   return pendingKey(kit.words, me.user.email, async (second) => {
-    if (done) return;
-    const r = await api<{ recovery_key_replaced?: boolean }>("POST", "/api/auth/password", { current_auth: auth, ...ch,
-      new_wrapped_master_recovery: kit.wrapped_master_recovery, new_recovery_verifier: kit.recovery_verifier, ...stepFields(second) });
+    if (done) { if (notKept) throw new Error(KEY_NOT_KEPT); return; }
+    let r: { recovery_key_replaced?: boolean };
+    try {
+      r = await api<{ recovery_key_replaced?: boolean }>("POST", "/api/auth/password", { current_auth: auth, ...ch,
+        new_wrapped_master_recovery: kit.wrapped_master_recovery, new_recovery_verifier: kit.recovery_verifier, ...stepFields(second) });
+    } catch (e) {
+      // changed on another device (409), or the proof no longer fits (403 without a second step's code): the current
+      // settings are fetched for the next attempt, which starts over with the password
+      if (e instanceof ApiError && (e.status === 409 || (e.status === 403 && !e.code))) {
+        await api<Me>("GET", "/api/me").then((f) => { if (f.user?.id === me.user.id) settled(f.kdf, f.wrapped_master_pw); }, () => {});
+        throw new Error(PASSWORD_CHANGE_ENDED);
+      }
+      throw e;
+    }
     done = true;
     settled(ch.new_kdf, ch.new_wrapped_master_pw);
     if (r?.recovery_key_replaced !== true) {
-      throw new Error("Your password was changed, but this server kept your old recovery key, so the words shown don't work. Make a new recovery key under Account.");
+      notKept = true;
+      throw new Error(KEY_NOT_KEPT);
     }
   }, async (e) => {
     // refused (nothing was stored), or stored but the old recovery key kept: as it is

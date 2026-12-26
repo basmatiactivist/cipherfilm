@@ -355,6 +355,17 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
   };
 }
 
+/** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
+ *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
+async function postLogin(email: string, auth: string, raise: Raise | null): Promise<Me> {
+  try {
+    return await api<Me>("POST", "/api/auth/login", { email, auth, ...raise?.body });
+  } catch (err) {
+    if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
+    return api<Me>("POST", "/api/auth/login", { email, auth });
+  }
+}
+
 /** Signs in; returns a code step when the account has two-step sign-in (null when already signed in). An account whose
  *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
 export const login = (email: string, password: string): Promise<CodeStep | null> => unlocking(() => loginNow(email, password));
@@ -367,7 +378,7 @@ async function loginNow(email: string, password: string): Promise<CodeStep | nul
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await api<Me>("POST", "/api/auth/login", { email: e, auth, ...raise?.body });
+    me = await postLogin(e, auth, raise);
   } catch (err) {
     const pending = pendingToken(err);
     if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw err; }

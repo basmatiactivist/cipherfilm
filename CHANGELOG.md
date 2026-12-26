@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-26
+
+**Before updating the server:** update every Android app of your accounts to 2.16.0 (at least 2.15.0). The server now
+refuses photos and index entries sealed the old way, so Android apps older than 2.15.0 can no longer back up.
+
 ### Added
 - Android: after a backup or an upload from the phone, Photos and the Backup screen suggest Free up space with a
   quiet card, because photos left in the phone's gallery aren't protected by Cipherfilm. Not now hides it for a

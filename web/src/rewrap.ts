@@ -66,6 +66,7 @@ async function drain(mine: number) {
             await api("POST", `/api/items/${j.id}/rewrap`, { wrapped_item_key: b64(s, w) });
             failures = 0;
           } catch (e) {
+            if (e instanceof ApiError && e.code === "old_android_apps") { giveUp(); return; } // the server knows of an older Android app
             if (e instanceof ApiError && (e.status === 409 || e.status === 404)) { failures = 0; continue; } // moved already, or gone
             if (e instanceof ApiError && (e.status === 400 || e.status === 413)) { giveUp(); return; } // an older server, or full
             if (++failures >= RESEAL_MAX_FAILURES) { giveUp(); return; } // offline: at the next unlock

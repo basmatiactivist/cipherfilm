@@ -75,6 +75,7 @@ async function drain(mine: number) {
           try {
             await api("POST", `/api/items/${j.id}/rewrap`, { wrapped_item_key: wb });
           } catch (e) {
+            if (!mine1 && e instanceof ApiError && e.code === "old_android_apps") { noV3 = true; continue; } // the server knows of an older Android app
             if (e instanceof ApiError && e.status === 409) { failures = 0; missing = 0; continue; } // moved already
             if (e instanceof ApiError && e.status === 404) { // gone, or a server that can't do it
               failures = 0;

@@ -786,6 +786,12 @@ func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *
 		writeJSON(w, 409, map[string]string{"error": "not_sealed", "code": "not_sealed"})
 		return
 	}
+	// a version-3 key can't be opened by Android apps before 2.15.0: while one of the account's is signed in (or one
+	// that never said its version), the server refuses, whatever the client believes (docs/CRYPTO.md §3)
+	if nk[0] == 0x03 && a.oldAndroidApps(u.ID) {
+		writeJSON(w, 409, map[string]string{"error": "an older Android app is signed in", "code": "old_android_apps"})
+		return
+	}
 	// the key counts toward the storage limit as at finalize: a version-1 key is smaller (nothing reserved), a
 	// version-3 one larger
 	grow := int64(len(req.WrappedItemKey) - len(old))

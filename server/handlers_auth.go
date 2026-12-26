@@ -23,6 +23,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("POST /api/auth/logout", a.auth(false, a.logout))
 	m.HandleFunc("GET /api/me", a.auth(false, a.me))
 	m.HandleFunc("POST /api/auth/password", a.auth(false, a.changePassword))
+	m.HandleFunc("POST /api/auth/kdf-upgrade", a.auth(false, a.finishRaise))
 	m.HandleFunc("DELETE /api/me", a.auth(false, a.deleteMe))
 	m.HandleFunc("POST /api/auth/recovery-key", a.auth(false, a.newRecoveryKey))
 	m.HandleFunc("GET /api/me/usage", a.auth(false, a.usage))
@@ -178,6 +179,10 @@ func (a *App) authParams(w http.ResponseWriter, r *http.Request) {
 type loginReq struct {
 	Email string `json:"email"`
 	Auth  string `json:"auth"`
+	// optional: stronger settings for the password hash, and the proof derived with them from the same password, sent
+	// by the client when the account's are below the default (kdfupgrade.go)
+	NewKDF  *kdfParams `json:"new_kdf"`
+	NewAuth string     `json:"new_auth"`
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
@@ -237,9 +242,12 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at.success()
+	// a raise of the password hash's settings sent with it goes on with the sign-in: left open for the session it
+	// starts, at once or, with two-step sign-in, once the second step is right (kdfupgrade.go)
+	up := raiseFor(u, req.NewKDF, req.NewAuth)
 	// two-step sign-in: no session and none of the account's keys yet, only a token for the code step (twofactor.go)
 	if u.twoFactor() {
-		a.startPending(w, r, u)
+		a.startPending(w, r, u, up)
 		return
 	}
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
@@ -252,7 +260,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.noticeSignIn(u, ss, r)
-	writeJSON(w, 200, a.sessionBundle(u, ss))
+	writeJSON(w, 200, a.openRaise(a.sessionBundle(u, ss), up, ss))
 }
 
 // failBusy answers a credential check that could not get its turn (or whose client has gone).
@@ -298,12 +306,16 @@ func (a *App) putKEMPubkey(w http.ResponseWriter, r *http.Request, u *user, s *s
 // The password change, the recovery key's rotation and deleting the account take, with two-step sign-in on, a second
 // step as well (stepUp): a code (authenticator or recovery) or a passkey's answer to POST /api/me/2fa/passkey.
 type changeReq struct {
-	CurrentAuth        string          `json:"current_auth"`
-	NewAuth            string          `json:"new_auth"`
-	NewKDF             kdfParams       `json:"new_kdf"`
-	NewWrappedMasterPW string          `json:"new_wrapped_master_pw"`
-	Code               string          `json:"code"`
-	Passkey            json.RawMessage `json:"passkey"`
+	CurrentAuth        string    `json:"current_auth"`
+	NewAuth            string    `json:"new_auth"`
+	NewKDF             kdfParams `json:"new_kdf"`
+	NewWrappedMasterPW string    `json:"new_wrapped_master_pw"`
+	// a new recovery key made with the change (both or neither): the master key wrapped under it and its verifier.
+	// Older clients (2.15.0 and before) send neither: their change keeps the recovery key as it is.
+	NewWrappedMasterRec string          `json:"new_wrapped_master_recovery"`
+	NewRecoveryVerifier string          `json:"new_recovery_verifier"`
+	Code                string          `json:"code"`
+	Passkey             json.RawMessage `json:"passkey"`
 }
 
 func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s *session) {
@@ -319,7 +331,9 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	if !a.proofOK(w, r, u, s, at, req.CurrentAuth) {
 		return
 	}
-	if req.NewKDF.validate() != nil || checkLen(req.NewAuth, 32) != nil || checkLen(req.NewWrappedMasterPW, wrappedLen) != nil {
+	newKey := req.NewWrappedMasterRec != "" || req.NewRecoveryVerifier != ""
+	if req.NewKDF.validate() != nil || checkLen(req.NewAuth, 32) != nil || checkLen(req.NewWrappedMasterPW, wrappedLen) != nil ||
+		(newKey && (checkLen(req.NewWrappedMasterRec, wrappedLen) != nil || checkLen(req.NewRecoveryVerifier, 32) != nil)) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -331,6 +345,13 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		fail(w, 400, "invalid request")
 		return
 	}
+	var rh string
+	if newKey {
+		if rh, err = hashSecret(req.NewRecoveryVerifier); err != nil {
+			fail(w, 400, "invalid request")
+			return
+		}
+	}
 	// the other devices learn they were signed out on purpose and delete what they keep (as from Account › Devices)
 	others := a.toRevoke(`user_id=? AND id_hash<>?`, u.ID, s.IDHash)
 	tx, err := a.db.BeginTx(r.Context(), nil)
@@ -339,8 +360,8 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	defer tx.Rollback()
-	// a recovery key made from another session is not replaced by a password change (the client can't make a new one
-	// without asking the person to keep it): whoever made it could use it to take the account back
+	// a recovery key made from another session outlasts a password change that brings no new one (an older client,
+	// 2.15.0 and before): whoever made it could use it to take the account back
 	var keyBy, keyOn string
 	if err := tx.QueryRow(`SELECT recovery_made_by, recovery_made_on FROM users WHERE id=?`, u.ID).Scan(&keyBy, &keyOn); err != nil {
 		fail(w, 500, "server error")
@@ -362,6 +383,14 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		}
 		return
 	}
+	// the new recovery key, with the password: the old key stops working, and the new one is this device's
+	if newKey {
+		if _, err := tx.Exec(`UPDATE users SET wrapped_master_recovery=?, recovery_hash=?, recovery_made_by=?, recovery_made_on=? WHERE id=?`,
+			req.NewWrappedMasterRec, rh, s.Pub, deviceName(r), u.ID); err != nil {
+			fail(w, 500, "server error")
+			return
+		}
+	}
 	// sign out every other session
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=? AND id_hash<>?`, u.ID, s.IDHash); err != nil {
 		fail(w, 500, "server error")
@@ -373,7 +402,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	}
 	at.success()
 	a.revokeLater(others)
-	a.revokeTickets(u.ID)
+	a.revokeTickets(u.ID)                              // recoveries opened with the old recovery key, or for the old password, end
 	a.dropInvitesOf(u.ID, `created_session<>?`, s.Pub) // the other sessions just ended
 	// the pending sign-ins were issued for the old password. The account's code count stays: the session changing the
 	// password may be the one guessing codes, and must not get a fresh budget with every change it makes
@@ -382,13 +411,20 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	if nu, err := a.userByID(u.ID); err == nil {
 		a.setDevice(w, nu) // the old device cookie is bound to the old password hash
 	}
-	// so this device, the only one still signed in, is told again (whether or not it saw or dismissed the first notice)
-	// where the recovery key that still works was made, and the person can make a new one if that wasn't them
-	elsewhere := keyBy != "" && keyBy != s.Pub
+	if newKey {
+		// as for a new recovery key on its own (newRecoveryKey): in the activity log, and told to the account's devices
+		a.audit(u.Email, "made a new recovery key", u.Email, "")
+		a.factorNotice(u, s, r, noticeRecoveryKey)
+	}
+	// without a new key: so this device, the only one still signed in, is told again (whether or not it saw or
+	// dismissed the first notice) where the recovery key that still works was made, and the person can make a new one
+	// if that wasn't them
+	elsewhere := !newKey && keyBy != "" && keyBy != s.Pub
 	if elsewhere {
 		a.notify(u.ID, noticeRecoveryKey, keyOn, keyBy)
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true, "recovery_key_elsewhere": elsewhere})
+	// recovery_key_replaced: the new recovery key was stored (an older server leaves it out: it kept the old key)
+	writeJSON(w, 200, map[string]bool{"ok": true, "recovery_key_elsewhere": elsewhere, "recovery_key_replaced": newKey})
 }
 
 // ---- deleting one's own account ----

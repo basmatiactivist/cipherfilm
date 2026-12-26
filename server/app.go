@@ -60,6 +60,7 @@ type App struct {
 	tickets    sync.Map         // recovery tickets: token hash -> *ticket
 	ticketMu   sync.Mutex       // guards the second-step state of tickets (tries, busy, wa)
 	pending    *pendingStore    // sign-ins waiting for their second step (twofactor.go)
+	raises     *raiseStore      // raises of the password hash's settings left open by a sign-in (kdfupgrade.go)
 	totpAcct   *limiter         // second-step codes per account, short window (twofactor.go)
 	totpDay    *limiter         // second-step codes per account, per day
 	stepDay    *limiter         // step-up codes per account across its sessions, per day (twofactor.go stepSlots)
@@ -153,6 +154,7 @@ func newApp(dataDir string) (*App, error) {
 		loginDev:   newLimiter(15*time.Minute, 20),
 		proofs:     newLimiter(proofWindow, proofsPerSession),
 		pending:    newPendingStore(),
+		raises:     newRaiseStore(),
 		totpAcct:   newLimiter(totpAcctWin, totpAcctMax),
 		totpDay:    newLimiter(24*time.Hour, totpDayMax),
 		stepDay:    newLimiter(24*time.Hour, stepDayMax),

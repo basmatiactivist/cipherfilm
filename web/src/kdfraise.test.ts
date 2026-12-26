@@ -9,6 +9,7 @@ const server = vi.hoisted(() => ({
   offer: true, // the server leaves a raise open (an older server never does)
   failFinish: false,
   twoStep: false,
+  oldServer: false, // 2.15.0: refuses fields it doesn't know
   sentAuth: "",
 }));
 
@@ -24,6 +25,7 @@ vi.mock("./api", async () => {
       const me = () => ({ csrf: "c", session_id: "s", user: { id: "u", email: a.email, role: "user" }, kdf: a.kdf, wrapped_master_pw: a.wrapped_master_pw, wrapped_privkey: a.wrapped_privkey });
       if (path.startsWith("/api/auth/params")) return a.kdf;
       if (path === "/api/auth/login") {
+        if (server.oldServer && ("new_kdf" in body || "new_auth" in body)) throw new real.ApiError(400, "Invalid request.");
         if (body.auth !== a.auth) throw new real.ApiError(401, "Wrong e-mail or password.");
         server.sentAuth = body.new_auth ?? "";
         if (server.twoStep) throw new real.ApiError(401, "Enter a code.", { code: "two_factor_required", pending: "p", totp: true, passkey: false });
@@ -70,7 +72,7 @@ async function account(ops: number, mem: number) {
 const posted = (path: string) => server.calls.filter((c) => c.path === path && c.method === "POST").map((c) => c.body);
 
 describe("raising weak password settings at sign-in", () => {
-  beforeEach(() => { server.calls = []; server.offer = true; server.failFinish = false; server.twoStep = false; server.sentAuth = ""; vi.resetModules(); });
+  beforeEach(() => { server.calls = []; server.offer = true; server.failFinish = false; server.twoStep = false; server.oldServer = false; server.sentAuth = ""; vi.resetModules(); });
 
   it("raises them with the same password and keeps the same master key", async () => {
     const master = await account(2, 32 * MiB);
@@ -139,6 +141,30 @@ describe("raising weak password settings at sign-in", () => {
     expect(posted("/api/auth/kdf-upgrade")).toEqual([]);
     expect(mem.me!.kdf.ops).toBe(2);
     expect(mem.masterKey).toEqual(master);
+  }, 30_000);
+
+  it("a server of 2.15.0 that refuses the raise's fields: signed in without it", async () => {
+    const master = await account(2, 32 * MiB);
+    server.oldServer = true;
+    const auth = await import("./auth");
+    const { mem } = await import("./state");
+    expect(await auth.login("a@x.org", "pass phrase")).toBeNull();
+    const logins = posted("/api/auth/login");
+    expect(logins).toHaveLength(2);
+    expect(Object.keys(logins[1]).sort()).toEqual(["auth", "email"]);
+    expect(logins[1].auth).toBe(logins[0].auth);
+    expect(posted("/api/auth/kdf-upgrade")).toEqual([]);
+    expect(mem.masterKey).toEqual(master);
+    expect(mem.me!.kdf.ops).toBe(2);
+    // a wrong password: the retry's answer is what the person sees, not the 400
+    server.calls = [];
+    await expect(auth.login("a@x.org", "wrong")).rejects.toMatchObject({ status: 401 });
+    expect(posted("/api/auth/login")).toHaveLength(2);
+    // a current server's 401 isn't retried
+    server.oldServer = false;
+    server.calls = [];
+    await expect(auth.login("a@x.org", "wrong")).rejects.toMatchObject({ status: 401 });
+    expect(posted("/api/auth/login")).toHaveLength(1);
   }, 30_000);
 
   it("a raise that doesn't go through never fails the sign-in", async () => {

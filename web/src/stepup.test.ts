@@ -4,7 +4,7 @@ import type { SecondStep } from "./twofactor";
 // Changing the password, making a new recovery key and deleting the account send the second step only when one was
 // given (an account without two-step sign-in, or an older server, gets the same requests as before), and a wrong
 // password shows here before a code is used up. A stand-in server and key material, as in auth.test.ts.
-const server = vi.hoisted(() => ({ calls: [] as { method: string; path: string; body: any }[], oldServer: false }));
+const server = vi.hoisted(() => ({ calls: [] as { method: string; path: string; body: any }[], oldServer: false, refuse: 0, refuseCode: "" }));
 
 vi.mock("./api", async () => {
   const real = await vi.importActual<typeof import("./api")>("./api");
@@ -16,6 +16,7 @@ vi.mock("./api", async () => {
       server.calls.push({ method, path, body });
       if (path === "/api/me" && method === "GET") return { kdf: { ops: 3, mem: 64 << 20 }, wrapped_master_pw: "m1" };
       if (body?.code === "000000") throw new real.ApiError(403, "That code isn't right.", { code: "wrong_code" });
+      if (path === "/api/auth/password" && server.refuse) throw new real.ApiError(server.refuse, "refused", server.refuseCode ? { code: server.refuseCode } : {});
       if (path === "/api/auth/password") return { ok: true, recovery_key_replaced: !server.oldServer };
       return {};
     },
@@ -47,7 +48,7 @@ async function signedIn() {
 const sent = (path: string) => server.calls.filter((c) => c.path === path && c.method !== "GET").map((c) => c.body);
 
 describe("the second step of a credential change", () => {
-  beforeEach(() => { server.calls = []; server.oldServer = false; vi.resetModules(); });
+  beforeEach(() => { server.calls = []; server.oldServer = false; server.refuse = 0; server.refuseCode = ""; vi.resetModules(); });
 
   it("changes the password with nothing, a code or a passkey", async () => {
     const auth = await signedIn();
@@ -87,10 +88,23 @@ describe("the second step of a credential change", () => {
     const { mem } = await import("./state");
     server.oldServer = true;
     const kit = await auth.changePassword("right", "new one");
-    await expect(kit.commit()).rejects.toThrow("kept your old recovery key");
+    await expect(kit.commit()).rejects.toThrow(auth.KEY_NOT_KEPT);
     expect(mem.me!.wrapped_master_pw).toBe("m2"); // the password did change
-    await kit.commit();
+    await expect(kit.commit()).rejects.toThrow(auth.KEY_NOT_KEPT); // said again, never "saved"
     expect(sent("/api/auth/password")).toHaveLength(1);
+  });
+
+  it("a proof that no longer fits ends the change: start again, not Continue", async () => {
+    const auth = await signedIn();
+    for (const [status, code] of [[409, ""], [403, ""]] as const) {
+      server.refuse = status; server.refuseCode = code;
+      const kit = await auth.changePassword("right", "new one");
+      await expect(kit.commit()).rejects.toThrow(auth.PASSWORD_CHANGE_ENDED);
+    }
+    // a wrong second step is not that: the same change can go on
+    server.refuse = 403; server.refuseCode = "wrong_code";
+    const kit = await auth.changePassword("right", "new one");
+    await expect(kit.commit()).rejects.toMatchObject({ code: "wrong_code" });
   });
 
   it("checks the password here first: no request, no code used up", async () => {

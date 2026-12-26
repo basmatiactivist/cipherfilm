@@ -318,8 +318,9 @@ export const shareItemsNow = (id: string): Item[] | null => items.get(id)?.sync.
 
 // ---- the roster the owner signs at every change ----
 
-/** The roster after a change, from the one signed last: seq one up, the members and links the server lists now (a
- *  member who left is in the last one until the next is signed), the change applied. Used by WP5 for links. */
+/** The roster after a change, from the one signed last: seq one up from the signed roster's (never the server's word
+ *  for it), the members and links the server lists now (a member who left is in the last one until the next is
+ *  signed), the change applied. Used by WP5 for links. */
 export function nextRoster(share: Share, change: { members?: RosterMember[]; links?: RosterLink[]; nameEnc?: Uint8Array; epoch?: number } = {}, s?: Sodium): Roster {
   if (!share.roster || share.state !== "owner") throw new ShareError("Only the album's owner can change it.");
   const listed = new Set(share.raw.members.map((m) => m.user_id));
@@ -327,7 +328,7 @@ export function nextRoster(share: Share, change: { members?: RosterMember[]; lin
   if (change.nameEnc && !s) throw new Error("sodium needed");
   return {
     ...share.roster,
-    seq: share.seq + 1,
+    seq: share.roster.seq + 1,
     epoch: change.epoch ?? share.epoch,
     nameHash: change.nameEnc ? hash32(s!, change.nameEnc) : share.roster.nameHash,
     members: change.members ?? share.roster.members.filter((m) => listed.has(m.userId)),

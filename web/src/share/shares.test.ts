@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { b64, getSodium, type Sodium } from "../crypto/sodium";
+import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { segmentCount } from "../crypto/file";
-import { encryptSharedMeta, ROLE, sharedMetaOf, wrapShareItemKey, type Role } from "../crypto/share";
+import { decodeRoster, encryptSharedMeta, ROLE, sharedMetaOf, wrapShareItemKey, type Role } from "../crypto/share";
 import { mem } from "../state";
 import type { Item } from "../items";
 import type { ItemMeta } from "../media";
@@ -242,6 +242,19 @@ describe("the new key after a removal (§3.8)", () => {
     // the removed member has nothing
     srv.as(member);
     expect(await loadShares()).toEqual([]);
+  });
+
+  it("the next roster's seq comes from the signed roster, not from the server's word", async () => {
+    await sharedWithMember(ROLE.view);
+    srv.as(owner);
+    await loadShares();
+    const signed = shareById(ALBUM)!.roster!.seq;
+    srv.shares.get(ALBUM)!.seq = signed + 40; // the server says another seq than the roster it hands out
+    await loadShares();
+    expect(shareById(ALBUM)!.seq).toBe(signed + 40);
+    await setRole(shareById(ALBUM)!, member.id, ROLE.add).catch(() => {});
+    const patch = srv.log.filter((x) => x.method === "PATCH").at(-1)!;
+    expect(decodeRoster(unb64(s, patch.body.roster)).seq).toBe(signed + 1);
   });
 
   it("an add that crosses a new epoch loads the share again and is sent once more", async () => {

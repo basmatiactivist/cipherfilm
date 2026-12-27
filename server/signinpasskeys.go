@@ -529,6 +529,11 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 		refused("wrong_passkey", "that passkey wasn't accepted")
 		return
 	}
+	// an account that must sign in through single sign-on doesn't sign in with a passkey alone (sso.go)
+	if a.ssoRequired(u) {
+		failSSORequired(w, a)
+		return
+	}
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
 	if errors.Is(err, errCredentialsChanged) {
 		refused("passkey_expired", "this sign-in expired; try again")

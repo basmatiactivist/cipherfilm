@@ -11,6 +11,7 @@ import { expired } from "@crypto/rotationDue";
 import { linkKeyFrom, wrapLinkKey } from "@crypto/link";
 import { openOwnerCopy } from "./linkOwnerCopy";
 import { metaDigest, metaVersion } from "@crypto/metaVersion";
+import { commentKey, wrapPrevCommentKey } from "@crypto/comment";
 import { api, ApiError } from "./api";
 import { currentUnlock, type Unlock } from "./unlock";
 import { baseOf, checkedId, freshShare, nextSeq, noteSigned, signRoster, ShareNeedsCheck, type Share } from "./shares";
@@ -173,9 +174,14 @@ export async function rotate(shareId: string): Promise<boolean> {
       const parts = nextEpochParts(s, u, sh, key, epoch);
       const nameEnc = encryptShareName(s, sh.name, key, sh.id, epoch);
       const seq = nextSeq(sh);
+      // the old epoch's comment key under the new one's (section 18): comments written before stay readable
+      const prevWrap = (() => {
+        const a = commentKey(s, old, sh.epoch), b = commentKey(s, key, epoch);
+        try { return b64(s, wrapPrevCommentKey(s, a, b, sh.id, sh.epoch)); } finally { s.memzero(a); s.memzero(b); }
+      })();
       const body = () => ({
         epoch, rotation, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, key, u.masterKey, sh.id, epoch)), grants: parts.grants, links: parts.links,
-        ...signRoster(s, u, sh, { seq, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
+        prev_wrap: prevWrap, ...signRoster(s, u, sh, { seq, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
       });
       for (let i = 0; i < 5; i++) {
         try {

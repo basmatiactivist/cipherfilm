@@ -62,6 +62,15 @@ describe("reports", () => {
     expect(calls[0].body).toEqual({ user_id: A, reason: "spam" });
   });
 
+  it("about a comment carry its id with the album (the text stays encrypted); never a comment without its album", async () => {
+    const C = "e".repeat(32);
+    await report({ userId: A, shareId: S, commentId: C, reason: "harassment" });
+    expect(calls).toEqual([{ method: "POST", path: "/api/reports", body: { user_id: A, share_id: S, comment_id: C, reason: "harassment" } }]);
+    await expect(report({ userId: A, commentId: C, reason: "spam" })).rejects.toThrow();
+    await expect(report({ userId: A, shareId: S, commentId: "../x", reason: "spam" })).rejects.toThrow();
+    expect(calls.length).toBe(1);
+  });
+
   it("need one of the five reasons", async () => {
     expect(REPORT_REASONS).toEqual(["child_safety", "illegal", "harassment", "spam", "other"]);
     expect(REPORT_REASONS.map(reasonLabel)).toEqual(["Sexualises minors", "Abusive or illegal content", "Harassment", "Spam", "Something else"]);

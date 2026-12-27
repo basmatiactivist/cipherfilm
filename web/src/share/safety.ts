@@ -54,9 +54,12 @@ export function cleanNote(t: string): string {
   return Array.from(s).slice(0, MAX_REPORT_TEXT).join("").trim();
 }
 
-export async function report(r: { userId: string; shareId?: string; reason: ReportReason; text: string }): Promise<void> {
+/** A report about a person, optionally about an album they're both in, and optionally one comment of theirs in it
+ *  (commentId needs shareId; the comment stays encrypted, the administrators get only its id). */
+export async function report(r: { userId: string; shareId?: string; commentId?: string; reason: ReportReason; text: string }): Promise<void> {
+  if (r.commentId && !r.shareId) throw new Error("A comment is reported with its album.");
   try {
-    await api("POST", "/api/reports", { user_id: r.userId, ...(r.shareId ? { share_id: r.shareId } : {}), reason: r.reason, text: cleanNote(r.text) });
+    await api("POST", "/api/reports", { user_id: r.userId, ...(r.shareId ? { share_id: r.shareId } : {}), ...(r.commentId ? { comment_id: r.commentId } : {}), reason: r.reason, text: cleanNote(r.text) });
   } catch (e) {
     if (e instanceof ApiError && e.status === 429) throw new Error("You've sent many reports today. Try again tomorrow.");
     if (e instanceof ApiError && e.status === 404) throw new Error("This person isn't in an album with you any more, so they can't be reported from here.");

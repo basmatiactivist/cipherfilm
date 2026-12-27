@@ -42,6 +42,7 @@ import { makeLink, revokeLink } from "./shareLinks";
 import { decryptSharedMeta, encryptSharedMeta, sharedMetaOf } from "@crypto/share";
 import { addRows, KeyRenewing } from "./shareAdd";
 import type { Unlock } from "./unlock";
+import { commentKey, commentKeys, openPrevCommentKey } from "@crypto/comment";
 import type { Item, ItemMeta } from "./library";
 
 let s: Sodium;
@@ -228,6 +229,22 @@ describe("the new key (section 3.8)", () => {
     expect(ids[0]).toMatch(/^[0-9a-f]{32}$/);
     const k2 = fake.ownerKey();
     for (const id of [a, b]) expect(s.memcmp(unwrapShareItemKey(s, unb64(s, fake.rows.get(id)!), k2, SHARE, 2, id), items.get(id)!)).toBe(true);
+  });
+
+  it("the commit carries the old epoch's comment key under the new one's (prev_wrap), so older comments stay readable", async () => {
+    row(1);
+    fake.needs = true;
+    const k1 = fake.ownerKey();
+    expect(await rotate(SHARE)).toBe(true);
+    const commit = fake.calls.find((c) => c.path.endsWith("/rotate/commit"))!;
+    const wrap = unb64(s, commit.body.prev_wrap);
+    expect(wrap.length).toBe(73);
+    const k2 = fake.ownerKey();
+    expect(s.memcmp(openPrevCommentKey(s, wrap, commentKey(s, k2, 2), SHARE, 1), commentKey(s, k1, 1))).toBe(true);
+    expect(() => openPrevCommentKey(s, wrap, commentKey(s, k1, 1), SHARE, 1)).toThrow();
+    // a comment of epoch 1 opens for whoever holds only the key of epoch 2
+    const keys = commentKeys(s, k2, SHARE, 2, new Map([[1, wrap]]));
+    expect(s.memcmp(keys.get(1)!, commentKey(s, k1, 1))).toBe(true);
   });
 
   it("another of the owner's devices starting the new key meanwhile: this one reloads and stops, no error, no retry", async () => {

@@ -4,11 +4,14 @@
 import { b64, unb64, type Sodium } from "../crypto/sodium";
 import { kemKeyPair } from "../crypto/sealed";
 import { identityPayload, possessionMac, sign, signingKeys, SIGN_LABEL } from "../crypto/sign";
+import { verifyComment } from "../crypto/comment";
 import { decodeRoster } from "../crypto/share";
 import type { PublicKeys } from "../crypto/contacts";
 import { accountMe } from "../test-account";
 import { mem, type Me } from "../state";
 import { forgetShares } from "../shares";
+import { forgetComments } from "../comments";
+import { forgetStanding } from "./safety";
 import { forgetContacts } from "../contacts";
 import { forgetSigning } from "../sigkey";
 
@@ -18,6 +21,13 @@ interface Row { id: string; kind: string; size: number; segment_count: number; h
 export interface FakeShare {
   id: string; kind: "album" | "selection"; owner: string; epoch: number; next_epoch: number | null; needs_rotation: boolean; rotation?: string; seq: number; frozen: boolean;
   name_enc: string; owner_wrap: string; roster: string; roster_sig: string; members: Map<string, Member>; rows: Map<string, Row>; staged: Map<string, string>;
+  /** comments and hearts (docs/SHARING.md section 18), each with its change number; removed ones as tombstones */
+  comments?: Map<string, { id: string; item_id: string; author_id: string; epoch: number; ts: number; ct: string; sig: string; created_at: number; rev: number }>;
+  hearts?: Map<string, { item_id: string; user_id: string; at: number; rev: number }>;
+  tombs?: { key: string; rev: number }[];
+  crev?: number;
+  /** epoch -> that epoch's comment key under the next one's (rotate/commit prev_wrap) */
+  chain?: Map<number, string>;
 }
 
 export const hexId = (n: number) => n.toString(16).padStart(32, "0");
@@ -57,6 +67,10 @@ export class FakeServer {
   refuseNextAdd = false;
   /** a server that lies about a new key: never sets needs_rotation (the owner's device must decide on its own) */
   quiet = false;
+  /** who blocked whom (GET /api/me/sharing) */
+  blocks = new Map<string, Set<string>>();
+  /** the server's clock for comments, unix seconds */
+  clock = () => Math.floor(Date.now() / 1000);
   /** members a lying server leaves out of the owner's list while they stay in the share (and keep fetching) */
   hidden = new Set<string>();
   constructor(private s: Sodium) {}
@@ -65,7 +79,7 @@ export class FakeServer {
 
   /** Signs in as the account: everything of the one before leaves memory, as at a sign-out (the device copies stay). */
   as(a: Account) {
-    forgetShares(); forgetContacts(); forgetSigning();
+    forgetShares(); forgetComments(); forgetStanding(); forgetContacts(); forgetSigning();
     this.current = a;
     mem.masterKey = a.master;
     mem.me = { ...a.me };
@@ -120,6 +134,9 @@ export class FakeServer {
       this.published.set(me, { ...cur, sig_pubkey: body.sig_pubkey, identity_sig: body.identity_sig });
       return json(204);
     }
+    if (p === "/api/me/sharing" && method === "GET") {
+      return json(200, { rules_ok: true, blocked: [...(this.blocks.get(me) ?? [])].map((id) => ({ user_id: id, email: this.accounts.get(id)!.email, at: 1 })) });
+    }
     if (p === "/api/users/lookup") {
       const email = url.searchParams.get("email");
       const a = [...this.accounts.values()].find((x) => x.email === email);
@@ -168,6 +185,7 @@ export class FakeServer {
     }
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") { const r = sh.rows.get(m[1])!; r.meta_enc = body.meta_enc; if (body.orig === 0) r.orig = false; this.metaPuts.push({ share: sh.id, item: m[1], orig: body.orig }); return json(204); }
     if ((m = rest.match(/^\/items\/([0-9a-f]{32})$/)) && method === "DELETE") { sh.rows.delete(m[1]); return json(204); }
+    if (rest.startsWith("/comments") || rest.endsWith("/heart")) return this.comments(sh, me, method, rest, url, body);
     if (rest === "/rotate" && method === "POST") { this.startRotation(sh, body.epoch); return json(200, { ok: true, rotation: sh.rotation }); }
     if (rest === "/rotate/items" && method === "GET") return json(200, { items: [...sh.rows.values()].map((r) => ({ id: r.id, key_wrap: r.key_wrap })), next: "" });
     if (rest === "/rotate/items") {
@@ -186,9 +204,55 @@ export class FakeServer {
       sh.name_enc = body.name_enc; sh.owner_wrap = body.owner_wrap;
       for (const [uid, g] of Object.entries(body.grants as Record<string, string>)) sh.members.get(uid)!.grant = g;
       sh.roster = body.roster; sh.roster_sig = body.roster_sig; this.rolesFrom(sh, body.roster);
+      if (body.prev_wrap) (sh.chain ??= new Map()).set(body.epoch - 1, body.prev_wrap);
       return json(204);
     }
     return json(404, { error: "not handled: " + method + " " + p });
+  }
+
+  /** The comment and heart routes, checking what server/comments.go checks that matters here: the caller is the owner
+   *  or joined, the epoch, the author's signature over the place, the comment's delete rights. */
+  private comments(sh: FakeShare, me: string, method: string, rest: string, url: URL, body: any): Response {
+    const owner = sh.owner === me;
+    if (!owner && sh.members.get(me)?.state !== "joined") return json(404, { error: "not found" });
+    const cs = (sh.comments ??= new Map()), hs = (sh.hearts ??= new Map()), tombs = (sh.tombs ??= []);
+    const bump = () => (sh.crev = (sh.crev ?? 0) + 1);
+    let m: RegExpMatchArray | null;
+    if (rest === "/comments" && method === "GET") {
+      const since = Number(url.searchParams.get("since") ?? "0");
+      if (!Number.isInteger(since) || since > (sh.crev ?? 0)) return json(200, { comments: [], hearts: [], removed: [], chain: {}, cursor: "", more: false, reset: true });
+      const blocked = this.blocks.get(me) ?? new Set();
+      return json(200, {
+        comments: [...cs.values()].filter((c) => c.rev > since && !blocked.has(c.author_id)).map(({ rev: _r, ...c }) => c),
+        hearts: [...hs.values()].filter((h) => h.rev > since && !blocked.has(h.user_id)).map(({ rev: _r, ...h }) => h),
+        removed: tombs.filter((t) => t.rev > since).map((t) => t.key),
+        chain: Object.fromEntries(sh.chain ?? []), cursor: String(sh.crev ?? 0), more: false, reset: false,
+      });
+    }
+    if (rest === "/comments" && method === "POST") {
+      if (body.epoch !== sh.epoch || this.refuseNextAdd) { this.refuseNextAdd = false; return json(409, { error: "x", code: "epoch_changed", epoch: sh.epoch }); }
+      if (sh.needs_rotation) return json(409, { error: "x", code: "needs_rotation" });
+      if (body.item_id && !sh.rows.has(body.item_id)) return json(404, { error: "not found" });
+      if (cs.has(body.id)) return json(409, { error: "x", code: "exists" });
+      const place = { shareId: sh.id, epoch: body.epoch, itemId: body.item_id || null, commentId: body.id, authorId: me, ts: body.ts };
+      if (!verifyComment(this.s, unb64(this.s, this.published.get(me)!.sig_pubkey), place, unb64(this.s, body.ct), unb64(this.s, body.sig))) return json(400, { error: "x", code: "signature" });
+      const created_at = this.clock();
+      cs.set(body.id, { id: body.id, item_id: body.item_id ?? "", author_id: me, epoch: body.epoch, ts: body.ts, ct: body.ct, sig: body.sig, created_at, rev: bump() });
+      return json(201, { ok: true, created_at });
+    }
+    if ((m = rest.match(/^\/comments\/([0-9a-f]{32})$/)) && method === "DELETE") {
+      const c = cs.get(m[1]);
+      if (!c || (c.author_id !== me && !owner)) return json(404, { error: "not found" });
+      cs.delete(c.id); tombs.push({ key: "c:" + c.id, rev: bump() });
+      return json(200, { ok: true });
+    }
+    if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/heart$/))) {
+      const key = `${m[1]}:${me}`;
+      if (method === "PUT") { if (!sh.rows.has(m[1])) return json(404, { error: "not found" }); if (!hs.has(key)) hs.set(key, { item_id: m[1], user_id: me, at: this.clock(), rev: bump() }); }
+      else if (hs.delete(key)) tombs.push({ key: "h:" + key, rev: bump() });
+      return json(200, { ok: true });
+    }
+    return json(404, { error: "not handled" });
   }
 
   /** POST …/rotate: a new rotation id, what was staged before goes (as another of the owner's devices starting does). */

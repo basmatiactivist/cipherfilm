@@ -487,6 +487,10 @@ func carrySharing(tx *sql.Tx) error {
 			return err
 		}
 	}
+	// comments and hearts in the shares (comments.go)
+	if err := carryComments(tx); err != nil {
+		return err
+	}
 	// the sharing notices name the other person (actor); older replaced databases have none
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('notices','prev') WHERE name='actor'`).Scan(&cols); err != nil {
 		return err

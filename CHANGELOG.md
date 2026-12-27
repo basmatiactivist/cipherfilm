@@ -24,6 +24,10 @@ version into the GitHub release notes, so a release cannot be published without 
   that off; nothing plays with reduced motion); hover or Live on the web, press and hold on Android plays them again.
   The moving part is its own encrypted item, hidden next to its photo and trashed, restored, deleted and shared with
   it, never with a place you didn't include. Older Android apps show it as a separate short video (docs/MOTION.md).
+- Comments and hearts in shared albums, on the web and Android: everyone in the album can give a photo or video a
+  heart and comment on it or on the album, with a count of new comments. Comments are end-to-end encrypted and signed
+  by their author; one that doesn't check out shows as "couldn't be verified". Authors delete their own, the owner any;
+  blocked people's comments are hidden, and a comment can be reported. Needs the server and the apps of this version.
 
 ### Changed
 - Memories are one row of large cards at the top of the library (web and Android): On this day ("1 year ago"), your

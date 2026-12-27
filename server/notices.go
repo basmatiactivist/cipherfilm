@@ -57,22 +57,25 @@ const (
 	noticeShareJoined  = "share_joined"  // to the owner
 	noticeShareLeft    = "share_left"    // to the owner
 	noticeShareRemoved = "share_removed" // to the removed member
+	// a new comment in a shared album (comments.go): no actor, never a name; one until it is dismissed
+	noticeShareComment = "share_comment"
 )
 
 // the kinds a notice can have (checked here; the table has no CHECK, so a new kind needs no table rebuild)
 var noticeKinds = map[string]bool{noticeSignIn: true, noticeTwoFactorReset: true, noticePasswordUsed: true,
 	noticeTOTPAdded: true, noticeTOTPRemoved: true, noticePasskeyAdded: true, noticePasskeyRemoved: true, noticePasskeyUnlock: true,
 	noticeRecoveryCodes: true, noticeTwoFactorOff: true, noticeRecoveryKey: true,
-	noticeShareInvited: true, noticeShareJoined: true, noticeShareLeft: true, noticeShareRemoved: true}
+	noticeShareInvited: true, noticeShareJoined: true, noticeShareLeft: true, noticeShareRemoved: true, noticeShareComment: true}
 
 // shareKinds are the sharing notices (SQL list). They name another account (actor) and come from what that account
 // does, so they are kept, pruned and listed apart from the others: however many another account causes, they never
 // push out or hide a sign-in, password-used or two-step notice (noticesKept and noticesListed per group).
-const shareKinds = `'share_invited','share_joined','share_left','share_removed'`
+const shareKinds = `'share_invited','share_joined','share_left','share_removed','share_comment'`
 
 // isShareKind: kind is one of shareKinds.
 func isShareKind(kind string) bool {
-	return kind == noticeShareInvited || kind == noticeShareJoined || kind == noticeShareLeft || kind == noticeShareRemoved
+	return kind == noticeShareInvited || kind == noticeShareJoined || kind == noticeShareLeft || kind == noticeShareRemoved ||
+		kind == noticeShareComment
 }
 
 // factorKinds are the notices about the person's own changes to two-step sign-in and the recovery key (SQL list for
@@ -113,6 +116,9 @@ func (a *App) addNoticeBy(userID, kind, device, pub, actor string) int64 {
 	group := `kind NOT IN (` + shareKinds + `)`
 	if isShareKind(kind) {
 		group = `kind IN (` + shareKinds + `)`
+	}
+	// a comment notice names no one (actor "") and comes once until dismissed (notifyComment): not limited per actor
+	if isShareKind(kind) && kind != noticeShareComment {
 		// one other account causes at most actorNoticesPerHour an hour (inviting, removing, inviting again): the
 		// sharing itself still happens, the person just isn't told again and again
 		var n int

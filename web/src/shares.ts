@@ -16,6 +16,7 @@ import {
   wrapOwnShareKey, wrapShareItemKey, type Role, type Roster, type RosterLink, type RosterMember, type ShareKind,
 } from "./crypto/share";
 import { FP_LEN, sign, SIGN_LABEL } from "./crypto/sign";
+import { commentKey, wrapPrevCommentKey } from "./crypto/comment";
 import { kemKeyPair } from "./crypto/sealed";
 import { segmentCount } from "./crypto/file";
 import { metaDigest, metaVersion } from "./crypto/metaVersion";
@@ -683,9 +684,13 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
       return { ...entry, keyHash: hash32(s, w) };
     });
     const roster = nextRoster(share, { epoch: next, nameEnc, members, links: rlinks }, s);
+    // the comments written so far stay readable: the old epoch's comment key goes along under the new one (§18)
+    const oldCk = commentKey(s, old, share.epoch), newCk = commentKey(s, k2, next);
+    let prevWrap: string;
+    try { prevWrap = b64(s, wrapPrevCommentKey(s, oldCk, newCk, share.id, share.epoch)); } finally { s.memzero(oldCk); s.memzero(newCk); }
     const body = {
       epoch: next, rotation, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, k2, master, share.id, next)), grants, links,
-      ...signedRoster(s, roster),
+      prev_wrap: prevWrap, ...signedRoster(s, roster),
     };
     let total = rows.length;
     for (let tries = 0; ; tries++) {

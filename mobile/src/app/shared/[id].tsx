@@ -18,6 +18,8 @@ import { pickToShare } from "../../sharePick";
 import { useSession } from "../../session";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 import type { Item } from "../../library";
+import { CommentsButton, CommentsSheet } from "../../CommentsSheet";
+import { openFor, refreshComments, unreadIn, useCommentsStore } from "../../comments";
 
 const ID = /^[0-9a-f]{32}$/;
 
@@ -34,6 +36,12 @@ export default function SharedAlbum() {
   useEffect(() => { if (!shares) refreshShares().catch(() => {}); }, []);
   useEffect(() => { if (sh && sh.key && sh.state !== "invited") refreshShareItems(sh.id).catch(() => {}); }, [sh?.id, sh?.state, sh?.epoch, !!sh?.key]);
   const [menu, setMenu] = useState(false);
+  // the album's comments: loaded with the album, opened again when its share changes (a new key, members checked anew)
+  const [talk, setTalk] = useState(false);
+  const { entries: commentEntries } = useCommentsStore();
+  const comments = sh ? commentEntries.get(sh.id) ?? null : null;
+  useEffect(() => { if (sh && sh.key && !sh.problem && sh.state !== "invited") refreshComments(sh.id).catch(() => {}); }, [sh?.id, sh?.state, !!sh?.key]);
+  useEffect(() => { if (sh) openFor(sh.id).catch(() => {}); }, [sh]);
   const [adding, setAdding] = useState<Item[] | null>(null);
   const [addMenu, setAddMenu] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -96,6 +104,7 @@ export default function SharedAlbum() {
                 <Menu.Item leadingIcon="upload" title={t("From this phone")} onPress={() => { setAddMenu(false); pickToShare(sh.id).catch(() => {}); }} />
               </Menu>
             ) : null}
+            {!sh.problem && sh.key && comments && !comments.unsupported ? <CommentsButton count={unreadIn(sh.id, me?.user.id ?? "")} onPress={() => setTalk(true)} /> : null}
             <Appbar.Action icon="users" accessibilityLabel={t("People")} onPress={() => router.push({ pathname: "/shared/people", params: { id: sh.id } })} />
             {sh.state === "joined" ? (
               <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={<Appbar.Action icon="more" accessibilityLabel={t("Album options")} onPress={() => setMenu(true)} />}>
@@ -125,6 +134,7 @@ export default function SharedAlbum() {
           },
         }}
       />
+      {!sh.problem && sh.key ? <CommentsSheet share={sh} itemId={null} visible={talk} onClose={() => setTalk(false)} /> : null}
       <Portal>
         <ShareAddDialog visible={!!adding} share={sh} items={adding ?? []} inShare={inShare} onDismiss={() => setAdding(null)}
           onDone={(m) => { setAdding(null); setNote(m); refreshShareItems(sh.id).catch(() => {}); }} />

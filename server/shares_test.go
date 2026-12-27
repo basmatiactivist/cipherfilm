@@ -132,6 +132,7 @@ type mShare struct {
 	members  map[string]*mMember
 	links    map[string]*mLink
 	rot      string // the rotation id of the last start
+	prevWrap string // sent with the next commit as prev_wrap when set (comments_test.go)
 }
 
 func (m *mShare) clone() *mShare {
@@ -342,10 +343,14 @@ func (m *mShare) commit() (int, map[string]any) {
 		x.wrapped = rb(wrappedLen)
 		links[lid] = x.wrapped
 	}
-	code, out := m.owner.c.do("POST", m.path("/rotate/commit"), with(n.signed(), "epoch", n.epoch, "rotation", m.rot, "name_enc", n.name, "owner_wrap", rb(wrappedLen),
-		"grants", grants, "links", links), true)
+	body := with(n.signed(), "epoch", n.epoch, "rotation", m.rot, "name_enc", n.name, "owner_wrap", rb(wrappedLen), "grants", grants, "links", links)
+	if m.prevWrap != "" {
+		body["prev_wrap"] = m.prevWrap
+	}
+	code, out := m.owner.c.do("POST", m.path("/rotate/commit"), body, true)
 	if code == 200 {
 		*m = *n
+		m.prevWrap = ""
 	}
 	return code, out
 }

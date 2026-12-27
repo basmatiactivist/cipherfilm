@@ -26,6 +26,7 @@ import {
 } from "../shares";
 import { blockedInvite } from "./safety";
 import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
+import { AlbumComments, socialFor } from "./comments";
 
 const Lightbox = lazy(() => import("../lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
 const Slideshow = lazy(() => import("../slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
@@ -513,6 +514,10 @@ export function SharedAlbum(p: SharedAlbumProps) {
   // own album photos not in the share (an older app put them in the album): offered, never added without asking
   const missing = useMemo(() => (items && p.library && p.album ? missingFromShare(share, p.album, p.library, items) : []), [items, p.library, p.album, share]);
   const canRemove = (it: Item) => owner || it.addedBy === self;
+  // hearts and comments in the viewer (share/comments.tsx), made once per album so the viewer keeps their state
+  const shareRef = useRef(share);
+  shareRef.current = share;
+  const social = useMemo(() => socialFor(shareRef, p.setNote), [share.id]);
   const removeOne = async (it: Item) => {
     await removeFromShare(share, it.id);
     if (owner) await removeFromAlbum(share.id, it.id).catch(() => {}); // the owner's album and the share stay one list
@@ -558,6 +563,7 @@ export function SharedAlbum(p: SharedAlbumProps) {
             )}
             <div class="row">
               <button class="btn secondary small" onClick={() => setPeople(true)}><Icon name="users" size={18} />{owner ? "People" : "Who's in it"}</button>
+              <AlbumComments share={share} setNote={p.setNote} Dialog={Dialog} />
               {share.canAdd && <button class="btn small" onClick={() => setPicking(true)}><Icon name="plus" size={18} />Add from library</button>}
               {share.canAdd && <button class="btn secondary small" onClick={() => setAdding({ uploads: true })}><Icon name="upload" size={18} />Upload</button>}
               {shown.length > 0 && <button class="btn secondary small" onClick={() => run(async () => { await downloadItems(shown, share.name); p.setNote("Download starting."); })}><Icon name="download" size={18} />Download as ZIP</button>}
@@ -607,7 +613,8 @@ export function SharedAlbum(p: SharedAlbumProps) {
       {lb !== null && shown[lb] && (
         <Lightbox items={shown} index={lb} onIndex={setLb} onClose={() => setLb(null)}
           addedBy={(it) => (it.addedBy === self ? "You" : emails.get(it.addedBy ?? "") ?? "A former member")}
-          canAct={canRemove} action={{ label: "Remove from album", icon: "x", run: removeOne }} onSlideshow={(i) => setShow(shown[i]?.id ?? null)} />
+          canAct={canRemove} action={{ label: "Remove from album", icon: "x", run: removeOne }} onSlideshow={(i) => setShow(shown[i]?.id ?? null)}
+          social={social} />
       )}
       {show !== null && <Slideshow items={shown} start={show} onClose={(last) => { const i = shown.findIndex((x) => x.id === last); if (i >= 0 && lb !== null) setLb(i); setShow(null); }} />}
       {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} onLeft={p.onLeft} />}

@@ -8,9 +8,9 @@ import { AppState } from "react-native";
 import { server } from "./api";
 
 // "notices": a new sign-in or an admin's change for the person to see (notices.ts); "reviews": the custom reviews
-// document (reviews.ts)
-export type Topic = "items" | "trash" | "albums" | "people" | "index" | "notices" | "reviews" | "shares" | "contacts";
-export const ALL: Topic[] = ["items", "trash", "albums", "people", "index", "notices", "reviews", "shares", "contacts"];
+// document (reviews.ts); "comments": comments or hearts in a shared album, or a block or unblock (comments.ts)
+export type Topic = "items" | "trash" | "albums" | "people" | "index" | "notices" | "reviews" | "shares" | "contacts" | "comments";
+export const ALL: Topic[] = ["items", "trash", "albums", "people", "index", "notices", "reviews", "shares", "contacts", "comments"];
 const TOPICS = new Set<string>(ALL);
 
 /** One event of the stream; a heartbeat (a comment line) has the name ":". */
@@ -110,7 +110,7 @@ export function startLive(o: LiveOptions): () => void {
   const poll = (on: boolean) => {
     if (!on || stopped) { if (poller) clearTimeout(poller); poller = null; return; }
     if (poller) return;
-    const tick = () => { poller = setTimeout(tick, pollEvery); o.onChange(["items", "trash", "albums", "shares"]); };
+    const tick = () => { poller = setTimeout(tick, pollEvery); o.onChange(["items", "trash", "albums", "shares", "comments"]); };
     poller = setTimeout(tick, pollEvery);
   };
   const later = () => {

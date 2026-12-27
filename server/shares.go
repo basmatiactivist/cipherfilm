@@ -222,6 +222,9 @@ func migrateSharing(db *sql.DB) error {
 	if err := migrateSafety(db); err != nil { // blocks, reports, the unused sharing rules columns (safety.go)
 		return err
 	}
+	if err := migrateComments(db); err != nil { // comments and hearts in shared albums (comments.go)
+		return err
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -258,6 +261,7 @@ func (a *App) shareRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/shares/{id}/links", a.auth(false, a.createLink))
 	m.HandleFunc("DELETE /api/shares/{id}/links/{lid}", a.auth(false, a.revokeLink))
 	a.safetyRoutes(m)
+	a.commentRoutes(m)
 }
 
 // readJSONMax is readJSON with a larger body cap, for the share requests that carry many rows or a roster.
@@ -1749,6 +1753,8 @@ type commitReq struct {
 	Links     map[string]string `json:"links"`
 	Roster    string            `json:"roster"`
 	RosterSig string            `json:"roster_sig"`
+	// the old epoch's comment key wrapped under the new one (comments.go); absent from apps before comments
+	PrevWrap *string `json:"prev_wrap"`
 }
 
 // rotateCommit swaps everything to the new epoch in one transaction: every row's wrap, every remaining member's grant,
@@ -1759,7 +1765,8 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if !readJSONMax(w, r, &req, 1<<20) {
 		return
 	}
-	if !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil || !idRe.MatchString(req.Rotation) {
+	if !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil || !idRe.MatchString(req.Rotation) ||
+		(req.PrevWrap != nil && checkLen(*req.PrevWrap, wrappedLen) != nil) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -1864,6 +1871,13 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if err := saveRoster(tx, sh, ro, req.Roster, req.RosterSig); err != nil {
 		failRoster(w, err)
 		return
+	}
+	// the chain to the old epoch's comments: its comment key under the new epoch's (comments.go)
+	if req.PrevWrap != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO share_ckeys(share_id,epoch,wrap) VALUES (?,?,?)`, sh.ID, sh.Epoch, *req.PrevWrap); err != nil {
+			fail(w, 500, "server error")
+			return
+		}
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if err := tx.Commit(); err != nil {

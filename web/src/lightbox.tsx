@@ -1,6 +1,7 @@
 import { Icon, type IconName } from "./icons";
 import { textOf } from "./search/content";
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { VNode } from "preact";
 import { Item, fetchOriginal, motionPart } from "./items";
 import { embeddedMotion, mayHoldMotion } from "./motion/web";
 import { MotionImage } from "./motion/ui";
@@ -58,7 +59,10 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
   /** Share from the viewer (library.tsx): by link, and into a shared album; each only where it is allowed */
   share?: { link?: (it: Item) => void; album?: (it: Item) => void };
   /** a slideshow of this list from the photo on screen (slideshow.tsx) */
-  onSlideshow?: (index: number) => void }) {
+  onSlideshow?: (index: number) => void
+  /** a shared album's hearts and comments (share/comments.tsx): Top in the top row (it may open the details), Panel at
+   *  the end of the details */
+  social?: { Top: (q: { item: Item; openInfo: () => void }) => VNode | null; Panel: (q: { item: Item }) => VNode | null } }) {
   const dlg = useRef<HTMLDialogElement>(null);
   const startX = useRef<number | null>(null);
   const it = p.items[p.index];
@@ -138,6 +142,7 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
         {p.onSlideshow && p.items.length > 0 && (
           <button class="lbbtn" aria-label="Slideshow" title="Slideshow (S)" onClick={() => p.onSlideshow!(p.index)}><Icon name="slideshow" /></button>
         )}
+        {p.social && <p.social.Top item={it} openInfo={() => setInfo(true)} />}
         <button class="lbbtn" aria-label="Show info" aria-pressed={info} onClick={() => setInfo((v) => !v)}><Icon name="info" /></button>
         {shareItems.length > 0 && (
           <button class="lbbtn" aria-label="Share" aria-haspopup="menu" aria-expanded={!!shareMenu}
@@ -211,6 +216,7 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
             {p.people && p.onPerson && !it.broken && <PhotoPeople item={it} all={p.people.all} ready={p.people.ready} onPerson={p.onPerson} />}
           </dl>
           <p class="small">Decrypted in your browser. The server never sees these details.</p>
+          {p.social && <p.social.Panel item={it} />}
         </aside>
       )}
       {shareMenu && shareItems.length > 0 && <ContextMenu x={shareMenu.x} y={shareMenu.y} title="Share" items={shareItems} onClose={() => setShareMenu(null)} />}

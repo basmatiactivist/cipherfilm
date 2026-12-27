@@ -47,6 +47,7 @@ import { AddDialog, addTargets, addToShared, Invitations, ShareAlbumButton, shar
 import { KeyRenewing, upkeep, type Share } from "./shares";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
+import { reloadComments } from "./comments";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
 const Lightbox = lazy(() => import("./lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -250,7 +251,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       if (what.has("contacts")) jobs.push(loadContacts(true).catch(() => {}).then(() => reloadShares()));
       else if (what.has("shares")) jobs.push(reloadShares());
       // blocks, changed on another device (safety.ts)
-      if (what.has("shares") && standingNow()) jobs.push(loadStanding().catch(() => {}));
+      if ((what.has("shares") || what.has("comments")) && standingNow()) jobs.push(loadStanding().catch(() => {}));
+      // comments and hearts in shared albums (comments.ts), also after a block (the server sends "comments" then)
+      if (what.has("comments") || what.has("shares") || what.has("contacts")) jobs.push(Promise.all(jobs).then(() => reloadComments()).catch(() => {}));
       await Promise.all(jobs);
     });
     const stop = startLive({ onChange: (what) => sync.ping(what), probe: checkSession }); // the same account and session, or back to sign-in

@@ -1509,3 +1509,116 @@ Who blocked whom and since when, and every report with its note (docs/THREAT_MOD
 still hold when each account accepted the old sharing rules. Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
 it still can't make an invitation readable without the owner's signature and the person accepting.
 
+
+## 18. Partner sharing: sharing a whole library (built 2026-12-27)
+
+Built on the share machinery of §1–§9 (server `server/shares.go`, `sharekeys.go`; shared code
+`web/src/crypto/partner.ts`, also Android's `@crypto/partner`; web `web/src/partner.ts`, `share/partnerui.tsx`,
+`share/keep.ts`, `share/partnertimeline.ts`; Android `mobile/src/partnerSync.ts`, `partnerCatchUp.ts`,
+`partnerSettings.ts`, `partnerPing.ts`, `keepShared.ts`, `shareLists.ts`, `app/partner.tsx`; CLI
+`tools/upload/exportshared.go`).
+
+### 18.1 What it is
+
+An owner shares their library (whole, from a start date, and/or only photos of chosen people; with or without places)
+with one to five accounts on the same server, view only. It is a share of a third kind, **`partner`** (roster kind
+byte 3), next to `album` (1) and `selection` (2):
+
+- At most one per owner (`POST /api/shares` with `kind: "partner"` → 409 `partner_exists` for a second), at most 5
+  members (the server's `maxPartnerMembers`), each with role 1 ("can view"). A roster of kind 3 with role 2 or with
+  links is refused by the server (`errRoster`), the web, Android and both tools (`share.go`). No links: `POST
+  /api/shares/{id}/links` → 400 `partner_no_links`.
+- The name is `"Library"`, encrypted like any share name; the apps show "<owner e-mail>'s library".
+- The per-share cap of 2000 rows (`maxShareItems`) doesn't apply; the owner's total of shared rows
+  (`maxShareRowsOwned`) does.
+- Invitation, accept, decline, leave, remove, Verify encryption, rotation and stop are exactly as for an album (§3,
+  §5). The notice is `partner_invited` ("wants to share their library with you"); the activity log says "shared their
+  library with" and "stopped sharing their library".
+- The SQLite CHECK on `shares.kind` gains `'partner'` by rebuilding the table (`migratePartnerKind`, foreign keys off
+  on a dedicated connection, `foreign_key_check` after).
+
+### 18.2 The settings document
+
+What is shared is the owner's choice, stored so every device of theirs fills the share alike, and never told to the
+server: `{v, s, since, people, places}`, `v` a version raised by every write, `s` the partner share's id, `since` a
+capture time in ms (0: everything), `people` up to 50 person ids of the account's people document, `places` a boolean.
+Strictly checked (no other keys). Sealed as `wrap(sodium_pad(JSON, 256), KDF(master, "PARTNERS", 0), "blob/partner",
+user_id)` and stored as the account blob `partner` (`GET/PUT /api/me/blobs/partner`, optimistic version like the
+contacts document). Test vector: `partner` in `tools/decrypt/testdata/sharing.json`.
+
+Rollback: each device keeps the highest `v` it saw (web: `localStorage`, named by the device's signing fingerprint,
+dropped at sign-out, plus memory for the tab; Android: a private file named by a keyed hash of the master key, kept
+over sign-outs). An older document is refused, and the next write goes above it. Settings are used only when they open,
+aren't rolled back and name this very share (`s`): settings left over from a stopped share are never used for a new one.
+
+### 18.3 Filling the share: the catch-up pass
+
+The phone's background backup has no master key, so it can't wrap a new photo's key for the share. The owner's next
+**unlocked** session, on the web or Android, adds it. A pass (`planCatchUp`, shared code):
+
+- Lists the share's rows and judges each: a row is the photo's **own** only when its wrap opens under K_S to exactly
+  the photo's own item key and its shared copy opens under that key (the server's list and `added_by` prove nothing).
+- Removes rows that aren't the photo's own, of photos gone (deleted, in the trash), in the locked folder, archived,
+  before the start date or not showing a chosen person. Narrows rows that carry a place when places are off (shared copy
+  written again without it, original taken away where `origFor` says so).
+- Adds the wanted photos without a row, newest first, with `sharedMetaOf(meta, places)` and `origFor` (a video that may
+  hold a place goes as its still without places: "ask" counts as 0 here, there is no one to ask).
+- At most 2000 adds and 2000 removals per pass; the driver runs a few passes per trigger, then waits for the next one.
+  Each pass recomputes the whole difference, so it is idempotent and resumes after any interruption. Adds go in
+  batches of 500; `epoch_changed` reloads the shares once, `needs_rotation` makes the new key first.
+- **Only removals** while the settings aren't usable (missing, unreadable, rolled back, another share's), the share is
+  frozen (sharing turned off by an administrator) or a new key is due; and, with people chosen but this device's face
+  groups not ready, adds nothing and removes only for reasons that don't depend on the people, so a device without the
+  faces never empties the share.
+- A photo another device of the owner shared but this one can't vouch for (its key only sealed to the public key, not
+  yet wrapped again by the phone that uploaded it) keeps its own row; it is never added from here. Two devices so never
+  take turns adding and removing it.
+- Triggers: after unlock once the library and shares are loaded (after the album upkeep), after changes of the library
+  or the shares (debounced: 2 s on the web, 8 s on Android), right after the settings are saved; a photo moved into the
+  locked folder or the archive on this device leaves the share at once (`metaWritten` on the web, `partnerPing` on
+  Android).
+
+Decisions (owner's brief, decided here): **archived photos are not shared** (the archive is "out of the main view"; a
+photo moved there leaves); **the locked folder is never shared**; turning places **off** narrows rows already shared,
+turning them **on** applies to photos added from then on (rows already shared stay without places, as for an album:
+adding a place to a shared copy needs a fresh choice); a changed start date or people list applies at the next pass in
+both directions. The places-off rule is §3.6's.
+
+### 18.4 What members see
+
+- An invitation "<e-mail> wants to share their library with you", accepted after Verify encryption like an album.
+- Under Shared with me, "<e-mail>'s library": a shared album page without add, rename, links or remove; "Stop seeing
+  this library" leaves it. Never counted toward the member's storage (rows count for the owner only).
+- On the web, **Show in my timeline** (per browser, off by default) merges the photos of every library shared with the
+  account into the timeline, each with a badge and "Shared by <e-mail>" in the details. They open in the viewer but
+  can't be selected, dragged, favorited, edited, shared or trashed; search, albums, people and the map leave them out.
+  Android shows them only in the library's own page (no merge in this version).
+- Not re-shareable: a member can share only a copy (below).
+
+### 18.5 Save to my library and downloads (WP8)
+
+A member of any shared album or library can **Save to my library** one photo or video (viewer button) or **Save all**
+(the share's page): the original if the share hands it out, else the preview JPEG; decrypted on the device and
+uploaded as a new item under the member's own keys (counts toward their storage, theirs to edit, share and delete).
+The copy takes the shared copy's capture date, its place only if the shared copy carries one (a place the file holds
+but wasn't shared is dropped and `gps_read` cleared, so sharing the copy on without places never gives out its
+original), its edit only with the original. Downloading originals (one, or a ZIP on the web) was already there and is
+unchanged. `cipherfilm export --shared` exports the albums and libraries shared with the account, read-only, into
+`Shared/<name>/` (docs/TOOLS.md). Decision 6 of §16 ("no keep a copy in v1") and 7 ("WP8 later") are superseded by
+this.
+
+### 18.6 Threat model
+
+The server learns that a share is a partner share, its members, and its size over time (when rows come and go:
+bursts after the owner's unlocks), and that the settings blob exists, its padded size and when it changes; never the
+settings or why a photo left (docs/THREAT_MODEL.md, "Partner sharing"). Members see the shared part of the library as
+it changes.
+
+### 18.7 Tests
+
+Server `server/partner_test.go` (rules, one per owner, member cap, view only, no links, cross-account negatives,
+notices, rotation and stop, the migration); shared code `web/src/crypto/partner.test.ts` (settings, rollback,
+`planCatchUp`) and the vector; web `web/src/partner.flow.test.ts` (the pass against a stand-in server with real
+crypto: adds, forged rows, narrowing, no settings, rollback, people not ready, unvouched own rows, bounds and resume,
+epoch retry, key due first, frozen, at-once removal), `share/keep.test.ts`; Android `partnerSync.test.ts`,
+`partner.test.ts`; tools `TestSharePartner`, `export_shared_test.go`.

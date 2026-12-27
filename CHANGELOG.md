@@ -7,6 +7,24 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Share your library with a partner, on the web and Android: Account › Sharing › Share your library shares your whole
+  library, or photos from a date on, or only photos of people you named (from the faces found on your devices), with
+  or without places, with up to five people on the same server. Inviting works like a shared album (look up, Verify
+  encryption, invite); they can view and download, never add, change or share further, and it doesn't count toward
+  their storage. Your unlocked devices keep it in step in small, resumable passes: new photos are added, photos you
+  delete, move to the archive or the locked folder leave (archived photos are never shared), and turning places off
+  removes them from what is shared. Photos from the phone's background backup are added the next time you open
+  Cipherfilm with your password, on the web or the phone. Removing someone gives the share a new key; stopping ends
+  it for everyone. Members see it under Shared with me as "<e-mail>'s library", or on the web merged into their
+  timeline (Show in my timeline, marked as theirs). The server learns that a share is a library share and how its
+  size changes (docs/SHARING.md §18, docs/THREAT_MODEL.md).
+- Save to my library: a member of a shared album or library can save a copy of a photo or video, or all of them, into
+  their own library (a real copy under their own keys, with the shared capture date, and the place only if it was
+  shared). Downloading the originals of a shared album, one or as a ZIP, works as before.
+- `cipherfilm export --shared` exports the albums and libraries others share with you, read-only, into a folder per
+  album under `Shared/`, checked like the apps check them (docs/TOOLS.md).
+
 ## [2.17.0] - 2026-12-27
 
 **Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at

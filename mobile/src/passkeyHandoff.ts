@@ -13,7 +13,11 @@ type J = Record<string, unknown>;
 // Expo's native modules only when used: +native-intent.ts (and its unit tests in plain Node) load this module
 const store = () => require("expo-secure-store") as typeof import("expo-secure-store");
 
-const scheme = (): string => {
+let schemeForTests: string | undefined;
+/** For the unit tests (plain Node has no Expo config): the scheme the build has, as a test build's "cipherfilm-test". */
+export function setSchemeForTests(s: string | undefined) { schemeForTests = s; }
+export const scheme = (): string => {
+  if (schemeForTests) return schemeForTests;
   try {
     const Constants = require("expo-constants").default as typeof import("expo-constants").default;
     const s = Constants.expoConfig?.scheme;
@@ -21,7 +25,7 @@ const scheme = (): string => {
   } catch { return "cipherfilm"; }
 };
 /** What the /passkey page is told to return to (a fixed list there, never an address from here). */
-const appName = (): "android" | "android-test" => (scheme() === "cipherfilm-test" ? "android-test" : "android");
+export const appName = (): "android" | "android-test" => (scheme() === "cipherfilm-test" ? "android-test" : "android");
 
 // private names, private IPv4 addresses (only as a whole address, never a name like 10.example.org) and private IPv6
 // addresses (only as a literal in brackets: unique local fc00::/7, link-local fe80::/10, loopback). Not *.ts.net: such

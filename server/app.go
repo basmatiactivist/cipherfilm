@@ -99,6 +99,12 @@ type App struct {
 	pairJoins  *limiter                 // phones joining, per source
 	pairPolls  *limiter                 // phones asking whether they were allowed, per source
 	pairClaims *limiter                 // phones claiming their session, per source
+	ssoEnv     ssoEnv                   // what the environment sets for single sign-on (sso.go)
+	ssoClient  *http.Client             // talks to the identity provider: timeouts, size caps, no redirects
+	ssoProv    ssoProviderCache         // the identity provider's discovery document and keys
+	ssoState   *ssoStore                // single sign-on round trips, results and link intents
+	ssoStarts  *limiter                 // single sign-on round trips started and called back, per source
+	ssoTests   *limiter                 // "Test connection" in Admin, per session
 	now        func() time.Time
 }
 
@@ -165,6 +171,10 @@ func newApp(dataDir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	ssoEnv, err := readSSOEnv(os.Getenv, os.ReadFile)
+	if err != nil {
+		return nil, err
+	}
 	dummy, _ := hashSecret(b64.EncodeToString(randBytes(32)))
 	a := &App{
 		db: db, dataDir: dataDir, secret: secret, dummyHash: dummy,
@@ -214,6 +224,11 @@ func newApp(dataDir string) (*App, error) {
 		pairJoins:  newSourceLimiter(pairWindow, pairJoinsPerSource),
 		pairPolls:  newSourceLimiter(pairWindow, pairPollsPerSource),
 		pairClaims: newSourceLimiter(pairWindow, pairClaimsPerSource),
+		ssoEnv:     ssoEnv,
+		ssoClient:  newSSOClient(nil),
+		ssoState:   newSSOStore(),
+		ssoStarts:  newSourceLimiter(15*time.Minute, ssoStartsMax),
+		ssoTests:   newLimiter(15*time.Minute, ssoTestsMax),
 	}
 	// Without PUBLIC_HOSTS a page on any name that resolves to the app (DNS rebinding) is served as its own origin,
 	// and could pick its own X-Forwarded-For; the header is then not trusted at all.

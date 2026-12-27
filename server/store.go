@@ -171,6 +171,16 @@ CREATE TABLE IF NOT EXISTS notices (
 CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id);
 -- a change to two-step sign-in or a new recovery key is dismissed per device: the sessions that dismissed it
 -- (notices.go), so one held by whoever made the change can't take it down on the person's other devices
+-- an account's link to its account at the single sign-on identity provider (sso.go): one per account, and one
+-- account per (issuer, subject), never by e-mail
+CREATE TABLE IF NOT EXISTS sso_links (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  linked_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (issuer, subject)
+);
 CREATE TABLE IF NOT EXISTS notice_dismissals (
   notice_id INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
   session_pub TEXT NOT NULL,

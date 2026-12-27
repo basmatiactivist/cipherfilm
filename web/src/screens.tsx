@@ -30,9 +30,14 @@ import { lazy } from "./lazy";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 import { onSigState, replaceSigKey, sigState } from "./sigkey";
 import { PairPanel } from "./pairui";
+import { adminUnlink as ssoUnlinkUser } from "./sso";
 import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
 
 type Nav = (to: string) => void;
+
+// single sign-on (sso.ts): its own chunk, shown only on servers that have it
+const SsoPanel = lazy(() => import("./ssosettings").then((m) => m.SsoPanel), () => null);
+const AdminSso = lazy(() => import("./ssosettings").then((m) => m.AdminSso));
 
 export function Setup({ onKeys }: { onKeys: (k: auth.PendingKey) => void }) {
   const [token, setToken] = useState("");
@@ -209,6 +214,7 @@ export function Account({ open }: { open?: string }) {
       <h2 class="sethead">Security</h2>
       <TwoFactorPanel open={open === "2fa"} />
       <SigninPasskeysPanel open={open === "signin"} />
+      <SsoPanel />
       <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />
       <ChangePassword open={open === "password" || changed} changed={changed} onKey={(k) => { setChanged(false); setPwKit(k); }} />
       <ReloadPanel />
@@ -1016,7 +1022,7 @@ export function Acc(p: { icon: IconName; title: string; sub: string; children: a
   );
 }
 
-interface AdminUser { id: string; email: string; role: string; status: string; created_at: number; last_login_at: number; quota_bytes: number; used_bytes: number; item_count: number; nsfw: boolean; two_factor?: boolean; passkey_unlock?: number }
+interface AdminUser { id: string; email: string; role: string; status: string; created_at: number; last_login_at: number; quota_bytes: number; used_bytes: number; item_count: number; nsfw: boolean; two_factor?: boolean; passkey_unlock?: number; sso?: boolean }
 
 
 function Storage({ u, onSaved }: { u: AdminUser; onSaved: () => void }) {
@@ -1066,7 +1072,8 @@ function byDay(list: AuditEntry[]): [string, AuditEntry[]][] {
 
 /** One audit entry as a sentence: "You made anna@… an administrator", "Server console signed out every device of …". */
 function describe(a: AuditEntry, myEmail: string): { icon: IconName; text: any; warn?: boolean } {
-  const person = (e: string, start = false) => (e === myEmail ? (start ? "You" : "you") : e === "server console" ? (start ? "The server console" : "the server console") : <strong class="email">{e}</strong>);
+  const person = (e: string, start = false) => (e === myEmail ? (start ? "You" : "you") : e === "server console" ? (start ? "The server console" : "the server console")
+    : e === "single sign-on" ? (start ? "Single sign-on" : "single sign-on") : <strong class="email">{e}</strong>);
   const who = person(a.actor, true), t = person(a.target);
   const size = (v: string) => (v === "0" ? "no limit" : fmtGB(Number(v)));
   switch (a.action) {
@@ -1095,6 +1102,13 @@ function describe(a: AuditEntry, myEmail: string): { icon: IconName; text: any; 
     case "dismissed a report about": return { icon: "check", text: <>{who} dismissed a report about {t}</> };
     case "turned sharing off": return { icon: "users", text: <>{who} turned off sharing {a.target ? <>for {t}</> : "on this server"}{a.detail === "report" ? " after a report" : ""}</>, warn: true };
     case "turned sharing on": return { icon: "users", text: <>{who} turned on sharing {a.target ? <>for {t}</> : "on this server"}</> };
+    case "signed in with single sign-on": return { icon: "key", text: <>{who} signed in with single sign-on</> };
+    case "linked single sign-on": return { icon: "key", text: <>{who} linked {a.actor === a.target || !a.target ? (a.actor === myEmail ? "your" : "their") : <>{t}'s</>} account with single sign-on</> };
+    case "unlinked single sign-on": return { icon: "key", text: <>{who} removed {a.actor === myEmail ? "your" : "their"} single sign-on link</> };
+    case "single sign-on refused (groups)": return { icon: "slash", text: <>Single sign-on turned away {person(a.actor)}: not in the allowed groups</>, warn: true };
+    case "joined with single sign-on": return { icon: "user", text: <>{person(a.target || a.actor, true)} joined with single sign-on{a.detail === "admin" ? " as an administrator" : ""}</> };
+    case "single sign-on settings changed": return { icon: "settings", text: <>{who} changed the single sign-on settings{a.detail ? <span class="small"> ({a.detail})</span> : null}</> };
+    case "single sign-on link removed": return { icon: "key", text: <>{who} removed the single sign-on link of {t}</>, warn: true };
     case "signed out every device": return { icon: "logout", text: <>{who} signed out every device of {t}{a.detail ? ", and they delete what they keep" : ""}</>, warn: !!a.detail };
   }
   return { icon: "info", text: <>{who} {a.action}{a.target ? <> · {t}</> : null}{a.detail ? <span class="small"> ({a.detail})</span> : null}</> };
@@ -1106,13 +1120,14 @@ const ago = (ts: number): string => {
   return d <= 0 ? "active today" : d === 1 ? "active yesterday" : `active ${d} days ago`;
 };
 
-export function Admin({ section }: { section: "users" | "reports" | "storage" | "defaults" | "server" | "activity" }) {
+export function Admin({ section }: { section: "users" | "reports" | "storage" | "defaults" | "server" | "activity" | "sso" }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<AdminInvite[]>([]);
   const [email, setEmail] = useState("");
   const [link, setLink] = useState<{ url: string; email: string; exp: number } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [confirm2fa, setConfirm2fa] = useState<string | null>(null);
+  const [confirmSso, setConfirmSso] = useState<string | null>(null);
   const [inviteGb, setInviteGb] = useState("");
   const [defaultQuota, setDefaultQuota] = useState(0);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -1194,7 +1209,7 @@ export function Admin({ section }: { section: "users" | "reports" | "storage" | 
               <span class="avatar" aria-hidden="true">{u.email.slice(0, 1).toUpperCase()}</span>
               <div class="pmain">
                 <strong class="email">{u.email}</strong>
-                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span>{sharing?.off.has(u.id) && <span class="pill disabled">sharing off</span>}<span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">sign-in passkey</span>}<span class="small">{ago(u.last_login_at)}</span></span>
+                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span>{sharing?.off.has(u.id) && <span class="pill disabled">sharing off</span>}<span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">sign-in passkey</span>}{u.sso && <span class="pill" title="Linked with single sign-on">SSO</span>}<span class="small">{ago(u.last_login_at)}</span></span>
                 <Storage u={u} onSaved={changed} />
               </div>
               <div class="pactions">
@@ -1221,6 +1236,16 @@ export function Admin({ section }: { section: "users" | "reports" | "storage" | 
                 ) : (
                   <button class="btn secondary small" onClick={() => { setConfirm(null); setConfirm2fa(u.id); }}><Icon name="key" size={18} />Turn off two-step sign-in…<span class="sr"> for {u.email}</span></button>
                 ))}
+                {/* the link to the identity provider: removed so the password alone signs in again (required mode), or to link anew */}
+                {u.sso && confirm !== u.id && (confirmSso === u.id ? (
+                  <>
+                    <span class="small">Remove the single sign-on link of {u.email}? {u.id === me ? "You" : "They"} can link again under Account.</span>
+                    <button class="btn danger small" onClick={() => act(async () => { await ssoUnlinkUser(u.id); setConfirmSso(null); })}>Remove link</button>
+                    <KeepButton label="Cancel" onClick={() => setConfirmSso(null)} />
+                  </>
+                ) : (
+                  <button class="btn secondary small" onClick={() => { setConfirm(null); setConfirm2fa(null); setConfirmSso(u.id); }}><Icon name="key" size={18} />Remove single sign-on link…<span class="sr"> for {u.email}</span></button>
+                ))}
                 {u.id !== me && (confirm === u.id ? (
                     <>
                       <span class="small">Delete {u.email} and everything they stored?</span>
@@ -1243,6 +1268,7 @@ export function Admin({ section }: { section: "users" | "reports" | "storage" | 
       {section === "reports" && <AdminReports />}
       {section === "storage" && <AdminStorage />}
       {section === "defaults" && <DefaultLimit current={defaultQuota} onSaved={changed} />}
+      {section === "sso" && <AdminSso />}
       {section === "server" && (
       <section class="panel" aria-labelledby="srv-h">
         <h2 id="srv-h"><Icon name="cloud" />Server</h2>

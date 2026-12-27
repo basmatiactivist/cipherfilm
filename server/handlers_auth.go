@@ -50,6 +50,7 @@ func (a *App) routes() http.Handler {
 	a.shareRoutes(m)
 	a.linkRoutes(m)
 	a.pairRoutes(m)
+	a.ssoRoutes(m)
 	m.HandleFunc("GET /api/admin/users", a.auth(true, a.adminListUsers))
 	m.HandleFunc("DELETE /api/admin/invites/{id}", a.auth(true, a.adminRevokeInvite))
 	m.HandleFunc("PATCH /api/admin/settings", a.auth(true, a.adminPatchSettings))
@@ -235,6 +236,8 @@ type loginReq struct {
 	// by the client when the account's are below the default (kdfupgrade.go)
 	NewKDF  *kdfParams `json:"new_kdf"`
 	NewAuth string     `json:"new_auth"`
+	// the token of a single sign-on round trip for this account (sso.go ssoClaim): the password step that follows it
+	SSO string `json:"sso"`
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
@@ -294,12 +297,30 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at.success()
+	// single sign-on (sso.go): with a round trip's token, the password step that follows it; without one, an account
+	// that must sign in through the identity provider is told so, only now that the password was right (so the answer
+	// doesn't tell anyone else which accounts are linked)
+	var sso *ssoResult
+	if req.SSO != "" {
+		if sso = a.ssoTake(req.SSO, u); sso == nil {
+			writeJSON(w, 401, map[string]string{"error": "this single sign-on expired; start again", "code": "sso_expired"})
+			return
+		}
+	} else if a.ssoRequired(u) {
+		failSSORequired(w, a)
+		return
+	}
 	// a raise of the password hash's settings sent with it goes on with the sign-in: left open for the session it
 	// starts, at once or, with two-step sign-in, once the second step is right (kdfupgrade.go)
 	up := raiseFor(u, req.NewKDF, req.NewAuth)
-	// two-step sign-in: no session and none of the account's keys yet, only a token for the code step (twofactor.go)
-	if u.twoFactor() {
-		a.startPending(w, r, u, up)
+	// two-step sign-in: no session and none of the account's keys yet, only a token for the code step (twofactor.go).
+	// After single sign-on too, unless the administrator let the identity provider's sign-in count as that step; never
+	// for linking an account by its e-mail, which the account's own second step must allow
+	if u.twoFactor() && !(sso != nil && sso.kind == "signin" && a.ssoSecondStep()) {
+		a.startPending(w, r, u, up, sso)
+		return
+	}
+	if sso != nil && !a.ssoBeforeSession(w, u, sso) {
 		return
 	}
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
@@ -312,6 +333,12 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.noticeSignIn(u, ss, r)
+	if sso != nil {
+		a.ssoSignedIn(u, sso)
+		if x, err := a.userByID(u.ID); err == nil {
+			u = x // the role may have changed with the admin groups
+		}
+	}
 	writeJSON(w, 200, a.openRaise(a.sessionBundle(u, ss), up, ss))
 }
 

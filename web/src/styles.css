@@ -94,6 +94,8 @@ form > .btn { width: 100%; }
 .passkey-signin .or { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-4); color: var(--muted); font-size: var(--text-caption); }
 .passkey-signin .or::before, .passkey-signin .or::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
 .passkey-signin .btn { width: 100%; }
+.sso-required { margin: 0 0 var(--space-5); }
+.sso-required .btn { width: 100%; }
 .btn.secondary { background: var(--card); color: var(--teal-ink); border-color: var(--rule-strong); }
 .btn.secondary:hover:not(:disabled) { background: var(--teal-tint); border-color: var(--teal); color: var(--teal-ink); }
 .btn.secondary:disabled { background: var(--paper-deep); color: var(--faint); border-color: var(--paper-deep); }

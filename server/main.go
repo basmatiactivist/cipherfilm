@@ -200,6 +200,9 @@ func main() {
 	if app.proxySet && app.tsHeaders {
 		log.Printf("TRUST_TAILSCALE_HEADERS=1 is ignored with TRUST_PROXY=1: it is for Tailscale Serve, with TRUST_PROXY=0")
 	}
+	if note := app.ssoStartupNote(); note != "" {
+		log.Print(note)
+	}
 	csp = buildCSP(app.mapConf.origins())
 	if err := app.initSetup(); err != nil {
 		log.Fatal(err)

@@ -5,7 +5,8 @@ import { Appbar, Button, Divider, List, Portal, ProgressBar, RadioButton, Text }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api } from "../api";
-import { biometricPossible, deleteAccount, disableBiometric, enableBiometric, forgetServer, lock, signOut, useSession } from "../session";
+import { biometricPossible, deleteAccount, disableBiometric, enableBiometric, forgetServer, lock, signOut, unlinkSso, useSession } from "../session";
+import { nameOf, ssoMe, type SsoMe } from "../sso";
 import { forgetLibrary } from "../libraryStore";
 import { clearImages } from "../library";
 import { Icon } from "../icons";
@@ -60,6 +61,34 @@ export default function Account() {
   const delWays = useStepWays(delSecond);
   const delButtons = delWays ? stepButtons(delWays, delStep.recovery) : { passkey: false, code: false };
   const delStacked = delSecond && delButtons.passkey;
+  // single sign-on (sso.ts): whether the account is linked; removing the link takes the password (and second step).
+  // Linking is the web's (the browser can't carry this app's session) or happens at a single sign-on here
+  const [ssoState, setSsoState] = useState<SsoMe>();
+  const [unlink, setUnlink] = useState(false);
+  const [unPw, setUnPw] = useState("");
+  const [unBusy, setUnBusy] = useState(false);
+  const [unError, setUnError] = useState<string>();
+  const [unNeedsStep, setUnNeedsStep] = useState(false);
+  const unStep = useSecondStep();
+  const unSecond = unlink && (!!me?.two_factor || unNeedsStep);
+  const unWays = useStepWays(unSecond);
+  const unButtons = unWays ? stepButtons(unWays, unStep.recovery) : { passkey: false, code: false };
+  useEffect(() => { ssoMe().then(setSsoState, () => {}); }, []);
+  const closeUnlink = () => { if (!unBusy) { setUnlink(false); setUnPw(""); setUnError(undefined); setUnNeedsStep(false); unStep.reset(); } };
+  const doUnlink = async (withPasskey = false) => {
+    setUnError(undefined); setUnBusy(true);
+    try {
+      await unlinkSso(unPw, unSecond && unWays ? () => takeStep(unStep, withPasskey) : undefined);
+      setUnlink(false); setUnPw(""); unStep.reset();
+      setSsoState((v) => (v ? { ...v, linked: false, can_unlink: false } : v));
+    } catch (err) {
+      if (stepNeeded(err)) setUnNeedsStep(true);
+      const e = stepError(err);
+      setUnError(e instanceof Error ? e.message : t("That didn't work."));
+    } finally {
+      setUnBusy(false);
+    }
+  };
   const [bioOk, setBioOk] = useState(() => biometricPossible());
   const shake = useShake();
   const askClose = useAskBeforeClosing();
@@ -174,6 +203,14 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
         <List.Item title={t("Change password")} description={t("Also gives you a new recovery key, and signs out your other devices")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => router.push("/password")} style={st.item} />
+        {ssoState && (ssoState.available || ssoState.linked) ? (
+          <List.Item title={t("Single sign-on")}
+            description={ssoState.linked
+              ? (ssoState.can_unlink ? t("Linked: you sign in with {name}. Tap to remove the link.", { name: nameOf(ssoState.display_name) }) : t("Linked: you sign in with {name}.", { name: nameOf(ssoState.display_name) }))
+              : t("Not linked. Link it in Cipherfilm in the browser.")}
+            descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>}
+            onPress={ssoState.linked && ssoState.can_unlink ? () => setUnlink(true) : undefined} style={st.item} />
+        ) : null}
         <List.Item title={t("Devices")} description={t("Where you're signed in, and when each last uploaded")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/devices")} style={st.item} />
         <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />
@@ -299,6 +336,26 @@ export default function Account() {
                 disabled={delBusy || !delPw || (delSecond && (!delWays || !stepReady(delStep, delWays)))}>{t("Delete account")}</Button>
             ) : null}
             {delStacked ? <Button onPress={closeDel} disabled={delBusy}>{t("Cancel")}</Button> : null}
+          </Dialog.Actions>
+        </Dialog>
+        <Dialog visible={unlink} onDismiss={closeUnlink}>
+          <Dialog.Title>{t("Remove the link?")}</Dialog.Title>
+          <Dialog.Content>
+            <Text variant="bodyMedium" style={{ marginBottom: 12 }}>{t("You'll sign in with your e-mail and password again. Enter your password to confirm.")}</Text>
+            <Field label={t("Password")} value={unPw} onChangeText={setUnPw} password textContentType="password" autoComplete="current-password" autoFocus
+              hint={unBusy ? t("Checking your password…") : undefined} />
+            {unSecond && unWays ? <SecondStepFields step={unStep} ways={unWays} /> : null}
+            <Problem>{unError}</Problem>
+          </Dialog.Content>
+          <Dialog.Actions style={unSecond && unButtons.passkey ? st.stacked : undefined}>
+            <Button onPress={closeUnlink} disabled={unBusy}>{t("Cancel")}</Button>
+            {unSecond && unButtons.passkey ? (
+              <Button onPress={() => doUnlink(true)} disabled={unBusy || !unPw}>{t("Remove with a passkey")}</Button>
+            ) : null}
+            {!unSecond || !unWays || unButtons.code ? (
+              <Button onPress={() => doUnlink(false)} icon={unBusy ? busyIcon : undefined}
+                disabled={unBusy || !unPw || (unSecond && (!unWays || !stepReady(unStep, unWays)))}>{t("Remove link")}</Button>
+            ) : null}
           </Dialog.Actions>
         </Dialog>
       </Portal>

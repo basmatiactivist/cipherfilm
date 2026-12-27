@@ -191,7 +191,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [announce, setAnnounce] = useState("");
   const avatarBtn = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [adminSection, setAdminSection] = useState<"users" | "reports" | "storage" | "defaults" | "server" | "activity">("users");
+  const [adminSection, setAdminSection] = useState<"users" | "reports" | "storage" | "defaults" | "server" | "activity" | "sso">("users");
   const [ctx, setCtx] = useState<{ x: number; y: number; kind: "item" | "album"; id: string } | null>(null);
   const [help, setHelp] = useState(false);
   const [report, setReport] = useState(false);
@@ -630,7 +630,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   useEffect(() => { if (!uploading) setUnfinished(unfinishedUploads().filter((n) => !active.some((j) => j.name === n))); }, [uploading]);
   const empty = items && items.length === 0 && active.length === 0;
   const libraryView = page.n === "timeline" || page.n === "favorites" || page.n === "archive" || page.n === "locked" || page.n === "albums" || page.n === "album" || page.n === "people" || page.n === "person" || page.n === "map" || page.n === "trash" || page.n === "trip";
-  const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", reports: "Reports", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
+  const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", reports: "Reports", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity", sso: "Sign-in with SSO" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
   const pct = usage && !usage.unlimited && usage.quota_bytes ? Math.min(100, Math.round((usage.used_bytes / usage.quota_bytes) * 100)) : 0;
   const storeCard = usage && (
     <div class="storecard" role="img" aria-label={usage.unlimited ? `${fmtGB(usage.used_bytes)} used` : `${fmtGB(usage.used_bytes)} of ${fmtGB(usage.quota_bytes)} used`}>
@@ -980,7 +980,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             { key: "defaults", rank: 6, icon: "cloud", label: "Defaults", current: adminSection === "defaults", go: () => setAdminSection("defaults") },
             { key: "server", rank: 4, icon: "home", label: "Server", current: adminSection === "server", go: () => setAdminSection("server") },
             { key: "activity", rank: 3, icon: "restore", label: "Activity", current: adminSection === "activity", go: () => setAdminSection("activity") },
-            { key: "back", rank: 7, icon: "back", label: "Back to library", current: false, go: () => go({ n: "timeline" }), sep: true },
+            { key: "sso", rank: 7, icon: "key", label: "Sign-in with SSO", current: adminSection === "sso", go: () => setAdminSection("sso") },
+            { key: "back", rank: 8, icon: "back", label: "Back to library", current: false, go: () => go({ n: "timeline" }), sep: true },
           ] : ([
             { key: "timeline", rank: 1, icon: "photos", label: "Timeline", current: page.n === "timeline" || page.n === "recap", go: () => go({ n: "timeline" }) },
             { key: "favorites", rank: 4, icon: "heart", label: "Favorites", current: page.n === "favorites", go: () => go({ n: "favorites" }) },

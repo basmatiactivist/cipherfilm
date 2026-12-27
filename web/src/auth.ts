@@ -26,6 +26,7 @@ import { forgetComments, forgetCommentsDevice } from "./comments";
 import { forgetPartner } from "./partner";
 import { forgetStanding } from "./share/safety";
 import { forgetContacts } from "./contacts";
+import { claimProblem, signupProblem, SsoEnded, ssoRequired, TOO_MANY } from "./sso";
 
 /** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
 export const paint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -144,14 +145,19 @@ async function accountFor(form: string, email: string, password: string): Promis
 
 /** Creates the account with send; if the response is lost, signing in shows whether it exists. It must also hold this
  *  attempt's master key: otherwise another attempt made it, with a recovery key this one never saw. */
-async function createChecked(acc: NewAccount, email: string, password: string, send: () => Promise<void>): Promise<PendingKey> {
+async function createChecked(acc: NewAccount, email: string, password: string, send: () => Promise<void>, refused?: (e: unknown) => boolean): Promise<PendingKey> {
   try {
     await send();
   } catch (e) {
+    if (refused?.(e)) throw e; // the server answered no: nothing was stored, nothing to check
     let step: CodeStep | null;
     try {
       step = await login(email, password);
-    } catch {
+    } catch (le) {
+      // an account that signs in through single sign-on only: the password was right, so it exists, but this tab
+      // can't tell whether it holds this attempt's keys
+      const req = ssoRequired(le);
+      if (req) throw new Error(`Your account may have been made, but the answer was lost. Sign in with ${req.name}, then make a new recovery key under Account.`);
       throw e;
     }
     // a new account has no two-step sign-in: one that asks for a code was there before
@@ -176,6 +182,21 @@ export async function setup(token: string, email: string, password: string): Pro
     const me = await api<Me>("POST", "/api/setup", { setup_token: token.trim(), email: normEmail(email), ...acc.bundle });
     await signedIn(me, acc.masterKey);
   });
+}
+
+/** Creates the account a single sign-on round trip allows (kind signup): keys made here exactly as for an invite,
+ *  sent with the round trip's token instead of an invite's. */
+export async function ssoSignup(token: string, email: string, password: string): Promise<PendingKey> {
+  const acc = await accountFor(`sso\0${normEmail(email)}`, email, password);
+  return createChecked(acc, email, password, async () => {
+    let me: Me;
+    try {
+      me = await api<Me>("POST", "/api/auth/sso/signup", { token, ...acc.bundle });
+    } catch (e) {
+      throw signupProblem(e);
+    }
+    await signedIn(me, acc.masterKey);
+  }, (e) => e instanceof SsoEnded || (e instanceof Error && e.message === TOO_MANY) || (e instanceof ApiError && e.status >= 400 && e.status < 500));
 }
 
 export async function inviteEmail(token: string): Promise<string> {
@@ -241,6 +262,9 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: 
     } catch (e) {
       if (codeProblem(e) === "expired") { cancel(); throw new CodeExpired(EXPIRED); }
       if (codeProblem(e) === "wrong") throw new Error(wrong);
+      // a single sign-on that ended meanwhile (or whose link can't be made): its token is used up, start over
+      const p = claimProblem(e);
+      if (p instanceof SsoEnded) { cancel(); throw new CodeExpired(p.message); }
       throw e;
     }
     open = false;
@@ -308,18 +332,21 @@ async function raised(s: Awaited<ReturnType<typeof getSodium>>, email: string, m
 
 /** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
  *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
-async function postLogin(email: string, auth: string, raise: Raise | null): Promise<Me> {
+async function postLogin(email: string, auth: string, raise: Raise | null, sso?: string): Promise<Me> {
+  const with_ = sso ? { sso } : {};
   try {
-    return await api<Me>("POST", "/api/auth/login", { email, auth, ...raise?.body });
+    return await api<Me>("POST", "/api/auth/login", { email, auth, ...with_, ...raise?.body });
   } catch (err) {
     if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
-    return api<Me>("POST", "/api/auth/login", { email, auth });
+    return api<Me>("POST", "/api/auth/login", { email, auth, ...with_ });
   }
 }
 
 /** Signs in. Returns a code step when the account has two-step sign-in (null when signed in already). An account whose
- *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
-export async function login(email: string, password: string): Promise<CodeStep | null> {
+ *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them.
+ *  sso: the token of a single sign-on round trip (sso.ts claim): the same sign-in, with it. A wrong password leaves
+ *  the token usable; one that ended throws SsoEnded. */
+export async function login(email: string, password: string, sso?: string): Promise<CodeStep | null> {
   const s = await getSodium();
   const e = normEmail(email);
   const kdf = await api<KdfParams>("GET", `/api/auth/params?email=${encodeURIComponent(e)}`);
@@ -328,10 +355,10 @@ export async function login(email: string, password: string): Promise<CodeStep |
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await postLogin(e, auth, raise);
+    me = await postLogin(e, auth, raise, sso);
   } catch (err) {
     const pending = pendingToken(err);
-    if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw err; }
+    if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw sso ? claimProblem(err) : err; }
     return codeStep(s, e, kek, pending, methods(err), raise);
   }
   await finishSignIn(s, e, kek, me, raise);

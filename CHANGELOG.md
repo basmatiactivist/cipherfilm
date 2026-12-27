@@ -44,6 +44,11 @@ version into the GitHub release notes, so a release cannot be published without 
   shared). Downloading the originals of a shared album, one or as a ZIP, works as before.
 - `cipherfilm export --shared` exports the albums and libraries others share with you, read-only, into a folder per
   album under `Shared/`, checked like the apps check them (docs/TOOLS.md).
+- **Single sign-on (OpenID Connect).** Sign in with your identity provider on the web and Android; its groups decide
+  who may use the server, who may create an account without an invite and, optionally, who is an administrator. The
+  password still unlocks the library: neither the identity provider nor the server can open it. Optional or required,
+  set up under Admin › Sign-in with SSO or with `SSO_*` settings in `.env`; `cipherfilm sso-unlink` and `sso-off` on the
+  server as the way back in ([docs/SSO.md](docs/SSO.md)).
 
 ### Changed
 - Memories are one row of large cards at the top of the library (web and Android): On this day ("1 year ago"), your

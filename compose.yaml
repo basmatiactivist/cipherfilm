@@ -38,6 +38,20 @@ services:
       # the Android apps that may use this server's passkeys (docs/SELF-HOSTING.md); empty: the official app
       ANDROID_APP_CERTS: "${ANDROID_APP_CERTS:-}"
       ANDROID_APP_PACKAGES: "${ANDROID_APP_PACKAGES:-}"
+      # single sign-on (docs/SSO.md): set here, a setting wins over Admin and shows there as locked; empty: Admin's
+      SSO_ENABLED: "${SSO_ENABLED:-}"
+      SSO_ISSUER: "${SSO_ISSUER:-}"
+      SSO_CLIENT_ID: "${SSO_CLIENT_ID:-}"
+      SSO_CLIENT_SECRET: "${SSO_CLIENT_SECRET:-}"
+      SSO_CLIENT_SECRET_FILE: "${SSO_CLIENT_SECRET_FILE:-}"
+      SSO_SCOPES: "${SSO_SCOPES:-}"
+      SSO_DISPLAY_NAME: "${SSO_DISPLAY_NAME:-}"
+      SSO_GROUPS_CLAIM: "${SSO_GROUPS_CLAIM:-}"
+      SSO_ALLOWED_GROUPS: "${SSO_ALLOWED_GROUPS:-}"
+      SSO_ADMIN_GROUPS: "${SSO_ADMIN_GROUPS:-}"
+      SSO_SIGNUP: "${SSO_SIGNUP:-}"
+      SSO_MODE: "${SSO_MODE:-}"
+      SSO_SECOND_STEP: "${SSO_SECOND_STEP:-}"
 
 volumes:
   appdata:

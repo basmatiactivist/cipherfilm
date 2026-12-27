@@ -4,6 +4,7 @@ import { mem } from "./state";
 import { Card, ErrorLine, Field, Submit, useAction } from "./components";
 import { passkeysSupported } from "./passkeys";
 import { Icon } from "./icons";
+import { buttonLabel, type SsoInfo, ssoInfo, ssoRequired, startSso } from "./sso";
 
 // The two screens a returning visitor may see first; everything else in screens.tsx loads when it's needed.
 type Nav = (to: string) => void;
@@ -13,6 +14,21 @@ export function Login({ nav, onDone, notice }: { nav: Nav; onDone: () => void; n
   const [pw, setPw] = useState("");
   const [step, setStep] = useState<auth.CodeStep | null>(null);
   const { busy, error, setError, run } = useAction();
+  // single sign-on (sso.ts): offered when the server has it; an account that must use it is told so after its password
+  const [sso, setSso] = useState<SsoInfo | null>(null);
+  const [required, setRequired] = useState<{ name: string; message: string } | null>(null);
+  useEffect(() => { ssoInfo().then(setSso); }, []);
+  // a password or passkey sign-in of an account that signs in through the identity provider only
+  const guarded = (f: () => Promise<void>) => run(async () => {
+    try {
+      await f();
+    } catch (e) {
+      const r = ssoRequired(e);
+      if (!r) throw e;
+      setPw("");
+      setRequired(r);
+    }
+  });
   const signIn = async (e: string, p: string) => {
     const s = await auth.login(e, p);
     if (!s) return onDone();
@@ -22,17 +38,29 @@ export function Login({ nav, onDone, notice }: { nav: Nav; onDone: () => void; n
   if (step) {
     return <CodeForm step={step} onDone={onDone} onRestart={(why) => { step.cancel(); setStep(null); setError(why); }} />;
   }
+  const ssoName = required?.name ?? sso?.display_name;
   return (
     <Card title="Sign in" sealed>
       {notice && <p class="note" role="status">{notice}</p>}
-      <p class="privacy lead">Your photos are encrypted in your browser. Only you can open them.</p>
-      <form onSubmit={(e) => { e.preventDefault(); run(() => signIn(email, pw)); }}>
+      {required ? (
+        <div class="sso-required" role="alert">
+          <p class="lead">{required.message}</p>
+          <button type="button" class="btn" onClick={() => startSso()} autofocus>{buttonLabel(ssoName)}</button>
+        </div>
+      ) : <p class="privacy lead">Your photos are encrypted in your browser. Only you can open them.</p>}
+      <form onSubmit={(e) => { e.preventDefault(); guarded(() => signIn(email, pw)); }}>
         <Field label="E-mail" id="email" type="email" value={email} onInput={setEmail} autocomplete="username" autofocus />
         <Field label="Password" id="password" type="password" value={pw} onInput={setPw} autocomplete="current-password" />
         <ErrorLine text={error} />
         <Submit busy={busy} label="Sign in" busyLabel="Signing in…" />
       </form>
-      {passkeysSupported() && <PasskeySignIn busy={busy} run={run} onDone={onDone} />}
+      {passkeysSupported() && <PasskeySignIn busy={busy} run={guarded} onDone={onDone} />}
+      {sso?.enabled && !required && (
+        <div class="passkey-signin">
+          <p class="or" aria-hidden="true">or</p>
+          <button type="button" class="btn secondary" disabled={busy} onClick={() => startSso()}><Icon name="key" />{buttonLabel(sso.display_name)}</button>
+        </div>
+      )}
       <p class="aside"><a href="/recover" onClick={(e) => { e.preventDefault(); nav("/recover"); }}>Forgot your password? Use your recovery key</a></p>
     </Card>
   );
@@ -73,7 +101,7 @@ export function Unlock({ onDone, onSignOut }: { onDone: () => void; onSignOut: (
 
 /** The second step of a sign-in with two-step sign-in on: a passkey, a code from the authenticator app, or a recovery
  *  code. */
-function CodeForm({ step, onDone, onRestart }: { step: auth.CodeStep; onDone: () => void; onRestart: (why: string) => void }) {
+export function CodeForm({ step, onDone, onRestart }: { step: auth.CodeStep; onDone: () => void; onRestart: (why: string) => void }) {
   const canPasskey = step.passkey && passkeysSupported();
   const [how, setHow] = useState<"passkey" | "code" | "recovery">(canPasskey && !step.totp ? "passkey" : step.totp || !step.passkey ? "code" : "recovery");
   const [code, setCode] = useState("");

@@ -60,7 +60,8 @@ CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 -- sessions signed out from another device: such a device is told so (X-CF-Session: revoked) and deletes its data
 CREATE TABLE IF NOT EXISTS revoked_sessions (
   id_hash TEXT PRIMARY KEY,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS items (
   id TEXT PRIMARY KEY,
@@ -355,6 +356,17 @@ func migrate(db *sql.DB) error {
 	// sessions.app_version: the Android app's version as it says (X-CF-App, appversion.go), for oldAndroidApps
 	if !scols["app_version"] {
 		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN app_version TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	// revoked_sessions.reason: why the session was ended from another device (revokeReason*), told to that device with
+	// X-CF-Session-Reason; '' for a sign-out from Account › Devices and for every session ended before 2.18
+	rcols, err := tableCols(db, "revoked_sessions")
+	if err != nil {
+		return err
+	}
+	if len(rcols) > 0 && !rcols["reason"] { // a database from before the table gets it whole from the schema
+		if _, err := db.Exec(`ALTER TABLE revoked_sessions ADD COLUMN reason TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}

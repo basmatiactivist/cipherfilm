@@ -529,7 +529,12 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	at.success()
-	a.revokeLater(others)
+	// the other devices are told why: the password changed here (and, with a new key, the old recovery key stopped working)
+	why := revokeReasonPassword
+	if newKey {
+		why = revokeReasonPasswordKey
+	}
+	a.revokeLater(others, why)
 	a.revokeTickets(u.ID)                              // recoveries opened with the old recovery key, or for the old password, end
 	a.dropInvitesOf(u.ID, `created_session<>?`, s.Pub) // the other sessions just ended
 	// the pending sign-ins were issued for the old password. The account's code count stays: the session changing the
@@ -1012,7 +1017,7 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.tickets.CompareAndDelete(key, t) // single use
-	a.revokeLater(all)
+	a.revokeLater(all, revokeReasonRecovered)
 	a.revokeTickets(t.userID)
 	a.dropInvitesOf(t.userID, `1`) // every session just ended
 	// the pending sign-ins were issued for the old password; the code count stays: the recovery key alone (with no

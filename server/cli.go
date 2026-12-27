@@ -308,7 +308,7 @@ func cliDeleteUser(a *App, out io.Writer, args []string) error {
 	if rowsAffected(res, err) != 1 {
 		return errors.New("couldn't delete the account (it may be the only active administrator)")
 	}
-	a.revokeLater(all)
+	a.revokeLater(all, "")
 	for _, id := range ids {
 		a.removeBlobs(id)
 	}

@@ -219,7 +219,7 @@ func (a *App) adminDeleteUser(w http.ResponseWriter, r *http.Request, u *user, s
 		fail(w, http.StatusConflict, "at least one active administrator must remain")
 		return
 	}
-	a.revokeLater(all)
+	a.revokeLater(all, "")
 	a.revokeTickets(id)
 	a.pending.dropUser(id, a.now())
 	for _, it := range ids {

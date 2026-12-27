@@ -392,8 +392,11 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 		quiet := r.Method == http.MethodGet && r.Header.Get("X-CF-Background") == "1"
 		u, s, err := a.lookupSession(c.Value, !quiet)
 		if err != nil {
-			if a.revoked(c.Value) {
+			if ok, why := a.revoked(c.Value); ok {
 				w.Header().Set("X-CF-Session", "revoked")
+				if why != "" {
+					w.Header().Set("X-CF-Session-Reason", why)
+				}
 			}
 			fail(w, http.StatusUnauthorized, "not signed in")
 			return

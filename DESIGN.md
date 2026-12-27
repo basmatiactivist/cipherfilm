@@ -244,11 +244,13 @@ serif at 24 sp, signed-out titles 26 sp, dialog titles 22 sp, day headings 17 sp
 400; everything else is Material's Roboto scale.
 
 ### Named Rules
-**The Serif Is For Time And Place Rule.** Serif is limited to brand name, day headings, page titles, auth card titles and album names. Buttons, labels, menus and body stay sans.
+**The Serif Is For Time And Place Rule.** Serif is limited to brand name, day headings, page titles, auth card titles, album names and the labels of memory cards. Buttons, labels, menus and body stay sans.
 
 ## Layout
 
 App shell is a two-row grid: sticky 56px top bar, then a body of a 232px sidebar plus fluid content. The top bar is three columns aligned to that split: brand, search (max 640px), actions (Upload, avatar). Content is max 1280px with 24px/32px padding and 112px bottom clearance for fixed bars. Signed-out pages use a centered column (main max 1100px) with a 420px card (640px wide variant).
+
+The top of the library (Timeline on the web, Photos on Android) is one row of memory cards, then the month and day timeline right under it, with nothing stacked in between. The row scrolls sideways (snapping to a card; swipe on Android, arrow buttons for the mouse and the arrow keys on the web) and is hidden when it has no cards. Each card is 3:4 portrait, 8px radius, the cover photo filling it, with its label at the bottom on a soft gradient from `scrim` (bottom) to transparent (55% up): the label in the serif at the heading role (it names a time or a place: "1 year ago", "Rome", "2025 in review"), a small sans line under it in `on-stage`. Widths: 40% of the screen on phones (Android 140 to 260 dp; web 40vw up to 200px under 600px), 180 to 232px on the web otherwise; 12px between cards. A due custom review has a 3px teal ring. The row is a labelled list ("Memories", visually hidden), each card a button whose name starts with its label. The web's arrow buttons are 44px circles in card white with a strong-sand ring, at the row's ends that can scroll, shown only for a fine pointer.
 
 The timeline is a windowed justified-row grid: rows are scaled so every photo keeps its own aspect ratio (clamped 0.4 to 4), 4px gap, target row height 210px (170px under 900px container width, 120px under 520px). A 44px serif day heading precedes each day. A fixed year scrubber on the right edge (44px wide) appears when more than one year exists. Albums are an auto-fill grid of square covers (min 180px, 20px gap). Settings and admin content are capped at 720-760px.
 
@@ -317,6 +319,9 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 
 ### Lightbox
 - Full-screen black dialog. Top row of 44px icon-only buttons (back, favorite, info, share, edit, download, trash or restore) with the file name and "n of m" beside them (on phones under 480px with six or more buttons, the name drops to its own line under them); Share opens a menu (Share by link…, Add to shared album…) and is left out in the trash, the locked folder and when sharing is off. A link to one photo or video opens in this viewer with the mark in place of back, the link's name and expiry as the title, and no prev/next or filmstrip; 44px translucent circular prev/next; filmstrip of 52px thumbnails (4px radius, white border on current); info panel 340px in paper and ink (overlay on phones) showing date, file, size, camera, location and the people in the photo.
+
+### Slideshow
+- Full screen in `stage` black, the picture contained (never cropped), a crossfade of at most 0.8 s (a quarter of the interval), a cut with reduced motion. Web: one bar of 44px stage buttons centred at the bottom on `stage-bar` with an 8px radius (count, previous, play/pause, next, 3 s / 5 s / 10 s as pressed toggles, shuffle, video sound, Show on a TV, close); it fades after 3 s without a pointer move or key while the show plays, and the pointer hides with it. "Show on a TV" opens a 380px paper panel above the bar (the info panel's look) and pauses the show. Android: a top bar (close, count) and a bottom panel (previous, a 64px play/pause disc, next; the interval chips, shuffle and sound as switches) on `stage-bar`; a tap shows or hides them, and they hide after 3 s while playing unless a screen reader is on.
 
 ### Loading Badge
 - One design on both clients (`web/src/loader.tsx`, `mobile/src/Loader.tsx`),

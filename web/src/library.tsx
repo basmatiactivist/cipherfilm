@@ -3,7 +3,7 @@ import { Fragment, type ComponentChildren } from "preact";
 import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
 import { byCapture, Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile, type UploadLink } from "./items";
-import { archived, mainGrid, splitLocked, type Folder } from "./edit/folders";
+import { archived, holdsLocked, mainGrid, splitLocked, type Folder } from "./edit/folders";
 import { LIMITS, refusal, type CreateKind } from "./edit/create";
 import { LockedGate } from "./lockedgate";
 import { clearPlayer } from "./player";
@@ -432,8 +432,12 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
   const pickedItems = () => shown.filter((i) => selected.has(i.id));
   // the locked folder closes when it is left, and when this tab is hidden: its pictures (and a video's decrypted parts)
-  // leave memory, and the next visit asks for the password again
-  const closeLocked = () => { setLockedOpen(false); forgetLocked(); clearPlayer(); setLb(null); setShow(null); };
+  // leave memory, and the next visit asks for the password again; a collage or animation being made from its photos
+  // closes with it
+  const closeLocked = () => {
+    setLockedOpen(false); forgetLocked(); clearPlayer(); setLb(null); setShow(null);
+    setCreating((c) => (c && holdsLocked(c.items) ? null : c)); setCreateMenu(null);
+  };
   useEffect(() => { if (page.n !== "locked" && lockedOpen) closeLocked(); }, [page.n]);
   useEffect(() => {
     if (!lockedOpen) return;

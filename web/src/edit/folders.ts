@@ -26,6 +26,8 @@ export const isArchived = (meta: Flagged): boolean => meta?.archived === true &&
  *  on disk and nothing writes its metadata, until a copy at least as new as the one seen arrives. */
 export const asLocked = (it: { meta?: Flagged; stale?: boolean }): boolean => it.stale === true || isLocked(it.meta);
 
+/** Whether any of these items shows only in the locked folder: a view holding one closes with the folder. */
+export const holdsLocked = (items: readonly { meta?: Flagged; stale?: boolean }[]): boolean => items.some(asLocked);
 export function folderOf(meta: Flagged): Folder {
   return isLocked(meta) ? "locked" : isArchived(meta) ? "archive" : "library";
 }

@@ -5,6 +5,7 @@
 // they open the link (web/src/screens.tsx Invite).
 import { api, server } from "./api";
 import { locale, t, tn } from "./i18n";
+import { deviceLabel } from "./notices";
 
 export interface AdminUser {
   id: string; email: string; role: string; status: string; created_at: number; last_login_at: number;
@@ -175,7 +176,7 @@ export function byDay(list: AuditEntry[], now = Date.now()): [string, AuditEntry
   return out;
 }
 
-export type ActIcon = "plus" | "user" | "x" | "shield" | "search" | "check" | "slash" | "trash" | "cloud" | "logout" | "key" | "info";
+export type ActIcon = "plus" | "user" | "x" | "shield" | "search" | "check" | "slash" | "trash" | "cloud" | "logout" | "key" | "info" | "phone";
 
 /** One activity entry as a sentence ("You made a@x.org an administrator"), as the web says it. */
 export function describe(a: AuditEntry, myEmail: string): { icon: ActIcon; text: string; warn?: boolean } {
@@ -204,6 +205,9 @@ export function describe(a: AuditEntry, myEmail: string): { icon: ActIcon; text:
     case "made new recovery codes": return { icon: "key", text: t("{who} made new recovery codes", { who }) };
     case "made a new recovery key": return { icon: "key", text: t("{who} made a new recovery key", { who }) };
     case "strengthened the password hash": return { icon: "key", text: t("{who}'s password is now stored more strongly", { who }) };
+    case "connected a phone": return a.detail
+      ? { icon: "phone", text: t("{who} connected {device} with a code", { who, device: deviceLabel(a.detail) }) }
+      : { icon: "phone", text: t("{who} connected a phone with a code", { who }) };
     case "signed out every device": return a.detail
       ? { icon: "logout", text: t("{who} signed out every device of {target}, and they delete what they keep", v), warn: true }
       : { icon: "logout", text: t("{who} signed out every device of {target}", v) };

@@ -6,7 +6,8 @@ import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { loginProof, loginProofs, normEmail, type Raise, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
 import { open, LABEL } from "@crypto/wrap";
 import type { KdfParams } from "@crypto/kdf";
-import { api, ApiError, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
+import { api, ApiError, deviceName, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
+import { PairFailed, type PairIO } from "./pair";
 import { t } from "./i18n";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
 import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredId, signinAdd, signinBegin, signinCheck, type Proof } from "./passkeys";
@@ -579,6 +580,34 @@ async function loginWithPasskeyNow(): Promise<void> {
     s.memzero(secret);
   }
 }
+
+// ---- connecting with the web's QR code (pair.ts, server/pair.go) ----
+
+/** The pairing's requests go to the server the QR code names; the app's own server stays until it went through. */
+export function pairIO(origin: string): PairIO {
+  const to = remote(origin);
+  return { call: (method, path, body) => api(method, path, body, to), name: deviceName(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+}
+
+/** Takes the session a pairing started, with the master key the web sealed to this phone: as after a sign-in with the
+ *  password, on the QR code's server (another server than before: what the phone kept for that one goes, as when the
+ *  address is changed). The key is accepted only if it opens the account's private key; otherwise the session ends. */
+export const signInPaired = (origin: string, me: Me, key: Uint8Array): Promise<void> => unlocking(async () => {
+  const s = await getSodium();
+  if (!(await checkKey(me, key))) {
+    s.memzero(key);
+    await api("POST", "/api/auth/logout", {}, { ...remote(origin), csrf: me.csrf }).catch(() => {});
+    throw new PairFailed("account");
+  }
+  if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); }
+  handedOver(); // the cookie is this account's now
+  wipe("ended");
+  setServer(origin);
+  await SecureStore.setItemAsync(SERVER, origin);
+  set({ server: origin });
+  adopt(me, key);
+  set({ biometric: (await SecureStore.getItemAsync(bioName(me.user.id))) === "1" });
+});
 
 /** Added, but no secret came: the passkey may still be in the password manager, where it can be deleted. */
 const madeNoSecret = () => noSecret() + " " + t("Your password manager may have saved the passkey anyway: you can delete it there.");

@@ -22,6 +22,8 @@ export default function ServerScreen() {
         <Problem>{error}</Problem>
         <Field label={t("Address")} value={address} onChangeText={setAddress} placeholder="photos.example.com" autoCapitalize="none" keyboardType="url" textContentType="URL" returnKeyType="go" onSubmitEditing={go} />
         <Button mode="contained" onPress={go} icon={busy ? busyIcon : undefined} disabled={busy || !address.trim()} contentStyle={{ height: 48 }}>{t("Connect")}</Button>
+        {/* the web's QR code names the server itself (pair.tsx) */}
+        <Button mode="outlined" icon="phone" onPress={() => router.push("/pair")} disabled={busy} contentStyle={{ height: 48 }} style={{ marginTop: 12 }}>{t("Scan code from the web")}</Button>
         <Button mode="text" onPress={() => Linking.openURL(privacyUrl())} style={{ marginTop: 8 }}>{t("Privacy policy")}</Button>
       </Column>
     </Screen>

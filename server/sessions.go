@@ -197,7 +197,7 @@ func (a *App) endUnusedSessions(w http.ResponseWriter, r *http.Request, u *user,
 	}
 	// the device cookies go also when no session was left to end: a device whose session already ended on its own
 	// (unused too long) may still hold one
-	a.forgetDevices(w, u.ID)
+	a.forgetDevices(w, u.ID, s)
 	if n > 0 {
 		a.live.recheck(u.ID)
 		a.audit(u.Email, "signed out unused devices", u.Email, "")
@@ -253,7 +253,7 @@ func (a *App) endSession(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	a.live.recheck(u.ID)
 	a.dropInvitesOf(u.ID, `created_session=?`, id)
-	a.forgetDevices(w, u.ID)
+	a.forgetDevices(w, u.ID, s)
 	a.audit(u.Email, "signed out a device", u.Email, device)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -269,7 +269,7 @@ func (a *App) endOtherSessions(w http.ResponseWriter, r *http.Request, u *user, 
 	a.live.recheck(u.ID)
 	a.dropInvitesOf(u.ID, `created_session<>?`, s.Pub)
 	// the device cookies go also when no session was left to end (see endUnusedSessions)
-	a.forgetDevices(w, u.ID)
+	a.forgetDevices(w, u.ID, s)
 	if n > 0 {
 		a.audit(u.Email, "signed out other devices", u.Email, "")
 	}

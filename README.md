@@ -66,7 +66,7 @@ too.
   people who have no account, with an optional expiry and password; the key is only in the link, so the server can't
   open them. Places stay private unless you include them (a photo with a place then goes without its original). Keys
   go to members sealed with X-Wing, every change is signed by the album's owner with Ed25519 and ML-DSA-44 together,
-  and each person's key is pinned at first contact, with a safety code to compare. Removing someone or revoking an
+  and each person's key is pinned at first contact, with Verify encryption to check it in person (a QR code to scan or a 60-digit number to compare). Removing someone or revoking an
   album link gives the album a new key. Block a person, or report a person or an album to your server's
   administrators, who can turn sharing off for the server or for one account. On the web and Android
   ([docs/SHARING.md](docs/SHARING.md)).
@@ -103,6 +103,9 @@ too.
   unlocks your photos without the password, on the web and Android. Whoever can use the passkey can open
   the library, so a synced passkey is as safe as the account it syncs with
   ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
+- **Connect a phone with a code.** Signed in on the web, show a QR code under Account and scan it with the Android
+  app: after Allow in the browser (with the password) the phone is signed in and unlocked, without typing the
+  password; the key travels sealed to the phone, and the server can't swap in its own.
 - **Two-step sign-in and your devices.** Optional codes from an authenticator app (added in one tap) or a passkey at
   every new sign-in, with one-time recovery codes; the password is still needed and still unlocks the photos; a list of
   signed-in devices to sign out one or all others, and devices not used for 7, 14 or 30 days (your choice) signed out
@@ -184,7 +187,7 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   removing someone or revoking a link can't take back what they already saw or downloaded. The server learns who
   shares with whom (every administrator sees it in the activity log), how many photos and when, and that an e-mail
   has an account here; not names, photos or places. A key the server swaps at the very first contact is caught only
-  if the two of you compare the safety code; a member working together with the server can read the full details and
+  if the two of you verify encryption in person (QR code or safety number); a member working together with the server can read the full details and
   originals of what is shared with them. A link page is the app's JavaScript from your server, like everything else.
   Sharing works only between people on the same server, both with this version's apps.
 - Two-step sign-in uses authenticator-app codes (TOTP), which the server must be able to
@@ -193,7 +196,7 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   password because it keeps its own copy of the key, opened by the passkey (PRF), so it needs a passkey provider that
   supports PRF. On Android passkeys need Android 14; for a server Google can't reach on the internet (it checks the
   server's assetlinks.json), such as one only in a tailnet or a home network, the app uses the server's passkey page
-  in the browser.
+  in the browser (an app before 2.16 is told to update first).
 - No server-side thumbnails or transcoding (the server can't see the content). iPhone HEVC videos don't play in every
   browser.
 - Post-quantum only as far as the app goes: HTTPS (TLS) is up to your reverse proxy (the `cipherfilm` command-line

@@ -135,16 +135,22 @@ func (l *limiter) clear(key string) {
 // take atomically counts one attempt for key and reports whether it was within the limit. Unlike allowed()+fail(),
 // concurrent requests cannot all pass the check before any of them is counted.
 func (l *limiter) take(key string) bool {
+	_, ok := l.takeIn(key)
+	return ok
+}
+
+// takeIn is take, also saying which window the attempt was counted in (its entry's reset), for giveIn.
+func (l *limiter) takeIn(key string) (time.Time, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t := l.now()
 	l.sweep(t)
 	e := l.entry(key, t)
 	if e.count >= l.max {
-		return false
+		return time.Time{}, false
 	}
 	e.count++
-	return true
+	return e.reset, true
 }
 
 // give returns one counted attempt (used to refund a successful or rejected request). An entry whose count is back
@@ -152,10 +158,25 @@ func (l *limiter) take(key string) bool {
 func (l *limiter) give(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e := l.m[key]; e != nil && e.count > 0 {
-		if e.count--; e.count == 0 {
-			delete(l.m, key)
-		}
+	l.giveLocked(key, time.Time{})
+}
+
+// giveIn returns an attempt takeIn counted, only to the window it was counted in: once that window has ended (the
+// request waited across its end), the entry under the key is a new window's, whose count holds other attempts, and
+// lowering it would give a guess more.
+func (l *limiter) giveIn(key string, reset time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.giveLocked(key, reset)
+}
+
+func (l *limiter) giveLocked(key string, reset time.Time) {
+	e := l.m[key]
+	if e == nil || e.count <= 0 || (!reset.IsZero() && !e.reset.Equal(reset)) {
+		return
+	}
+	if e.count--; e.count == 0 {
+		delete(l.m, key)
 	}
 }
 
@@ -166,38 +187,42 @@ type slot struct {
 	clearOnOK bool
 }
 
-type attempt struct{ slots []slot }
+// attempt: the slots it was counted in, and the window of each (resets[i] for slots[i]): a refund goes only there.
+type attempt struct {
+	slots  []slot
+	resets []time.Time
+}
 
 // reserve counts the attempt in every bucket before the expensive credential check runs. If any bucket is full,
 // everything already counted is refunded and ok is false.
 func reserve(slots ...slot) (*attempt, bool) {
 	at := &attempt{}
 	for _, s := range slots {
-		if !s.l.take(s.key) {
-			for _, t := range at.slots {
-				t.l.give(t.key)
-			}
+		reset, ok := s.l.takeIn(s.key)
+		if !ok {
+			at.refund()
 			return nil, false
 		}
 		at.slots = append(at.slots, s)
+		at.resets = append(at.resets, reset)
 	}
 	return at, true
 }
 
 // refund returns the attempt to every bucket, for a request that was turned away before anything was checked.
 func (at *attempt) refund() {
-	for _, s := range at.slots {
-		s.l.give(s.key)
+	for i, s := range at.slots {
+		s.l.giveIn(s.key, at.resets[i])
 	}
 }
 
 // success is called after the credential was verified: per-account buckets reset, shared buckets are refunded.
 func (at *attempt) success() {
-	for _, s := range at.slots {
+	for i, s := range at.slots {
 		if s.clearOnOK {
 			s.l.clear(s.key)
 		} else {
-			s.l.give(s.key)
+			s.l.giveIn(s.key, at.resets[i])
 		}
 	}
 }

@@ -49,6 +49,7 @@ func (a *App) routes() http.Handler {
 	a.shareKeyRoutes(m)
 	a.shareRoutes(m)
 	a.linkRoutes(m)
+	a.pairRoutes(m)
 	m.HandleFunc("GET /api/admin/users", a.auth(true, a.adminListUsers))
 	m.HandleFunc("DELETE /api/admin/invites/{id}", a.auth(true, a.adminRevokeInvite))
 	m.HandleFunc("PATCH /api/admin/settings", a.auth(true, a.adminPatchSettings))

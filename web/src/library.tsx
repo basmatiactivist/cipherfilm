@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { Fragment, type ComponentChildren } from "preact";
+import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
 import { Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile } from "./items";
 import { archived, mainGrid, splitLocked, type Folder } from "./edit/folders";
@@ -39,11 +41,10 @@ import { loadReviews, useReviews, watched } from "./memories/reviews";
 import { ReviewsDialog, ReviewsRow } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, RecapRow, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
-import { AddDialog, addToShared, Invitations, ShareAlbumButton, SharedAlbum, SharedWithMe, SigKeyWarning, useShares } from "./share/ui";
+import { AddDialog, addTargets, addToShared, Invitations, ShareAlbumButton, shareAlbumNow, SharedAlbum, SharedWithMe, ShareTargetDialog, SigKeyWarning, sharingOn, useShares } from "./share/ui";
 import { KeyRenewing, upkeep, type Share } from "./shares";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
-import { RulesHost } from "./share/safetyui";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
 const Lightbox = lazy(() => import("./lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -73,12 +74,74 @@ const readDragIds = (e: DragEvent): string[] => {
   } catch { return []; }
 };
 
-function NavItem(p: { icon: IconName; label: string; current: boolean; onClick: () => void; badge?: number }) {
+function NavItem(p: { icon: IconName; label: string; current: boolean; onClick: () => void; badge?: number; extra?: boolean }) {
   return (
-    <button class="navitem" aria-current={p.current ? "page" : undefined} onClick={p.onClick}>
-      <Icon name={p.icon} size={22} />
+    <button class={"navitem" + (p.extra ? " navx" : "")} aria-current={p.current ? "page" : undefined} onClick={p.onClick}>
+      <span class="navicon"><Icon name={p.icon} size={22} /></span>
       <span class="navlabel">{p.label}{p.badge ? ` (${p.badge})` : ""}</span>
     </button>
+  );
+}
+
+/** A place in the navigation; rank: how often people go there (navsplit.ts picks the phone's bottom bar by it). */
+interface Place extends NavEntry { icon: IconName; label: string; current: boolean; go: () => void; badge?: number; sep?: boolean }
+
+/** The sections: the sidebar on a desktop shows all; a phone's bottom bar shows four and More, which opens a sheet
+ *  with the rest (and the storage line the sidebar has). */
+function Places(p: { places: Place[]; foot?: ComponentChildren }) {
+  const { more } = splitNav(p.places);
+  const extra = new Set(more.map((x) => x.key));
+  const [sheet, setSheet] = useState(false);
+  const here = currentInMore(more);
+  return (
+    <>
+      {p.places.map((x) => (
+        <Fragment key={x.key}>
+          {x.sep && <div class="navsep" />}
+          <NavItem icon={x.icon} label={x.label} badge={x.badge} current={x.current} extra={extra.has(x.key)} onClick={x.go} />
+        </Fragment>
+      ))}
+      {more.length > 0 && (
+        <button class={"navitem navmore" + (here ? " here" : "")} aria-haspopup="dialog" aria-expanded={sheet} aria-label={here ? `More, now ${here.label}` : "More"} onClick={() => setSheet(true)}>
+          <span class="navicon"><Icon name="more" size={22} /></span>
+          <span class="navlabel">More</span>
+        </button>
+      )}
+      {sheet && <MoreSheet places={more} foot={p.foot} onClose={() => setSheet(false)} />}
+    </>
+  );
+}
+
+function MoreSheet(p: { places: Place[]; foot?: ComponentChildren; onClose: () => void }) {
+  const dlg = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dlg.current!.showModal();
+    // a wider window has no bottom bar: the sheet goes with it
+    const mq = matchMedia("(min-width: 861px)");
+    const wide = () => { if (mq.matches) p.onClose(); };
+    mq.addEventListener("change", wide);
+    return () => { mq.removeEventListener("change", wide); setTimeout(() => { if (opener?.isConnected) opener.focus(); }); };
+  }, []);
+  return (
+    <dialog ref={dlg} class="helpdlg sheet navsheet" aria-labelledby="more-h" onCancel={(e) => { e.preventDefault(); p.onClose(); }}
+      onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
+      <div class="helphead"><h2 id="more-h">More</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
+      <nav aria-label="More sections">
+        <ul class="sheetnav">
+          {p.places.map((x) => (
+            <li key={x.key}>
+              <button class="navitem" aria-current={x.current ? "page" : undefined} onClick={() => { p.onClose(); x.go(); }}>
+                <span class="navicon"><Icon name={x.icon} size={22} /></span>
+                <span class="navlabel">{x.label}</span>
+                {x.badge ? <span class="navbadge" aria-label={`${x.badge} items`}>{x.badge}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {p.foot}
+    </dialog>
   );
 }
 
@@ -179,7 +242,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       // a pin changed on another device (contacts) changes how the shares check out
       if (what.has("contacts")) jobs.push(loadContacts(true).catch(() => {}).then(() => reloadShares()));
       else if (what.has("shares")) jobs.push(reloadShares());
-      // blocks and the accepted rules, changed on another device (safety.ts)
+      // blocks, changed on another device (safety.ts)
       if (what.has("shares") && standingNow()) jobs.push(loadStanding().catch(() => {}));
       await Promise.all(jobs);
     });
@@ -371,6 +434,19 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     try { await addToAlbum(a.id, ids); await refreshAlbums(); endSelect(); setNote({ text: `Added ${ids.length} to “${a.name}”.` }); } catch (e) { setError(msg(e)); }
   };
   const addSelected = (a: Album) => addIdsToAlbum(a, [...selected]);
+  // Share from the viewer: one photo into a shared album (or an own album shared then), or by link
+  const [shareTarget, setShareTarget] = useState<Item | null>(null);
+  const [shareOwn, setShareOwn] = useState<{ album: { id: string; name: string }; items: Item[] } | null>(null);
+  const shareOwnAlbum = async (a: { id: string; name: string }, it: Item) => {
+    setShareTarget(null);
+    try {
+      const al = albums.find((x) => x.id === a.id);
+      if (!al?.itemIds.includes(it.id)) await addToAlbum(a.id, [it.id]);
+      await refreshAlbums();
+      const ids = new Set([...(al?.itemIds ?? []), it.id]);
+      setShareOwn({ album: a, items: (items ?? []).filter((i) => ids.has(i.id)) });
+    } catch (e) { setError(msg(e)); }
+  };
   /** A suggested trip becomes an ordinary encrypted album, named like the trip. */
   const saveTrip = async () => {
     if (!trip) return;
@@ -470,6 +546,13 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const libraryView = page.n === "timeline" || page.n === "favorites" || page.n === "archive" || page.n === "locked" || page.n === "albums" || page.n === "album" || page.n === "people" || page.n === "person" || page.n === "map" || page.n === "trash" || page.n === "trip";
   const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", reports: "Reports", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
   const pct = usage && !usage.unlimited && usage.quota_bytes ? Math.min(100, Math.round((usage.used_bytes / usage.quota_bytes) * 100)) : 0;
+  const storeCard = usage && (
+    <div class="storecard" role="img" aria-label={usage.unlimited ? `${fmtGB(usage.used_bytes)} used` : `${fmtGB(usage.used_bytes)} of ${fmtGB(usage.quota_bytes)} used`}>
+      <div class="lockline"><Icon name="lock" size={16} />Private to you</div>
+      {!usage.unlimited && <div class="meterbar"><div style={{ width: `${pct}%` }} /></div>}
+      <span>{fmtGB(usage.used_bytes)}{usage.unlimited ? " used" : ` of ${fmtGB(usage.quota_bytes)}`}</span>
+    </div>
+  );
 
   // the library is filtered 150 ms after typing stops, not on every key: matching a big library takes a moment.
   // Clearing the box shows everything again at once.
@@ -765,7 +848,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
   return (
     <div class="shell">
-      <RulesHost />
       <header class="topbar">
         <div class="brandrow"><Logo /><span class="brandname">Cipherfilm</span></div>
         {adminPage ? <div /> : <div class="search">
@@ -801,37 +883,26 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
       <div class="body">
         <nav class="side" aria-label="Sections">
-          {adminPage ? (
-            <>
-              <div class="sidehead">Administration</div>
-              <NavItem icon="users" label="Users" current={adminSection === "users"} onClick={() => setAdminSection("users")} />
-              <NavItem icon="flag" label="Reports" current={adminSection === "reports"} onClick={() => setAdminSection("reports")} />
-              <NavItem icon="upload" label="Storage" current={adminSection === "storage"} onClick={() => setAdminSection("storage")} />
-              <NavItem icon="cloud" label="Defaults" current={adminSection === "defaults"} onClick={() => setAdminSection("defaults")} />
-              <NavItem icon="home" label="Server" current={adminSection === "server"} onClick={() => setAdminSection("server")} />
-              <NavItem icon="restore" label="Activity" current={adminSection === "activity"} onClick={() => setAdminSection("activity")} />
-              <div class="navsep" />
-              <NavItem icon="back" label="Back to library" current={false} onClick={() => go({ n: "timeline" })} />
-            </>
-          ) : (
-            <>
-              <NavItem icon="photos" label="Timeline" current={page.n === "timeline" || page.n === "recap"} onClick={() => go({ n: "timeline" })} />
-              <NavItem icon="heart" label="Favorites" current={page.n === "favorites"} onClick={() => go({ n: "favorites" })} />
-              <NavItem icon="albums" label="Albums" current={page.n === "albums" || page.n === "album" || page.n === "trip"} onClick={() => go({ n: "albums" })} />
-              {(hasIndex() || page.n === "people" || page.n === "person") && <NavItem icon="users" label="People" current={page.n === "people" || page.n === "person"} onClick={() => go({ n: "people" })} />}
-              {mem.me?.map && <NavItem icon="map" label="Map" current={page.n === "map"} onClick={() => go({ n: "map" })} />}
-              <NavItem icon="archive" label="Archive" current={page.n === "archive"} onClick={() => go({ n: "archive" })} />
-              <NavItem icon="lock" label="Locked folder" current={page.n === "locked"} onClick={() => go({ n: "locked" })} />
-              <NavItem icon="trash" label="Trash" badge={trash && trash.length > 0 ? trash.length : undefined} current={page.n === "trash"} onClick={() => { go({ n: "trash" }); refreshTrash(); }} />
-            </>
-          )}
-          {usage && (
-            <div class="storecard" role="img" aria-label={usage.unlimited ? `${fmtGB(usage.used_bytes)} used` : `${fmtGB(usage.used_bytes)} of ${fmtGB(usage.quota_bytes)} used`}>
-              <div class="lockline"><Icon name="lock" size={16} />Private to you</div>
-              {!usage.unlimited && <div class="meterbar"><div style={{ width: `${pct}%` }} /></div>}
-              <span>{fmtGB(usage.used_bytes)}{usage.unlimited ? " used" : ` of ${fmtGB(usage.quota_bytes)}`}</span>
-            </div>
-          )}
+          {adminPage && <div class="sidehead">Administration</div>}
+          <Places key={adminPage ? "admin" : "library"} foot={storeCard} places={adminPage ? [
+            { key: "users", rank: 1, icon: "users", label: "Users", current: adminSection === "users", go: () => setAdminSection("users") },
+            { key: "reports", rank: 2, icon: "flag", label: "Reports", current: adminSection === "reports", go: () => setAdminSection("reports") },
+            { key: "storage", rank: 5, icon: "upload", label: "Storage", current: adminSection === "storage", go: () => setAdminSection("storage") },
+            { key: "defaults", rank: 6, icon: "cloud", label: "Defaults", current: adminSection === "defaults", go: () => setAdminSection("defaults") },
+            { key: "server", rank: 4, icon: "home", label: "Server", current: adminSection === "server", go: () => setAdminSection("server") },
+            { key: "activity", rank: 3, icon: "restore", label: "Activity", current: adminSection === "activity", go: () => setAdminSection("activity") },
+            { key: "back", rank: 7, icon: "back", label: "Back to library", current: false, go: () => go({ n: "timeline" }), sep: true },
+          ] : ([
+            { key: "timeline", rank: 1, icon: "photos", label: "Timeline", current: page.n === "timeline" || page.n === "recap", go: () => go({ n: "timeline" }) },
+            { key: "favorites", rank: 4, icon: "heart", label: "Favorites", current: page.n === "favorites", go: () => go({ n: "favorites" }) },
+            { key: "albums", rank: 2, icon: "albums", label: "Albums", current: page.n === "albums" || page.n === "album" || page.n === "trip" || page.n === "shared", go: () => go({ n: "albums" }) },
+            (hasIndex() || page.n === "people" || page.n === "person") && { key: "people", rank: 5, icon: "users", label: "People", current: page.n === "people" || page.n === "person", go: () => go({ n: "people" }) },
+            mem.me?.map && { key: "map", rank: 3, icon: "map", label: "Map", current: page.n === "map", go: () => go({ n: "map" }) },
+            { key: "archive", rank: 6, icon: "archive", label: "Archive", current: page.n === "archive", go: () => go({ n: "archive" }) },
+            { key: "locked", rank: 7, icon: "lock", label: "Locked folder", current: page.n === "locked", go: () => go({ n: "locked" }) },
+            { key: "trash", rank: 8, icon: "trash", label: "Trash", badge: trash && trash.length > 0 ? trash.length : undefined, current: page.n === "trash", go: () => { go({ n: "trash" }); refreshTrash(); } },
+          ] as (Place | false | undefined)[]).filter((x): x is Place => !!x)} />
+          {storeCard}
         </nav>
 
         <main id="main" tabIndex={-1} class="content">
@@ -1005,7 +1076,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Compare your safety code with them under Albums before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
           )}
           {view.n === "shared" && sharedNow && !sharedNow.problem && sharedNow.state !== "invited" && (
-            <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} album={albums.find((a) => a.id === sharedNow.id)} upload={(files, after) => add(files, after)}
+            <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} locked={folders?.locked} album={albums.find((a) => a.id === sharedNow.id)} upload={(files, after) => add(files, after)}
               onLeft={() => go({ n: "albums" })} onAlbumChanged={() => { refreshAlbums(); }} setNote={(text) => setNote({ text })} setError={setError} />
           )}
           {view.n === "album" && !album && !albumsLoaded && <Loading label="Opening the album…" />}
@@ -1101,6 +1172,19 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             }
             await refreshAlbums(); endSelect(); setAddShared(null); setNote({ text: n ? `Added ${n} to “${addShared.share.name}”.` : "Nothing was added." }); }} />
       )}
+      {shareTarget && (
+        <ShareTargetDialog shares={shares} albums={albums} onClose={() => setShareTarget(null)}
+          onShared={(sh) => { const it = shareTarget; setShareTarget(null); toShared(sh, [it.id]); }}
+          onAlbum={(a) => void shareOwnAlbum(a, shareTarget)} />
+      )}
+      {shareOwn && (
+        <AddDialog share={{ id: shareOwn.album.id, name: shareOwn.album.name } as Share} items={shareOwn.items} sharing onClose={() => setShareOwn(null)}
+          onDone={async ({ plan, places }) => {
+            const sh = await shareAlbumNow(shareOwn.album, plan, places);
+            setShareOwn(null); closeLb(); await refreshAlbums();
+            setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id });
+          }} />
+      )}
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
       {report && <ReportDialog serverVersion={mem.me?.server_version} onClose={() => setReport(false)} />}
 
@@ -1123,6 +1207,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onFavorite={view.n === "trash" || view.n === "locked" ? undefined : (it) => favorite([it.id], !it.favorite)}
           onMap={view.n === "locked" ? undefined : () => { closeLb(); go({ n: "map" }); }}
           people={view.n === "locked" ? undefined : people}
+          share={view.n === "trash" || view.n === "locked" || !sharingOn() ? undefined : {
+            link: (it) => setLinksFor({ kind: "selection", items: [it] }),
+            // only where there is somewhere to add it: a shared album that takes it, or an own album to share
+            album: addTargets(shares).length || albums.some((a) => !ownShare(a.id)) ? (it) => setShareTarget(it) : undefined,
+          }}
           action={view.n === "locked"
             ? { label: "Move out of locked folder", icon: "lock", run: async (it) => { await move([it.id], "library"); closeLb(); } }
             : view.n === "trash"

@@ -36,11 +36,13 @@ import { kemKeyPair } from "@crypto/sealed";
 import { decodeRoster, encryptShareName, hash32, newShareKey, openOwnShareKey, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
 import { emptyContacts, type PublicKeys } from "@crypto/contacts";
 import { ApiError } from "./api";
-import { loadShares, openShare, setRole, signRoster, type Ctx, type RawShare } from "./shares";
-import { rotate, rotationDropped } from "./sharesUpkeep";
+import { keyDueMarks, loadShares, openShare, removeMember, renameShare, setRole, signRoster, type Ctx, type RawShare } from "./shares";
+import { ownMetaChanged, rotate, rotatePending, rotationDropped } from "./sharesUpkeep";
+import { makeLink, revokeLink } from "./shareLinks";
+import { decryptSharedMeta, encryptSharedMeta, sharedMetaOf } from "@crypto/share";
 import { addRows, KeyRenewing } from "./shareAdd";
 import type { Unlock } from "./unlock";
-import type { Item } from "./library";
+import type { Item, ItemMeta } from "./library";
 
 let s: Sodium;
 const hexId = (n: number) => n.toString(16).padStart(32, "0");
@@ -58,7 +60,7 @@ function account(n: number, email: string): Account {
   const unlock = { me: { user: { id, email }, wrapped_privkey: b64(s, s.randombytes_buf(32)) }, masterKey: master, live: () => true, check: () => {} } as unknown as Unlock;
   return { id, email, master, keys, sigPk: sk.pk, fp: fingerprint(s, sk.pk), unlock };
 }
-const ctxOf = (a: Account): Ctx => ({ s, me: { id: a.id, email: a.email }, master: a.master, sigPk: a.sigPk, fp: a.fp, kemSk: () => kemKeyPair(s, a.master).sk, doc: emptyContacts(), seen: () => 0 });
+const ctxOf = (a: Account): Ctx => ({ s, me: { id: a.id, email: a.email }, master: a.master, sigPk: a.sigPk, fp: a.fp, kemSk: () => kemKeyPair(s, a.master).sk, doc: emptyContacts(), seen: () => 0, due: keyDueMarks() });
 
 const err = (status: number, code: string, extra: Record<string, unknown> = {}) => new ApiError(status, code, "", code, { error: code, code, ...extra });
 const randHex = () => s.to_hex(s.randombytes_buf(16));
@@ -66,6 +68,15 @@ const randHex = () => s.to_hex(s.randombytes_buf(16));
 /** One album of the owner with one member (view and add), as the server keeps it. */
 class Fake {
   epoch = 1; seq = 2; next: number | null = null; rotation: string | null = null; needs = false;
+  /** a server that lies about a new key: never sets needs_rotation */
+  quiet = false;
+  /** the member is still in the share (they fetch), and whether the server lists them to the owner */
+  memberIn = true; memberListed = true;
+  links: { id: string; expires_at: number; has_password: boolean; owner_copy: string; wrapped: string; created_at: number }[] = [];
+  /** links a lying server leaves out of the owner's list while it keeps serving them */
+  hiddenLinks = new Set<string>();
+  /** the shared copies of the rows' metadata, and who added them */
+  metas = new Map<string, { meta_enc: string; added_by: string; orig: boolean }>();
   nameEnc = ""; ownerWrap = ""; roster = ""; rosterSig = ""; grant = "";
   rows = new Map<string, string>();
   staged = new Map<string, string>();
@@ -85,9 +96,13 @@ class Fake {
     return {
       id: SHARE, kind: "album", owner: this.owner.keys, state: own ? "owner" : "joined", role: "add", can_add: true, epoch: this.epoch, next_epoch: this.next,
       needs_rotation: own ? this.needs : undefined, seq: this.seq, rev: 1, name_enc: this.nameEnc, key: own ? this.ownerWrap : this.grant,
-      roster: this.roster, roster_sig: this.rosterSig, members: [{ ...this.member.keys, state: "joined", role: "add" }], links: own ? [] : undefined, item_count: this.rows.size, created_at: 1,
+      roster: this.roster, roster_sig: this.rosterSig, members: this.memberIn && this.memberListed ? [{ ...this.member.keys, state: "joined", role: "add" }] : [],
+      links: own ? this.listedLinks().map((l) => ({ id: l.id, expires_at: l.expires_at, has_password: l.has_password, created_at: l.created_at, last_used_at: 0, opens: 0, wrong_recent: 0, owner_copy: l.owner_copy })) : undefined,
+      item_count: this.rows.size, created_at: 1,
     };
   }
+  listedLinks() { return this.links.filter((l) => !this.hiddenLinks.has(l.id)); }
+  signedRoster() { return decodeRoster(unb64(s, this.roster)); }
   open() { return openShare(ctxOf(viewer), this.raw(viewer)).share; }
   ownerKey() { return openOwnShareKey(s, unb64(s, this.ownerWrap), this.owner.master, SHARE, this.epoch); }
 
@@ -99,7 +114,34 @@ class Fake {
     if (path === "/api/shares" && method === "GET") return { shares: [this.raw(viewer)] };
     const rest = path.replace(`/api/shares/${SHARE}`, "");
     let m: RegExpMatchArray | null;
-    if (rest === "" && method === "PATCH") { Object.assign(this, { roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1 }); return { ok: true }; }
+    if (rest === "" && method === "PATCH") { Object.assign(this, { roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1 }, body.name_enc ? { nameEnc: body.name_enc } : {}); return { ok: true }; }
+    if ((m = rest.match(/^\/members\/([0-9a-f]{32})$/)) && method === "DELETE") {
+      this.memberIn = false;
+      if (!this.quiet) this.needs = true;
+      Object.assign(this, { roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1 });
+      return { ok: true };
+    }
+    if (rest === "/links" && method === "POST") {
+      this.links.push({ id: body.id, expires_at: body.expires_at, has_password: !!body.kdf, owner_copy: body.owner_copy, wrapped: body.wrapped_key, created_at: this.links.length + 1 });
+      Object.assign(this, { roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1 });
+      return { ok: true };
+    }
+    if ((m = rest.match(/^\/links\/([0-9a-f]{32})$/)) && method === "DELETE") {
+      if (!this.listedLinks().some((l) => l.id === m![1])) throw err(404, "not_found");
+      this.links = this.links.filter((l) => l.id !== m![1]);
+      if (!this.quiet) this.needs = true;
+      Object.assign(this, { roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1 });
+      return { ok: true };
+    }
+    if (rest.startsWith("/items") && method === "GET" && !rest.startsWith("/items/")) {
+      return { items: [...this.metas].map(([id, x]) => ({ id, kind: "image", size: 10, segment_count: 1, has_thumb: false, has_preview: false, created_at: 1, added_at: 1, key_wrap: this.rows.get(id) ?? "", ...x })), next: "" };
+    }
+    if ((m = rest.match(/^\/items\/([0-9a-f]{32})\/meta$/)) && method === "PUT") {
+      const x = this.metas.get(m[1])!;
+      x.meta_enc = body.meta_enc;
+      if (body.orig === 0) x.orig = false;
+      return { ok: true };
+    }
     if (rest === "/rotate" && method === "POST") {
       if (body.epoch !== this.epoch + 1) throw err(409, "epoch_changed");
       this.start(body.epoch);
@@ -124,7 +166,9 @@ class Fake {
       const missing = [...this.rows.keys()].filter((id) => !this.staged.has(id));
       if (missing.length) throw err(409, "missing", { missing });
       for (const [id, w] of this.staged) this.rows.set(id, w);
-      Object.assign(this, { epoch: body.epoch, next: null, rotation: null, needs: false, nameEnc: body.name_enc, ownerWrap: body.owner_wrap, roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1, grant: body.grants[this.member.id] });
+      if (Object.keys(body.links).sort().join() !== this.listedLinks().map((l) => l.id).sort().join()) throw err(409, "members_changed");
+      for (const l of this.links) if (body.links[l.id]) l.wrapped = body.links[l.id];
+      Object.assign(this, { epoch: body.epoch, next: null, rotation: null, needs: false, nameEnc: body.name_enc, ownerWrap: body.owner_wrap, roster: body.roster, rosterSig: body.roster_sig, seq: this.seq + 1, grant: body.grants[this.member.id] ?? this.grant });
       this.staged.clear();
       return { ok: true, epoch: body.epoch };
     }
@@ -274,5 +318,158 @@ describe("the seq the owner signs: above every mark the account keeps (a restore
     expect(await rotate(SHARE)).toBe(true);
     const commit = fake.calls.find((c) => c.path.endsWith("/rotate/commit"))!;
     expect(seqOf(commit.body)).toBe(21);
+  });
+});
+
+// The owner's phone decides that a new key is due from what it did and from the roster it signed (@crypto/
+// rotationDue); the server's needs_rotation is only a hint. Here the server never sets it.
+describe("a new key without the server's word (section 3.8)", () => {
+  beforeEach(() => { fake.quiet = true; });
+  const commitOf = () => fake.calls.filter((c) => c.path.endsWith("/rotate/commit")).at(-1)!.body;
+
+  it("removing a member: the rotation right after makes epoch 2, though the server never says so", async () => {
+    row(1);
+    await removeMember(SHARE, member.id);
+    expect(fake.needs).toBe(false);
+    expect(await rotate(SHARE)).toBe(true);
+    expect(fake.epoch).toBe(2);
+    expect(Object.keys(commitOf().grants)).toEqual([]);
+    expect(fake.open().keyDue).toBe(false);
+  });
+
+  it("a removal whose new key couldn't be made now is made at the next unlock", async () => {
+    row(1);
+    await removeMember(SHARE, member.id);
+    const handle = fake.handle.bind(fake);
+    fake.handle = async (m, p, b) => { if (p.endsWith("/rotate") && m === "POST") throw err(503, "offline"); return handle(m, p, b); };
+    await expect(rotate(SHARE)).rejects.toThrow();
+    expect(fake.epoch).toBe(1);
+    fake.handle = handle;
+    expect(fake.open().keyDue).toBe(true);
+    await rotatePending();
+    expect(fake.epoch).toBe(2);
+  });
+
+  it("a made-up higher epoch from the server doesn't clear the note; back at the real epoch the new key is still due", async () => {
+    row(1);
+    await removeMember(SHARE, member.id);
+    const handle = fake.handle.bind(fake);
+    fake.handle = async (m, p, b) => { if (p.endsWith("/rotate") && m === "POST") throw err(503, "offline"); return handle(m, p, b); };
+    await expect(rotate(SHARE)).rejects.toThrow();
+    fake.handle = handle;
+    expect(keyDueMarks()[SHARE]).toBe(1);
+    fake.epoch = 2; // listed once at an epoch nothing was signed for: the share fails its checks
+    const [bad] = await loadShares();
+    expect(bad.problem).toBe("unverified");
+    expect(keyDueMarks()[SHARE]).toBe(1);
+    fake.epoch = 1; // then the real epoch again, without needs_rotation
+    const [ok] = await loadShares();
+    expect(ok.problem).toBeUndefined();
+    expect(ok.keyDue).toBe(true);
+  });
+
+  it("revoking an album link makes epoch 2; the other link gets the new key, the revoked one nothing", async () => {
+    row(1);
+    await makeLink(SHARE, "7d");
+    await makeLink(SHARE, "never");
+    const [gone, kept] = fake.links.map((l) => l.id);
+    await revokeLink(SHARE, gone);
+    expect([fake.epoch, fake.needs]).toEqual([2, false]);
+    expect(Object.keys(commitOf().links)).toEqual([kept]);
+    expect(fake.signedRoster().links.map((l) => l.linkId)).toEqual([kept]);
+  });
+
+  it("revoking a link the server no longer lists: no request for it, the album still gets its new key", async () => {
+    row(1);
+    await makeLink(SHARE, "7d");
+    await makeLink(SHARE, "never");
+    const [gone, kept] = fake.links.map((l) => l.id);
+    fake.hiddenLinks.add(gone);
+    await revokeLink(SHARE, gone);
+    expect(fake.calls.some((c) => c.method === "DELETE" && c.path.endsWith(`/links/${gone}`))).toBe(false);
+    expect(fake.epoch).toBe(2);
+    expect(fake.signedRoster().links.map((l) => l.linkId)).toEqual([kept]);
+  });
+
+  it("a member the server stops listing (still in the album there): due; the next roster can't erase it; no grant for them", async () => {
+    row(1);
+    fake.memberListed = false;
+    expect((await loadShares())[0].keyDue).toBe(true);
+    await renameShare(SHARE, "Summer 2"); // a roster at epoch 1 without the member
+    expect(fake.signedRoster().members).toEqual([]);
+    expect(fake.open().keyDue).toBe(true);
+    await rotatePending();
+    expect(fake.epoch).toBe(2);
+    expect(Object.keys(commitOf().grants)).toEqual([]);
+  });
+
+  it("a link the server stops listing: due at the next load", async () => {
+    await makeLink(SHARE, "7d");
+    fake.hiddenLinks.add(fake.links[0].id);
+    expect((await loadShares())[0].keyDue).toBe(true);
+    expect(await rotate(SHARE)).toBe(true);
+    expect(fake.signedRoster().links).toEqual([]);
+  });
+
+  it("a link whose signed expiry passed, still listed: revoked, never given the new key", async () => {
+    row(1);
+    await makeLink(SHARE, "1d");
+    await makeLink(SHARE, "never");
+    const [short, kept] = fake.links.map((l) => l.id);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86400_000);
+    try {
+      expect((await loadShares())[0].keyDue).toBe(true);
+      expect(await rotate(SHARE)).toBe(true);
+    } finally { clock.mockRestore(); }
+    expect(fake.calls.some((c) => c.method === "DELETE" && c.path.endsWith(`/links/${short}`))).toBe(true);
+    expect(Object.keys(commitOf().links)).toEqual([kept]);
+    expect(fake.signedRoster().links.map((l) => l.linkId)).toEqual([kept]);
+  });
+
+  it("the owner's add makes the new key first when one is due", async () => {
+    await makeLink(SHARE, "7d");
+    await revokeLink(SHARE, fake.links[0].id);
+    expect(fake.epoch).toBe(2);
+    fake.memberListed = false; // the member lost access at epoch 2 (the server says nothing)
+    const it = item(3);
+    expect(await addRows(fake.open(), [{ item: it, orig: 1 }], false)).toBe(1);
+    expect(fake.epoch).toBe(3);
+    expect(s.memcmp(unwrapShareItemKey(s, unb64(s, fake.rows.get(it.id)!), fake.ownerKey(), SHARE, 3, it.id), it.itemKey!)).toBe(true);
+  });
+
+  it("a member whose key changed still stops the new key; it stays due", async () => {
+    await makeLink(SHARE, "7d");
+    fake.member = { ...member, keys: account(2, "m@example.test").keys }; // the server hands out another key for them
+    await revokeLink(SHARE, fake.links[0].id); // the rotation's error is kept for the next unlock
+    expect(fake.epoch).toBe(1);
+    expect(fake.open().keyDue).toBe(true);
+    await rotatePending();
+    expect(fake.epoch).toBe(1);
+  });
+});
+
+describe("an edit while a share isn't verified (section 3.6)", () => {
+  it("a place removed still leaves the shared copy and the original goes; nothing new reaches it", async () => {
+    const id = row(1);
+    const ik = items.get(id)!;
+    const meta = { name: "p.jpg", mime: "image/jpeg", size: 10, capture_ts: 5, gps: { lat: 3, lon: 4 } };
+    fake.metas.set(id, { meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(meta, true), ik, SHARE, id)), added_by: owner.id, orig: true });
+    fake.rosterSig = b64(s, s.randombytes_buf(unb64(s, fake.rosterSig).length)); // the roster doesn't check out here
+    expect(fake.open().problem).toBe("unverified");
+    await ownMetaChanged(id, { ...meta, gps: undefined, name: "new.jpg", orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as unknown as ItemMeta, ik, meta as unknown as ItemMeta);
+    const x = fake.metas.get(id)!;
+    expect(x.orig).toBe(false);
+    const copy = decryptSharedMeta(s, unb64(s, x.meta_enc), ik, SHARE, id) as unknown as Record<string, unknown>;
+    expect(copy.gps).toBeUndefined();
+    expect(copy.name).toBe("p.jpg");
+  });
+
+  it("a row whose copy doesn't open under the photo's own key gets nothing", async () => {
+    const id = row(1);
+    const meta = { name: "p.jpg", mime: "image/jpeg", size: 10, gps: { lat: 3, lon: 4 } };
+    fake.metas.set(id, { meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(meta, true), s.randombytes_buf(32), SHARE, id)), added_by: owner.id, orig: true });
+    fake.rosterSig = b64(s, s.randombytes_buf(unb64(s, fake.rosterSig).length));
+    await ownMetaChanged(id, { ...meta, gps: undefined, orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as unknown as ItemMeta, items.get(id)!, meta as unknown as ItemMeta);
+    expect(fake.calls.some((c) => c.method === "PUT" && c.path.endsWith("/meta"))).toBe(false);
   });
 });

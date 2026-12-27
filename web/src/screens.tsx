@@ -24,9 +24,11 @@ import * as pk from "./passkeys";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unusedDevices } from "./devices";
 import { SharedLinksPanel } from "./share/links";
 import { AdminReports, reasonLabel } from "./share/adminreports";
-import { BlockedList, RulesSummary } from "./share/safetyui";
+import { BlockedList } from "./share/safetyui";
+import { lazy } from "./lazy";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 import { onSigState, replaceSigKey, sigState } from "./sigkey";
+import { PairPanel } from "./pairui";
 import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
 
 type Nav = (to: string) => void;
@@ -209,6 +211,7 @@ export function Account({ open }: { open?: string }) {
       <ChangePassword open={open === "password" || changed} changed={changed} onKey={(k) => { setChanged(false); setPwKit(k); }} />
       <ReloadPanel />
       <DevicesPanel open={open === "devices"} />
+      <PairPanel />
       {mem.me!.sharing !== undefined && <SharingPanel open={open === "sharing"} />}
       <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
@@ -503,7 +506,7 @@ function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id
 }
 
 /** The password and, when two-step sign-in is on, a second step: a code (from the app or a recovery code) or a passkey. */
-function ProofForm(p: { intro: string; submit: string; danger?: boolean; second: boolean; passkey: boolean; onSubmit: (proof: pk.Proof) => Promise<void>; onCancel: () => void }) {
+export function ProofForm(p: { intro: string; submit: string; danger?: boolean; second: boolean; passkey: boolean; onSubmit: (proof: pk.Proof) => Promise<void>; onCancel: () => void; cancel?: string }) {
   const [pw, setPw] = useState("");
   const { busy, error, run } = useAction();
   const step = useSecondStep({ on: p.second, passkey: p.second && p.passkey, eager: true, id: "tf-code" });
@@ -518,7 +521,7 @@ function ProofForm(p: { intro: string; submit: string; danger?: boolean; second:
       <div class="row">
         <Submit busy={busy} label={p.submit} busyLabel="Checking…" danger={p.danger} />
         {step.passkey && <button type="button" class="btn secondary" disabled={busy || !pw} onClick={() => go(true)}>{p.submit} with a passkey</button>}
-        <button type="button" class="btn secondary" onClick={p.onCancel}>Cancel</button>
+        <button type="button" class="btn secondary" onClick={p.onCancel}>{p.cancel ?? "Cancel"}</button>
       </div>
     </form>
   );
@@ -912,7 +915,10 @@ function SearchPanel() {
 
 /** Sharing (docs/SHARING.md §2): this account's fingerprint, the people whose keys it pinned, and the warnings: the
  *  server's copy of the signing key isn't this account's (put the right one back), the pins were rolled back. */
+const ContactVerify = lazy(() => import("./share/verifydlg").then((m) => m.ContactVerify), () => null);
+
 function SharingPanel({ open }: { open?: boolean }) {
+  const [verifying, setVerifying] = useState<{ userId: string; email: string } | null>(null);
   const [state, setState] = useState(sigState());
   const [, tick] = useState(0);
   const [fp, setFp] = useState<string[]>([]);
@@ -929,7 +935,7 @@ function SharingPanel({ open }: { open?: boolean }) {
   const list = contactList();
   const off = mem.me!.sharing === false;
   return (
-    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" || contactsBlocked() ? "Sharing needs attention" : `${list.length} ${list.length === 1 ? "contact" : "contacts"}`} open={open || state === "mismatch" || !!contactsBlocked() || undefined}>
+    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" || contactsBlocked() ? "Sharing needs attention" : `Shares with ${list.length} ${list.length === 1 ? "person" : "people"}`} open={open || state === "mismatch" || !!contactsBlocked() || undefined}>
       {state === "mismatch" && (
         <div class="warning" role="alert">
           <p><strong>Your sharing key on the server isn't the one your devices make.</strong> Someone with access to the server may have changed it, so people who share with you could be sending to the wrong key. Put your own key back.</p>
@@ -946,7 +952,7 @@ function SharingPanel({ open }: { open?: boolean }) {
           <p><strong>Sharing is stopped: your list of trusted keys is {contactsBlocked() === "missing" ? "missing on the server" : "unreadable"}.</strong> Someone with access to the server may have hidden it to swap the key of a person you share with. Try again later, or sign in on a device you used for sharing before.</p>
           {restarting ? (
             <>
-              <p>Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, compare the safety code again with everyone you share with.</p>
+              <p>Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, verify encryption again with everyone you share with.</p>
               <div class="row">
                 <button class="btn danger small" onClick={() => { setErr(""); startContactsAgain().then(() => setRestarting(false), (e) => setErr(e instanceof Error ? e.message : "Couldn't start a new list.")); }}>Start a new list</button>
                 <button class="btn secondary small" onClick={() => setRestarting(false)}>Cancel</button>
@@ -956,27 +962,28 @@ function SharingPanel({ open }: { open?: boolean }) {
         </div>
       )}
       {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
-      <p>Your sharing fingerprint. People who share with you can compare the safety code shown next to your name with theirs.</p>
+      <p>Your sharing fingerprint. To be sure who you share with, open Verify encryption next to a person and scan their code or compare the number together.</p>
       <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
-      <RulesSummary />
       <BlockedList />
-      <h3>Contacts</h3>
+      <h3>People you share with</h3>
       <ErrorLine text={err} />
       {list.length === 0 ? <p class="small">No one yet. People you share with, or who share with you, show up here.</p> : (
         <ul class="people">
           {list.map((c) => (
             <li key={c.userId} class="person">
               <span class="avatar" aria-hidden="true">{c.email.slice(0, 1).toUpperCase()}</span>
-              <div class="pmain"><strong class="email">{c.email}</strong><span class="pmeta">{c.compared ? <span class="pill active">Safety code compared</span> : <span class="pill">Not compared</span>}<span class="small">Since {new Date(c.at * 1000).toLocaleDateString()}</span></span></div>
+              <div class="pmain"><strong class="email">{c.email}</strong><span class="pmeta">{c.compared ? <span class="pill active">Verified</span> : <span class="pill">Not verified</span>}{c.changedAt !== undefined && <span class="pill disabled">Key changed</span>}<span class="small">Since {new Date(c.at * 1000).toLocaleDateString()}</span></span></div>
+              <div class="pactions"><button class="btn secondary small" onClick={() => setVerifying({ userId: c.userId, email: c.email })}><Icon name="shield" size={18} />Verify<span class="sr"> encryption with {c.email}</span></button></div>
             </li>
           ))}
         </ul>
       )}
+      {verifying && <ContactVerify userId={verifying.userId} email={verifying.email} onClose={() => setVerifying(null)} />}
     </Acc>
   );
 }
 
-function Acc(p: { icon: IconName; title: string; sub: string; children: any; open?: boolean }) {
+export function Acc(p: { icon: IconName; title: string; sub: string; children: any; open?: boolean }) {
   // opened (and shown) when a notice led here ("Review devices")
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => { if (p.open) ref.current?.scrollIntoView({ block: "start" }); }, [p.open]);
@@ -1066,6 +1073,7 @@ function describe(a: AuditEntry, myEmail: string): { icon: IconName; text: any; 
     case "made new recovery codes": return { icon: "key", text: <>{who} made new recovery codes for two-step sign-in</> };
     case "made a new recovery key": return { icon: "key", text: <>{who} made a new recovery key</> };
     case "strengthened the password hash": return { icon: "key", text: <>{who}'s password is now stored more strongly</> };
+    case "connected a phone": return { icon: "phone", text: <>{who} connected {a.detail ? <strong>{a.detail}</strong> : "a phone"} with a code</> };
     case "reported someone": return { icon: "flag", text: <>{who} reported {t}{a.detail ? <span class="small"> ({reasonLabel(a.detail)})</span> : null}</>, warn: true };
     case "dismissed a report about": return { icon: "check", text: <>{who} dismissed a report about {t}</> };
     case "turned sharing off": return { icon: "users", text: <>{who} turned off sharing {a.target ? <>for {t}</> : "on this server"}{a.detail === "report" ? " after a report" : ""}</>, warn: true };
@@ -1317,8 +1325,17 @@ export function PasskeyHandoff() {
   if (ret) {
     return (
       <Card title={L.backTitle} sealed>
-        <p class="lead">{ret.includes("#error=") ? L.cancelled : L.done} {L.goBack(L.onPhone)}</p>
+        <p class="lead">{ret.includes("error=" + pk.UPDATE_APP) ? L.update : /[#&]error=/.test(ret) ? L.cancelled : L.done} {L.goBack(L.onPhone)}</p>
         <div class="row"><a class="btn" href={ret}>{L.backTitle}</a></div>
+      </Card>
+    );
+  }
+  // an app of 2.15.0 or older (an X25519 key only): no passkey is asked for, the app is told to update
+  if (h.tooOld) {
+    return (
+      <Card title={L.updateTitle} sealed>
+        <p class="lead">{L.update}</p>
+        <div class="row"><button class="btn" onClick={() => back(null, pk.UPDATE_APP)}>{L.backTitle}</button></div>
       </Card>
     );
   }
@@ -1340,15 +1357,15 @@ export function PasskeyHandoff() {
 }
 
 /** An unlock for an app (passkey unlock): the passkey's answer, and its secret for the PRF salt sealed to the app's
- *  one-time public key (crypto/handoff.ts: X-Wing, or X25519 for an app from before), so it never travels in the clear
- *  in the address back to the app. The answer itself carries no extension results (credentialJSON); the app takes
- *  "sealed_prf3" (and "sealed_prf") off before it goes to the server. */
+ *  one-time X-Wing key (crypto/handoff.ts), so it never travels in the clear in the address back to the app. The
+ *  answer itself carries no extension results (credentialJSON); the app takes "sealed_prf3" off before it goes to the
+ *  server. */
 async function unlockAnswer(options: Record<string, unknown>, h: pk.Handoff): Promise<Record<string, unknown>> {
   const { getSodium, unb64 } = await import("./crypto/sodium");
   const { prfSalt } = await import("./crypto/account");
   const { handoffSeal } = await import("./crypto/handoff");
   const s = await getSodium();
-  const keys = { ...(h.xpk ? { xpk: unb64(s, h.xpk) } : {}), ...(h.pk ? { pk: unb64(s, h.pk) } : {}) };
+  const keys = h.xpk ? { xpk: unb64(s, h.xpk) } : {};
   const { answer, secret } = await pk.getPasskeyWithSecret(options, prfSalt(s));
   if (!secret) throw new Error(pk.NO_SECRET);
   try {
@@ -1370,6 +1387,8 @@ const PASSKEY_PAGE = {
     unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
     signsIn: "This can sign the app in to your account. If you didn't just sign in or confirm a change in the Cipherfilm app, cancel.",
     creates: "This saves a new passkey for this server, which can take the place of one you saved for it before. If you didn't just add a passkey in the Cipherfilm app, cancel.",
+    updateTitle: "Update the app",
+    update: "The Cipherfilm app on your phone is too old for passkeys through the browser. Update it, then try again. Until then, sign in with your password.",
   },
   de: {
     nothing: "Die Cipherfilm-App auf Ihrem Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
@@ -1380,6 +1399,8 @@ const PASSKEY_PAGE = {
     unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort. Wenn Sie nicht gerade in der Cipherfilm-App «Passkey verwenden» gewählt oder das Entsperren eingeschaltet haben, brechen Sie ab.",
     signsIn: "Damit kann die App bei Ihrem Konto angemeldet werden. Wenn Sie sich nicht gerade in der Cipherfilm-App angemeldet oder dort eine Änderung bestätigt haben, brechen Sie ab.",
     creates: "Damit wird ein neuer Passkey für diesen Server gespeichert, der einen früher dafür gespeicherten ersetzen kann. Wenn Sie nicht gerade in der Cipherfilm-App einen Passkey hinzugefügt haben, brechen Sie ab.",
+    updateTitle: "App aktualisieren",
+    update: "Die Cipherfilm-App auf Ihrem Handy ist zu alt für Passkeys über den Browser. Aktualisieren Sie sie und versuchen Sie es dann noch einmal. Bis dahin melden Sie sich mit Ihrem Passwort an.",
   },
 };
 const L = (typeof navigator !== "undefined" && /^de\b/i.test(navigator.language ?? "")) ? PASSKEY_PAGE.de : PASSKEY_PAGE.en;

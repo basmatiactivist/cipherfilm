@@ -22,6 +22,12 @@ android {
   }
 }
 
+// CameraX needs the real ListenableFuture class to compile; React Native's Guava would resolve it to the empty
+// placeholder (as expo-camera does too)
+configurations.configureEach {
+  resolutionStrategy.force "com.google.guava:listenablefuture:1.0"
+}
+
 dependencies {
   // JNA calls the libsodium.so that scripts/build-libsodium.sh builds into src/main/jniLibs
   implementation "net.java.dev.jna:jna:5.19.1@aar"
@@ -34,6 +40,13 @@ dependencies {
   // passkeys as the second step of a sign-in (Passkeys.kt): the system's Credential Manager (Android 14+); deliberately
   // not credentials-play-services-auth, which would bring Google Play services' copy for older phones
   implementation "androidx.credentials:credentials:1.6.0"
+  // connecting the phone with the web's QR code (CfQrScanner.kt): CameraX for the picture, ZXing (Apache-2.0, plain
+  // Java) to read the code on the phone, offline. Deliberately not ML Kit or Google's code scanner, which need Google
+  // Play services, download a model and report usage to Google.
+  implementation "androidx.camera:camera-camera2:1.6.0"
+  implementation "androidx.camera:camera-lifecycle:1.6.0"
+  implementation "androidx.camera:camera-view:1.6.0"
+  implementation "com.google.zxing:core:3.5.3"
   // the backup starts when a new photo appears (NewMedia.kt), with the same JS task as expo-background-task's runs
   implementation "androidx.work:work-runtime-ktx:2.12.0"
   compileOnly "host.exp.exponent:expo.modules.backgroundtask:${new groovy.json.JsonSlurper().parse(file("../../../node_modules/expo-background-task/package.json")).version}"

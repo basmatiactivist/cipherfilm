@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { b64, getSodium, type Sodium } from "../crypto/sodium";
 import { ContactsBlocked, verifyIdentity } from "../crypto/contacts";
+import { verifyCode } from "../crypto/verify";
 import { mem } from "../state";
 import { replaceSigKey, sigState, syncSigKey } from "../sigkey";
 import {
   checkIdentity, contactList, contactsBlocked, contactsRolledBack, forgetContacts, loadContacts, markContactCompared, notedRosterSeq, noteRosterSeqsInContacts, pinContact,
-  safetyCodeWith, startContactsAgain,
+  safetyNumberWith, scanWith, startContactsAgain, verifiedContact, verifyCodeWith, verifyStatusOf,
 } from "../contacts";
 import { forgetShareDevice } from "../shares";
 import { FakeServer, makeAccount, type Account } from "./fakeserver";
@@ -110,7 +111,7 @@ describe("pinned contacts (§2.6)", () => {
     const other = makeAccount(s, 2, "b@example.org", 77).pub;
     const ch = (await checkIdentity(other))!;
     expect(ch.state).toBe("changed");
-    await expect(pinContact(ch.id)).rejects.toThrow(/safety code/); // not without comparing
+    await expect(pinContact(ch.id)).rejects.toThrow(/safety number/); // not without comparing
     expect((await checkIdentity(other))!.state).toBe("changed");
     await pinContact(ch.id, true);
     expect((await checkIdentity(other))!.state).toBe("same");
@@ -147,14 +148,56 @@ describe("pinned contacts (§2.6)", () => {
     expect(contactList()[0].compared).toBe(true);
   });
 
-  it("the safety code is the same on both sides", async () => {
+  it("the safety number and the QR code are the same on both sides", async () => {
     srv.as(a);
-    const ab = await safetyCodeWith((await checkIdentity(b.pub))!.id.fp);
+    const bid = (await checkIdentity(b.pub))!.id;
+    const ab = await safetyNumberWith(bid.fp);
+    const qrA = await verifyCodeWith(bid);
     srv.as(b);
-    const ba = await safetyCodeWith((await checkIdentity(a.pub))!.id.fp);
-    expect(ab).toEqual(ba);
-    expect(ab).toHaveLength(6);
+    const aid = (await checkIdentity(a.pub))!.id;
+    expect(await safetyNumberWith(aid.fp)).toEqual(ab);
+    expect(await verifyCodeWith(aid)).toBe(qrA);
+    expect(ab).toHaveLength(12);
     expect(ab.every((g) => /^\d{5}$/.test(g))).toBe(true);
+  });
+
+  it("a matching scan verifies with the date; a mismatch changes nothing", async () => {
+    srv.as(b);
+    const theirCode = await verifyCodeWith((await checkIdentity(a.pub))!.id); // shown on b's screen
+    srv.as(a);
+    const bid = (await checkIdentity(b.pub))!.id;
+    await pinContact(bid);
+    expect((await verifyStatusOf(bid)).kind).toBe("unchanged");
+    // b's screen shows a code made with another key for b (someone in between): a mismatch, nothing written
+    const v0 = srv.blobs.get(a.id)?.version;
+    const fake = verifyCode(s, { userId: a.id, fp: (await checkIdentity(a.pub))!.id.fp }, { userId: b.id, fp: s.randombytes_buf(32) });
+    expect(await scanWith(fake, bid)).toBe("mismatch");
+    expect(await scanWith("otpauth://totp/x", bid)).toBe("invalid");
+    expect(srv.blobs.get(a.id)?.version).toBe(v0);
+    expect((await verifyStatusOf(bid)).kind).toBe("unchanged");
+    // the real one matches; the person's tap on it verifies
+    expect(await scanWith(theirCode, bid)).toBe("match");
+    await verifiedContact(bid);
+    const st = await verifyStatusOf(bid);
+    expect(st.kind).toBe("verified");
+    expect(st.kind === "verified" && st.at! > 0).toBe(true);
+  });
+
+  it("a changed key: its date is noted, verified stops, and verifying it again starts fresh", async () => {
+    srv.as(a);
+    const bid = (await checkIdentity(b.pub))!.id;
+    await verifiedContact(bid);
+    const other = makeAccount(s, 2, "b@example.org", 79).pub;
+    const ch = (await checkIdentity(other))!;
+    expect(ch.state).toBe("changed");
+    await vi.waitFor(() => expect(contactList()[0].changedAt).toBeGreaterThan(0));
+    const st = await verifyStatusOf(ch.id);
+    expect(st.kind).toBe("changed");
+    expect(st.kind === "changed" && st.at).toBe(contactList()[0].changedAt);
+    await verifiedContact(ch.id);
+    expect((await verifyStatusOf(ch.id)).kind).toBe("verified");
+    expect(contactList()[0].changedAt).toBeUndefined();
+    expect((await verifyStatusOf(bid)).kind).toBe("changed"); // the old key is the stranger now
   });
 });
 
@@ -199,6 +242,22 @@ describe("a list of pins the server withholds or can't be read (§2.6)", () => {
     srv.blobs.set(a.id, { ...first, version: 9 }); // the first, older document
     await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
     expect(contactsBlocked()).toBe("missing");
+  });
+
+  it("starting a new list after the server handed out an older copy doesn't take that copy's pins", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    const first = srv.blobs.get(a.id)!; // pins b, as before
+    await markContactCompared((await checkIdentity(b.pub))!.id);
+    signOut(); // this browser's copy goes, the marker stays
+    srv.blobs.set(a.id, { ...first, version: 9 }); // the server rolls back to the first document
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+    await startContactsAgain();
+    expect(contactsBlocked()).toBeNull();
+    expect(contactList()).toEqual([]); // not the rolled-back pin, written above every version seen
+    signOut();
+    expect((await loadContacts()).c).toEqual({});
   });
 
   it("a device copy opened under another user id the server reports stops sharing", async () => {

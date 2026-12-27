@@ -11,6 +11,8 @@ const paths = {
   x: <Path d="M6 6l12 12M18 6L6 18" />,
   back: <Path d="M15 5l-7 7 7 7" />,
   forward: <Path d="M9 5l7 7-7 7" />,
+  down: <Path d="M5 9l7 7 7-7" />,
+  up: <Path d="M5 15l7-7 7 7" />,
   play: <Path d="M8 5.5v13l10.5-6.5z" />,
   pause: <Path d="M8.5 5.5v13M15.5 5.5v13" />,
   logout: <><Path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4" /><Path d="M16 8l4 4-4 4M20 12H9" /></>,
@@ -29,10 +31,12 @@ const paths = {
   turnLeft: <><Rect x="9" y="11" width="11" height="9" rx="2" /><Path d="M13 4H9a5 5 0 0 0-5 5v4" /><Path d="M1.5 10.5L4 13l2.5-2.5" /></>,
   turnRight: <><Rect x="4" y="11" width="11" height="9" rx="2" /><Path d="M11 4h4a5 5 0 0 1 5 5v4" /><Path d="M17.5 10.5L20 13l2.5-2.5" /></>,
   minus: <><Rect x="3" y="3" width="18" height="18" rx="3" /><Path d="M8 12h8" /></>,
+  link: <><Path d="M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7L12 6.3" /><Path d="M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l1.6-1.6" /></>,
   share: <><Circle cx="18" cy="5.5" r="2.5" /><Circle cx="6" cy="12" r="2.5" /><Circle cx="18" cy="18.5" r="2.5" /><Path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1" /></>,
   folderPlus: <><Path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><Path d="M12 11v5M9.5 13.5h5" /></>,
   download: <><Path d="M12 4v12M7 11l5 5 5-5" /><Path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></>,
   plus: <Path d="M12 5v14M5 12h14" />,
+  qr: <><Rect x="3.5" y="3.5" width="6" height="6" rx="1" /><Rect x="14.5" y="3.5" width="6" height="6" rx="1" /><Rect x="3.5" y="14.5" width="6" height="6" rx="1" /><Path d="M14.5 14.5h2.5v2.5M20.5 14.5v.01M14.5 20.5h6v-3" /></>,
   shield: <Path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z" />,
   slash: <><Circle cx="12" cy="12" r="8" /><Path d="M6.3 6.3l11.4 11.4" /></>,
   flag: <><Path d="M5 21V4" /><Path d="M5 4.5h11.5l-2.2 4.2 2.2 4.3H5" /></>,
@@ -61,6 +65,7 @@ export type IconName = keyof typeof paths;
 const paperNames: Record<string, IconName> = {
   "arrow-left": "back", close: "x", "close-circle-outline": "x", check: "check",
   "checkbox-blank-outline": "boxOff", "checkbox-marked": "boxOn", "minus-box": "boxOn",
+  "chevron-down": "down", "chevron-up": "up",
 };
 
 export function Icon({ name, size = 22, color }: { name: IconName | string; size?: number; color: string }) {

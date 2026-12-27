@@ -2,7 +2,7 @@
 // GET /api/shares lists them, checked here before anything of them is shown, and the owner's and members' changes.
 //
 // Every load checks, per share (section 2.7): the owner's identity statement and the key pinned for them (contacts.ts;
-// a changed key stops the share until the two compared their safety code), the roster the owner signed (the pinned
+// a changed key stops the share until the two verified it again), the roster the owner signed (the pinned
 // key, no rollback below the seq this phone saw, ids, kind, epoch, this account's own entry with its fingerprint and
 // the hash of the grant the server handed over, the name's hash), then opens the key: the owner's copy under the
 // master key, a member's grant with the X-Wing key computed from it. Members shown are exactly the signed ones.
@@ -26,6 +26,7 @@ import { onOwnSignOut, onWipe } from "./session";
 import { currentUnlock, type Unlock } from "./unlock";
 import { ownSigning } from "./sigkey";
 import { rosterSeqOf } from "@crypto/contacts";
+import { anyLost, dropPassed, lostAccess, markedDue, parseDueMarks, type DueMarks } from "@crypto/rotationDue";
 import { ensureContacts, loadContacts, notedRosterSeq, noteRosterSeqsInContacts, personOf, pinNew, type Identity, type Person, type PublicKeys } from "./contacts";
 import type { ContactsDoc } from "@crypto/contacts";
 import { t } from "./i18n";
@@ -69,7 +70,11 @@ export interface Share {
   /** the administrator turned sharing off for the server or the owner: readable, but it can't grow */
   frozen: boolean;
   epoch: number;
+  /** the server's hint that a new key is due (needs_rotation) */
   needsRotation: boolean;
+  /** the owner's album needs a new key (section 3.8), decided here: this phone removed or revoked someone, the signed
+   *  roster names someone the server no longer lists, or a signed link expired (@crypto/rotationDue); or the hint */
+  keyDue: boolean;
   name: string;
   ownerId: string;
   ownerEmail: string;
@@ -98,13 +103,15 @@ export interface Ctx {
   kemSk: () => Uint8Array;
   doc: ContactsDoc;
   seen: (shareId: string) => number;
+  /** this phone's notes of a new key due (keyDueMarks) */
+  due?: DueMarks;
 }
 
 /** One share as the server lists it, checked (section 2.7) and opened. Never throws: a share that doesn't check out
  *  comes back with its problem, without a key and without pins. `pins`: identities seen for the first time, to pin
  *  (TOFU), only once everything checked out: the owner, and each member the owner signed whose current key is the one
  *  signed (as the web's openShare). */
-export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity[] } {
+export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity[]; lost?: boolean } {
   const { s } = c;
   const mine = raw.state === "owner";
   const owner: Person = mine
@@ -112,9 +119,10 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
     : personOf(s, c.doc, raw.owner);
   const listed = new Map(raw.members.map((m) => [m.user_id, m]));
   const people = new Map(raw.members.map((m) => [m.user_id, personOf(s, c.doc, m)]));
+  const hint = !!raw.needs_rotation || raw.next_epoch != null;
   const base: Share = {
     id: raw.id, kind: raw.kind, state: raw.state, role: mine ? "owner" : raw.role, canAdd: false, frozen: !!raw.frozen, epoch: raw.epoch,
-    needsRotation: !!raw.needs_rotation, name: "", ownerId: raw.owner.user_id, ownerEmail: mine ? c.me.email : owner.identity?.email ?? normEmail(raw.owner.email),
+    needsRotation: !!raw.needs_rotation, keyDue: mine && (hint || markedDue(c.due ?? {}, raw.id, raw.epoch)), name: "", ownerId: raw.owner.user_id, ownerEmail: mine ? c.me.email : owner.identity?.email ?? normEmail(raw.owner.email),
     owner, members: [], links: (raw.links ?? []).map(linkView), itemCount: raw.item_count, createdAt: raw.created_at, raw,
   };
   if (!mine && owner.pin === "changed") return { share: { ...base, problem: "owner_changed" }, pins: [] };
@@ -152,7 +160,11 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
       const p = people.get(m.userId);
       if (m.userId !== c.me.id && m.status === "ok" && listed.has(m.userId) && p?.pin === "new" && p.identity) pins.push(p.identity);
     }
-    return { share: { ...base, role, canAdd, name, members, key, roster: view.roster }, pins };
+    // a new key due, decided here: the notes, and the roster this account signed against what the server lists (the
+    // server's flag only adds to it); what is found is noted by the caller (loadShares), so the next roster at this
+    // epoch can't erase it
+    const lost = mine && raw.kind === "album" && anyLost(lostAccess(view.roster, { members: raw.members.map((m) => m.user_id), links: (raw.links ?? []).map((l) => l.id) }, Math.floor(Date.now() / 1000)));
+    return { share: { ...base, keyDue: base.keyDue || lost, role, canAdd, name, members, key, roster: view.roster }, pins, lost };
   } catch (e) {
     if (!(e instanceof RosterError)) console.warn(`Cipherfilm: shared album ${raw.id} couldn't be opened`);
     return { share: { ...base, problem: "unverified" }, pins: [] };
@@ -176,7 +188,7 @@ function storeId(s: Sodium, u: Unlock): string {
 }
 function seenFor(s: Sodium, u: Unlock) {
   const owner = storeId(s, u);
-  if (seen?.owner === owner) return seen;
+  if (seen?.owner === owner) { dueFor(owner); return seen; }
   let seqs: Record<string, number> = {};
   try {
     const f = new File(SEEN_DIR(), `${owner}.json`);
@@ -186,6 +198,7 @@ function seenFor(s: Sodium, u: Unlock) {
     }
   } catch { seqs = {}; }
   seen = { owner, seqs };
+  dueFor(owner);
   return seen;
 }
 function noteSeen(list: { id: string; roster?: { seq: number } }[]) {
@@ -205,6 +218,44 @@ function noteSeen(list: { id: string; roster?: { seq: number } }[]) {
     new File(SEEN_DIR(), `${seen.owner}.json`).write(JSON.stringify(seen.seqs)).catch(() => {});
   } catch { /* this run only */ }
 }
+// ---- a new key due, noted on this phone (section 3.8, @crypto/rotationDue) ----
+
+let due: { owner: string | null; m: DueMarks } = { owner: null, m: {} };
+const dueFile = (owner: string) => new File(SEEN_DIR(), `${owner}.due.json`);
+function dueFor(owner: string) {
+  if (due.owner === owner) return;
+  let m: DueMarks = {};
+  try { const f = dueFile(owner); if (f.exists) m = parseDueMarks(f.textSync()); } catch { m = {}; }
+  // notes made before this run's first list load (none normally) are kept with this account's
+  const early = due.owner === null ? due.m : {};
+  for (const [k, v] of Object.entries(early)) if ((m[k] ?? 0) < v) m[k] = v;
+  due = { owner, m };
+  if (Object.keys(early).length) writeDue();
+}
+function writeDue() {
+  if (!due.owner) return;
+  try {
+    SEEN_DIR().create({ intermediates: true, idempotent: true });
+    dueFile(due.owner).write(JSON.stringify(due.m)).catch(() => {});
+  } catch { /* this run only */ }
+}
+/** This phone's notes: share id → the epoch whose key someone lost. */
+export const keyDueMarks = (): DueMarks => due.m;
+/** Notes that the album needs a new key after its epoch (the owner removes a member or revokes a link here, or a load
+ *  found someone who lost access): noted before the request goes, kept until a list shows a higher epoch, so neither
+ *  a server that keeps quiet about it nor an interrupted rotation leaves the album on the key someone still holds. */
+export function markKeyDue(id: string, epoch: number) {
+  if (markedDue(due.m, id, epoch)) return;
+  due = { ...due, m: { ...due.m, [id]: epoch } };
+  writeDue();
+}
+/** Drops the notes a checked owner's share is now above: only shares that checked out count (no problem, the roster
+ *  verified at that epoch), never the epoch of one that didn't, which is the server's unchecked word. */
+function dropOldDue(list: Pick<Share, "id" | "epoch" | "state" | "problem" | "roster">[]) {
+  const d = dropPassed(due.m, list.filter((sh) => sh.state === "owner" && !sh.problem && !!sh.roster));
+  if (d.changed) { due = { ...due, m: d.marks }; writeDue(); }
+}
+
 /** The seq the owner signs next: one above the roster's and above every mark this phone or the account keeps for the
  *  share (section 2.7), so no device of the account takes the new roster for a rollback, also after a restore put an
  *  older roster on the server. */
@@ -216,7 +267,7 @@ export const nextSeq = (sh: Pick<Share, "id" | "roster">): number => seqAbove(sh
 /** The owner's own change went through with this seq: an older roster from the server is a rollback from now on (the
  *  list loaded next could already be one). */
 export function noteSigned(shareId: string, seq: number) { noteSeen([{ id: shareId, roster: { seq } }]); }
-onOwnSignOut(() => { seen = null; try { const d = SEEN_DIR(); if (d.exists) d.delete(); } catch { /* best effort */ } });
+onOwnSignOut(() => { seen = null; due = { owner: null, m: {} }; try { const d = SEEN_DIR(); if (d.exists) d.delete(); } catch { /* best effort */ } });
 
 // ---- loading ----
 
@@ -241,7 +292,7 @@ export async function loadShares(): Promise<Share[]> {
   const kem: { sk: Uint8Array | null } = { sk: null };
   const c: Ctx = {
     s, me: { id: u.me.user.id, email: normEmail(u.me.user.email) }, master: u.masterKey, sigPk: keys.pk, fp,
-    kemSk: () => (kem.sk ??= kemKeyPair(s, u.masterKey).sk), doc, seen: (id) => Math.max(st.seqs[id] ?? 0, rosterSeqOf(doc, id)),
+    kemSk: () => (kem.sk ??= kemKeyPair(s, u.masterKey).sk), doc, seen: (id) => Math.max(st.seqs[id] ?? 0, rosterSeqOf(doc, id)), due: keyDueMarks(),
   };
   const pins: Identity[] = [];
   const list: Share[] = [];
@@ -250,12 +301,14 @@ export async function loadShares(): Promise<Share[]> {
       const o = openShare(c, r);
       list.push(o.share);
       pins.push(...o.pins);
+      if (o.lost) markKeyDue(r.id, r.epoch);
     }
   } finally {
     if (kem.sk) s.memzero(kem.sk);
   }
   u.check();
   noteSeen(list);
+  dropOldDue(list);
   // the people seen for the first time are pinned (TOFU); a share they are in is shown as checked from now on
   if (pins.length) await pinNew(pins).catch(() => { /* pinned again at the next load */ });
   return list;
@@ -269,7 +322,7 @@ onWipe(() => { for (const k of held) k.fill(0); held.clear(); });
 // ---- the roster of a change ----
 
 export class ShareNeedsCheck extends Error {
-  constructor(public person: Person, public email: string) { super(t("{email}'s sharing key has changed. Compare your safety code with {email} before you go on.", { email })); }
+  constructor(public person: Person, public email: string) { super(t("{email}'s sharing key has changed. Verify encryption with {email} before you go on.", { email })); }
 }
 
 const sortById = <T>(a: T[], id: (x: T) => string) => [...a].sort((x, y) => (id(x) < id(y) ? -1 : id(x) > id(y) ? 1 : 0));
@@ -346,7 +399,7 @@ export async function invite(shareId: string, f: Found, role: "view" | "add"): P
   const { pinPerson } = await import("./contacts");
   if (f.person.pin === "new") await pinPerson(id);
   const sh = await freshShare(shareId);
-  if (sh.needsRotation) throw new Error(t("The album's key is being renewed. Try again in a moment."));
+  if (sh.keyDue) throw new Error(t("The album's key is being renewed. Try again in a moment."));
   const key = owned(sh);
   const u = currentUnlock();
   const s = await getSodium();
@@ -387,7 +440,8 @@ export const setRole = (shareId: string, userId: string, role: "view" | "add") =
 /** The share's own name copy (members see it); the private album is renamed by the caller (albums.ts). */
 export const renameShare = (shareId: string, name: string) => patchRoster(shareId, () => {}, name.trim().slice(0, 100));
 
-/** Removes a member, with the new roster (their photos leave with them); the new key follows (rotation.ts). */
+/** Removes a member, with the new roster (their photos leave with them); the new key follows (sharesUpkeep.ts rotate),
+ *  noted as due before the removal goes: made whatever the server says, and at the next unlock if not now. */
 export async function removeMember(shareId: string, userId: string): Promise<void> {
   const sh = await freshShare(shareId);
   owned(sh);
@@ -395,6 +449,7 @@ export async function removeMember(shareId: string, userId: string): Promise<voi
   const s = await getSodium();
   const b = baseOf(sh);
   const seq = nextSeq(sh);
+  markKeyDue(sh.id, sh.epoch);
   const r = signRoster(s, u, sh, { seq, epoch: sh.epoch, nameEnc: unb64(s, sh.raw.name_enc), members: b.members.filter((m) => m.userId !== userId), links: b.links });
   await api("DELETE", `/api/shares/${sh.id}/members/${checkedId(userId)}`, r);
   noteSigned(sh.id, seq);

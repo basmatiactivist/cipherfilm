@@ -54,8 +54,9 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", async () => {
 
 import sodium from "libsodium-wrappers-sumo";
 import type { Sodium } from "@crypto/sodium";
-import { fingerprint, identityPayload, ML_CONTEXT, safetyCode, sign, SIG_LEN, SIGN_LABEL, signingKeys, verify } from "@crypto/sign";
+import { fingerprint, identityPayload, ML_CONTEXT, sign, SIG_LEN, SIGN_LABEL, signingKeys, verify } from "@crypto/sign";
 import { kemKeyPair } from "@crypto/sealed";
+import { checkScan, readVerifyCode, safetyNumber, verifyCode } from "@crypto/verify";
 import shim from "./libsodium";
 import vectors from "../../../tools/decrypt/testdata/sharing.json";
 
@@ -87,7 +88,20 @@ describe("signing key on the phone", () => {
     expect(verify(s, pk, SIGN_LABEL.identity, p, unb64(v.identity.sig))).toBe(true);
     expect(verify(s, pk, v.message.label, shim.from_hex(v.message.payload), unb64(v.message.sig))).toBe(true);
     expect(verify(s, pk, SIGN_LABEL.roster, p, unb64(v.identity.sig))).toBe(false);
-    expect(safetyCode(s, shim.from_hex(v.pair.fp_a), shim.from_hex(v.pair.fp_b))).toEqual(v.pair.code);
+  });
+
+  it("the safety number and the QR code are the committed ones (the same as the web's)", () => {
+    const a = { userId: v.pair.user_a, fp: shim.from_hex(v.pair.fp_a) };
+    const b = { userId: v.pair.user_b, fp: shim.from_hex(v.pair.fp_b) };
+    expect(safetyNumber(s, a.fp, b.fp)).toEqual(v.pair.number);
+    expect(safetyNumber(s, b.fp, a.fp)).toEqual(v.pair.number);
+    expect(verifyCode(s, a, b)).toBe(v.pair.qr);
+    expect(verifyCode(s, b, a)).toBe(v.pair.qr);
+    expect(readVerifyCode(s, v.pair.qr)?.map((x) => x.userId)).toEqual([v.pair.user_b, v.pair.user_a]);
+    expect(checkScan(s, v.pair.qr, a, b)).toBe("match");
+    expect(checkScan(s, v.pair.qr, b, a)).toBe("match");
+    const other = { ...b, fp: shim.from_hex(v.pair.fp_a) };
+    expect(checkScan(s, v.pair.qr, a, other)).toBe("mismatch");
   });
 
   it("what the phone signs verifies on the web, and the other way round", () => {

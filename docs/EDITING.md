@@ -47,6 +47,32 @@ a changed place moves it on the map and in place search, here and on the other d
 the person removed or set is left alone by the apps that add missing locations afterwards (web and Android
 `relocate`; older app versions don't know this and may add a removed location back from the file).
 
+### The date an upload gets
+
+Before anyone changes it, an item's date (`capture_ts`) is worked out on the device at upload, by one order on the
+web and on Android (`web/src/places/captureDate.ts`, Android through `mobile/src/captureDate.ts`):
+
+1. the file's own date: EXIF `DateTimeOriginal`, then `CreateDate`, then `DateTime`, each with its `OffsetTime*`
+   when the file has one (without, in the device's time zone); for a video QuickTime's
+   `com.apple.quicktime.creationdate`, then the `mvhd` creation time. Zero dates, 1904 and a 1970 written as 0
+   count as none;
+2. on Android, the phone's media library: `DATE_TAKEN`;
+3. when the file was saved on the device: `DATE_MODIFIED` on Android (or a shared document's last change), the
+   dropped or picked file's `lastModified` on the web;
+4. on Android, `DATE_ADDED`;
+5. only then the time of the upload.
+
+Files saved from social and messaging apps, screenshots and edited exports often have no
+date of their own; with 2–4 they land on the day they were saved, not the day they were uploaded. The device's dates
+count only up to a day after the upload. `lastModified` in the metadata is, on Android, the upload time.
+
+Android apps before this rule gave such files the upload time. Once per unlock, Android looks at what this phone
+uploaded itself (`ownUploads.ts`, as for places) whose date is exactly its upload time (`capture_ts` equal to
+`lastModified`) and whose date the person didn't change, and, if the file is still on the phone and anything in the
+order above knows an earlier date, writes that date into the item's encrypted metadata like any change
+(`mobile/src/redate.ts`, at most 300 items per run, each looked at once). A date that came from the file is never
+touched.
+
 ## Downloads, shares and exports
 
 - **Web:** an edited photo downloads as edited ("name (edited).jpg", drawn at full size in the browser); the original
@@ -103,7 +129,9 @@ is unlocked, as before: an app has to read it to know an item is locked.
 
 **Albums.** Moving an item into the locked folder doesn't change any album: album views just don't show or count it,
 and moving it out shows it there again. (Taking it out of the albums would lose where it was, and the album list would
-tell the server which items changed.)
+tell the server which items changed.) The same holds for a shared album: a photo moved into the locked folder stays in
+the share, so its members still see it, but the web and Android apps leave it out of the album's screen and its viewer
+for the account that moved it.
 
 **Deleting from the locked folder** is for good, after a question: the item goes to the trash and out of it at once,
 since the trash doesn't show locked items. A locked item trashed by an app that doesn't know the folder is listed in

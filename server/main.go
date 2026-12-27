@@ -41,7 +41,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()")
+		// the camera for this origin only: Verify encryption scans the other person's QR code, in the browser, only
+		// after a tap on "Scan their code" (web/src/share/verify.tsx); nothing is recorded or sent
+		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=(), interest-cohort=()")
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		// a private photo server: no search engine lists it, not even its sign-in page
 		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")

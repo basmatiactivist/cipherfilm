@@ -6,8 +6,11 @@ import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { loginProof, loginProofs, normEmail, type Raise, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
 import { open, LABEL } from "@crypto/wrap";
 import type { KdfParams } from "@crypto/kdf";
-import { api, ApiError, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
-import { t } from "./i18n";
+import { api, ApiError, deviceName, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
+import { PairFailed, type PairIO } from "./pair";
+import { t, tn } from "./i18n";
+import { anchored, counted, readGuesses, waitMs } from "./guesses";
+import N from "../modules/cf-native/src/CfNativeModule";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
 import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredId, signinAdd, signinBegin, signinCheck, type Proof } from "./passkeys";
 import { httpsMap } from "@places/mapHosts";
@@ -103,6 +106,7 @@ export const savedServer = async () => (await SecureStore.getItemAsync(SERVER)) 
 const keyName = (userId: string) => `cf.mk.${userId}`; // only letters, digits, ".", "-", "_" are allowed
 const bioName = (userId: string) => `cf.bio.${userId}`;
 const bioNoName = (userId: string) => `cf.bioNo.${userId}`; // "Not now" to fingerprint unlock: not offered again
+const guessName = (userId: string) => `cf.pwWrong.${userId}`; // wrong passwords checked on this phone (guesses.ts)
 /** Whose keys are on the phone: a session that ends before /api/me answered (the app's start, a background run) still
  *  knows which fingerprint key to delete. */
 const LAST_USER = "cf.user";
@@ -111,7 +115,7 @@ const lastUser = async () => (await SecureStore.getItemAsync(LAST_USER).catch(()
 async function dropKeys(userId: string, all: boolean) {
   if (!userId) return;
   // with all: also the map's yes (mapConsent.ts), whose name holds the account's id
-  for (const k of [keyName(userId), bioName(userId), ...(all ? [bioNoName(userId), `map_on_${userId}`] : [])]) await SecureStore.deleteItemAsync(k).catch(() => {});
+  for (const k of [keyName(userId), bioName(userId), ...(all ? [bioNoName(userId), `map_on_${userId}`, guessName(userId)] : [])]) await SecureStore.deleteItemAsync(k).catch(() => {});
   if (all && (await lastUser()) === userId) await SecureStore.deleteItemAsync(LAST_USER).catch(() => {});
 }
 const prompt = () => t("Unlock Cipherfilm");
@@ -164,11 +168,41 @@ async function unlocking<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * A password checked on this phone only (unlocking, passwordProof, deleting the account): waits as guesses.ts says
+ * after too many wrong ones, counted in the keystore before the check, so neither a restart of the app nor stopping it
+ * during the check gives more tries. A right password clears the count.
+ */
+async function checkedHere<T>(userId: string, check: () => Promise<T>): Promise<T> {
+  const name = guessName(userId);
+  const now = Date.now(), mono = sinceStart();
+  // the clock set back, or the phone restarted since: the wait counts from now (guesses.ts)
+  const g = anchored(readGuesses(await SecureStore.getItemAsync(name).catch(() => null)), now, mono);
+  const wait = waitMs(g, now, mono);
+  if (wait > 0) {
+    await SecureStore.setItemAsync(name, JSON.stringify(g)).catch(() => {});
+    const s = Math.ceil(wait / 1000);
+    throw new Error(s < 60 ? tn(s, "Too many wrong passwords. Try again in {n} second.", "Too many wrong passwords. Try again in {n} seconds.")
+      : tn(Math.ceil(s / 60), "Too many wrong passwords. Try again in {n} minute.", "Too many wrong passwords. Try again in {n} minutes."));
+  }
+  // counted before the check; if the keystore can't take it, nothing is checked
+  await SecureStore.setItemAsync(name, JSON.stringify(counted(g, now, mono)));
+  const out = await check();
+  clearGuesses(userId);
+  return out;
+}
+/** The phone's time since it started (ms), which setting the clock doesn't move; null if it can't be read. */
+function sinceStart(): number | null {
+  try { const v = N.elapsedRealtime(); return Number.isFinite(v) && v >= 0 ? v : null; } catch { return null; }
+}
+const clearGuesses = (userId: string) => { SecureStore.deleteItemAsync(guessName(userId)).catch(() => {}); };
+
 function adopt(me: Me, masterKey: Uint8Array | null) {
   if (state.me && state.me.user.id !== me.user.id) { wipe("ended"); handedOver(); }
   SecureStore.setItemAsync(LAST_USER, me.user.id).catch(() => {});
   setCsrf(me.csrf);
   set({ me, masterKey, phase: masterKey ? "unlocked" : "locked", notice: undefined, byHand: false });
+  if (masterKey) clearGuesses(me.user.id); // the right password, the fingerprint or a sign-in: the count starts over
   if (masterKey && lockPending) { lockPending = false; lock(); }
 }
 
@@ -404,14 +438,17 @@ const sameKdf = (a: KdfParams, b: KdfParams) => a?.salt === b?.salt && a?.ops ==
  *  (server/kdfupgrade.go), and the proof is made again with the new ones. */
 async function proofFor(s: Awaited<ReturnType<typeof getSodium>>, me: Me, password: string): Promise<string> {
   assertSaneKdf(me.kdf);
-  const { auth, kek } = await loginProof(s, password, me.kdf);
-  try {
-    s.memzero(unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw));
-  } catch {
-    throw new Error(t("That password isn't right."));
-  } finally {
-    s.memzero(kek);
-  }
+  const auth = await checkedHere(me.user.id, async () => {
+    const { auth, kek } = await loginProof(s, password, me.kdf);
+    try {
+      s.memzero(unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw));
+    } catch {
+      throw new Error(t("That password isn't right."));
+    } finally {
+      s.memzero(kek);
+    }
+    return auth;
+  });
   const fresh = await api<Me>("GET", "/api/me").catch(() => null);
   if (!fresh || fresh.user?.id !== me.user.id || !fresh.kdf || sameKdf(fresh.kdf, me.kdf) || state.me?.user.id !== me.user.id) return auth;
   assertSaneKdf(fresh.kdf);
@@ -435,15 +472,16 @@ async function unlockWithPasswordNow(password: string) {
   const s = await getSodium();
   const me = state.me!;
   assertSaneKdf(me.kdf);
-  const { kek } = await loginProof(s, password, me.kdf);
-  let key: Uint8Array;
-  try {
-    key = unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw);
-  } catch {
-    throw new Error(t("That password isn't right."));
-  } finally {
-    s.memzero(kek);
-  }
+  const key = await checkedHere(me.user.id, async () => {
+    const { kek } = await loginProof(s, password, me.kdf);
+    try {
+      return unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw);
+    } catch {
+      throw new Error(t("That password isn't right."));
+    } finally {
+      s.memzero(kek);
+    }
+  });
   adopt(me, key);
 }
 
@@ -579,6 +617,54 @@ async function loginWithPasskeyNow(): Promise<void> {
     s.memzero(secret);
   }
 }
+
+// ---- connecting with the web's QR code (pair.ts, server/pair.go) ----
+
+/** The pairing's requests go to the server the QR code names; the app's own server stays until it went through. */
+export function pairIO(origin: string): PairIO {
+  const to = remote(origin);
+  return {
+    call: (method, path, body) => api(method, path, body, to), name: deviceName(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    // another server (or none before): what the phone kept for that one goes, as when the address is changed, before
+    // the claim sets this session's cookie (signing out clears the phone's cookies, the new one too if done after)
+    // another account on the same server (its session ended, its data stayed): its keys and what the phone kept go
+    beforeClaim: async (userId) => {
+      const last = await lastUser();
+      if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); }
+      else if (last && last !== userId) { await dropKeys(last, true); wipe("ended"); await forgetAccount(); }
+    },
+  };
+}
+
+/** Whether a pairing onto this server and account replaces what the phone kept for another one: another server than
+ *  the saved one, or another account than the last one signed in here (its session ended, its data stayed). The
+ *  question before signing in says so; signInPaired then deletes it. */
+export async function pairReplaces(origin: string, userId: string): Promise<boolean> {
+  const saved = await savedServer().catch(() => "");
+  if (saved && origin !== saved) return true;
+  const last = await lastUser();
+  return !!last && last !== userId;
+}
+
+/** Takes the session a pairing started, with the master key the web sealed to this phone: as after a sign-in with the
+ *  password, on the QR code's server. Another server than before, or another account than the last one here: what the
+ *  phone kept for that one went before the claim (pairIO), so nothing of the two mixes. The key is accepted only if it
+ *  opens the account's private key; otherwise the session ends. */
+export const signInPaired = (origin: string, me: Me, key: Uint8Array): Promise<void> => unlocking(async () => {
+  const s = await getSodium();
+  if (!(await checkKey(me, key))) {
+    s.memzero(key);
+    await api("POST", "/api/auth/logout", {}, { ...remote(origin), csrf: me.csrf }).catch(() => {});
+    throw new PairFailed("account");
+  }
+  handedOver(); // the cookie is this account's now
+  wipe("ended");
+  setServer(origin);
+  await SecureStore.setItemAsync(SERVER, origin);
+  set({ server: origin });
+  adopt(me, key);
+  set({ biometric: (await SecureStore.getItemAsync(bioName(me.user.id))) === "1" });
+});
 
 /** Added, but no secret came: the passkey may still be in the password manager, where it can be deleted. */
 const madeNoSecret = () => noSecret() + " " + t("Your password manager may have saved the passkey anyway: you can delete it there.");

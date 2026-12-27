@@ -2,7 +2,7 @@
 // first use (an invitation looked at, someone invited, a member seen), kept in one encrypted document on the server
 // (@crypto/contacts, PUT /api/me/blobs/contacts) and in this phone's own copy, so a server that rolls the document back
 // or withholds it gets no fresh first use. A key that differs from the pinned one stops everything with that person
-// until the two compared their safety code again.
+// until the two verified it again (Verify encryption: the QR code or the safety number, app/verify.tsx).
 //
 // The phone's copy is in its private files, encrypted like the server's (under the master key, bound to the account),
 // named by the account's public key as computed here (as the metadata versions, library.ts), never by what the server
@@ -12,10 +12,11 @@ import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
   ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts,
-  noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
+  noteKeyChanged, noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
   type ContactsDoc, type ContactsProblem, type ContactsSources, type Identity, type PinState, type PublicKeys, type Seen,
 } from "@crypto/contacts";
-import { fingerprint, safetyCode } from "@crypto/sign";
+import { fingerprint } from "@crypto/sign";
+import { checkScan, safetyNumber, verifyCode, verifyStatus, type ScanResult, type VerifyStatus } from "@crypto/verify";
 import { accountKeyPair } from "@crypto/item";
 import { versionStoreId } from "@crypto/metaVersion";
 import { normEmail } from "@crypto/account";
@@ -25,7 +26,7 @@ import { currentUnlock, type Unlock } from "./unlock";
 import { ownSigning } from "./sigkey";
 import { t } from "./i18n";
 
-export type { Identity, PinState, PublicKeys };
+export type { Identity, PinState, PublicKeys, ScanResult, VerifyStatus };
 
 const PATH = "/api/me/blobs/contacts";
 const DIR = () => new Directory(Paths.document, "cf-contacts");
@@ -158,23 +159,27 @@ export function loadContacts(): Promise<ContactsDoc> {
 
 /** Starts the list of trusted keys again after sharing stopped because it was missing or unreadable: the person's
  *  decision under Account › Sharing, after the warning. It keeps the pins and roster marks of every copy that still
- *  opens (the server's, this phone's), and is empty only when none does. Its version is above every one seen here. */
+ *  opens (the server's, this phone's), and is empty only when none does. A server copy older than the newest this phone
+ *  saw is left out (the rollback check of loading): its pins may be ones the account since replaced. Its version is
+ *  above every one seen here. */
 export async function startContactsAgain(): Promise<void> {
   if (blocked !== "missing" && blocked !== "unreadable") throw new Error(t("Your contacts don't need to be started again."));
   const u = currentUnlock();
   const s = await getSodium();
   const seen = readSeen(s, u);
   const device = readDevice(s, u);
+  const seenV = Math.max(seen?.v ?? 0, docOf(device)?.v ?? 0);
   let at = 0;
   let fromServer: ContactsDoc | null = null;
   try {
     const r = await api<{ data_enc: string; version: number }>("GET", PATH);
     at = r.version;
-    try { fromServer = decryptContacts(s, unb64(s, r.data_enc), u.masterKey, u.me.user.id, 0); } catch { /* unreadable: written over */ }
+    // unreadable or older than seen: written over, its pins not kept
+    try { fromServer = decryptContacts(s, unb64(s, r.data_enc), u.masterKey, u.me.user.id, seenV); } catch { /* see above */ }
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) throw e;
   }
-  const fresh = restartContacts(Math.max(seen?.v ?? 0, docOf(device)?.v ?? 0, fromServer?.v ?? 0), [fromServer, docOf(device)]);
+  const fresh = restartContacts(Math.max(seenV, fromServer?.v ?? 0), [fromServer, docOf(device)]);
   u.check();
   const r = await api<{ version: number }>("PUT", PATH, { data_enc: b64(s, encryptContacts(s, fresh, u.masterKey, u.me.user.id)), version: at });
   version = r.version; doc = fresh; blocked = null; rolledBack = false;
@@ -233,7 +238,7 @@ export interface Person {
   identity: Identity | null;
   /** new: never seen here; same: the pinned key; changed: not the pinned key (stop until compared again) */
   pin: PinState | "bad";
-  /** the person and this account said they compared their safety code (for the pinned key) */
+  /** this account verified them (the safety number or the QR code), for the pinned key */
   compared: boolean;
 }
 
@@ -242,7 +247,15 @@ export function personOf(s: Sodium, d: ContactsDoc, k: PublicKeys): Person {
   const identity = verifyIdentity(s, k);
   if (!identity) return { identity: null, pin: "bad", compared: false };
   const state = pinState(s, d, identity);
+  if (state === "changed") noticeChanged(s, d, identity);
   return { identity, pin: state, compared: state === "same" && !!d.c[identity.userId]?.ok };
+}
+
+/** A changed key seen: when, noted once in the document (Verify encryption shows "Key changed on ..."). In the
+ *  background; a failure only means it is noted at the next sight. */
+function noticeChanged(s: Sodium, d: ContactsDoc, id: Identity) {
+  if (noteKeyChanged(s, d, id, 0) === d) return; // noted already
+  change((cur) => noteKeyChanged(s, cur, id, Date.now() / 1000)).catch(() => { /* the next sight */ });
 }
 
 export async function lookPerson(k: PublicKeys): Promise<Person> {
@@ -282,11 +295,37 @@ export async function pinNew(ids: Identity[]): Promise<void> {
   });
 }
 
-/** The six groups of five digits two people compare: this account's fingerprint with theirs. */
-export async function safetyCodeWith(id: Identity): Promise<string[]> {
+/** The twelve groups of five digits two people compare: this account's fingerprint with theirs (@crypto/verify). */
+export async function safetyNumberWith(id: Identity): Promise<string[]> {
   const u = currentUnlock();
   const s = await getSodium();
-  return safetyCode(s, ownSigning(s, u.masterKey).fp, id.fp);
+  return safetyNumber(s, ownSigning(s, u.masterKey).fp, id.fp);
+}
+
+/** The QR code's text for this account and the person: the same on both screens (and the web's). */
+export async function verifyCodeWith(id: Identity): Promise<string> {
+  const u = currentUnlock();
+  const s = await getSodium();
+  return verifyCode(s, { userId: u.me.user.id, fp: ownSigning(s, u.masterKey).fp }, { userId: id.userId, fp: id.fp });
+}
+
+/** What a scanned text says about this account and the person. Changes nothing (only a match is then confirmed). */
+export async function scanWith(text: string, id: Identity): Promise<ScanResult> {
+  const u = currentUnlock();
+  const s = await getSodium();
+  return checkScan(s, text, { userId: u.me.user.id, fp: ownSigning(s, u.masterKey).fp }, { userId: id.userId, fp: id.fp });
+}
+
+/** The status at the top of Verify encryption: from the document as loaded (unknown while it isn't, or is stopped). */
+export function verifyStatusOf(d: ContactsDoc | null, p: Person | null): VerifyStatus {
+  return verifyStatus(blocked ? null : d, p?.identity ?? null, p?.pin ?? null);
+}
+
+/** Verified (the numbers match, or a scan matched): a key not pinned yet, or a changed one, is pinned as verified; a
+ *  pinned one is marked. Only ever for the identity the screen showed. */
+export async function verifiedPerson(p: Person): Promise<void> {
+  if (!p.identity) throw new Error(t("This person's keys couldn't be verified."));
+  if (compareStep(p) === "pin") await pinPerson(p.identity, true); else await markPersonCompared(p.identity);
 }
 
 /** This account's own fingerprint, for Account › Sharing (as groups of four hex characters). */

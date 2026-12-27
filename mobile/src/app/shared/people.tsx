@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Appbar, Button, Divider, List, Portal, RadioButton, Snackbar, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Dialog, Field, Problem, useAppTheme } from "../../ui";
@@ -14,19 +14,18 @@ import { useLibrary } from "../../libraryStore";
 import { createShare, freshShare, invite, leave, lookupPerson, removeMember, setRole, ShareNeedsCheck, stopSharing, type Found, type MemberView, type Share } from "../../shares";
 import { addRows } from "../../shareAdd";
 import { rotate } from "../../sharesUpkeep";
-import { SafetyCode } from "../../SafetyCode";
+import { VerifyButton } from "../../VerifyButton";
 import { ShareAddDialog } from "../../ShareAddDialog";
 import { LinkDialog, LinkRow } from "../../LinkDialog";
 import { sharingAllowed } from "../../sigkey";
 import { useSession } from "../../session";
 import { isAlbumId } from "../../albums";
-import { notAccepted, withRules } from "../../safety";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 
 type Who = { userId: string; email: string };
 
 /** Who is in a shared album. The owner invites by e-mail, sets each member's role, removes members, makes and revokes
- *  links, stops sharing; a member sees the people and compares safety codes. An album not shared yet starts here. */
+ *  links, stops sharing; a member sees the people and verifies their keys (Verify encryption). An album not shared yet starts here. */
 export default function People() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
@@ -44,6 +43,14 @@ export default function People() {
   const [note, setNote] = useState<string>();
   const [email, setEmail] = useState("");
   const [found, setFound] = useState<Found | null>(null);
+  // the invitation put aside while Verify encryption is open (Paper's dialog would cover it), back on return
+  const [parked, setParked] = useState<Found | null>(null);
+  useFocusEffect(useCallback(() => {
+    if (!parked) return;
+    const p = parked;
+    setParked(null);
+    lookupPerson(p.keys.email).then(setFound, () => setFound(p));
+  }, [parked]));
   const [role, setRoleChoice] = useState<"view" | "add">("view");
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState<string>();
@@ -66,13 +73,12 @@ export default function People() {
   const task = async (name: string, f: () => Promise<string | void>) => {
     setBusy(name); setProblem(undefined);
     try { const m = await f(); if (m) setNote(m); await refreshShares(); }
-    catch (e) { if (!notAccepted(e)) setProblem(e instanceof ShareNeedsCheck ? e.message : e instanceof Error ? e.message : t("That didn't work.")); }
+    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : e instanceof Error ? e.message : t("That didn't work.")); }
     finally { setBusy(""); }
   };
-  // sharing, inviting and links need the sharing rules accepted first (safety.ts)
-  const look = () => task("look", () => withRules(async () => { setFound(await lookupPerson(email)); setRoleChoice("view"); }));
+  const look = () => task("look", async () => { setFound(await lookupPerson(email)); setRoleChoice("view"); });
   const doInvite = () => task("invite", async () => {
-    await withRules(() => invite(id, found!, role));
+    await invite(id, found!, role);
     const who = found!.person.identity!.email;
     setFound(null); setEmail("");
     return t("Invited {email}.", { email: who });
@@ -92,14 +98,14 @@ export default function People() {
           <View style={{ padding: 16, gap: 12 }}>
             <Text variant="bodyMedium">{t("Share this album with people on this server, or by link. Everyone in it sees the album's photos, end-to-end encrypted.")}</Text>
             {allowed
-              ? <Button mode="contained" onPress={() => task("start", () => withRules(async () => setStarting(true)))} disabled={!!busy} icon={busy === "start" ? busyIcon : undefined} style={{ alignSelf: "flex-start" }}>{t("Share album")}</Button>
+              ? <Button mode="contained" onPress={() => task("start", async () => setStarting(true))} disabled={!!busy} icon={busy === "start" ? busyIcon : undefined} style={{ alignSelf: "flex-start" }}>{t("Share album")}</Button>
               : <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Sharing is turned off on this server.")}</Text>}
           </View>
         ) : null}
         {sh ? (
           <>
             <List.Subheader>{t("Owner")}</List.Subheader>
-            <List.Item title={sh.state === "owner" ? t("You") : sh.ownerEmail} description={sh.problem === "owner_changed" ? t("Sharing key changed") : sh.owner.compared ? t("Safety code compared") : undefined}
+            <List.Item title={sh.state === "owner" ? t("You") : sh.ownerEmail} description={sh.problem === "owner_changed" ? t("Sharing key changed") : sh.state !== "owner" && sh.owner.compared ? t("Verified") : undefined}
               left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="user" color={th.colors.primary} /></View>}
               onPress={sh.state === "owner" ? undefined : () => setCheckOwner(true)} />
             <List.Subheader>{tn(others.length, "{n} member", "{n} members")}</List.Subheader>
@@ -121,7 +127,7 @@ export default function People() {
                 {sh.links.map((l) => <LinkRow key={l.id} share={sh} link={l} onNote={setNote} />)}
                 {!sh.links.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("Anyone with a link can view the album's photos, without an account. Only you can make links.")}</Text> : null}
                 {allowed ? <Button mode="text" icon="plus" onPress={() => setLinking(true)} style={{ alignSelf: "flex-start", marginLeft: 8, marginTop: 4 }}>{t("Make a link")}</Button> : null}
-                {sh.needsRotation ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, marginTop: 8, color: th.colors.onSurfaceVariant }}>{t("The album's key is being renewed for those who still have access.")}</Text> : null}
+                {sh.keyDue ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, marginTop: 8, color: th.colors.onSurfaceVariant }}>{t("The album's key is being renewed for those who still have access.")}</Text> : null}
                 <Divider style={{ marginTop: 24 }} />
                 <List.Item title={t("Stop sharing")} titleStyle={{ color: th.colors.error }} description={t("Members and links lose the album. It stays yours, private.")} descriptionNumberOfLines={3}
                   left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="slash" color={th.colors.error} /></View>} onPress={() => setStopping(true)} />
@@ -132,12 +138,12 @@ export default function People() {
         {loading && !sh ? <Loading inline label={t("Loading…")} /> : null}
       </ScrollView>
       <Portal>
-        {/* invite: who it is, the safety code, the role */}
+        {/* invite: who it is, Verify encryption, the role */}
         <Dialog visible={!!found} onDismiss={() => setFound(null)}>
           <Dialog.Title>{t("Invite {email}?", { email: found?.person.identity?.email ?? "" })}</Dialog.Title>
           <Dialog.ScrollArea style={{ paddingHorizontal: 24 }}>
             <ScrollView>
-              {found ? <SafetyCode person={found.person} email={found.person.identity?.email ?? ""} onChanged={async () => { if (found) setFound(await lookupPerson(found.keys.email)); }} /> : null}
+              {found ? <VerifyButton person={found.person} email={found.person.identity?.email ?? ""} beforeOpen={() => { setParked(found); setFound(null); }} /> : null}
               <RadioButton.Group onValueChange={(v) => setRoleChoice(v as "view" | "add")} value={role}>
                 <RadioButton.Item label={t("Can view")} value="view" position="leading" labelStyle={{ textAlign: "left" }} />
                 <RadioButton.Item label={t("Can view and add")} value="add" position="leading" labelStyle={{ textAlign: "left" }} />
@@ -155,7 +161,7 @@ export default function People() {
           <Dialog visible onDismiss={() => setCheckOwner(false)}>
             <Dialog.Title>{sh.ownerEmail}</Dialog.Title>
             <Dialog.Content>
-              <SafetyCode person={sh.owner} email={sh.ownerEmail} onChanged={() => { setCheckOwner(false); refreshShares().catch(() => {}); }} />
+              <VerifyButton person={sh.owner} email={sh.ownerEmail} beforeOpen={() => setCheckOwner(false)} onVerified={() => { refreshShares().catch(() => {}); }} />
               <PersonActions onBlock={() => { setCheckOwner(false); setBlocking({ userId: sh.ownerId, email: sh.ownerEmail }); }} onReport={() => { setCheckOwner(false); setReporting({ userId: sh.ownerId, email: sh.ownerEmail }); }} />
             </Dialog.Content>
             <Dialog.Actions><Button onPress={() => setCheckOwner(false)}>{t("Close")}</Button></Dialog.Actions>
@@ -165,7 +171,7 @@ export default function People() {
         <ShareAddDialog visible={starting} share={null} items={albumItems} onDismiss={() => setStarting(false)}
           run={async (rows, places, progress) => {
             // made once: tried again after a failure, the share made then is used
-            const made = await freshShare(id).catch(async () => { await withRules(() => createShare(id, "album", album!.name)); return freshShare(id); });
+            const made = await freshShare(id).catch(async () => { await createShare(id, "album", album!.name); return freshShare(id); });
             return addRows(made, rows, places, progress);
           }}
           onDone={() => { setStarting(false); refreshShares().catch(() => {}); setNote(t("The album is shared. Invite people or make a link.")); }} />
@@ -196,7 +202,7 @@ export default function People() {
 function memberLine(m: MemberView): string {
   const role = m.role === "add" ? t("Can view and add") : t("Can view");
   const state = m.state === "invited" ? t("Invited") : m.state === "left" ? t("Left") : t("Joined");
-  const status = m.status === "unverified" ? t("Not verified") : m.person?.compared ? t("Safety code compared") : "";
+  const status = m.status === "unverified" ? t("Not verified") : m.person?.pin === "changed" ? t("Key changed") : m.person?.compared ? t("Verified") : "";
   return [state, role, status].filter(Boolean).join(" · ");
 }
 
@@ -224,8 +230,8 @@ function MemberDialog({ sh, m, onClose, run, busy, removing: removeFirst, onBloc
             </Text>
           ) : (
             <>
-              {m.person ? <SafetyCode person={m.person} email={m.email} onChanged={() => { onClose(); refreshShares().catch(() => {}); }} /> : null}
-              {m.status === "unverified" ? <Problem>{t("This member's key isn't the one you signed for the album. Compare your safety code, or remove them.")}</Problem> : null}
+              {m.person ? <VerifyButton person={m.person} email={m.email} beforeOpen={onClose} onVerified={() => { refreshShares().catch(() => {}); }} /> : null}
+              {m.status === "unverified" ? <Problem>{t("This member's key isn't the one you signed for the album. Verify encryption with them, or remove them.")}</Problem> : null}
               {owner && m.state !== "left" ? (
                 <RadioButton.Group onValueChange={(v) => run("role", async () => { await setRole(sh.id, m.userId, v as "view" | "add"); onClose(); return t("Role changed."); })} value={m.role}>
                   <RadioButton.Item label={t("Can view")} value="view" position="leading" labelStyle={{ textAlign: "left" }} disabled={!!busy} />

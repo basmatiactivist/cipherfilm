@@ -1,6 +1,8 @@
 import { stripJpegMeta } from "./jpegmeta";
 import type { Edit, Orig } from "./edit/edit";
 import { fileVideoLocation } from "./places/videoLocation";
+import { captureDate, exifCapture, videoDate } from "./places/captureDate";
+import { HEAD_BYTES, heifMetaReachable, imageFormat, mayHoldXmp, WEB_READS } from "./places/fileLocation";
 
 export const THUMB_PX = 640; // sharp enough for a wide photo stretched across a row on a 2x screen
 export const PREVIEW_PX = 2048;
@@ -10,7 +12,8 @@ export interface ItemMeta {
   mime: string;
   size: number;
   lastModified: number;
-  /** Capture time in ms since epoch; falls back to the file's date. */
+  /** Capture time in ms since epoch: the file's own date, else when the device saved the file, else the upload
+   *  (places/captureDate.ts). */
   capture_ts: number;
   width?: number;
   height?: number;
@@ -19,8 +22,9 @@ export interface ItemMeta {
   make?: string;
   model?: string;
   gps?: { lat: number; lon: number };
-  /** videos: the file was read for its location at upload (none found when gps is absent); older ones lack it, and a
-   *  share then counts them as maybe holding a place (crypto/share.ts origFor) */
+  /** the file was read for its location at upload (none found when gps is absent): videos, and since 2.17 images in a
+   *  format whose place the reader finds (places/fileLocation.ts); others lack it, and a share without places then
+   *  counts them as maybe holding a place (crypto/share.ts origFor) */
   gps_read?: true;
   /** turned and cropped (edit/edit.ts); the encrypted original stays as it was */
   edit?: Edit;
@@ -44,27 +48,43 @@ export const kindOf = (f: Pick<File, "type" | "name">): "image" | "video" | "oth
 export const kindOfMeta = (m: Pick<ItemMeta, "mime" | "name">): "image" | "video" | "other" => kindOf({ type: m.mime, name: m.name });
 
 export async function readMeta(f: File, dims?: { width: number; height: number; duration?: number }): Promise<ItemMeta> {
-  const meta: ItemMeta = { name: f.name, mime: f.type || "application/octet-stream", size: f.size, lastModified: f.lastModified, capture_ts: f.lastModified, ...dims };
+  const meta: ItemMeta = { name: f.name, mime: f.type || "application/octet-stream", size: f.size, lastModified: f.lastModified, capture_ts: 0, ...dims };
+  let own: number | undefined; // the date in the file itself
   if (kindOf(f) === "image") {
     const { default: exifr } = await import("exifr/dist/full.esm.mjs"); // only uploads need it; outside the try, so a failed load isn't taken for a photo without EXIF
-    try {
-      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "Make", "Model"] });
-      const d = x?.DateTimeOriginal ?? x?.CreateDate;
-      if (d instanceof Date && !isNaN(+d)) meta.capture_ts = +d;
+    const read = async (offset: number, length: number) => new Uint8Array(await f.slice(offset, offset + length).arrayBuffer());
+    const head = await read(0, HEAD_BYTES);
+    // exifr takes a file whose first two bytes are 0 as HEIF, and its box walk never ends on some crafted ones (it
+    // would freeze the page): only one whose walk reaches the meta box is given to it
+    const readable = head.length < 2 || head[0] !== 0 || head[1] !== 0 || (await heifMetaReachable(f.size, read).catch(() => false));
+    if (readable) try {
+      // as written (no revived Dates): the offsets are applied here, the same way as on Android
+      // the GPS tags too, so a GPS block exifr couldn't read shows in its (otherwise silent) errors
+      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model", "GPSLatitudeRef", "GPSLatitude", "GPSLongitudeRef", "GPSLongitude"], reviveValues: false });
+      own = exifCapture(x);
       if (x?.Make) meta.make = String(x.Make);
       if (x?.Model) meta.model = String(x.Model);
       const g = await exifr.gps(f);
       if (g && Number.isFinite(g.latitude) && Number.isFinite(g.longitude)) meta.gps = { lat: g.latitude, lon: g.longitude };
+      // read for its place in a format exifr finds it in, without errors (exifr keeps them in `errors`), and no XMP
+      // packet (exifr doesn't read a place there): without gps the file holds none (shares may then give the original
+      // without places; any other image doesn't go with its original then: crypto/share.ts origFor)
+      const clean = !(Array.isArray(x?.errors) && x.errors.length > 0);
+      if (clean && WEB_READS.has(imageFormat(head)) && !(await mayHoldXmp(f.size, read))) meta.gps_read = true;
     } catch {
-      /* no readable EXIF: file date stays */
+      /* no readable EXIF: the file's date stays */
     }
   }
   if (kindOf(f) === "video") {
+    const read = async (offset: number, length: number) => new Uint8Array(await f.slice(offset, offset + length).arrayBuffer());
+    own = await videoDate(f.size, read);
     const g = await fileVideoLocation(f);
     if (g) meta.gps = g;
     // read to the end: a video without gps then truly has no place in its file (shares go with the original)
     if (g !== undefined) meta.gps_read = true;
   }
+  // a dropped or picked file's lastModified is when it was saved on this device: the right "when" for one without a date
+  meta.capture_ts = captureDate(own, { modified: f.lastModified }, Date.now()).ts;
   return meta;
 }
 

@@ -219,7 +219,7 @@ func migrateSharing(db *sql.DB) error {
 			return err
 		}
 	}
-	if err := migrateSafety(db); err != nil { // blocks, reports, the accepted sharing rules (safety.go)
+	if err := migrateSafety(db); err != nil { // blocks, reports, the unused sharing rules columns (safety.go)
 		return err
 	}
 	tx, err := db.Begin()
@@ -700,9 +700,6 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 		sharingOff(w)
 		return
 	}
-	if a.needRules(w, a.db, u.ID) {
-		return
-	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -881,9 +878,6 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		sharingOff(w)
 		return
 	}
-	if a.needRules(w, tx, u.ID) {
-		return
-	}
 	if sh.NeedsRot || a.expiredLinkIn(tx, sh) {
 		writeJSON(w, 409, map[string]string{"error": "make the new key first", "code": "needs_rotation"})
 		return
@@ -925,10 +919,19 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 400, "this person has too many open invitations from you")
 		return
 	}
-	if !a.invites.allowed(u.ID) {
+	// counted at once (as reports.take), so parallel invitations can't pass the hour's limit together; given back
+	// when the invitation doesn't go through
+	counted, ok := a.invites.takeIn(u.ID)
+	if !ok {
 		fail(w, 429, "too many invitations, try again later")
 		return
 	}
+	sent := false
+	defer func() {
+		if !sent {
+			a.invites.giveIn(u.ID, counted)
+		}
+	}()
 	members, err1 := currentMembers(tx, sh.ID)
 	links, err2 := currentLinks(tx, sh.ID)
 	sp, err3 := b64.DecodeString(sigPub)
@@ -956,7 +959,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 500, "server error")
 		return
 	}
-	a.invites.fail(u.ID) // counts every invitation sent, not only refused ones
+	sent = true // counts every invitation sent, not only refused ones
 	a.notifyActor(req.UserID, noticeShareInvited, u.Email)
 	a.audit(u.Email, "shared an album with", email, "")
 	a.pingPeople(people)
@@ -977,9 +980,6 @@ func (a *App) acceptShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	if !a.shareOpen(sh) || !a.sharingFor(u.ID) {
 		sharingOff(w)
-		return
-	}
-	if a.needRules(w, a.db, u.ID) {
 		return
 	}
 	// open invitations don't count toward maxMemberships (inviteMember), so the cap is kept here

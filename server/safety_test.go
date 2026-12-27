@@ -60,52 +60,32 @@ func (s *sharer) block(uid string) (int, map[string]any) {
 	return s.c.do("POST", "/api/me/blocks", map[string]any{"user_id": uid}, true)
 }
 
-func TestSharingRulesAcceptedOnce(t *testing.T) {
+// There are no sharing rules to accept (since after 2.16.0): an account that never accepted any shares, invites, accepts and
+// makes links, and the standing still says rules_ok for the apps of 2.16.0, which asked for the rules otherwise.
+func TestSharingNeedsNoRules(t *testing.T) {
 	e, p := sharingEnv(t, 1)
 	owner, m1 := p[0], p[1]
-	m := e.newShare(owner, "album")
-	forget := func(s *sharer) {
+	for _, s := range []*sharer{owner, m1} {
 		e.app.db.Exec(`UPDATE users SET sharing_rules=0, sharing_rules_at=0 WHERE id=?`, s.id)
 	}
-
-	forget(owner)
 	_, st := owner.c.do("GET", "/api/me/sharing", nil, false)
-	if st["rules_ok"] != false || st["rules_version"] != float64(sharingRulesVersion) {
+	if st["rules_ok"] != true {
 		t.Fatalf("standing: %v", st)
 	}
-	// every way of sharing more is refused, with the code the apps answer by showing the rules
-	refused := func(code int, out map[string]any) {
-		t.Helper()
-		if code != 403 || out["code"] != "sharing_rules" || out["rules_version"] != float64(sharingRulesVersion) {
-			t.Fatalf("want sharing_rules, got %d %v", code, out)
-		}
-	}
-	album := randID()
-	owner.c.do("POST", "/api/albums", map[string]any{"id": album, "name_enc": rb(60)}, true)
-	refused(owner.c.do("POST", "/api/shares", map[string]any{"id": album, "kind": "album", "name_enc": rb(60), "owner_wrap": rb(wrappedLen), "roster": "", "roster_sig": ""}, true))
-	refused(m.invite(m1, roleView))
-	refused(owner.c.do("POST", m.path("/links"), map[string]any{"id": randID(), "lookup": rb(32), "access": rb(32), "wrapped_key": rb(wrappedLen), "owner_copy": rb(wrappedLen), "roster": "", "roster_sig": ""}, true))
-
-	// another version than the one the server has: read them again
-	if code, out := owner.c.do("POST", "/api/me/sharing/rules", map[string]any{"version": sharingRulesVersion + 1}, true); code != 409 || out["code"] != "rules_version" {
-		t.Fatalf("wrong version: %d %v", code, out)
-	}
-	if code, _ := owner.c.do("POST", "/api/me/sharing/rules", map[string]any{"version": sharingRulesVersion}, true); code != 204 {
-		t.Fatal("accept")
-	}
-	_, st = owner.c.do("GET", "/api/me/sharing", nil, false)
-	if st["rules_ok"] != true || st["rules_accepted_at"].(float64) == 0 {
-		t.Fatalf("after: %v", st)
-	}
+	m := e.newShare(owner, "album") // makes the share (POST /api/shares) and checks it worked
 	if code, out := m.invite(m1, roleView); code != 201 {
 		t.Fatalf("invite: %d %v", code, out)
 	}
-	// accepting an invitation takes them too
-	forget(m1)
-	refused(m1.c.do("POST", m.path("/accept"), nil, true))
-	m1.c.do("POST", "/api/me/sharing/rules", map[string]any{"version": sharingRulesVersion}, true)
-	if code, _ := m1.c.do("POST", m.path("/accept"), nil, true); code != 200 {
-		t.Fatal("accept after rules")
+	if code, out := m1.c.do("POST", m.path("/accept"), nil, true); code != 200 {
+		t.Fatalf("accept: %d %v", code, out)
+	}
+	// a link: not refused for rules (a 400 for the made-up roster is fine here; links_test.go makes real ones)
+	if code, out := owner.c.do("POST", m.path("/links"), map[string]any{"id": randID(), "lookup": rb(32), "access": rb(32), "wrapped_key": rb(wrappedLen), "owner_copy": rb(wrappedLen), "roster": "", "roster_sig": ""}, true); code == 403 || out["code"] == "sharing_rules" {
+		t.Fatalf("link: %d %v", code, out)
+	}
+	// the route that took the rules is gone
+	if code, _ := owner.c.do("POST", "/api/me/sharing/rules", map[string]any{"version": 1}, true); code != 404 && code != 405 {
+		t.Fatalf("rules route: %d", code)
 	}
 	// they need a session
 	if code, _ := e.client().do("GET", "/api/me/sharing", nil, false); code != 401 {
@@ -473,6 +453,8 @@ func TestRestoreKeepsBlocksAndReports(t *testing.T) {
 	owner, m1 := p[0], p[1]
 	a := e.newShare(owner, "album")
 	a.join(m1, roleView)
+	// the unused sharing rules columns of 2.16.0 are carried too
+	e.app.db.Exec(`UPDATE users SET sharing_rules=1, sharing_rules_at=5 WHERE id=?`, m1.id)
 	if err := runBackup(e.app.dataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +465,7 @@ func TestRestoreKeepsBlocksAndReports(t *testing.T) {
 	app2.db.QueryRow(`SELECT COUNT(*) FROM blocks WHERE user_id=? AND blocked_id=?`, m1.id, owner.id).Scan(&blocks)
 	app2.db.QueryRow(`SELECT COUNT(*) FROM reports WHERE reporter_id=?`, m1.id).Scan(&reports)
 	app2.db.QueryRow(`SELECT sharing_rules FROM users WHERE id=?`, m1.id).Scan(&rules)
-	if blocks != 1 || reports != 1 || rules != sharingRulesVersion {
+	if blocks != 1 || reports != 1 || rules != 1 {
 		t.Fatalf("after the restore: %d blocks, %d reports, rules %d", blocks, reports, rules)
 	}
 }

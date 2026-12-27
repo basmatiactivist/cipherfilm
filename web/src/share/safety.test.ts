@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// the server, as far as these calls go: the rules standing, blocks, reports
+// the server, as far as these calls go: blocks, reports
 const srv = vi.hoisted(() => ({
   calls: [] as { method: string; path: string; body?: any }[],
-  rulesOk: false,
-  version: 1,
   blocked: [] as { user_id: string; email: string; at: number }[],
   next: [] as any[], // answers (or errors) for the next non-GET calls, in order
 }));
@@ -17,11 +15,7 @@ vi.mock("../api", async () => {
     ApiError,
     api: async (method: string, path: string, body?: any) => {
       srv.calls.push({ method, path, body });
-      if (method === "GET" && path === "/api/me/sharing") return { rules_version: srv.version, rules_accepted: srv.rulesOk ? srv.version : 0, rules_accepted_at: srv.rulesOk ? 1 : 0, rules_ok: srv.rulesOk, blocked: srv.blocked };
-      if (path === "/api/me/sharing/rules") {
-        if (body.version !== srv.version) throw new ApiError(409, "changed", { code: "rules_version", rules_version: srv.version });
-        srv.rulesOk = true; return null;
-      }
+      if (method === "GET" && path === "/api/me/sharing") return { rules_ok: true, blocked: srv.blocked };
       const n = srv.next.shift();
       if (n instanceof Error) throw n;
       return n ?? null;
@@ -29,65 +23,19 @@ vi.mock("../api", async () => {
   };
 });
 import { ApiError } from "../api";
-import { block, cleanNote, forgetStanding, isBlocked, loadStanding, MAX_REPORT_TEXT, report, REPORT_REASONS, RulesDeclined, setRulesAsker, unblock, unlessDeclined, withRules, blockedInvite } from "./safety";
-import { RULES } from "./safetyui";
-
-const refused = () => new ApiError(403, "accept the sharing rules first", { code: "sharing_rules", rules_version: srv.version });
+import * as safety from "./safety";
+import { block, cleanNote, forgetStanding, isBlocked, loadStanding, MAX_REPORT_TEXT, report, REPORT_REASONS, unblock, blockedInvite } from "./safety";
 
 beforeEach(() => {
-  srv.calls = []; srv.rulesOk = false; srv.version = 1; srv.blocked = []; srv.next = [];
+  srv.calls = []; srv.blocked = []; srv.next = [];
   forgetStanding();
-  setRulesAsker(null);
 });
 
-describe("the sharing rules", () => {
-  it("are shown before the first share, and accepted with the version shown", async () => {
-    const asked: number[] = [];
-    setRulesAsker(async (v) => { asked.push(v); return true; });
-    const f = vi.fn(async () => "done");
-    expect(await withRules(f)).toBe("done");
-    expect(asked).toEqual([1]);
-    expect(srv.calls.find((c) => c.path === "/api/me/sharing/rules")?.body).toEqual({ version: 1 });
-    expect(f).toHaveBeenCalledTimes(1);
-    // once: the next share doesn't ask again
-    await withRules(f);
-    expect(asked).toEqual([1]);
-  });
-  it("\"Not now\" doesn't run the action, and is no error to show", async () => {
-    setRulesAsker(async () => false);
-    const f = vi.fn(async () => {});
-    await expect(withRules(f)).rejects.toBeInstanceOf(RulesDeclined);
-    expect(f).not.toHaveBeenCalled();
-    await expect(unlessDeclined(() => withRules(f))).resolves.toBeUndefined();
-    expect(srv.calls.some((c) => c.path === "/api/me/sharing/rules")).toBe(false);
-    // without a screen to ask on, nothing runs either
-    setRulesAsker(null);
-    await expect(withRules(f)).rejects.toBeInstanceOf(RulesDeclined);
-  });
-  it("answer the server's sharing_rules refusal: shown, then the action once more", async () => {
-    srv.rulesOk = true; // the tab thinks so; the server knows newer rules
+describe("no sharing rules", () => {
+  it("there is nothing to accept before sharing (removed after 2.16.0)", async () => {
+    expect("withRules" in safety).toBe(false);
     await loadStanding();
-    srv.rulesOk = false; srv.version = 2;
-    const asked: number[] = [];
-    setRulesAsker(async (v) => { asked.push(v); return true; });
-    let n = 0;
-    const f = async () => { if (n++ === 0) throw refused(); return n; };
-    expect(await withRules(f)).toBe(2);
-    expect(asked).toEqual([2]);
-    // refused again: not a loop
-    const g = async () => { throw refused(); };
-    await expect(withRules(g)).rejects.toBeInstanceOf(ApiError);
-  });
-  it("show the newer version when they changed while shown", async () => {
-    const asked: number[] = [];
-    setRulesAsker(async (v) => { asked.push(v); if (v === 1) srv.version = 2; return true; });
-    await withRules(async () => {});
-    expect(asked).toEqual([1, 2]);
-    expect(srv.rulesOk).toBe(true);
-  });
-  it("say what the server can do and what is the person's", () => {
-    const all = RULES.join(" ");
-    for (const w of ["illegal", "minors", "harassment", "administrator", "turn sharing off", "reports", "responsible"]) expect(all).toContain(w);
+    expect(srv.calls.some((c) => c.path === "/api/me/sharing/rules")).toBe(false);
   });
 });
 

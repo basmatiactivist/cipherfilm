@@ -173,6 +173,9 @@ function PasswordCard(p: { wrong?: string; onSubmit: (pw: string) => Promise<voi
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** A link that holds exactly one photo or video opens it in the full viewer, with nothing behind it; more keep the grid. */
+export const singleView = (shown: LinkItem[]): boolean => shown.length === 1;
+
 function Shared(p: { link: OpenedLink; items: LinkItem[] | null; onEnded: () => void }) {
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -190,6 +193,9 @@ function Shared(p: { link: OpenedLink; items: LinkItem[] | null; onEnded: () => 
     try { await downloadAll(p.link, shown, p.link.name); } catch (e) { onError(e); } finally { setBusy(false); }
   };
   const expires = p.link.expiresAt ? new Intl.DateTimeFormat("en", { day: "numeric", month: "long", year: "numeric" }).format(p.link.expiresAt * 1000) : "";
+  if (items && singleView(shown)) {
+    return <Viewer single={expires ? `Link works until ${expires}` : "Shared with you"} link={p.link} items={shown} index={0} thumbs={thumbs} onIndex={() => {}} onClose={() => {}} onEnded={p.onEnded} />;
+  }
   return (
     <>
       <div class="pagehead linkhead">
@@ -271,7 +277,9 @@ function Thumb({ item, thumbs }: { item: LinkItem; thumbs: Thumbs }) {
   );
 }
 
-function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs: Thumbs; onIndex: (i: number) => void; onClose: () => void; onEnded: () => void }) {
+/** single: the link's only photo, shown as the page itself (no way back to a grid, no previous or next); the text is
+ *  what stands under the name instead of "1 of 1". */
+function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs: Thumbs; onIndex: (i: number) => void; onClose: () => void; onEnded: () => void; single?: string }) {
   const dlg = useRef<HTMLDialogElement>(null);
   const startX = useRef<number | null>(null);
   const it = p.items[p.index];
@@ -318,12 +326,12 @@ function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs:
   const name = it.meta?.name ?? "Photo";
   const canDownload = it.orig || it.has_preview;
   return (
-    <dialog ref={dlg} class="lightbox" aria-label={`${name}, ${p.index + 1} of ${p.items.length}`}
+    <dialog ref={dlg} class={"lightbox" + (p.single ? " single" : "")} aria-label={p.single ? name : `${name}, ${p.index + 1} of ${p.items.length}`}
       onCancel={(e) => { e.preventDefault(); p.onClose(); }}
       onKeyDown={(e) => { if (e.key === "ArrowLeft") go(-1); else if (e.key === "ArrowRight") go(1); else if ((e.key === "d" || e.key === "D") && !e.metaKey && !e.ctrlKey && canDownload) download(); }}>
       <div class="lbtop">
-        <button class="lbbtn" onClick={p.onClose} aria-label="Close"><Icon name="back" /></button>
-        <div class="lbtitle"><strong class="lbname" dir="auto">{name}</strong><span class="lbcount" aria-live="polite">{p.index + 1} of {p.items.length}</span></div>
+        {p.single ? <span class="lbmark"><Logo size={26} /></span> : <button class="lbbtn" onClick={p.onClose} aria-label="Close"><Icon name="back" /></button>}
+        <div class="lbtitle"><strong class="lbname" dir="auto">{p.single && p.link.name ? p.link.name : name}</strong><span class="lbcount" aria-live="polite">{p.single ?? `${p.index + 1} of ${p.items.length}`}</span></div>
         {canDownload && (
           <button class="lbbtn" aria-label={it.orig ? "Download" : "Download preview"} title={it.orig ? "Download (D)" : "Download preview (D): the original isn't shared"} disabled={busy} onClick={download}>
             {busy ? <Loader /> : <Icon name="download" />}
@@ -333,7 +341,7 @@ function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs:
       <div class="stage"
         onPointerDown={(e) => { if (e.pointerType !== "mouse") startX.current = e.clientX; }}
         onPointerUp={(e) => { if (startX.current === null) return; const dx = e.clientX - startX.current; startX.current = null; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); }}>
-        <button class="nav prev" onClick={() => go(-1)} disabled={p.index === 0} aria-label="Previous"><Icon name="back" size={24} /></button>
+        {!p.single && <button class="nav prev" onClick={() => go(-1)} disabled={p.index === 0} aria-label="Previous"><Icon name="back" size={24} /></button>}
         {err ? <p class="lbmsg">{err}</p> : it.kind === "video" && it.orig ? (
           <LinkVideo key={it.id} link={p.link} item={it} poster={p.thumbs.cached(it.id)} onEnded={p.onEnded} />
         ) : url ? (
@@ -343,11 +351,12 @@ function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs:
         ) : (
           <p class="lbmsg">No preview for this file.{it.orig ? " Download it to open it." : ""}</p>
         )}
-        <button class="nav next" onClick={() => go(1)} disabled={p.index === p.items.length - 1} aria-label="Next"><Icon name="next" size={24} /></button>
+        {!p.single && <button class="nav next" onClick={() => go(1)} disabled={p.index === p.items.length - 1} aria-label="Next"><Icon name="next" size={24} /></button>}
       </div>
       <div class="lbbottom">
         {it.kind === "video" && !it.orig && <p class="small lbnote">Only a still of this video is shared.</p>}
         {it.kind !== "video" && !it.orig && <p class="small lbnote">The original file isn't shared; you can download this preview.</p>}
+        {p.single && <p class="small lbnote">Shared privately with Cipherfilm. The server can't see this {it.kind === "video" ? "video" : "photo"}.</p>}
       </div>
     </dialog>
   );

@@ -65,7 +65,7 @@ describe("pinning", () => {
     // the server answers the lookup with another user id, the same e-mail and keys it made
     const swapped = verifyIdentity(s, person("2".repeat(32), "Anna@Example.org"));
     expect(pinState(s, doc, swapped)).toBe("changed");
-    expect(() => pin(s, doc, swapped, 200)).toThrow(/safety code/);
+    expect(() => pin(s, doc, swapped, 200)).toThrow(/safety number/);
     const after = pin(s, doc, swapped, 200, true);
     expect(Object.keys(after.c)).toEqual([swapped.userId]);
     expect(pinState(s, after, swapped)).toBe("same");
@@ -140,6 +140,81 @@ describe("the document", () => {
     const m3 = mergeContacts(server, comparedHere);
     expect(m3.doc.c[bob.userId].ok).toBe(true);
     expect(m3.changed).toBe(true);
+  });
+});
+
+describe("removed pins (d): a key the person verified away never comes back", () => {
+  test("a pin under another user id with the same e-mail: an older copy merged in doesn't bring it back", () => {
+    // the server answered the first lookup with its own user id and key for anna@ (F); later the real one (R) was
+    // verified in person, which removes F
+    const fake = verifyIdentity(s, person("2".repeat(32), "anna@example.org"));
+    const real = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const before = pin(s, emptyContacts(), fake, 100); // another device still has this copy
+    const after = pin(s, before, real, 200, true);
+    expect(Object.keys(after.c)).toEqual([real.userId]);
+    expect(after.d).toEqual({ [fake.userId]: { [b64(s, fake.sigPubkey)]: 200 } });
+    // the old copy, merged either way round (and even when it is the newer one), keeps F out
+    const stale = { ...before, v: after.v + 5 };
+    for (const [x, y] of [[after, before], [before, after], [after, stale], [stale, after]] as const) {
+      const m = mergeContacts(x, y).doc;
+      expect(Object.keys(m.c)).toEqual([real.userId]);
+      expect(pinState(s, m, fake)).toBe("changed");
+      expect(pinState(s, m, real)).toBe("same");
+    }
+    // the server's copy without the removals (written back by an app before 2.17): the device's copy restores them
+    const old = { v: after.v + 2, c: { ...before.c, ...after.c } };
+    const m = mergeContacts(old, after);
+    expect(m.changed).toBe(true);
+    expect(Object.keys(m.doc.c)).toEqual([real.userId]);
+    expect(m.doc.d).toEqual(after.d);
+    // F presented again under its own user id with another e-mail: still not a silent new pin
+    const fakeElse = { ...fake, email: "someone@example.org" };
+    expect(pinState(s, m.doc, fakeElse)).toBe("changed");
+  });
+
+  test("the old key under the same user id: a stale newer copy doesn't win it back", () => {
+    const a = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const a2 = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const before = pin(s, emptyContacts(), a, 100);
+    const after = pin(s, before, a2, 300, true);
+    expect(after.d).toEqual({ [a.userId]: { [b64(s, a.sigPubkey)]: 300 } });
+    // another device kept writing its copy (roster marks), so its v is higher, but its pin is the removed one
+    const stale = noteRosterSeqs(noteRosterSeqs(noteRosterSeqs(before, { ["9".repeat(32)]: 1 }), { ["9".repeat(32)]: 2 }), { ["9".repeat(32)]: 3 });
+    expect(stale.v).toBeGreaterThan(after.v);
+    const m = mergeContacts(stale, after).doc;
+    expect(pinState(s, m, a2)).toBe("same");
+    expect(pinState(s, m, a)).toBe("changed");
+    expect(m.c[a.userId].ok).toBe(true);
+    expect(rosterSeqOf(m, "9".repeat(32))).toBe(3);
+  });
+
+  test("verifying a removed key again pins it after the removal, and that pin survives merges", () => {
+    const fake = verifyIdentity(s, person("2".repeat(32), "anna@example.org"));
+    const real = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const before = pin(s, emptyContacts(), fake, 100);
+    const after = pin(s, before, real, 200, true);
+    // verified F again (same second as the removal): pinned with a later date than the removal
+    const back = pin(s, after, fake, 200, true);
+    expect(back.c[fake.userId].at).toBe(201);
+    expect(pinState(s, back, fake)).toBe("same");
+    const m = mergeContacts(back, before).doc;
+    expect(pinState(s, m, fake)).toBe("same");
+    expect(m.c[fake.userId].ok).toBe(true);
+  });
+
+  test("round trip; malformed removals refused; restart keeps them", () => {
+    const m = s.randombytes_buf(32);
+    const fake = verifyIdentity(s, person("2".repeat(32), "anna@example.org"));
+    const real = verifyIdentity(s, person("1".repeat(32), "anna@example.org"));
+    const d = pin(s, pin(s, emptyContacts(), fake, 100), real, 200, true);
+    expect(decryptContacts(s, encryptContacts(s, d, m, ME), m, ME, 0)).toEqual(d);
+    const k = b64(s, fake.sigPubkey);
+    for (const bad of [{ XY: { [k]: 1 } }, { ["2".repeat(32)]: { short: 1 } }, { ["2".repeat(32)]: { [k]: -1 } }, { ["2".repeat(32)]: [] }, []]) {
+      expect(() => encryptContacts(s, { ...d, d: bad }, m, ME)).toThrow();
+    }
+    const r = restartContacts(9, [d]);
+    expect(r.d).toEqual(d.d);
+    expect(r.v).toBe(10);
   });
 });
 

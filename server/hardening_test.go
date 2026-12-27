@@ -349,3 +349,36 @@ func TestShortSecretFileIsNotReplaced(t *testing.T) {
 		t.Fatalf("a missing one is made: %v", err)
 	}
 }
+
+// A refund lands only in the window its attempt was counted in: a request that waited across the window's end (for an
+// Argon2 place) and is then refunded doesn't lower the new window's count, which holds other guesses.
+func TestLimiterRefundAfterTheWindowEndedGivesNothingBack(t *testing.T) {
+	now := time.Now()
+	l := newLimiter(15*time.Minute, 2)
+	l.now = func() time.Time { return now }
+	late, ok := reserve(slot{l: l, key: "k"})
+	if !ok {
+		t.Fatal("first")
+	}
+	now = now.Add(16 * time.Minute) // the window ended while it waited
+	for i := 0; i < 2; i++ {
+		if !l.take("k") {
+			t.Fatalf("new window, try %d", i+1)
+		}
+	}
+	late.refund()
+	if l.take("k") {
+		t.Fatal("the late refund gave the new window a try more")
+	}
+	// within the window, a refund gives the try back as before
+	in, _ := l.takeIn("j")
+	l.giveIn("j", in)
+	at, ok := reserve(slot{l: l, key: "j"}, slot{l: l, key: "j"})
+	if !ok {
+		t.Fatal("refunded tries not given back")
+	}
+	at.refund()
+	if _, held := l.m["j"]; held {
+		t.Fatal("a refunded entry stays")
+	}
+}

@@ -379,6 +379,18 @@ describe("the metadata versions seen on this phone", () => {
     expect(st.puts).toEqual([]);
   });
 
+  it("after this phone's own change, the copy from before is not taken from the cache of decrypted items", async () => {
+    const lib = await import("./library");
+    st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], next: "", cursor: "e.1" };
+    const [it] = await lib.loadLibrary();
+    await lib.writeMeta(it, { ...it.meta!, locked: undefined }); // out of the locked folder, version 2
+    // the server lists the very copy from before again (the one decrypted above)
+    st.answers["/api/items?since=e.1"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], removed: [], cursor: "e.2", more: false };
+    const [back] = await lib.loadLibrary();
+    expect(back.stale).toBe(true); // checked like any older copy: not shown as current
+    expect(lib.writable(back)).toBe(false);
+  });
+
   it("never seals metadata with an item key a lock zeroed, also when the library was unlocked again since", async () => {
     const lib = await import("./library");
     st.answers["/api/items"] = { items: [rec(A, 1, { meta_enc: lockedV1 })], next: "", cursor: "e.1" };

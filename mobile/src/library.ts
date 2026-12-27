@@ -135,7 +135,9 @@ function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): 
 function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => KemPair, x: any, hw?: HighWater, rewrap = false): Item {
   const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
   const k = known.get(x.id);
-  if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && k.meta.size === x.size) {
+  // the same copy as decrypted before, and still not older than the newest seen here (this phone's own write since
+  // raised it: the copy from before is then checked below and handled as any older copy)
+  if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && k.meta.size === x.size && (!hw || hw.accepts(x.id, metaVersion(k.meta), k.d))) {
     it.itemKey = k.key; it.meta = k.meta; it.kind = kindOf(k.meta); it.base = k.d;
     return it;
   }

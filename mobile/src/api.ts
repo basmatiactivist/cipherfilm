@@ -20,6 +20,9 @@ const DEVICE = (() => {
   return `${name.replace(/[^\x20-\x7e]/g, "").slice(0, 60)} (Android app)`;
 })();
 
+/** This phone's label (DEVICE): the name it gives when it connects with the web's QR code (pair.ts). */
+export const deviceName = () => DEVICE;
+
 /** This app's version ("2.16.0"), sent with every request (X-CF-App): the server tells the account's devices whether
  *  any of its Android apps is too old to open version 3 item keys (server/appversion.go). Only a version, nothing else;
  *  "" (not sent) for anything that doesn't read as one. */

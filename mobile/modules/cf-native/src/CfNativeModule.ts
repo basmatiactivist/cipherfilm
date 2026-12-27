@@ -73,7 +73,10 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   // shared files and the photo library
   stat(uri: string): Promise<{ name: string; size: number; mime: string | null; deletable: boolean }>;
   readRange(uri: string, offset: number, length: number): Promise<Bytes>;
-  mediaInfo(uri: string, isVideo: boolean): Promise<{ captureTs?: number; width?: number; height?: number; duration?: number; make?: string; model?: string; lat?: number; lon?: number }>;
+  /** exif: a photo's date fields as written (exifr's names); videoDate: Android's mvhd date ("20230501T123456.000Z");
+   *  phone: the media library's DATE_TAKEN, DATE_MODIFIED, DATE_ADDED in ms (or a document's last change as
+   *  modified). Which date counts: src/captureDate.ts. */
+  mediaInfo(uri: string, isVideo: boolean): Promise<{ exif?: Record<string, string>; videoDate?: string; phone?: { taken?: number; modified?: number; added?: number }; width?: number; height?: number; duration?: number; make?: string; model?: string; lat?: number; lon?: number }>;
   jpeg(uri: string, isVideo: boolean, maxPx: number, quality: number): Promise<{ bytes: Bytes; width: number; height: number } | null>;
   haptic(): void;
   /** The status and navigation bars hidden (a swipe from the edge shows them for a moment) or shown again. */
@@ -215,3 +218,11 @@ export const VideoView = requireNativeView<ViewProps & {
 
 /** One item's thumbnail, decrypted natively (Thumbs.kt); `onFailed` when there is none or it can't be verified. */
 export const ThumbView = requireNativeView<ViewProps & { item: string; fit?: "cover" | "contain"; software?: boolean; onFailed?: () => void; onShown?: () => void }>("CfNative", "CfThumbView");
+
+/** The camera reading QR codes (CfQrScanner.kt; offline, nothing kept): `onCode` with each code's text, `onError`
+ *  when the camera can't start (no permission, or none free). `active` false stops it. */
+export const QrScanner = requireNativeView<ViewProps & {
+  active?: boolean;
+  onCode?: (e: { nativeEvent: { text: string } }) => void;
+  onError?: (e: { nativeEvent: { why: "permission" | "camera" } }) => void;
+}>("CfNative", "CfQrScanner");

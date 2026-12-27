@@ -184,46 +184,47 @@ describe("the unlock's way through the browser (its page sees the secret that op
   });
 });
 
-// The hand-off's one-time keys (docs/CRYPTO.md section 5): X-Wing from a page of this version, X25519 only from a
-// server whose page is from before; the page is simulated with the web's own code (crypto/handoff.ts).
+// The hand-off's one-time key (docs/CRYPTO.md section 5): X-Wing only; the page is simulated with the web's own code
+// (crypto/handoff.ts).
 describe("the secret through the browser", () => {
   const options = { challenge: "abc", rpId: "nas.local", allowCredentials: [{ id: "k", type: "public-key" }] };
   const b64u = (s: any, u: Uint8Array) => s.to_base64(u, s.base64_variants.URLSAFE_NO_PADDING);
   const unb64u = (s: any, v: string) => s.from_base64(v, s.base64_variants.URLSAFE_NO_PADDING);
 
-  it("sends both one-time keys and opens what a page of this version sealed with X-Wing", async () => {
+  it("sends only the one-time X-Wing key and opens what the page sealed with it", async () => {
     const { getSodium } = await import("@crypto/sodium");
     const { handoffSeal, HANDOFF_XPK_B64_LEN } = await import("@crypto/handoff");
     const s = await getSodium();
     const secret = s.randombytes_buf(32);
     hand.server = "https://nas.local";
     hand.page = async (keys) => {
-      const sealed = handoffSeal(s, secret, { pk: unb64u(s, keys.pk), xpk: unb64u(s, keys.xpk) });
+      const sealed = handoffSeal(s, secret, { xpk: unb64u(s, keys.xpk) });
       expect(Object.keys(sealed)).toEqual(["sealed_prf3"]);
       return { id: "k", response: {}, sealed_prf3: b64u(s, sealed.sealed_prf3) };
     };
     const got = await pk.passkeyWithSecret(options);
-    expect(hand.keys.pk).toHaveLength(43);
+    expect(Object.keys(hand.keys)).toEqual(["xpk"]); // no X25519 key any more
     expect(hand.keys.xpk).toHaveLength(HANDOFF_XPK_B64_LEN);
     expect(s.to_hex(got.secret!)).toBe(s.to_hex(secret));
     // the sealed secret never goes on with the answer to the server
     expect(got.answer).toEqual({ id: "k", response: {} });
-    // a fresh pair for every request
+    // a fresh key for every request
     const first = hand.keys.xpk;
     await pk.passkeyWithSecret(options);
     expect(hand.keys.xpk).not.toBe(first);
   });
 
-  it("still opens the X25519 form of a server whose page is from before, and nothing else", async () => {
+  it("takes no X25519 form (a page from 2.15.0 or before), and nothing sealed to another key", async () => {
     const { getSodium } = await import("@crypto/sodium");
-    const { handoffSeal, sealPrf } = await import("@crypto/handoff");
+    const { sealPrf } = await import("@crypto/handoff");
     const s = await getSodium();
     const secret = s.randombytes_buf(32);
     hand.server = "https://nas.local";
-    // an older page knows only pk
-    hand.page = async (keys) => ({ id: "k", response: {}, sealed_prf: b64u(s, handoffSeal(s, secret, { pk: unb64u(s, keys.pk) }).sealed_prf) });
+    // an older page's X25519 box: not opened, and never passed on to the server
+    const c = s.crypto_box_keypair();
+    hand.page = async () => ({ id: "k", response: {}, sealed_prf: b64u(s, s.crypto_box_seal(secret, c.publicKey)) });
     let got = await pk.passkeyWithSecret(options);
-    expect(s.to_hex(got.secret!)).toBe(s.to_hex(secret));
+    expect(got.secret).toBeNull();
     expect(got.answer).toEqual({ id: "k", response: {} });
     // sealed to another key, or nothing sealed: no secret
     hand.page = async () => ({ id: "k", response: {}, sealed_prf3: b64u(s, sealPrf(s, secret, (await import("@crypto/handoff")).handoffKeyPair(s).pk)) });
@@ -238,12 +239,16 @@ describe("the secret through the browser", () => {
     hand.server = "https://photos.example.org";
   });
 
+  it("says to update the app when the page answers that it is too old, in its own words", () => {
+    const e = Object.assign(new Error("This app is too old for passkeys through the browser. Update Cipherfilm, then try again."), { code: "ERR_UPDATE_APP" });
+    expect(pk.passkeyError(e).message).toMatch(/^This app is too old .* Update Cipherfilm/);
+  });
+
   it("opens the committed vector (tools/decrypt/testdata/handoff.json)", async () => {
     const { getSodium } = await import("@crypto/sodium");
     const s = await getSodium();
-    const kp = s.crypto_box_keypair();
-    const secret = pk.openHandoffSecret(s, { sealed3: v.sealed_prf3 }, kp, { pk: unb64u(s, v.kem_pubkey), sk: s.from_hex(v.kem_sk) });
+    const secret = pk.openHandoffSecret(s, { sealed3: v.sealed_prf3 }, { pk: unb64u(s, v.kem_pubkey), sk: s.from_hex(v.kem_sk) });
     expect(s.to_hex(secret!)).toBe(v.prf);
-    expect(pk.openHandoffSecret(s, { sealed3: v.sealed_prf3 }, kp, { pk: unb64u(s, v.kem_pubkey), sk: s.randombytes_buf(32) })).toBeNull();
+    expect(pk.openHandoffSecret(s, { sealed3: v.sealed_prf3 }, { pk: unb64u(s, v.kem_pubkey), sk: s.randombytes_buf(32) })).toBeNull();
   });
 });

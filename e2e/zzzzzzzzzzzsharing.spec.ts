@@ -13,8 +13,6 @@ const ALBUM = "Summer";
 async function newPage(browser: Browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
-  // the sharing rules (web/src/share/safetyui.tsx) come once per account before the first share, accept or link
-  await page.addLocatorHandler(page.locator("dialog.rulesdlg").getByRole("button", { name: "I agree" }), (b) => b.click());
   page.on("pageerror", (e) => console.log("[pageerror]", e.message));
   return { ctx, page };
 }
@@ -136,28 +134,31 @@ test.describe.serial("shared albums", () => {
     await sam.page.getByRole("button", { name: "Albums", exact: true }).click();
     await sam.page.getByRole("button", { name: new RegExp(ALBUM) }).click();
     await sam.page.getByRole("button", { name: "Share…" }).click();
-    await sam.page.getByRole("button", { name: "Add" }).click(); // the album's photos, places off
+    await sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByRole("button", { name: "Share", exact: true }).click(); // the album's photos, places off
     await expect(sam.page.getByText("Shared, no one invited yet")).toBeVisible({ timeout: 30_000 });
     await sam.page.getByRole("button", { name: "People" }).click();
     for (const [who, role] of [[TESS, "View and add photos"], [UMA, "View"]] as const) {
       await sam.page.getByLabel("Their e-mail").fill(who);
       await sam.page.getByLabel("They can").selectOption({ label: role });
       await sam.page.getByRole("button", { name: "Next" }).click();
-      await expect(sam.page.locator("p.safetycode")).toBeVisible();
+      await expect(sam.page.getByRole("button", { name: "Verify encryption first" })).toBeVisible();
       await sam.page.getByRole("button", { name: new RegExp(`^Invite ${who}`) }).click();
       await expect(sam.page.getByText(who).first()).toBeVisible();
     }
-    const samCode = await sam.page.locator(".person", { hasText: TESS }).getByRole("button", { name: /Safety code/ }).click()
-      .then(async () => (await sam.page.locator("p.safetycode").innerText()).replace(/\s/g, ""));
+    const samCode = await sam.page.locator(".person", { hasText: TESS }).getByRole("button", { name: /^Verify encryption with/ }).click()
+      .then(async () => (await sam.page.locator("p.safetynumber").innerText()).replace(/\s/g, ""));
+    expect(samCode).toMatch(/^\d{60}$/);
 
     const tess = await newPage(browser);
     await signIn(tess.page, TESS);
     await tess.page.getByRole("button", { name: "Albums", exact: true }).click();
     const inv = tess.page.getByRole("region", { name: /invitation/i }).or(tess.page.locator(".invitations"));
     await expect(inv.getByText(`“${ALBUM}”`)).toBeVisible({ timeout: 30_000 });
-    await inv.getByRole("button", { name: "Compare safety code" }).click();
-    await expect(tess.page.locator("p.safetycode")).toHaveText(samCode);
-    await tess.page.getByRole("button", { name: "The codes match" }).click();
+    await inv.getByRole("button", { name: "Verify encryption" }).click();
+    await expect(tess.page.locator("p.safetynumber")).toHaveText(samCode);
+    await tess.page.getByRole("button", { name: "They match" }).click();
+    await expect(tess.page.getByRole("heading", { name: "Verified in person" })).toBeVisible();
+    await tess.page.getByRole("button", { name: "Done" }).click();
     await inv.getByRole("button", { name: "Accept" }).click();
     await expect(tess.page.locator("h1.pagetitle")).toHaveText(ALBUM);
     await expect(tess.page.locator(".tile")).toHaveCount(2, { timeout: 30_000 });

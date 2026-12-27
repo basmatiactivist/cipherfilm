@@ -33,7 +33,7 @@ characters (16 random bytes). `id16(x)` means the 16 raw bytes of such an id.
 | Private albums | Nothing changes until the owner shares one. Sharing adds rows; it rewrites nothing that exists. |
 | Delivering `K_S` | Sealed to the member's X-Wing key (`users.kem_pubkey`). The associated data binds share id, recipient id and epoch. |
 | Who wrote what | Each account gets a **signing key pair** (Ed25519 + ML-DSA-44), derived from the master key. Its public half is published with an **identity statement** signed by it, which binds the account's user id, e-mail, X25519 key and X-Wing key. The owner signs a **roster** (members, their keys, the hash of each member's sealed key, the links) at every change. |
-| Trusting public keys | Pinned per contact on first use (TOFU), kept in an encrypted per-account document; a **safety code** per pair of people to compare out of band; a changed key stops everything with that person until they compare again. |
+| Trusting public keys | Pinned per contact on first use (TOFU), kept in an encrypted per-account document; **Verify encryption** per pair of people (a QR code to scan or a 60-digit safety number to compare out of band, §2.6); a changed key stops everything with that person until they compare again. |
 | Accepting | An invitation is only a proposal. Nothing of the album is shown or downloaded before the person accepts, after their device checked the owner's signature. |
 | Members' rights | Two roles (§16): "can view" or "can view and add", in the signed roster. Only the owner invites, removes, renames, changes roles, makes links and stops sharing. |
 | Quota | An item always belongs to whoever uploaded it and counts toward their storage. The share's row for an item (key wrap and shared metadata) counts toward the item's owner too. |
@@ -173,7 +173,7 @@ grant made for another person, share or epoch fails to open.
 Anyone can seal to a public key, the server included. A grant alone therefore proves nothing about who made it. That
 is what the roster signature is for.
 
-### 2.6 Contacts, pinning, safety code
+### 2.6 Contacts, pinning, Verify encryption
 
 **Contacts document.** One encrypted per-account document, like the people list:
 `wrap(sodium_pad(JSON, 1024), KDF(masterKey, "CONTACTS", 0), "blob/contacts", user_id)`, stored with
@@ -187,7 +187,21 @@ its own, see §6.4). JSON:
 `v` goes up by one at every write; each device remembers the highest `v` it has seen (as for `mv`, docs/CRYPTO.md §4)
 and refuses an older document, so the server can't roll a pin back to "never seen". Each device also keeps its own
 copy of the pins in its private storage, so a server that withholds the document gets no fresh first use either. `ok`
-is true once the person said they compared the safety code.
+is true once the person verified this key (Verify encryption: a matching scan, or "They match" on the safety number).
+Two optional fields (since 2.17): `oa`, when that was (unix seconds), and `x`, when the account first saw another key
+for this person than the pinned one. Both only feed the status shown on Verify encryption; an app before 2.17 ignores
+them and drops them when it writes the document (the status then shows no date; "verified" stays). A changed key that
+is verified is a new entry: neither `ok`, `oa` nor `x` of the old key carries over.
+
+**Removed pins** (since 2.17). Verifying a changed key removes the pins it replaces: the old key under that user id,
+and a pin under another user id with the same e-mail. The document keeps each removal as
+`"d": {"<user_id>": {"<b64 sig_pubkey>": <unix s removed>}}` (optional; the date is never earlier than the removed
+pin's `at`). A merge drops every pin that a removal in either copy covers (same user id, same key, `at` no later than
+the removal), whichever copy is newer, and keeps the removals of both. So a device with a copy from before, or a
+server handing out an older copy, can't bring back a key the server swapped in at first contact, which would then
+show "Key unchanged" again. A removed key under that user id is "changed", never a silent new pin; verifying it once
+more pins it with an `at` after the removal. An app before 2.17 ignores `d` and drops it when it writes the document;
+a 2.17 device's own copy still has it, and its next merge drops the pin again (the old app shows the pin until then).
 
 **When there is no usable document.** A device loads the pins by one rule (`contactsProblem` in
 `web/src/crypto/contacts.ts`, the same on Android) and stops sharing (no lookup, no invite, no accept, no share opened;
@@ -210,8 +224,9 @@ For a list that is really gone (a server restored from a backup older than the d
 Account › Sharing offers "Start a new list" after a warning: a document with `v` one above every version the device
 saw, so no device of the account takes an older copy over it. It keeps the pins and roster marks of every copy that
 still opens (when only the server's is missing or unreadable, the device's; when only the device's is unreadable, the
-server's), and is empty only when none opens; a device of the account that still has its copy brings its pins back
-when it merges. Afterwards the person compares the safety codes again.
+server's), and is empty only when none opens. A server copy older than the newest version the device saw is left out
+(the same rollback check as loading): its pins may be ones the account since replaced. A device of the account that
+still has its copy brings its pins back when it merges, and the removals in it drop any old pin again. Afterwards the person verifies encryption again with the people they share with.
 
 **Roster high-water marks.** The document also carries `"r": {"<share_id>": seq}`, the highest roster `seq` the
 account's devices accepted per share (§2.7 point 2). A device notes each roster it accepted or signed there too (one
@@ -221,7 +236,7 @@ owner's fresh device never takes an old epoch's key as the current one (which wo
 removed member still holds).
 
 **Merging with the device's copy** (`mergeContacts`). Both copies are authentic (only the account's master key writes
-them); either can be behind. Pins only one of them has are kept. Where both pin a person, the one with the higher `v`
+them); either can be behind. Pins only one of them has are kept. A pin that a removal (`d`) in either copy covers is dropped first. Where both pin a person, the one with the higher `v`
 wins: a changed key is pinned only after comparing, which writes a newer document. `ok` stays true if either copy has
 it for the same key. If the result differs from the server's copy, the device writes it with `v` one above the higher
 of the two. The JSON is checked strictly (ids, a 1345-byte key, an e-mail, `at` and `ok` of the right type); anything
@@ -234,24 +249,56 @@ next to it and pins that `sig_pubkey` with the e-mail and user id.
 **When a pinned key differs.** It never should: the key is derived from the master key, which never changes. So a
 different key means a different account under the same e-mail (deleted and created again) or a server lying. The apps
 then stop everything with that person (no invite, no accept, their roster entries count as unverified) and show:
-"Anna's sharing key has changed. Compare your safety code with Anna before you go on." Only after the person compares
-the new code and confirms is the new key pinned.
+"Anna's sharing key has changed. Verify encryption with Anna before you go on." Only after the person verifies the new
+key (a matching scan, or the safety number compared and confirmed) is it pinned. The time the device first saw the
+other key is noted once in the document (`x`), so Verify encryption can say "Key changed on <date>".
 
 Pins are looked up by user id **and** by e-mail: an identity whose user id was never pinned but whose e-mail is pinned
 under another user id counts as changed too (the same stop, the same comparison), never as new. Otherwise a server
 could hand out a new user id with its own keys under a pinned person's e-mail and be pinned silently. Confirming
 after the comparison pins the new account and drops the old pin under that e-mail.
 
-**Safety code.** For two people A and B:
+**Verify encryption.** One screen per person (web: a dialog, a sheet on phones; Android: a screen), opened from the
+person in an album's People, the owner's row, an invitation, the invite form and Account › Sharing (the list of
+pinned people). It replaces the 30-digit safety code of 2.16 and has three parts. All derivations are in
+`web/src/crypto/verify.ts`, shared with Android (`@crypto/verify`); the vector is `sign.pair` in
+`tools/decrypt/testdata/sharing.json`, checked by both test suites.
 
-```
-code = H("cipherfilm/pair/v1" ‖ min(fpA, fpB) ‖ max(fpA, fpB))
-shown: the first 30 bytes as 6 groups of 5 digits, each group = u40 big-endian of 5 bytes mod 100000
-```
+1. *Status*, worked out on the device, claiming only what it checks (`verifyStatus`):
+   - "Verified in person" (with the date `oa` where known): `ok` is set for the key pinned now.
+   - "Key unchanged since <date>": the identity statement verifies, the key is the one pinned at `at`, not verified.
+     The text says plainly that this shows nothing changed since, not that the first key was theirs (TOFU).
+   - "Key changed on <date>, verify again" (date `x` where noted): not the pinned key, or a new user id under a
+     pinned e-mail. The stop above stays (no invite, no accept, no new epoch's grant to them) until verified.
+   - "Key can't be checked": the statement doesn't verify, nothing is pinned yet, or the pins can't be used.
+2. *QR code*, the same text on both screens:
 
-About 100 bits. Both see the same code; they compare it in person or on a call. Shown on the person's contact card
-(web and Android), with "Mark as compared". Comparing is optional: TOFU alone already stops a server that swaps keys
-later; comparing also stops one that swapped them before the first contact.
+   ```
+   payload = 0x01 ‖ id16(lo.user_id) ‖ lo.fp(32) ‖ id16(hi.user_id) ‖ hi.fp(32)     97 bytes, lo < hi by user id
+   text    = "cfverify:" ‖ base64url(payload)                                         139 characters, QR version 7 (M)
+   ```
+
+   "Scan their code" reads the other screen's code: on Android with the camera (CameraX, decoded on the phone with
+   ZXing, offline, nothing kept; the CAMERA permission is asked only then), on the web only where the browser has both
+   a camera API and its own QR reader (`BarcodeDetector`; the server's Permissions-Policy allows the camera for its own
+   origin). Elsewhere the web shows only its own code. The scanned text is parsed strictly (prefix, length, version,
+   canonical order) and compared as a whole: the same two user ids with the same two fingerprints this device sees is
+   a match, which marks the person verified (as "They match"); the same two user ids with another fingerprint on
+   either side is a mismatch (someone in between, or a new key): a warning, nothing changes; a code of other people
+   or not a verification code changes nothing either.
+3. *Safety number*:
+
+   ```
+   h      = BLAKE2b-512("cipherfilm/pair/v2" ‖ min(fpA, fpB) ‖ max(fpA, fpB))           (crypto_generichash, 64 bytes)
+   shown  = h[0..60) as 12 groups of 5 digits, group i = u40 big-endian of h[5i..5i+5) mod 100000
+   ```
+
+   60 digits, about 199 bits (the bias of 2^40 mod 100000 is below 10^-7 per group). Both see the same number; they
+   compare it in person or on a call; "They match" marks the person verified. The label is new (v2), so a 2.16
+   device's 30-digit code can't be mistaken for the first half of this one.
+
+Verifying is optional: TOFU alone already stops a server that swaps keys later; verifying also stops one that swapped
+them before the first contact. The result is in the contacts document, so the account's other devices see it.
 
 ### 2.7 The roster (signed by the owner)
 
@@ -292,8 +339,8 @@ What a member's device checks, every time it loads the share:
    the server lists whom the roster doesn't name is never shown as a member (`checkRoster` reports them apart).
    One exception: a member who left (or whose account was deleted) is still in the roster until the owner's device
    signs the next one at the new epoch (§3.8). Meanwhile devices show such an entry as "left" when the server no
-   longer lists the person. The server could claim this for someone who is still in; the next signed roster settles
-   it, and the new epoch's grants go only to those the owner lists.
+   longer lists the person. The server could claim this for someone who is still in; the owner's device takes such
+   an entry as lost access and makes the new key (§3.8), whose grants go only to those the owner lists.
 
 So the server can't invent a share "from" someone, can't give a member a key the owner didn't send them, can't hide a
 member or a link from the members, and can't roll the roster back on a device that saw a newer one.
@@ -335,7 +382,7 @@ On the owner's device (web, or Android later): album › Share › enter an e-ma
 1. `GET /api/users/lookup?email=` returns the account's id, e-mail and public keys with the identity statement, or 404
    (no such account, or one that has never unlocked an app of this version and so has no signing key: "This person
    needs to open Cipherfilm once on an updated app first").
-2. The device verifies the identity statement, pins or checks the pin (§2.6) and shows the safety code with "Compare
+2. The device verifies the identity statement, pins or checks the pin (§2.6) and shows Verify encryption ("Compare
    with Anna (optional)".
 3. If the album isn't shared yet: make `K_S` (epoch 1), the share name, the owner copy, and the wraps of every item key
    of the album; `POST /api/shares` (roster with only the owner's links, none yet, and no members, `seq` 1), then
@@ -352,7 +399,7 @@ Albums › Invitations. Opening it:
 
 1. Loads the share (`GET /api/shares`, state `invited`), pins or checks the owner, verifies the roster (§2.7), opens the
    grant and decrypts the name, and shows: name, owner's e-mail, member e-mails, number of photos, whether links exist,
-   the safety code with the owner, and "Accept" / "Decline".
+   Verify encryption with the owner, and "Accept" / "Decline".
 2. A failed check shows "This invitation couldn't be verified" and offers only Decline.
 3. Accept: `POST /api/shares/{id}/accept`. Only from then on does the server list the photos and serve their files to
    that person. Decline: `DELETE /api/shares/{id}/members/{own id}`.
@@ -374,6 +421,14 @@ their own photos are, as before).
 Any member (owner included) adds **their own** finished photos: from the album ("Add photos": pick from the library, or
 upload new ones, which go into the person's library first as any upload does, then into the share) or from the
 library's selection ("Add to album" lists shared albums too).
+
+**From the photo viewer** (web and Android, own library only, not the trash or the locked folder): Share offers
+"Share by link…" (a selection link for that one photo, §4) and "Add to shared album…". The latter lists the own shared
+albums and those joined with the right to add (never a view-only one, an open invitation, a share that didn't check
+out, or a frozen one), and the own albums not shared yet: picking one puts the photo in it and starts sharing the whole
+album (web: the add dialog, then the album's people; Android: the album's People screen). Android's Share keeps "Send a
+copy…" to another app. In a shared album's viewer Share stays as it was: only the owner makes links, and a photo of
+someone else's can't be re-shared.
 
 For each item: unwrap the item key, make the item key wrap under the current `K_S`, the shared metadata (§3.6), and
 decide `orig` (§3.6); `PUT /api/shares/{id}/items {epoch, items: [...]}`, at most 500 per request. The server accepts
@@ -416,10 +471,17 @@ asserts this. So:
   place, or `orig.capture_ts`, in its metadata), gets `orig = 0` whatever "Include places" says: the file still holds
   the place or date from before, which the person replaced. Members get the preview (a video its still).
 - Otherwise `orig = 1` (members may fetch the original's segments) when places are included, or the item's metadata
-  has no `gps`.
-- An **image** with `gps` and places not included gets `orig = 0`: members see and download the preview (up to the
-  preview's size), not the original. The dialog says so: "3 photos with a place are shared without their original
-  file."
+  has no `gps` and says its file was read for one (`gps_read: true`, below).
+- An **image** with `gps`, or one whose file wasn't read for a place, and places not included gets `orig = 0`: members
+  see and download the preview (up to the preview's size), not the original. The dialog says so: "3 photos are shared
+  without their original file, since a place is or may be written in them." An image's file counts as read when the
+  app read it at upload with a reader that finds the place in its format, told by the file's first bytes
+  (`web/src/places/fileLocation.ts`): on the web exifr for JPEG, TIFF, HEIC and AVIF; on Android ExifInterface for
+  JPEG, WebP and HEIC; and only when that read had no errors and the file holds no XMP packet (neither reader reads a
+  place stored in XMP; the app looks through the file's bytes for XMP's markers, on the web in files up to 256 MiB).
+  Anything else (WebP on the web, PNG, a read that failed or had errors, a file with XMP, a crafted file the reader
+  isn't given, an image uploaded before 2.17 or by the command-line tool) may hold a place nobody read, so it goes
+  without its original unless places are included.
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
   may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
@@ -444,6 +506,13 @@ by someone who holds the item key can't turn places on. When the change moves or
 of a photo whose row gives out the original, the request also sets `orig = 0` (the route only lowers it; an original
 is given out again only by adding the photo again): the file still holds the old value.
 
+A share that doesn't pass its checks on the editing device (a changed key not verified yet, a roster that didn't
+verify) still gets what takes something away, so members fetching meanwhile don't keep the old place or the original:
+a moved or removed place leaves its copy and a changed place or date lowers `orig`, but nothing new is written (no new
+name, date or edit) until the share checks out again, when the full rewrite follows (`mv` is still behind). Without
+the share's key, a row counts as the photo's own only when its shared copy opens under the photo's own item key
+(`sharedNarrowed` in `web/src/crypto/share.ts`).
+
 ### 3.7 Leaving and removal
 
 - A member leaves (`DELETE /api/shares/{id}/members/{own id}`), or the owner removes one (same route with their id).
@@ -459,12 +528,40 @@ the album."
 
 ### 3.8 New epoch (key rotation)
 
-When `needs_rotation` is set (member removed, member left, member account deleted, album link revoked), the server
-already refuses the person (or link) everything. The new key makes that hold cryptographically too, against a former
-member who kept `K_S` and later gets ciphertext some other way (a backup copy, a server that helps them).
+When someone loses access (member removed, member left, member account deleted, album link revoked or expired), the
+server already refuses the person (or link) everything. The new key makes that hold cryptographically too, against a
+former member who kept `K_S` and later gets ciphertext some other way (a backup copy, a server that helps them).
 
-The owner's device does it right after the removal, or at the owner's next unlock if it was interrupted or happened
-while the owner was away:
+**Who decides that a new key is due: the owner's device.** The server's `needs_rotation` (and `next_epoch`, a
+rotation under way) is only a hint, since a server that helps a former member could leave it unset. The owner's
+device decides on its own (`web/src/crypto/rotationDue.ts`, used by the web's `shares.ts` and Android's
+`shares.ts`), for an album at epoch n:
+
+- **Its own removal or revoke.** Before it removes a member or revokes an album link it notes on the device that
+  epoch n needs a new key; the note is made before the request goes, so an answer lost on the way or a server that
+  keeps quiet changes nothing. Revoking a link the server no longer lists (but the signed roster names) still makes
+  the new key; it is never "gone already".
+- **An entry the server no longer lists.** A member or link in the roster the owner signed that the server no longer
+  lists (left, removed or revoked elsewhere, or a server hiding someone it still serves) counts as lost access.
+- **An expired link.** A link whose signed expiry has passed counts as lost access, also while the server still
+  lists it. Such a link is revoked before the new key is made (a roster without it) and never gets `K_S'`.
+
+The last two are noted on the device as soon as a load finds them, so the next roster the owner signs at epoch n
+(an invitation, a rename, a role), which no longer names them, can't erase the reason. A note holds until the album's
+list shows an epoch above n, in a share that checked out at that epoch (its roster verified, its key opened;
+`dropPassed`): neither a failed or interrupted rotation, nor an answer that claims success, nor a higher epoch the
+server lists for a share that then fails its checks clears it. The
+notes are share ids and epoch numbers only, kept like the roster seqs (in the browser's storage under a name from the
+account's fingerprint, on Android in the app's files) and deleted at sign-out. While a new key is due, the owner's
+device makes it before it adds photos or makes a new link (and Android sends no invitation until it is made). A member whose key
+isn't the one the owner signed still stops the rotation (§2.6): the album stays due, and the owner is told.
+Limits: the notes are per device. A note made on one device, also one left by a rotation that failed there, isn't
+seen by the owner's other devices; they rotate from the server's hint and from what they find in the roster
+themselves. And a device whose clock is far ahead takes a signed link for expired early: it revokes the link and
+makes one new key for it (one rotation, not one per load: the next epoch's roster no longer names the link).
+
+The owner's device does it right after the removal, or at the owner's next unlock if it was interrupted, failed
+(offline) or happened while the owner was away:
 
 1. `POST /api/shares/{id}/rotate {epoch: n+1}` → server sets `next_epoch` and a new random `rotation_id`, which it
    answers (`{rotation}`). The batches and the commit carry it; a later start (another of the owner's devices, or an
@@ -481,7 +578,7 @@ while the owner was away:
    wrapped_key}, roster, roster_sig}`. The server swaps everything in one transaction: `key_wrap = next_wrap` for every
    row, new grants for every remaining member, new link keys, new name, new roster, `epoch = n+1`, clears
    `next_epoch` and `needs_rotation`. If any row has no `next_wrap` (a photo added meanwhile, still under epoch n: by a
-   rotation the owner started without one being due, as adds wait while `needs_rotation` is set), it answers 409
+   rotation the server didn't know was due, as adds wait while `needs_rotation` is set), it answers 409
    `{missing: [ids]}`; the device wraps those and commits again.
 4. Members' devices see the epoch change (`shares` topic), reload the share, open their new grant.
 
@@ -560,10 +657,12 @@ the same layout.
 - **Expiry:** optional, chosen when the link is made (1 day, 7 days, 30 days, never). The server refuses an expired
   link and its sessions and deletes it at the next janitor run. An expired album link is deleted earlier, before
   photos are added, someone is invited, a link is made or the owner's share list is answered, so `needs_rotation`
-  (§3.8) holds from the moment it expired. To change the expiry, make a new link.
+  (§3.8) holds from the moment it expired. The owner's device doesn't rely on that: a link whose signed expiry has
+  passed makes the new key due there too, and never gets it (§3.8). To change the expiry, make a new link.
 - **Revoke:** `DELETE /api/shares/{id}/links/{link_id}` deletes the link and ends its sessions at once. For an album
-  link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`. A selection link's share is
-  deleted with its last link.
+  link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`; the owner's device notes the
+  new key as due itself before the revoke goes, and makes it at once. A selection link's share is deleted with its
+  last link.
 - Stopping sharing, deleting the album, or deleting the account deletes all its links.
 - **A new epoch and links:** the owner's device opens each link's owner copy and wraps `K_S'` under its `K_L` (from
   the copy for a password link, from `f` for one without), without asking anyone (the one rotation driver on the web is `rotate` in
@@ -613,6 +712,10 @@ The same web app, route `/s` (served like `/passkey`: the static handler already
 - the page shows the share's name, the photos, a viewer and Download (one or all, as a zip with client-zip, as the
   library does). No map, no search. A short line at the bottom: "Shared privately with Cipherfilm. The server can't see
   these photos."
+- a link that holds exactly one photo or video (after the ones that fail their check are left out) opens it straight in
+  the full viewer, as the page itself: no grid, no back, previous or next; the link's name, until when it works, and
+  Download stay in its top row. A link with more items keeps the grid. The Android app has no link page: links open
+  in the browser.
 
 ### 4.6 What the server learns from links
 
@@ -790,9 +893,7 @@ else 404.
 | `POST /api/link/thumbs` | as `/api/items/thumbs` |
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
 
-Blocking, reports and the sharing rules have routes of their own (§17). `POST /api/shares`, `POST …/members`,
-`POST …/accept` and `POST …/links` answer 403 `{code: "sharing_rules", rules_version}` until the caller accepted the
-current rules.
+Blocking and reports have routes of their own (§17). There are no sharing rules to accept (§17.1).
 
 Every signed field the server stores (`roster`) it also parses: share id, owner id, kind, epoch must match; `seq` must
 be above the stored `seq` (§2.7); the member list must equal the members after the change; the link list must equal the links
@@ -849,7 +950,7 @@ newest 100 entries. Never names, never counts of photos.
 New files:
 
 - `sign.ts`: `signingKeys(s, master)`, `sign(s, keys, label, payload)`, `verify(s, sigPubkey, label, payload, sig)`,
-  `fingerprint`, `safetyCode`, `identityPayload`, constants and lengths.
+  `fingerprint`, `identityPayload`, constants and lengths (the safety number and QR code: `web/src/crypto/verify.ts`, since 2.17).
 - `share.ts`: `newShareKey`, `wrapOwnShareKey`/`openOwnShareKey`, `sealGrant`/`openGrant`, `wrapShareItemKey`/
   `unwrapShareItemKey`, `encryptShareName`/`decryptShareName`, `encryptSharedMeta`/`decryptSharedMeta` (with the
   allow-list of §3.6), `encodeRoster`/`decodeRoster`/`checkRoster` (all checks of §2.7, returning what to show).
@@ -934,10 +1035,11 @@ share); an app built without it shows the still.
 
 | Event | Server at once | Owner's device | Members' devices |
 |---|---|---|---|
-| Owner removes Bob | membership row and Bob's share rows deleted, `needs_rotation`, notice to Bob, `shares` ping | new epoch now (§3.8), new roster | reload, new grant |
-| Bob leaves | same, notice to owner | new epoch at next unlock | reload after it |
-| Bob's account deleted | cascade, `needs_rotation` | new epoch at next unlock | reload |
-| Album link revoked | link and sessions gone, `needs_rotation` | new epoch now | reload |
+| Owner removes Bob | membership row and Bob's share rows deleted, `needs_rotation`, notice to Bob, `shares` ping | notes the new key as due first, new roster, new epoch now (§3.8) | reload, new grant |
+| Bob leaves | same, notice to owner | new epoch at next unlock (Bob is in the signed roster, not listed) | reload after it |
+| Bob's account deleted | cascade, `needs_rotation` | new epoch at next unlock (as above) | reload |
+| Album link revoked | link and sessions gone, `needs_rotation` | notes the new key as due first, new epoch now | reload |
+| Album link expired | link deleted (`needs_rotation`) | new epoch at next unlock (signed expiry passed) | reload |
 | Owner stops sharing | share and all rows gone | album stays private | the album disappears; their own photos stay |
 
 ---
@@ -1140,7 +1242,7 @@ verifies one or two signatures.
 
 Made by `web/src/crypto/vectors.gen.test.ts` (fixed seeds, fixed nonces and the deterministic X-Wing encapsulation as
 for `xwing.json`). Contents: a master key → `sig_pubkey` and `fp`; an identity payload and signature; a roster payload
-(bytes) and signature; a safety code for two fingerprints; a grant; an owner copy; an item key wrap; a share name; a
+(bytes) and signature; a safety number and QR code for two fingerprints (since 2.17, `sign.pair`); a grant; an owner copy; an item key wrap; a share name; a
 shared metadata blob; link values for one `f` without and with a password (small fixed Argon2 settings within range for
 the test) → lookup, `K_L`, access, wrapped key, owner copy in both forms (`f`, `f ‖ K_L`). Checked by web (vitest, byte-exact), Go (`tools/decrypt`
 and `tools/upload` tests: verify both signature halves with `crypto/ed25519` and `crypto/mldsa`, open grant with Go's
@@ -1333,38 +1435,24 @@ No migration of existing data. The pins watcher's libsodium issue closes with WP
    Android link UI hands the link to Android's share sheet; the fragment never goes to the server or a log.
 9. **libsodium 1.0.23** is built in before the pins check's 7-day cooldown ended; shipped in 2.16.0.
 
-## 17. Safety: sharing rules, blocking, reports (Google Play's User Generated Content policy)
+## 17. Safety: blocking, reports (Google Play's User Generated Content policy)
 
 Built 2026-12-26 (server `server/safety.go`, web `web/src/share/safety.ts`, `safetyui.tsx`, `adminreports.tsx`,
 Android `mobile/src/safety.ts`, `SafetyDialogs.tsx`). The developer can't see shared content: it is end-to-end
 encrypted on servers the users or their administrator run. So reports and moderation go to **that server's
 administrators**, who already run the server and can turn sharing off for an account (§16 decision 4).
 
-### 17.1 Sharing rules, accepted once per account
+### 17.1 No sharing rules screen (removed after 2.16.0)
 
-Before the first share of an album, invitation, accepting an invitation or link, the apps show a short screen that
-can't be skipped: "I agree" goes on, "Not now" cancels what needed it.
+2.16.0 showed a short screen with sharing rules, accepted once per account before the first share, invitation, accept
+or link. The owner removed it (2026-12-27): there is no rules screen any more, and sharing, inviting, accepting and
+links need nothing accepted first. Blocking and reporting (§17.2, §17.3) stay exactly as they are.
 
-- Share only what you have the right to share. Nothing illegal.
-- Never anything that sexualises minors.
-- No harassment, threats or hate.
-- The administrator of this server can turn sharing off for an account and sees the reports people send. They can't
-  see your photos.
-- You are responsible for what you share.
-
-The server keeps the accepted version and when (`users.sharing_rules`, `users.sharing_rules_at`;
-`sharingRulesVersion`, now 1). `POST /api/shares`, `POST /api/shares/{id}/members`, `POST /api/shares/{id}/accept` and
-`POST /api/shares/{id}/links` answer 403 `{code: "sharing_rules", rules_version}` until the current version is
-accepted; the apps then show the rules and try once more. Raising the version asks everyone again. Declining an
-invitation, leaving, removing, revoking and stopping sharing need no rules: no one is held in a share by them.
-Adding photos to an album one is already in isn't gated either: the apps also add in the background (uploads into a
-shared album), where a refusal couldn't ask. Someone who shared before 2.16 sees the rules at their next share,
-invitation, accept or link.
-
-| Route | Body → answer |
-|---|---|
-| `GET /api/me/sharing` | → `{rules_version, rules_accepted, rules_accepted_at, rules_ok, blocked: [{user_id, email, at}]}` |
-| `POST /api/me/sharing/rules` | `{version}` → 204; 409 `{code: "rules_version", rules_version}` when it isn't the server's |
+- The server no longer answers 403 `sharing_rules`, and `POST /api/me/sharing/rules` is gone (404).
+- `GET /api/me/sharing` → `{rules_ok: true, blocked: [{user_id, email, at}]}`. `rules_ok` is always true: the Android
+  app of 2.16.0 showed the rules when it was false, and then could not accept them.
+- The columns `users.sharing_rules` and `users.sharing_rules_at` stay, so older databases migrate and a restore can
+  carry them (`carrySafety`); nothing reads them.
 
 ### 17.2 Blocking a person
 
@@ -1412,12 +1500,12 @@ administrators' list shows "… (deleted account)" for an account deleted since.
 The activity log's sharing part gets "reported someone" (reporter, reported, reason; never the note); the
 administrators' part "dismissed a report about" and "turned sharing off" (detail "report").
 
-A restore from a backup keeps the blocks, reports and accepted rules of the replaced database (`carrySafety`), so a
+A restore from a backup keeps the blocks, reports and the unused rules columns of the replaced database (`carrySafety`), so a
 restore lifts no block made since and loses no report.
 
 ### 17.4 What the server learns from it
 
-Who blocked whom and since when, every report with its note, and when each account accepted which rules
-(docs/THREAT_MODEL.md). Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
+Who blocked whom and since when, and every report with its note (docs/THREAT_MODEL.md). Databases from 2.16.0 also
+still hold when each account accepted the old sharing rules. Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
 it still can't make an invitation readable without the owner's signature and the person accepting.
 

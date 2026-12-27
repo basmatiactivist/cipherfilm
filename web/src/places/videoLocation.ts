@@ -9,8 +9,8 @@ export type ReadAt = (offset: number, length: number) => Promise<Uint8Array>;
 const MAX_MOOV = 32 * 1024 * 1024; // a moov box that large is not a phone's video: not read
 const MAX_BOXES = 10_000;
 
-const type = (b: Uint8Array, o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
-const u32 = (b: Uint8Array, o: number) => ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3];
+export const type = (b: Uint8Array, o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+export const u32 = (b: Uint8Array, o: number) => ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3];
 
 /** "+47.3769+008.5417/" and the like: latitude and longitude in degrees; none for 0,0, out of range or anything else. */
 export function parseIso6709(v: string): { lat: number; lon: number } | null {
@@ -21,10 +21,10 @@ export function parseIso6709(v: string): { lat: number; lon: number } | null {
   return { lat, lon };
 }
 
-interface Box { type: string; start: number; end: number } // start: first byte after the header
+export interface Box { type: string; start: number; end: number } // start: first byte after the header
 
 /** The boxes in b[from, to). */
-function children(b: Uint8Array, from: number, to: number): Box[] {
+export function children(b: Uint8Array, from: number, to: number): Box[] {
   const out: Box[] = [];
   let o = from;
   while (o + 8 <= to && out.length < MAX_BOXES) {
@@ -41,10 +41,11 @@ function children(b: Uint8Array, from: number, to: number): Box[] {
   return out;
 }
 
-const text = (b: Uint8Array) => new TextDecoder("utf-8", { fatal: false }).decode(b);
+export const text = (b: Uint8Array) => new TextDecoder("utf-8", { fatal: false }).decode(b);
 
-/** The location in a meta box (keys + ilst), from QuickTime (no version and flags, starts with hdlr) or ISO style. */
-function inMeta(b: Uint8Array, box: Box): { lat: number; lon: number } | null {
+/** The text values in a meta box (keys + ilst), from QuickTime (no version and flags, starts with hdlr) or ISO style,
+ *  by key name ("com.apple.quicktime.location.ISO6709"), in the order the file lists them. */
+export function metaStrings(b: Uint8Array, box: Box, key: string): string[] {
   const start = type(b, box.start + 4) === "hdlr" ? box.start : box.start + 4;
   const parts = children(b, start, box.end);
   const keys: string[] = [];
@@ -59,18 +60,25 @@ function inMeta(b: Uint8Array, box: Box): { lat: number; lon: number } | null {
       o += size;
     }
   }
+  const out: string[] = [];
   const ilst = parts.find((p) => p.type === "ilst");
-  if (!ilst) return null;
+  if (!ilst) return out;
   for (const entry of children(b, ilst.start, ilst.end)) {
     const t = entry.type; // the entry's type is its 1-based number in keys, as 4 bytes
     const index = ((t.charCodeAt(0) << 24) >>> 0) + (t.charCodeAt(1) << 16) + (t.charCodeAt(2) << 8) + t.charCodeAt(3);
-    if (keys[index - 1] !== "com.apple.quicktime.location.ISO6709") continue;
+    if (keys[index - 1] !== key) continue;
     for (const d of children(b, entry.start, entry.end)) {
-      if (d.type === "data" && d.end - d.start > 8) {
-        const g = parseIso6709(text(b.subarray(d.start + 8, d.end)));
-        if (g) return g;
-      }
+      if (d.type === "data" && d.end - d.start > 8) out.push(text(b.subarray(d.start + 8, d.end)));
     }
+  }
+  return out;
+}
+
+/** The location in a meta box (keys + ilst). */
+function inMeta(b: Uint8Array, box: Box): { lat: number; lon: number } | null {
+  for (const v of metaStrings(b, box, "com.apple.quicktime.location.ISO6709")) {
+    const g = parseIso6709(v);
+    if (g) return g;
   }
   return null;
 }
@@ -100,8 +108,9 @@ export function locationInMoov(moov: Uint8Array): { lat: number; lon: number } |
   return null;
 }
 
-/** The location of an MP4 or QuickTime video of `size` bytes, read through `read`; null when it has none. */
-export async function videoLocation(size: number, read: ReadAt): Promise<{ lat: number; lon: number } | null> {
+/** The moov box's bytes (without its header) of an MP4 or QuickTime file of `size` bytes, read through `read`; null
+ *  when there is none, or it is unreadable or too large. */
+export async function moovOf(size: number, read: ReadAt): Promise<Uint8Array | null> {
   let o = 0;
   for (let n = 0; o + 8 <= size && n < MAX_BOXES; n++) {
     const h = await read(o, 16);
@@ -116,11 +125,17 @@ export async function videoLocation(size: number, read: ReadAt): Promise<{ lat: 
     if (type(h, 4) === "moov") {
       if (len - head > MAX_MOOV) return null;
       const moov = await read(o + head, len - head);
-      return moov.length === len - head ? locationInMoov(moov) : null;
+      return moov.length === len - head ? moov : null;
     }
     o += len;
   }
   return null;
+}
+
+/** The location of an MP4 or QuickTime video of `size` bytes, read through `read`; null when it has none. */
+export async function videoLocation(size: number, read: ReadAt): Promise<{ lat: number; lon: number } | null> {
+  const moov = await moovOf(size, read);
+  return moov ? locationInMoov(moov) : null;
 }
 
 /** For an upload: the location of a video file; null: it holds none; undefined: the file couldn't be read. */

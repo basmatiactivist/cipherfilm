@@ -29,7 +29,15 @@ import java.util.concurrent.TimeUnit
  */
 internal object VideoVault {
   /** `share`: a shared album's photo, its segments fetched through the share (docs/SHARING.md section 3.4) */
-  class Source(val server: String, val id: String, val key: ByteArray, val size: Long, val count: Int, val share: String? = null)
+  class Source(val server: String, val id: String, val key: ByteArray, val size: Long, val count: Int, val share: String? = null) {
+    /** what decrypted segments are kept under: the item id with what opened them (a digest of the key, the size and
+     *  the count), so a segment decrypted for one source is never played for another with the same id (a shared item
+     *  a server lists under the id of one's own) */
+    val cacheId: String = "$id:${digest(key)}:$size:$count"
+  }
+
+  private fun digest(key: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(key).take(16).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
   private val sources = ConcurrentHashMap<String, Source>()
   fun put(s: Source) { sources.put(s.id, s)?.let { if (it !== s) it.key.fill(0) } }
@@ -66,7 +74,7 @@ internal object Segments {
   /** Segment i, decrypted; blocks the player's loader thread until it is here. */
   fun get(src: VideoVault.Source, i: Int): ByteArray {
     val f = synchronized(this) {
-      kept["${src.id}:$i"]?.let { return it }
+      kept["${src.cacheId}:$i"]?.let { return it }
       load(src, i)
     }
     try {
@@ -80,12 +88,12 @@ internal object Segments {
   }
 
   fun prefetch(src: VideoVault.Source, i: Int) {
-    if (i < src.count) synchronized(this) { if (!kept.containsKey("${src.id}:$i")) load(src, i) }
+    if (i < src.count) synchronized(this) { if (!kept.containsKey("${src.cacheId}:$i")) load(src, i) }
   }
 
   // called with the lock held
   private fun load(src: VideoVault.Source, i: Int): Future<ByteArray> {
-    val k = "${src.id}:$i"
+    val k = "${src.cacheId}:$i"
     loading[k]?.let { return it }
     val f = pool.submit<ByteArray> {
       try {

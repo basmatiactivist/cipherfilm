@@ -418,3 +418,29 @@ func TestModelPassThroughIsOnePerAccount(t *testing.T) {
 		t.Fatal("server places still held")
 	}
 }
+
+// Each model download is a download and an upload of the whole file: one account gets modelsPerHour of them an hour,
+// whatever their answers; one turned away as busy isn't counted, and other accounts keep theirs.
+func TestModelPassThroughIsLimitedPerAccountPerHour(t *testing.T) {
+	fakeModelHost(t)
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	bob, _ := e.acceptInvite(e.invite(admin, "bob@x.org"))
+	u, _ := e.app.userByEmail("admin@x.org")
+	release, _ := e.app.modelBusy.take(u.ID, 1)
+	if code, _ := admin.model("clip-b32-text.onnx"); code != 503 {
+		t.Fatalf("busy: %d", code)
+	}
+	release()
+	for i := 0; i < modelsPerHour; i++ {
+		if code, _ := admin.model("clip-b32-text.onnx"); code != 200 {
+			t.Fatalf("download %d: %d", i+1, code)
+		}
+	}
+	if code, _ := admin.model("clip-b32-text.onnx"); code != 429 {
+		t.Fatalf("one more in the hour: %d", code)
+	}
+	if code, _ := bob.model("clip-b32-text.onnx"); code != 200 {
+		t.Fatalf("another account: %d", code)
+	}
+}

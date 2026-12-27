@@ -21,7 +21,7 @@ import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL } from "@cr
 import { kemKeyPair } from "@crypto/sealed";
 import { checkRoster, decodeRoster, decryptSharedMeta, encryptShareName, hash32, newShareKey, openGrant, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
 import { emptyContacts, markCompared, pin, verifyIdentity, type ContactsDoc, type PublicKeys } from "@crypto/contacts";
-import { compareStep } from "./contacts";
+import { compareStep, personOf, verifyStatusOf } from "./contacts";
 import { linkKey, linkKeyFrom, newLinkKdf, openLinkKey, openLinkOwnerKeys, wrapLinkKey, wrapLinkOwnerCopy } from "@crypto/link";
 import { openShare, signRoster, baseOf, type Ctx, type RawShare } from "./shares";
 import { fileHasPlace, planAdd, shareRow } from "./shareAdd";
@@ -181,6 +181,25 @@ describe("first-sight pins only after the checks (TOFU)", () => {
     const a = account(7, "a@example.test");
     expect(() => markCompared(s, emptyContacts(), verifyIdentity(s, a.keys)!)).toThrow();
   });
+
+  it("Verify encryption's status: can't be checked, unchanged since first seen, verified, and changed never verified", () => {
+    const a = account(8, "a@example.test");
+    const id = verifyIdentity(s, a.keys)!;
+    let doc = emptyContacts();
+    expect(verifyStatusOf(doc, personOf(s, doc, a.keys)).kind).toBe("unknown");
+    expect(verifyStatusOf(doc, personOf(s, doc, { ...a.keys, identity_sig: a.keys.sig_pubkey.slice(0, 10) })).kind).toBe("unknown");
+    doc = pin(s, doc, id, 1000);
+    expect(verifyStatusOf(doc, personOf(s, doc, a.keys))).toEqual({ kind: "unchanged", since: 1000 });
+    doc = markCompared(s, doc, id, 2000);
+    expect(verifyStatusOf(doc, personOf(s, doc, a.keys))).toEqual({ kind: "verified", at: 2000 });
+    // the same person with another key: changed (the old "verified" doesn't carry over), and it still blocks
+    const again = account(8, "a@example.test");
+    const p = personOf(s, doc, again.keys);
+    expect(p.pin).toBe("changed");
+    expect(p.compared).toBe(false);
+    expect(verifyStatusOf(doc, p).kind).toBe("changed");
+    expect(compareStep(p)).toBe("pin");
+  });
 });
 
 describe("the owner's rosters (one seq up per change)", () => {
@@ -212,7 +231,7 @@ const item = (id: number, kind: Item["kind"], m: Record<string, unknown>, more: 
 describe("adding photos (sections 3.4 and 3.6)", () => {
   it("places off: an image with a place goes without its original, a video with one asks, the rest as they are", () => {
     const gps = { gps: { lat: 47.1, lon: 8.5 } };
-    const list = [item(1, "image", meta(gps)), item(2, "image", meta()), item(3, "video", meta(gps)), item(4, "video", meta({ gps_read: true }))];
+    const list = [item(1, "image", meta(gps)), item(2, "image", meta({ gps_read: true })), item(3, "video", meta(gps)), item(4, "video", meta({ gps_read: true }))];
     const p = planAdd(list, false, () => true);
     expect(p.rows.map((r) => [r.item.id, r.orig])).toEqual([[hexId(1), 0], [hexId(2), 1], [hexId(4), 1]]);
     expect(p.ask.map((i) => i.id)).toEqual([hexId(3)]);
@@ -294,7 +313,7 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     const dated = meta({ mv: 3, orig: { capture_ts: 5 } }) as never;
     expect(nextSharedMeta(dated, { mv: 2 }, meta({ mv: 2 }) as never, true)?.lowerOrig).toBe(true);
     // nothing in the file changed: the original stays
-    expect(nextSharedMeta(meta({ mv: 3 }) as never, { mv: 2 }, meta({ mv: 2 }) as never, true)?.lowerOrig).toBe(false);
+    expect(nextSharedMeta(meta({ mv: 3, gps_read: true }) as never, { mv: 2 }, meta({ mv: 2, gps_read: true }) as never, true)?.lowerOrig).toBe(false);
   });
 });
 

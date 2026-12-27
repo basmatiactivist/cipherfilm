@@ -133,7 +133,9 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
   const items = raw.map((x): Item => {
     const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite };
     const k = known.get(x.id);
-    if (k && k.master === master && k.wrapped === x.wrapped_item_key && k.meta === x.meta_enc && k.item.size === it.size && k.item.segment_count === it.segment_count) {
+    // the same copy as decrypted before, and still not older than the newest seen here (this device's own write since
+    // raised it: the copy from before is then checked below and handled as any older copy)
+    if (k && k.master === master && k.wrapped === x.wrapped_item_key && k.meta === x.meta_enc && k.item.size === it.size && k.item.segment_count === it.segment_count && hw.accepts(x.id, metaVersion(k.item.meta), k.item.base)) {
       // the same record: keep what was decrypted, take the fields that change (favorite, thumbnail, trash) anew
       const same = k.item;
       if (same.favorite === it.favorite && same.has_thumb === it.has_thumb && same.has_preview === it.has_preview && same.trashed_at === it.trashed_at && same.purge_at === it.purge_at) return same;

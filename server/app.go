@@ -57,6 +57,7 @@ type App struct {
 	proofBusy  inFlight         // password proofs of signed-in sessions per session (proofOK)
 	proofs     *limiter         // password proofs of signed-in sessions per session, right or wrong (proofOK)
 	modelBusy  inFlight         // model downloads passed through per account (index.go getModel)
+	modelReqs  *limiter         // model downloads passed through per account per hour (index.go getModel)
 	tickets    sync.Map         // recovery tickets: token hash -> *ticket
 	ticketMu   sync.Mutex       // guards the second-step state of tickets (tries, busy, wa)
 	pending    *pendingStore    // sign-ins waiting for their second step (twofactor.go)
@@ -91,6 +92,11 @@ type App struct {
 	linkReqs   *limiter                 // requests of a share-link session, per minute
 	linkBusy   inFlight                 // requests of a share-link session at once
 	linkSess   *linkHub                 // the share-link sessions (links.go)
+	pairs      *pairStore               // phones being connected with a QR code (pair.go)
+	pairStarts *limiter                 // QR codes shown, per session
+	pairJoins  *limiter                 // phones joining, per source
+	pairPolls  *limiter                 // phones asking whether they were allowed, per source
+	pairClaims *limiter                 // phones claiming their session, per source
 	now        func() time.Time
 }
 
@@ -191,6 +197,7 @@ func newApp(dataDir string) (*App, error) {
 		lists:      map[string]chan struct{}{},
 		live:       newHub(time.Now()),
 		lookups:    newLimiter(15*time.Minute, lookupsPerWindow),
+		modelReqs:  newLimiter(time.Hour, modelsPerHour),
 		invites:    newLimiter(time.Hour, invitesPerHour),
 		reports:    newLimiter(24*time.Hour, reportsPerDay),
 		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
@@ -198,6 +205,11 @@ func newApp(dataDir string) (*App, error) {
 		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),
 		linkReqs:   newLimiter(time.Minute, linkReqsPerMinute),
 		linkSess:   newLinkHub(),
+		pairs:      newPairStore(),
+		pairStarts: newLimiter(pairWindow, pairStartsPerSession),
+		pairJoins:  newSourceLimiter(pairWindow, pairJoinsPerSource),
+		pairPolls:  newSourceLimiter(pairWindow, pairPollsPerSource),
+		pairClaims: newSourceLimiter(pairWindow, pairClaimsPerSource),
 	}
 	// Without PUBLIC_HOSTS a page on any name that resolves to the app (DNS rebinding) is served as its own origin,
 	// and could pick its own X-Forwarded-For; the header is then not trusted at all.

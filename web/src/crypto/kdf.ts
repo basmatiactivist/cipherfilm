@@ -26,6 +26,10 @@ export const CTX = {
   linkLookup: "LINKLOOK", // link secret, id 1: the link's lookup value
   linkKey: "LINKKEY1", // link secret, id 1: the link key's base
   linkAuth: "LINKAUTH", // link key, id 1: the link's access proof
+  // connecting a phone (docs/CRYPTO.md section 5, crypto/pair.ts): from the QR code's secret, id 1 each
+  pairJoin: "PAIRJOIN", // the phone's request (its key and name)
+  pairCode: "PAIRCODE", // the confirmation code both screens show
+  pairSeal: "PAIRSEAL", // the sealed hand-over's binding
 } as const;
 
 export interface KdfParams {

@@ -14,7 +14,6 @@ import { planLines } from "./ShareAddDialog";
 import { refreshShares } from "./sharesStore";
 import type { LinkView, Share } from "./shares";
 import type { Item } from "./library";
-import { notAccepted, withRules } from "./safety";
 
 const EXPIRIES: { v: Expiry; label: () => string }[] = [
   { v: "1d", label: () => t("1 day") }, { v: "7d", label: () => t("7 days") }, { v: "30d", label: () => t("30 days") }, { v: "never", label: () => t("Never") },
@@ -38,38 +37,38 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
   const [error, setError] = useState<string>();
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => { if (visible) { setExpiry("7d"); setWithPw(false); setPw(""); setName(""); setPlaces(includePlacesPref()); setVideos(false); setBusy(false); setError(undefined); setUrl(null); } }, [visible]);
-  // a link needs the sharing rules accepted (safety.ts): asked when the dialog opens, "Not now" closes it
-  useEffect(() => {
-    if (!visible) return;
-    withRules(async () => {}).catch((e) => { if (notAccepted(e)) onDismiss(); else setError(e instanceof Error ? e.message : t("That didn't work.")); });
-  }, [visible]);
+  const count = selection?.length ?? 0;
   const plan = selection ? planAdd(selection, places, () => true) : null;
   const make = async () => {
     setBusy(true); setError(undefined);
     try {
       const pass = withPw ? pw : undefined;
-      const u = await withRules(() => albumShare ? makeLink(albumShare.id, expiry, pass)
-        : makeSelectionLink(selection ?? [], name, expiry, places, pass, videos ? plan?.ask ?? [] : []));
+      const u = albumShare ? await makeLink(albumShare.id, expiry, pass)
+        : await makeSelectionLink(selection ?? [], name, expiry, places, pass, videos ? plan?.ask ?? [] : []);
       setUrl(u);
       refreshShares().catch(() => {});
-    } catch (e) { if (notAccepted(e)) close(); else setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
   };
   const close = () => { setUrl(null); onDismiss(); };
   return (
     <Dialog visible={visible} onDismiss={busy ? undefined : close} dismissable={!busy} style={{ maxHeight: "85%" }}>
-      <Dialog.Title>{url ? t("Link ready") : albumShare ? t("Link to this album") : tn(selection?.length ?? 0, "Link to {n} item", "Link to {n} items")}</Dialog.Title>
+      <Dialog.Title>{url ? t("Link ready") : albumShare ? t("Link to this album") : tn(count, "Link to {n} item", "Link to {n} items")}</Dialog.Title>
       <Dialog.ScrollArea style={{ paddingHorizontal: 24 }}>
         <ScrollView keyboardShouldPersistTaps="handled">
           <Problem>{error}</Problem>
           {url ? (
             <Text variant="bodyMedium" style={{ marginVertical: 8 }}>
-              {withPw
-                ? t("Send it with the share sheet. Anyone who has it and the password can view these photos. The key is in the link, after the #: the server never sees it.")
-                : t("Send it with the share sheet. Anyone who has it can view these photos. The key is in the link, after the #: the server never sees it.")}
+              {albumShare
+                ? withPw
+                  ? t("Send it with the share sheet. Anyone who has it and the password can view this album. The key is in the link, after the #: the server never sees it.")
+                  : t("Send it with the share sheet. Anyone who has it can view this album. The key is in the link, after the #: the server never sees it.")
+                : withPw
+                  ? tn(count, "Send it with the share sheet. Anyone who has it and the password can view this item. The key is in the link, after the #: the server never sees it.", "Send it with the share sheet. Anyone who has it and the password can view these {n} items. The key is in the link, after the #: the server never sees it.")
+                  : tn(count, "Send it with the share sheet. Anyone who has it can view this item. The key is in the link, after the #: the server never sees it.", "Send it with the share sheet. Anyone who has it can view these {n} items. The key is in the link, after the #: the server never sees it.")}
             </Text>
           ) : (
             <>
-              <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 8 }}>{albumShare ? t("The link shows the album as it is now, photos added later too.") : t("The link shows only these photos. It isn't added to anyone's albums.")}</Text>
+              <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 8 }}>{albumShare ? t("The link shows the album as it is now, photos added later too.") : tn(count, "The link shows only this item. It isn't added to anyone's albums.", "The link shows only these {n} items. It isn't added to anyone's albums.")}</Text>
               {selection ? <Field label={t("Name (optional)")} value={name} onChangeText={setName} maxLength={100} style={{ marginTop: 8 }} /> : null}
               <Text variant="labelLarge" style={{ marginTop: 16 }}>{t("Expires after")}</Text>
               <RadioButton.Group onValueChange={(v) => setExpiry(v as Expiry)} value={expiry}>
@@ -79,7 +78,7 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
               {withPw ? <Field label={t("Password for the link")} value={pw} onChangeText={setPw} password autoComplete="off" /> : null}
               {selection ? (
                 <>
-                  <SwitchItem title={t("Include places")} description={t("Off: places stay private, and photos with a place are shared without their original file.")}
+                  <SwitchItem title={t("Include places")} description={t("Off: places stay private, and photos whose file holds or may hold a place are shared without their original file.")}
                     value={places} onValueChange={(v) => { setPlaces(v); setIncludePlacesPref(v); }} style={{ paddingHorizontal: 0 }} />
                   {plan ? planLines(plan).map((l) => <Text key={l} variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{l}</Text>) : null}
                   {plan?.ask.length ? (

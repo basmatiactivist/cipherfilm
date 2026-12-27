@@ -108,8 +108,9 @@ describe("shared metadata", () => {
 
   test("the original: kept with places or without a place; an image with one gets 0, a video asks", () => {
     expect(origFor({ gps: { lat: 1, lon: 2 } }, true, "image")).toBe(1);
-    expect(origFor({}, false, "image")).toBe(1);
+    expect(origFor({ gps_read: true }, false, "image")).toBe(1);
     expect(origFor({ gps_read: true }, false, "video")).toBe(1);
+    expect(origFor({}, false, "other")).toBe(1);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "image")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "other")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "video")).toBe("ask");
@@ -147,7 +148,13 @@ describe("shared metadata", () => {
     expect(origFor({}, false, "video")).toBe("ask");
     expect(origFor({}, true, "video")).toBe(1);
     expect(origFor({ gps_read: true }, false, "video")).toBe(1);
-    expect(origFor({}, false, "image")).toBe(1);
+  });
+
+  test("an image whose file wasn't read for a place (WebP, PNG, a failed read, an older upload) goes without its original without places", () => {
+    expect(origFor({}, false, "image")).toBe(0);
+    expect(origFor({ gps_read: "yes" }, false, "image")).toBe(0); // only true counts
+    expect(origFor({}, true, "image")).toBe(1);
+    expect(origFor({ gps_read: true }, false, "image")).toBe(1);
   });
 
   test("round trip under the item key, bound to share and item; decrypting drops fields outside the list again", () => {

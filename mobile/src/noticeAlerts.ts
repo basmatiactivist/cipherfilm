@@ -15,9 +15,9 @@ export interface Seen {
 
 /** notices older than this are not shown as a notification any more (seconds) */
 export const RECENT = 3 * 24 * 3600;
-/** how many ids are kept: the server lists at most 20 per account */
+/** how many ids are kept: the server lists at most 20 per group (security, sharing) */
 export const KEEP = 200;
-/** the server lists at most this many (server/notices.go listNotices) */
+/** the server lists at most this many of each group, security and sharing (server/notices.go listNotices) */
 const LISTED = 20;
 
 export interface Plan {
@@ -37,8 +37,12 @@ export function plan(list: Notice[], seen: Seen | null, server: string, now: num
   const known = new Set(seen && seen.server === server ? seen.ids : []);
   const fresh = list.filter((n) => !known.has(n.id));
   const listed = new Set(list.map((n) => n.id));
-  // an id below the oldest listed one may only have been pushed out of the 20 the server lists, not dismissed
-  const oldest = list.length >= LISTED ? Math.min(...list.map((n) => n.id)) : -Infinity;
+  // an id below the oldest listed one of a full group may only have been pushed out of the 20 the server lists of
+  // that group, not dismissed. Which group an unlisted id was in isn't known here, so it counts as dismissed only
+  // when it is above the oldest listed one of every full group (a run of sign-ins never cancels a security notice
+  // because an older sharing notice is still listed, nor the other way round)
+  const floor = (g: Notice[]) => (g.length >= LISTED ? Math.min(...g.map((n) => n.id)) : -Infinity);
+  const oldest = Math.max(floor(list.filter((n) => isShareNotice(n.kind))), floor(list.filter((n) => !isShareNotice(n.kind))));
   const cancel = [...known].filter((id) => !listed.has(id) && id > oldest);
   if (foreground) return { show: [], quiet: fresh.map((n) => n.id), cancel };
   const show = fresh.filter((n) => n.at >= now - RECENT).sort((a, b) => a.at - b.at || a.id - b.id);

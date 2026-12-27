@@ -402,10 +402,18 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 		fail(w, 404, "not found")
 		return
 	}
-	// one at a time per account, and a few at once for the whole server: each one is a download and an upload of the
-	// full file, and one account must not hold every place by reading slowly
+	// modelsPerHour per account (each one is a download and an upload of the full file, which costs the server's
+	// bandwidth; one turned away as busy below doesn't count), one at a time per account, and a few at once for the
+	// whole server, so one account must not hold every place by reading slowly
+	counted, ok := a.modelReqs.takeIn(u.ID)
+	if !ok {
+		w.Header().Set("Retry-After", "3600")
+		fail(w, 429, "too many model downloads, try again later")
+		return
+	}
 	mine, ok := a.modelBusy.take(u.ID, 1)
 	if !ok {
+		a.modelReqs.giveIn(u.ID, counted)
 		w.Header().Set("Retry-After", "60")
 		fail(w, 503, "busy, try again in a minute")
 		return
@@ -415,6 +423,7 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 	case modelSlots <- struct{}{}:
 		defer func() { <-modelSlots }()
 	default:
+		a.modelReqs.giveIn(u.ID, counted)
 		w.Header().Set("Retry-After", "60")
 		fail(w, 503, "busy, try again in a minute")
 		return
@@ -458,6 +467,10 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 
 // modelSlots: how many model downloads the server passes through at once.
 var modelSlots = make(chan struct{}, 2)
+
+// modelsPerHour: how many model downloads one account may have passed through in an hour. A 2.1.x app fetches each of
+// its few files once, and asks again with a Range request to resume one that broke off.
+const modelsPerHour = 20
 
 // modelMaxTime: how long one model download passed through may take.
 const modelMaxTime = 30 * time.Minute

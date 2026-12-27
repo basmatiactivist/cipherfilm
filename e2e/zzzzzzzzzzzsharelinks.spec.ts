@@ -18,8 +18,6 @@ const png = readFileSync(join(__dirname, "fixtures/sample.png"));
 async function newPage(browser: Browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
-  // the sharing rules (web/src/share/safetyui.tsx) come once per account before the first share, accept or link
-  await page.addLocatorHandler(page.locator("dialog.rulesdlg").getByRole("button", { name: "I agree" }), (b) => b.click());
   page.on("pageerror", (e) => console.log("[pageerror]", e.message));
   return { ctx, page };
 }
@@ -70,8 +68,9 @@ async function makeLink(page: Page, opts: { days?: string; password?: string; na
     await dlg.getByLabel("Password", { exact: true }).fill(opts.password);
   }
   await dlg.getByRole("button", { name: "Make link" }).click();
-  await expect(dlg.getByLabel("Link")).toHaveValue(/\/s#/, { timeout: 30_000 }); // an assertion, so the rules handler runs
-  const url = await dlg.getByLabel("Link").inputValue();
+  // exact: the dialog's "New link" section is named with the word too
+  await expect(dlg.getByLabel("Link", { exact: true })).toHaveValue(/\/s#/, { timeout: 30_000 });
+  const url = await dlg.getByLabel("Link", { exact: true }).inputValue();
   expect(url).toMatch(/\/s#[A-Za-z0-9_-]{43}$/);
   await dlg.getByRole("button", { name: "Close" }).click();
   await page.locator(".selbar").getByRole("button", { name: "Done" }).click().catch(() => {});
@@ -116,7 +115,8 @@ test.describe.serial("share links", () => {
     await expect(v.page.locator("dialog.lightbox .stage img")).toBeVisible({ timeout: 15_000 });
     const dl = v.page.waitForEvent("download");
     await v.page.locator("dialog.lightbox").getByRole("button", { name: "Download" }).click();
-    expect((await dl).suggestedFilename()).toMatch(/\.png$/);
+    // places are off for links, and a PNG may carry a place the reader can't check: its preview goes, not the original
+    expect((await dl).suggestedFilename()).toMatch(/^(one|two)\.jpg$/);
     await v.page.keyboard.press("Escape");
     expect(asked.every((r) => r.path.startsWith("/api/link/") && !r.cookie)).toBe(true);
     expect(asked.some((r) => r.path === "/api/me")).toBe(false);

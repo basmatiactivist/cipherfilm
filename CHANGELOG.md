@@ -7,6 +7,90 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-12-27
+
+**Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at
+2.17.0. Passkeys through the browser now need Android 2.16.0 or later; older apps are asked to update.
+
+### Added
+- Connect a phone with a QR code: on the web, Account › Connect a phone shows a code; on Android, "Scan code from the
+  web" on the sign-in screen (or the phone's camera app) reads it, both show the same 6-digit code, and after Allow on
+  the web (with the password and the second step) the app is signed in and unlocked without typing the password.
+  The code works 2 minutes and once; the master key goes to the phone sealed to a one-time post-quantum (X-Wing) key,
+  and a MAC from a secret only in the code stops the server from putting in its own key (docs/CRYPTO.md, "Connecting
+  a phone with a QR code"; docs/THREAT_MODEL.md). After Allow, the phone asks "Sign in as <e-mail> on <host>?" before
+  it signs in, so a code from someone else's screen shows their account; connecting to another server or account than
+  the one before deletes what the phone kept for that one first, so nothing of the two mixes. The activity log shows
+  "connected a phone". The Android app now asks for the camera, only on this screen; the code is read on the phone,
+  without Google Play services.
+- Verify encryption, on the web and Android, replaces the safety code: per person, a status that says what your device
+  can tell (verified in person, key unchanged since, key changed, can't be checked), a QR code to scan from the other
+  person's screen (Android, and browsers with a camera that read QR codes), and a 60-digit number to compare. Opens
+  from an album's People, an invitation and Account › Sharing, which now lists the people you share with. On Android
+  it closes when the app locks or signs out, also when a link opened it, and forgets whom it showed.
+- Share straight from a photo, on the web and Android: Share in the viewer offers Share by link… for that photo and
+  Add to shared album… (a shared album you may add to, or one of your albums, which is then shared). On Android the
+  same menu still sends a copy to another app.
+
+### Changed
+- A share link to a single photo or video opens it straight in the full viewer instead of a grid with one tile.
+- Web on phones: the bottom bar shows Timeline, Albums, Map and Favorites with larger touch targets and a clear
+  current state; More opens a sheet with the rest (People, Archive, Locked folder, Trash) and the storage meter. The
+  admin area works the same way. The desktop sidebar is unchanged.
+- Web: the share, people and link dialogs are wider; with room, the people (or links) and the invite form (or new
+  link) sit side by side. On phones these dialogs, and the block and report forms in them, open as full-width
+  bottom sheets.
+
+### Fixed
+- Shared albums, web and Android: the owner's device now decides on its own when an album needs a new key after
+  someone lost access (a member removed or no longer listed, a link revoked or expired), instead of waiting for the
+  server to say so. A key change that fails is tried again at the next unlock, and expired links never get the new key.
+- Shared albums, web and Android: removing or moving a photo's place while a shared album can't be verified now also
+  takes the place and the original out of the album's copy (nothing new is shared until it checks out again).
+- Server: the hourly invitation limit can't be passed by sending invitations at the same time, and an album can no
+  longer take the id of an existing share.
+- Android: photos and videos without a date of their own (saved from social and messaging apps, screenshots, edited
+  exports) no longer land on the day the backup or an upload sent them, but on the date the phone knows for the file.
+  Those already uploaded from the phone move to that date by themselves (docs/EDITING.md).
+- Web and Android: a photo's date also comes from the EXIF CreateDate or DateTime when DateTimeOriginal is missing,
+  with its time offset; on the web, videos get the date they were filmed instead of the file's date.
+- Web: the Name field of a new link to selected photos had no field styling.
+- Web: a crafted HEIC file no longer freezes the page during upload; it uploads without its EXIF details.
+- Android: a sharing notice no longer takes down the notification of a sign-in or two-step notice that was only
+  pushed out of the list, not dismissed.
+- Web and Android: a shared album no longer shows your own photos that you moved into the locked folder; they stay in
+  the album for its members.
+- Web: Share… on one of your albums asks under "Share “album”" instead of "Add to “album”".
+- Android: a new link says "this item" or "these 3 items" (an album link "this album") instead of always "these
+  photos".
+- Web and Android: a place you set on a photo without one and then removed is no longer added back from the file.
+
+### Security
+- Web and Android: a key you replaced by verifying a person's new key no longer comes back from another device's older
+  copy of your trusted keys and shows as "Key unchanged". The list now remembers removed keys; apps before 2.17
+  ignore that and may show the old key until a 2.17 device has merged the list again.
+- Web and Android: "Start a new list" under Account › Sharing no longer takes the keys of a server copy older than
+  the one your device saw.
+- Sharing without places: a photo now goes with its original file only when the app read the file for a place at
+  upload and found none. A WebP or PNG, a photo whose file couldn't be read or holds XMP data, or one uploaded before
+  this version is shared as its full-size preview instead, since its file may hold where it was taken.
+- Android: wrong passwords typed into the locked app (unlocking, the locked folder, Account) now wait after 5 tries:
+  30 seconds, doubling up to an hour, also after restarting the app or the phone; setting the clock forward doesn't
+  skip it.
+- Android: an upload that fails partway no longer sends a thumbnail encrypted with a wiped key.
+- Android: a video can no longer play segments decrypted for another video listed under the same id.
+- Web and Android: after a change on this device, an older copy of the photo's details the server lists again is
+  no longer shown as current.
+- Server: model downloads passed through to older apps are limited to 20 per account per hour; a sign-in try
+  refunded after its 15-minute window no longer gives the next window an extra try; and a browser signed out while
+  its own sign-out request ran no longer stays a known browser.
+
+### Removed
+- The sharing rules screen, on the web and Android: sharing, inviting, accepting and links no longer ask you to agree
+  to rules first. Blocking and reporting a person stay as they are.
+- Passkeys through the browser (Android, for a private server): the older one-time key of apps from 2.15.0 and
+  before is no longer answered; only the post-quantum (X-Wing) one is. Such an app is asked to update first.
+
 ## [2.16.0] - 2026-12-26
 
 **Before updating the server:** update every Android app of your accounts to 2.16.0 (at least 2.15.0). The server now

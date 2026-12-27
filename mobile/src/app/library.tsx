@@ -10,6 +10,7 @@ import { away } from "../autolock";
 import { askMediaLocation } from "../mediaAccess";
 import { useMapOn } from "../mapConsent";
 import { relocate } from "../relocate";
+import { redate } from "../redate";
 import { Gallery } from "../Gallery";
 import { MemoriesRow } from "../MemoriesRow";
 import { FreeSpaceCard } from "../FreeSpaceCard";
@@ -49,6 +50,8 @@ export default function Library() {
   // while the map is on: what this phone uploaded without where it was taken gets it (relocate.ts, every few minutes)
   const mapOn = useMapOn();
   useEffect(() => { if (mapOn && items) relocate().catch(() => {}); }, [mapOn, !!items]);
+  // once per unlock: what this phone uploaded dated by its upload gets the date the phone knows for it (redate.ts)
+  useEffect(() => { if (items) redate().catch(() => {}); }, [!!items]);
   // once: offer search, which is off until the person turns it on; asked only while this screen is on top (a dialog
   // opened under the Backup screen would show over it)
   const [offer, setOffer] = useState(false);

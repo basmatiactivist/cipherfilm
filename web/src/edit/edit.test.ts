@@ -147,6 +147,14 @@ describe("date and place", () => {
     expect(none.orig).toEqual({ gps: null });
     expect(() => withPlace(base, { lat: 91, lon: 0 })).toThrow();
   });
+  it("a place set on an item without one and then removed stays a change: nothing adds the file's place back", () => {
+    const gone = withPlace(withPlace(bare(1), { lat: 1, lon: 2 }), null);
+    expect(gone).not.toHaveProperty("gps");
+    expect(gone.orig).toEqual({ gps: null });
+    expect(placeChanged(gone)).toBe(true); // relocation (web map/relocate.ts, Android relocate.ts) leaves it alone
+    // a place moved back where it was is no change any more
+    expect(withPlace(withPlace(base, { lat: 1, lon: 2 }), base.gps!).orig).toBeUndefined();
+  });
   it("reverts everything", () => {
     let m = withPicture(withPlace(withDate(base, 7), null), { rot: 90 }, "v1");
     expect(isEdited(m)).toBe(true);

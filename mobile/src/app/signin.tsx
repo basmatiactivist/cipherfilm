@@ -119,6 +119,10 @@ export default function SignIn() {
             </Button>
           </>
         ) : null}
+        {/* signed in and unlocked on the web: the QR code there signs this phone in without the password (pair.tsx) */}
+        <Button mode="outlined" icon="phone" contentStyle={{ height: 48 }} disabled={busy} onPress={() => router.push("/pair")} style={{ marginTop: canPasskey ? 12 : 20 }}>
+          {t("Scan code from the web")}
+        </Button>
         <Button mode="text" onPress={() => router.push("/server")} style={{ marginTop: 8 }}>{t("Use a different address")}</Button>
         <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 24 }}>
           {t("New here, or forgot your password? Use Cipherfilm in the browser.")}

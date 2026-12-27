@@ -182,6 +182,40 @@ describe("the contacts", () => {
     expect(notedRosterSeq("f".repeat(32))).toBe(7);
   });
 
+  it("starting a new list after the server handed out an older copy doesn't take that copy's pins", async () => {
+    await loadContacts();
+    await pinNew([person(2)]);
+    const first = st.blob!; // pins p2
+    await pinNew([person(4)]);
+    signOut(); // this phone's copy goes, the marker stays
+    st.blob = { ...first, version: 9 }; // the server rolls back to the first document
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+    await startContactsAgain();
+    expect(contactsBlocked()).toBeNull();
+    signOut();
+    expect((await loadContacts()).c).toEqual({}); // not the rolled-back pin
+  });
+
+  it("a pin removed by verifying another key stays removed when an older copy is merged in", async () => {
+    // the server answered the first lookup with its own user id and key under p2's e-mail
+    const fake = { ...person(3), email: "p2@example.test" };
+    await loadContacts();
+    await pinNew([fake]);
+    const before = st.blob!; // another phone still has this copy, and writes it back with a higher version
+    await pinPerson(person(2), true); // the real key, verified in person: removes the fake pin
+    const d1 = await loadContacts();
+    expect(Object.keys(d1.c)).toEqual([person(2).userId]);
+    // the stale copy wins on version, as written by a phone that kept writing (or an app before 2.17)
+    const { decryptContacts } = await import("@crypto/contacts");
+    const old = decryptContacts(s, unb64(s, before.data_enc), st.master!, "1".repeat(32), 0);
+    st.blob = { data_enc: b64(s, encryptContacts(s, { ...old, v: d1.v + 3 }, st.master!, "1".repeat(32))), version: st.blob!.version };
+    contactsChanged();
+    const d2 = await loadContacts();
+    expect(Object.keys(d2.c)).toEqual([person(2).userId]);
+    expect(d2.d?.[fake.userId]).toBeDefined();
+  });
+
   it("after the person's sign-out, a withheld document stops sharing: this phone saw one", async () => {
     await loadContacts();
     await pinNew([person(2)]);

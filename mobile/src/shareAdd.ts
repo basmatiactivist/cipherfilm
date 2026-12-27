@@ -1,7 +1,7 @@
 // Adding this account's own photos to a shared album (docs/SHARING.md sections 3.4 and 3.6): each item key wrapped
 // under the share's key, the shared copy of the metadata (no place unless "Include places", off by default and
-// remembered on this phone), and whether members may fetch the original: not for an image with a place while places
-// aren't included (members get the preview), and a video with a place asks.
+// remembered on this phone), and whether members may fetch the original: not for an image that has or may have a place
+// while places aren't included (members get the preview), and a video with one asks (@crypto/share origFor).
 import { File, Paths } from "expo-file-system";
 import { b64, getSodium, type Sodium } from "@crypto/sodium";
 import { encryptSharedMeta, fileHasPlace as fileHasPlaceOf, origFor, sharedMetaOf, wrapShareItemKey } from "@crypto/share";
@@ -45,7 +45,7 @@ export interface Plan {
   rows: { item: Item; orig: 0 | 1 }[];
   /** videos with a place while places aren't included: the person decides (share anyway: orig 1, or leave out) */
   ask: Item[];
-  /** images shared without their original (they have a place and places aren't included) */
+  /** images shared without their original (they have or may have a place, and places aren't included) */
   withheld: number;
   /** not added: not this account's, not readable here, in the locked folder, or already in the album */
   skipped: number;
@@ -88,6 +88,16 @@ export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], in
   let share = sh;
   let done = 0;
   let renewed = false;
+  // the owner's album waits for its new key (someone lost access, decided on this phone): made first, so nothing new
+  // goes in under the key they still hold
+  if (share.state === "owner" && share.keyDue && rows.length) {
+    renewed = true;
+    const { rotate } = await import("./sharesUpkeep");
+    await rotate(share.id).catch(() => false);
+    const again = (await refreshShares()).find((x) => x.id === share.id);
+    if (!again || again.keyDue) throw new KeyRenewing();
+    share = again;
+  }
   for (let i = 0; i < rows.length;) {
     if (!share.key) throw new Error(t("This shared album couldn't be verified."));
     const part = rows.slice(i, i + BATCH);
@@ -109,7 +119,7 @@ export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], in
         const { rotate } = await import("./sharesUpkeep");
         await rotate(share.id).catch(() => false);
         const again = (await refreshShares()).find((x) => x.id === share.id);
-        if (!again || again.needsRotation) throw new KeyRenewing();
+        if (!again || again.keyDue) throw new KeyRenewing();
         share = again;
         continue;
       }

@@ -1,43 +1,9 @@
-// Safety around sharing on screen (docs/SHARING.md §17): the rules shown once before the first share, Block and
-// Report for the people one shares with, and the blocked list of Account › Sharing. The logic is safety.ts.
+// Safety around sharing on screen (docs/SHARING.md §17): Block and Report for the people one shares with, and the blocked list of Account › Sharing. The logic is safety.ts.
 import type { VNode } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { ErrorLine, KeepButton, useAction } from "../components";
-import { block, isBlocked, loadStanding, MAX_REPORT_TEXT, onStanding, report, REPORT_REASONS, setRulesAsker, standingNow, unblock, type ReportReason } from "./safety";
-
-/** The sharing rules, as one list (also what the tests check). */
-export const RULES = [
-  "Share only what you have the right to share. Nothing illegal.",
-  "Never anything that sexualises minors.",
-  "No harassment, threats or hate.",
-  "The administrator of this server can turn sharing off for an account and sees the reports people send. They can't see your photos.",
-  "You are responsible for what you share.",
-];
-
-/** Mounted once: shows the rules when an action needs them (withRules). The only ways out are "I agree" and "Not now",
- *  which cancels the action. */
-export function RulesHost() {
-  const [asking, setAsking] = useState<{ version: number; done: (ok: boolean) => void } | null>(null);
-  const dlg = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    setRulesAsker((version) => new Promise<boolean>((done) => setAsking({ version, done })));
-    return () => setRulesAsker(null);
-  }, []);
-  useEffect(() => { if (asking && !dlg.current?.open) dlg.current?.showModal(); }, [asking]);
-  if (!asking) return null;
-  const close = (ok: boolean) => { dlg.current?.close(); setAsking(null); asking.done(ok); };
-  return (
-    <dialog ref={dlg} class="helpdlg sharedlg rulesdlg" aria-labelledby="rules-h" onCancel={(e) => { e.preventDefault(); close(false); }}>
-      <div class="helphead"><h2 id="rules-h"><Icon name="shield" />Before you share</h2></div>
-      <ul class="rules">{RULES.map((r) => <li key={r}>{r}</li>)}</ul>
-      <div class="row">
-        <button class="btn" onClick={() => close(true)}>I agree</button>
-        <button class="btn secondary" onClick={() => close(false)}>Not now</button>
-      </div>
-    </dialog>
-  );
-}
+import { block, isBlocked, loadStanding, MAX_REPORT_TEXT, onStanding, report, REPORT_REASONS, standingNow, unblock, type ReportReason } from "./safety";
 
 /** The account's blocked people, kept current. */
 export function useBlocked(): string[] {
@@ -174,15 +140,3 @@ export function BlockedList() {
   );
 }
 
-/** Account › Sharing: when the rules were accepted, and the rules themselves. */
-export function RulesSummary() {
-  useBlocked();
-  const st = standingNow();
-  if (!st) return null;
-  return (
-    <details class="rulessum">
-      <summary>{st.rules_ok ? `Sharing rules accepted on ${new Date(st.rules_accepted_at * 1000).toLocaleDateString()}` : "Sharing rules: shown before you first share"}</summary>
-      <ul class="rules">{RULES.map((r) => <li key={r}>{r}</li>)}</ul>
-    </details>
-  );
-}

@@ -213,7 +213,7 @@ test.describe.serial("trips and recaps", () => {
     // a second device sees it at once; it plays there
     const other = await newPage(browser);
     await signIn(other.page, IVY, IVY_PW);
-    const card = other.page.getByRole("button", { name: /^Roman days, daily, Due now/ });
+    const card = other.page.getByRole("button", { name: /^Roman days Due now\b.*daily/ });
     await expect(card).toBeVisible({ timeout: 30_000 });
     await card.click();
     const story = other.page.getByRole("dialog", { name: "Roman days" });
@@ -224,12 +224,12 @@ test.describe.serial("trips and recaps", () => {
     await other.page.keyboard.press("ArrowRight");
     await expect(story.getByRole("heading", { name: "Next one tomorrow" })).toBeVisible();
     await story.locator(".stend").getByRole("button", { name: "Close" }).click();
-    await expect(other.page.getByRole("button", { name: /^Roman days, daily, Next: tomorrow/ })).toBeVisible({ timeout: 15_000 });
+    await expect(other.page.getByRole("button", { name: /^Roman days Next: tomorrow\b.*daily/ })).toBeVisible({ timeout: 15_000 });
     await other.ctx.close();
 
     // the first device follows; the review is changed, then deleted
     await page.getByRole("button", { name: "Timeline" }).click();
-    await expect(page.getByRole("button", { name: /^Roman days, daily, Next: tomorrow/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: /^Roman days Next: tomorrow\b.*daily/ })).toBeVisible({ timeout: 30_000 });
     // the memories row has no menu of its own: reviews are managed in Account
     await openMenuItem(page, "Account");
     const custom = page.getByRole("button", { name: "Custom reviews…" });

@@ -21,20 +21,20 @@ const items = (k: number) => (k === 1 ? "1 item" : `${k.toLocaleString("en")} it
 
 type ReviewCard = { key: string; due: boolean; r: Review; cover?: Item; when: string };
 type Entry = RowEntry<Memory<Item>, ReviewCard, Trip<Item>, YearCard<Item>>;
-interface Shown { cover?: Item; label: string; sub: string; name: string }
+interface Shown { cover?: Item; label: string; sub: string; name: string; more?: string }
 
 function shown(e: Entry): Shown {
   switch (e.kind) {
     case "memory": {
       const m = e.v, date = fmtDate.format(m.date);
-      return { cover: m.cover, label: yearsAgo(m.yearsAgo), sub: date, name: `${yearsAgo(m.yearsAgo)} ${date}, ${items(m.total)}` };
+      return { cover: m.cover, label: yearsAgo(m.yearsAgo), sub: date, name: `${yearsAgo(m.yearsAgo)} ${date}, ${items(m.total)}`, more: items(m.total) };
     }
     case "review":
-      return { cover: e.v.cover, label: e.v.r.name, sub: e.v.when, name: `${e.v.r.name} ${e.v.when}, ${{ day: "daily", week: "weekly", month: "monthly" }[e.v.r.every]}` };
+      return { cover: e.v.cover, label: e.v.r.name, sub: e.v.when, name: `${e.v.r.name} ${e.v.when}, ${{ day: "daily", week: "weekly", month: "monthly" }[e.v.r.every]}`, more: { day: "daily", week: "weekly", month: "monthly" }[e.v.r.every] };
     case "trip": {
       const t = e.v, where = whereText(t.where) || "Trip";
       const when = tripDates(t.start, t.end, (ts) => monthFmt.format(ts), (ts) => monthYearFmt.format(ts));
-      return { cover: tripCover(t.items), label: where, sub: when, name: `${where} ${when}, ${items(t.items.length)}` };
+      return { cover: tripCover(t.items), label: where, sub: when, name: `${where} ${when}, ${items(t.items.length)}`, more: items(t.items.length) };
     }
     case "year":
       return { cover: e.v.cover, label: `${e.v.year} in review`, sub: items(e.v.count), name: `${e.v.year} in review ${items(e.v.count)}` };
@@ -102,7 +102,7 @@ export function MemoryRow(p: {
                   <span class="hlcover" aria-hidden="true">{s.cover ? <Tile plain item={s.cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /> : <span class="memblank"><Icon name="photos" size={28} /></span>}</span>
                   <span class="hltext">
                     <span class="hllabel" dir="auto">{s.label}</span>
-                    <span class="hlsub">{s.sub}</span>
+                    <span class="hlsub">{s.sub}</span>{s.more && <span class="sr">, {s.more}</span>}
                   </span>
                 </button>
               </li>

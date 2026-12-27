@@ -67,6 +67,18 @@ describe("older metadata from the server", () => {
     expect(it.stale).toBeFalsy();
   });
 
+  it("after this browser's own change, the copy from before is not taken from what was decrypted in this session", async () => {
+    const items = await import("./items");
+    const before = record(removed);
+    pages.list = [before];
+    const [it] = (await items.loadItems()).items;
+    await items.writeMeta(it, { ...it.meta!, gps: { lat: 1, lon: 2 } }); // version 2
+    pages.list = [before]; // the server lists the very copy from before again
+    const back = (await items.loadItems()).items[0];
+    expect(back.stale).toBe(true);
+    expect(items.writable(back)).toBe(false);
+  });
+
   it("after a lock only the version is known: the item is stale and never downloads as the original", async () => {
     let items = await import("./items");
     pages.list = [record(removed)];

@@ -208,6 +208,7 @@ func ownSigPubkey(master []byte) ([]byte, error) {
 type sharedResult struct {
 	shares, refused    int
 	photos, fresh, own int
+	inside             int // motion photo videos left out: each is inside its photo's file
 	failedItems        int
 	fatal              error
 	interrupted        bool
@@ -218,6 +219,9 @@ func (r *sharedResult) summary(w io.Writer, out string) {
 		r.shares, r.refused, r.photos, r.fresh)
 	if r.own > 0 {
 		fmt.Fprintf(w, " %d of their photos are your own and are in Library/.", r.own)
+	}
+	if r.inside > 0 {
+		fmt.Fprintf(w, " Left out %d motion photo videos: each is inside its photo's file.", r.inside)
 	}
 	fmt.Fprintln(w)
 	if r.shares > 0 {
@@ -377,6 +381,7 @@ func (x *exporter) exportShared(ctx context.Context, parallel int, master []byte
 	for _, s := range opened {
 		res.shares++
 		seenRow := map[string]bool{}
+		var items []*exportItem
 		for _, r := range s.rows {
 			if seenRow[r.ID] {
 				continue
@@ -396,14 +401,44 @@ func (x *exporter) exportShared(ctx context.Context, parallel int, master []byte
 				res.own++
 				continue
 			}
+			items = append(items, e)
+		}
+		// motion photos as in the account's own export (docs/MOTION.md): a Live Photo's MOV goes next to its photo,
+		// a video cut out of a motion photo is left out where the photo's original (which holds it) is written; next
+		// to the photo's preview it is written like a MOV, as nothing else holds it
+		inside := linkMotion(items)
+		ordered := make([]*exportItem, 0, len(items))
+		skipped := map[string]bool{}
+		for _, e := range items {
+			if inside[e.ID] {
+				if p := photoOf(items, e.motionOf); p != nil && p.preview {
+					e.pairOf = p
+				} else {
+					clear(e.key)
+					skipped[e.ID] = true
+					res.inside++
+					continue
+				}
+			}
+			if e.pairOf == nil {
+				ordered = append(ordered, e)
+			}
+		}
+		for _, e := range items {
+			if e.pairOf != nil && !skipped[e.ID] {
+				ordered = append(ordered, e)
+			}
+		}
+		for _, e := range ordered {
 			res.photos++
-			e.man, e.doneKey = sman, s.e.ID+"/"+r.ID
+			e.man, e.doneKey = sman, s.e.ID+"/"+e.ID
 			if d, ok := sman.get(e.doneKey); ok {
 				// written before: kept if it is still there (an original also when only the preview is given out now),
 				// written again at its place if it was deleted. A photo written as its preview before and given out
 				// whole now gets its original as well, next to it.
 				fi, err := os.Lstat(filepath.Join(x.out, d.Path))
 				if err == nil && fi.Mode().IsRegular() && fi.Size() == d.Size && (d.Preview == e.preview || !d.Preview) {
+					e.rel = d.Path // where a MOV after it is named from
 					clear(e.key)
 					continue
 				}
@@ -412,11 +447,15 @@ func (x *exporter) exportShared(ctx context.Context, parallel int, master []byte
 				}
 			}
 			if e.rel == "" {
-				e.rel = freeName(filepath.Join(s.dir, sharedFileName(e)), r.ID, used, func(r string) bool { return exists(filepath.Join(x.out, r)) })
+				want := filepath.Join(s.dir, sharedFileName(e))
+				if p := e.pairOf; p != nil && p.rel != "" {
+					want = sharedPairName(p.rel, e)
+				}
+				e.rel = freeName(want, e.ID, used, func(r string) bool { return exists(filepath.Join(x.out, r)) })
 			}
 			if !within(x.out, filepath.Join(x.out, e.rel)) || filepath.Dir(e.rel) != s.dir {
 				clear(e.key)
-				failItem(s, r.ID, "unexpected output path")
+				failItem(s, e.ID, "unexpected output path")
 				continue
 			}
 			todo = append(todo, e)
@@ -599,11 +638,45 @@ func openSharedRow(s *openedShare, r sharedRow) (*exportItem, error) {
 	}
 	e := &exportItem{remoteItem: remoteItem{ID: r.ID, Size: r.Size, Count: r.Count, Created: r.Created}, key: ik, name: name,
 		share: s.e.ID, preview: !r.Orig}
+	// what kind it is and its motion photo links, as the account's own export reads them (openRecord)
+	var mime string
+	json.Unmarshal(m["mime"], &mime)
+	e.kind = kindOf(mime, name)
+	var mo struct {
+		ID   string `json:"id"`
+		From string `json:"from"`
+	}
+	if json.Unmarshal(m["motion"], &mo) == nil && idRe.MatchString(mo.ID) && (mo.From == "file" || mo.From == "pair") {
+		e.motionID, e.motionFrom = mo.ID, mo.From
+	}
+	var of string
+	if json.Unmarshal(m["motion_of"], &of) == nil && idRe.MatchString(of) {
+		e.motionOf = of
+	}
 	var ok bool
 	if e.when, ok = msTime(capture); !ok || e.when.UnixMilli() <= 0 {
 		e.when = time.Unix(max(0, min(r.Created, 253402300799)), 0)
 	}
 	return e, nil
+}
+
+// photoOf is the item with this id among items, or nil.
+func photoOf(items []*exportItem, id string) *exportItem {
+	for _, e := range items {
+		if e.ID == id {
+			return e
+		}
+	}
+	return nil
+}
+
+// sharedPairName is where a shared Live Photo's MOV goes: next to its photo, under the photo's base name with the
+// MOV's own extension (as sharedFileName allows it).
+func sharedPairName(photoRel string, v *exportItem) string {
+	ext := filepath.Ext(sharedFileName(v))
+	base := filepath.Base(photoRel)
+	base = strings.TrimSuffix(base, filepath.Ext(base))
+	return filepath.Join(filepath.Dir(photoRel), base+ext)
 }
 
 // sharedFileName is a shared photo's file name: someone else chose it, so, as for a sealed item, only a photo or video

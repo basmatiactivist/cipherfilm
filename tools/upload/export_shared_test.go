@@ -182,11 +182,23 @@ func (f *sharedFixture) sign(s *fakeShare) {
 
 // photo adds a photo of the owner's to the share: its original given out (orig) or only its preview.
 func (f *sharedFixture) photo(s *fakeShare, name string, data []byte, capture time.Time, orig bool) *fakeShareRow {
+	return f.photoWith(s, "", name, data, capture, orig, nil)
+}
+
+// photoWith is photo with its id (random if ""), and more fields in its shared metadata (mime, motion, motion_of).
+func (f *sharedFixture) photoWith(s *fakeShare, id, name string, data []byte, capture time.Time, orig bool, extra map[string]any) *fakeShareRow {
 	t := f.t
-	r := &fakeShareRow{id: hex.EncodeToString(randBytes(16)), size: int64(len(data)), count: segmentCount(int64(len(data))), orig: orig, data: data, capture: capture}
+	if id == "" {
+		id = hex.EncodeToString(randBytes(16))
+	}
+	r := &fakeShareRow{id: id, size: int64(len(data)), count: segmentCount(int64(len(data))), orig: orig, data: data, capture: capture}
 	ik := randBytes(32)
 	r.keyWrap = b64.EncodeToString(seal(ik, s.ks, "wrap/share/item", epochAD(s.id, s.epoch)+":"+r.id))
-	m, _ := json.Marshal(map[string]any{"name": name, "mime": "image/jpeg", "size": r.size, "capture_ts": capture.UnixMilli(), "sha256": "dropped"})
+	fields := map[string]any{"name": name, "mime": "image/jpeg", "size": r.size, "capture_ts": capture.UnixMilli(), "sha256": "dropped"}
+	for k, v := range extra {
+		fields[k] = v
+	}
+	m, _ := json.Marshal(fields)
 	r.meta = b64.EncodeToString(seal(pad(m, 256), kdfDerive(ik, "SHAREMET", 0), "share/meta", s.id+":"+r.id))
 	for i := int64(0); i < r.count; i++ {
 		ct, err := encryptSegment(ik, r.id, i, r.count, r.size, data[i*segPlain:i*segPlain+segLen(r.size, i)])
@@ -373,6 +385,58 @@ func TestExportSharedAlbumAndPartnerShare(t *testing.T) {
 	}
 	if f.e.files()["Shared/Holiday 2022/new.png"] != sha(d.data) {
 		t.Fatal("the new photo is missing")
+	}
+}
+
+// Motion photos in a share are written as the account's own export writes them (docs/MOTION.md): a Live Photo's MOV
+// next to its photo under the photo's name, a video cut out of a motion photo left out where the photo's original
+// (which holds it) is written, and next to the photo's preview when only that is given out.
+func TestExportSharedMotionPhotos(t *testing.T) {
+	f := newSharedFixture(t)
+	d1 := time.Date(2023, 5, 6, 10, 0, 0, 0, time.Local)
+	anna := newTestOwner(t, hex.EncodeToString(randBytes(16)), "anna@example.org")
+	album := f.share(anna, "album", "joined", "Trip")
+	id := func() string { return hex.EncodeToString(randBytes(16)) }
+	livePhoto, liveMov, mp, cut, prev, prevCut, stray := id(), id(), id(), id(), id(), id(), id()
+	video := func(of string) map[string]any { return map[string]any{"mime": "video/quicktime", "motion_of": of} }
+	// the MOV listed before its photo: still named after it
+	mov := f.photoWith(album, liveMov, "IMG_0001.MOV", randBytes(900), d1, true, video(livePhoto))
+	still := f.photoWith(album, livePhoto, "IMG_0001.JPG", randBytes(300), d1, true, map[string]any{"motion": map[string]any{"id": liveMov, "from": "pair"}})
+	whole := f.photoWith(album, mp, "PXL_1.MP.jpg", randBytes(700), d1, true, map[string]any{"motion": map[string]any{"id": cut, "from": "file"}})
+	f.photoWith(album, cut, "PXL_1.MP.mp4", randBytes(400), d1, true, map[string]any{"mime": "video/mp4", "motion_of": mp})
+	pv := f.photoWith(album, prev, "PXL_2.MP.jpg", randBytes(700), d1, false, map[string]any{"motion": map[string]any{"id": prevCut, "from": "file"}})
+	pc := f.photoWith(album, prevCut, "PXL_2.MP.mp4", randBytes(400), d1, true, map[string]any{"mime": "video/mp4", "motion_of": prev})
+	// a video naming a photo that doesn't name it back: an ordinary video
+	lone := f.photoWith(album, stray, "clip.mp4", randBytes(50), d1, true, map[string]any{"mime": "video/mp4", "motion_of": mp})
+
+	code, log := f.run()
+	if code != 0 {
+		t.Fatalf("export --shared: %d\n%s", code, log)
+	}
+	want := map[string][32]byte{
+		"Shared/Trip/IMG_0001.JPG": sha(still.data),
+		"Shared/Trip/IMG_0001.MOV": sha(mov.data),
+		"Shared/Trip/PXL_1.MP.jpg": sha(whole.data),
+		"Shared/Trip/PXL_2.MP.jpg": sha(pv.preview),
+		"Shared/Trip/PXL_2.MP.mp4": sha(pc.data),
+		"Shared/Trip/clip.mp4":     sha(lone.data),
+	}
+	got := f.e.files()
+	if len(got) != len(want) {
+		t.Fatalf("files: %v", got)
+	}
+	for p, h := range want {
+		if got[p] != h {
+			t.Errorf("%s: wrong or missing", p)
+		}
+	}
+	if !strings.Contains(log, "Left out 1 motion photo videos") {
+		t.Errorf("summary: %s", log)
+	}
+	// again: nothing new, nothing moved
+	gets := f.gets
+	if code, log := f.run(); code != 0 || f.gets != gets || len(f.e.files()) != len(want) {
+		t.Fatalf("second run: %d, %d downloads\n%s", code, f.gets-gets, log)
 	}
 }
 

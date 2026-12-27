@@ -116,7 +116,8 @@ func decryptShareName(blob, shareKey []byte, shareID string, epoch uint32) (stri
 
 // sharedMetaFields is the allow-list of section 3.6 (and gps, written only when the person adding included places).
 var sharedMetaFields = map[string]bool{"name": true, "mime": true, "size": true, "lastModified": true, "capture_ts": true,
-	"width": true, "height": true, "duration": true, "edit": true, "mv": true, "gps": true}
+	"width": true, "height": true, "duration": true, "edit": true, "mv": true, "gps": true,
+	"motion": true, "motion_of": true} // a motion photo's links (docs/MOTION.md), checked where they are read
 
 // decryptSharedMeta opens the shared copy of an item's metadata (under KDF(itemKey, "SHAREMET", 0)) and keeps only
 // the allowed fields, as the apps do.

@@ -99,6 +99,8 @@ How the apps store them is in docs/MOTION.md; the tools follow it:
 - `cipherfilm export` writes a Live Photo's MOV next to its photo under the photo's name (`IMG_1234.HEIC`,
   `IMG_1234.MOV`), as an iPhone exports them. A motion photo's extracted video is not written: it is inside the photo's
   file. A video whose photo isn't in the export, or doesn't name it, is exported like any other.
+  `--shared` does the same in each shared album or library; where a share gives out only a motion photo's preview,
+  its extracted video is written next to it (`PXL_1.MP.jpg`, `PXL_1.MP.mp4`), as nothing else holds it.
 - `cipherfilm-decrypt` restores every item, the extracted videos too, and puts a Live Photo's MOV next to its photo
   under the photo's name like the export.
 

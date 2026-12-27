@@ -6,7 +6,7 @@ import type { PairLink } from "@crypto/pair";
 import { codeGroups } from "@crypto/pair";
 import { Column, Dialog, Lead, Problem, Screen, Title, useAppTheme } from "../ui";
 import { declineBiometric, enableBiometric, offerBiometric, pairIO, signInPaired, useSession } from "../session";
-import { hostOfOrigin, join, PairFailed, readCode, takeAddress, type Joined } from "../pair";
+import { hostOfOrigin, join, onAddress, PairFailed, readCode, takeAddress, type Joined } from "../pair";
 import { QrScanner } from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { Loading } from "../Loader";
@@ -38,10 +38,18 @@ export default function PairScreen() {
   // leaving the screen while it waits: the one-time key goes
   useEffect(() => () => joinedRef.current?.cancel(), []);
 
-  // opened by the phone's camera app with the code's address: straight to the question
+  // opened by the phone's camera app with the code's address, also while this screen already shows: straight to the
+  // question, unless a connection is under way (then the address is dropped: its secret isn't kept)
+  const busy = useRef(false);
+  busy.current = step.at === "joining" || step.at === "waiting" || step.at === "signing" || step.at === "signedIn";
   useEffect(() => {
-    const held = takeAddress();
-    if (held) readCode(held).then((l) => setStep(l ? { at: "confirm", link: l } : { at: "failed", message: t("That isn't a code from Cipherfilm on the web.") }));
+    const take = () => {
+      const held = takeAddress();
+      if (!held || busy.current) return;
+      readCode(held).then((l) => { if (!busy.current) { setNotCode(false); setStep(l ? { at: "confirm", link: l } : { at: "failed", message: t("That isn't a code from Cipherfilm on the web.") }); } });
+    };
+    take();
+    return onAddress(take);
   }, []);
 
   // the camera, asked for only here

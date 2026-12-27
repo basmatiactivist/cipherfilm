@@ -37,11 +37,13 @@ export async function readCode(text: string): Promise<PairLink | null> {
 export const hostOfOrigin = (origin: string) => origin.replace(/^https:\/\//, "");
 
 /** What the pairing needs from the app: its requests to the code's server (session.ts gives api() with that server),
- *  this phone's name as the device list shows it, and a wait. */
+ *  this phone's name as the device list shows it, a wait, and what the app does right before the session is claimed
+ *  (session.ts: another server's account data goes then, the old cookie with it, not after the new one is set). */
 export interface PairIO {
   call(method: "GET" | "POST", path: string, body?: unknown): Promise<any>;
   name: string;
   sleep(ms: number): Promise<void>;
+  beforeClaim?(): Promise<void>;
 }
 
 const POLL_MS = 1500;
@@ -105,6 +107,7 @@ export async function join(link: PairLink, io: PairIO): Promise<Joined> {
         if (!h) throw new PairFailed("forged");
         try {
           let me: any;
+          await io.beforeClaim?.();
           try {
             me = await io.call("POST", `/api/pair/${link.id}/claim`, { claim: b64(s, h.claim) });
           } catch (e) {
@@ -132,8 +135,12 @@ export async function join(link: PairLink, io: PairIO): Promise<Joined> {
 export const isPairAddress = (url: string): boolean => /^cipherfilm(?:-test)?:\/\/pair(?:[/?#]|$)/i.test(url.trim());
 
 let held: string | null = null;
+const arrivals = new Set<() => void>();
 /** +native-intent.ts: keeps the address for the pairing screen, which asks before it uses it; it never goes into the
- *  navigation's state (where its secret would stay). */
-export function holdAddress(url: string) { held = url; }
+ *  navigation's state (where its secret would stay). A screen already open hears of it (onAddress). */
+export function holdAddress(url: string) { held = url; for (const f of arrivals) f(); }
+/** The open pairing screen: told when an address arrives while it shows (the camera app read the code meanwhile, and
+ *  the navigation stays where it is). Returns the unsubscribe. */
+export function onAddress(f: () => void): () => void { arrivals.add(f); return () => { arrivals.delete(f); }; }
 /** The pairing screen takes it, once. */
 export function takeAddress(): string | null { const u = held; held = null; return u; }

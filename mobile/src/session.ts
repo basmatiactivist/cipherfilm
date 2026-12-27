@@ -586,12 +586,17 @@ async function loginWithPasskeyNow(): Promise<void> {
 /** The pairing's requests go to the server the QR code names; the app's own server stays until it went through. */
 export function pairIO(origin: string): PairIO {
   const to = remote(origin);
-  return { call: (method, path, body) => api(method, path, body, to), name: deviceName(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+  return {
+    call: (method, path, body) => api(method, path, body, to), name: deviceName(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    // another server (or none before): what the phone kept for that one goes, as when the address is changed, before
+    // the claim sets this session's cookie (signing out clears the phone's cookies, the new one too if done after)
+    beforeClaim: async () => { if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); } },
+  };
 }
 
 /** Takes the session a pairing started, with the master key the web sealed to this phone: as after a sign-in with the
- *  password, on the QR code's server (another server than before: what the phone kept for that one goes, as when the
- *  address is changed). The key is accepted only if it opens the account's private key; otherwise the session ends. */
+ *  password, on the QR code's server (what the phone kept for another server went before the claim: pairIO). The key
+ *  is accepted only if it opens the account's private key; otherwise the session ends. */
 export const signInPaired = (origin: string, me: Me, key: Uint8Array): Promise<void> => unlocking(async () => {
   const s = await getSodium();
   if (!(await checkKey(me, key))) {
@@ -599,7 +604,6 @@ export const signInPaired = (origin: string, me: Me, key: Uint8Array): Promise<v
     await api("POST", "/api/auth/logout", {}, { ...remote(origin), csrf: me.csrf }).catch(() => {});
     throw new PairFailed("account");
   }
-  if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); }
   handedOver(); // the cookie is this account's now
   wipe("ended");
   setServer(origin);

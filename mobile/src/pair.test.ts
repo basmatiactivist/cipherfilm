@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { joinMacOk, pairCode, pairLink, sealHandover, type PairLink } from "@crypto/pair";
-import { holdAddress, isPairAddress, join, PairFailed, readCode, takeAddress, type PairIO } from "./pair";
+import { holdAddress, isPairAddress, join, onAddress, PairFailed, readCode, takeAddress, type PairIO } from "./pair";
 
 // The phone's side of connecting with the web's QR code (pair.ts), against a stand-in server and web that run the
 // shared crypto as the browser does (web/src/pair.ts).
@@ -73,6 +73,26 @@ describe("connecting the phone with the web's QR code", () => {
     expect(JSON.stringify(w.calls)).not.toContain(b64(s, w.master));
   });
 
+  it("lets the app clear another server's account before the claim, never before the box opened", async () => {
+    // session.ts clears the phone's cookies there: after the claim it would delete the new session's cookie
+    const { secret, link } = setup();
+    const w = world(secret);
+    const order: string[] = [];
+    const call = w.io.call;
+    w.io.call = async (m, p, b) => { order.push(p.split("/").pop()!); return call(m, p, b); };
+    w.io.beforeClaim = async () => { order.push("beforeClaim"); };
+    await (await join(await link, w.io)).finish();
+    expect(order.slice(-2)).toEqual(["beforeClaim", "claim"]);
+
+    for (const o of [{ forge: true }, { deny: true }]) {
+      const bad = world(secret, o);
+      let called = false;
+      bad.io.beforeClaim = async () => { called = true; };
+      await expect((await join(await link, bad.io)).finish()).rejects.toBeInstanceOf(PairFailed);
+      expect(called).toBe(false);
+    }
+  });
+
   it("refuses a box the server made: it can't be the browser's without the secret", async () => {
     const { secret, link } = setup();
     const w = world(secret, { forge: true });
@@ -139,5 +159,13 @@ describe("connecting the phone with the web's QR code", () => {
     holdAddress(text);
     expect(takeAddress()).toBe(text);
     expect(takeAddress()).toBeNull();
+    // the screen already open hears of a new address
+    const heard: (string | null)[] = [];
+    const off = onAddress(() => heard.push(takeAddress()));
+    holdAddress(text);
+    off();
+    holdAddress(text);
+    expect(heard).toEqual([text]);
+    expect(takeAddress()).toBe(text);
   });
 });

@@ -742,7 +742,8 @@ export function planAdd(list: Item[], places: boolean, videos: "share" | "leave"
   for (const it of list) {
     if (it.src || !writable(it) || it.trashed_at || it.meta!.locked === true) { plan.skipped++; continue; }
     const part = it.kind === "image" ? motionPart(it) : undefined;
-    if (part && writable(part) && !part.src && !part.trashed_at && motionGoesAlong(it.meta, part.meta, places)) plan.parts.push({ it: part, orig: 1 });
+    // never a video in the locked folder (linkMotion doesn't link one to an open photo; checked here once more)
+    if (part && writable(part) && !part.src && !part.trashed_at && part.meta!.locked !== true && motionGoesAlong(it.meta, part.meta, places)) plan.parts.push({ it: part, orig: 1 });
     const o = origFor(it.meta!, places, it.kind);
     if (o === "ask") {
       plan.videosWithPlace++;

@@ -177,4 +177,11 @@ describe("adding to a shared album", () => {
     // with places included, a video with a place goes along
     expect((await plan({}, { gps: { lat: 1, lon: 2 }, gps_read: true }, true)).parts.length).toBe(1);
   });
+  it("never takes along a video in the locked folder, with the photo outside it", async () => {
+    for (const places of [false, true]) {
+      const r = await plan({}, { gps_read: true, locked: true }, places);
+      expect(r.add.map((a) => a.it.id)).toEqual([P]);
+      expect(r.parts).toEqual([]);
+    }
+  });
 });

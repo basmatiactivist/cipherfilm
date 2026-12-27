@@ -23,9 +23,15 @@ export function motionOf(meta: unknown): string | undefined {
 
 export interface Linkable { id: string; kind: string; meta?: unknown; broken?: boolean }
 
+/** Whether the item's metadata puts it in the locked folder. */
+const lockedMeta = (meta: unknown) => (meta as { locked?: unknown } | null | undefined)?.locked === true;
+
 /**
  * Splits a list into what is shown (photos and everything unlinked) and the linked videos, by the id of their photo.
- * The order of what is shown stays as it was.
+ * The order of what is shown stays as it was. A photo and a video in different folders as to the locked one (one
+ * moved without the other, by an app that didn't know the link, or a move that went through for only one of them)
+ * are not linked: each stays where it is, so a locked video never goes along, unseen, with an open photo (to a
+ * share, the viewer), nor an open one hides behind a locked photo.
  */
 export function linkMotion<T extends Linkable>(items: T[]): { shown: T[]; parts: Map<string, T> } {
   const byId = new Map<string, T>();
@@ -38,6 +44,7 @@ export function linkMotion<T extends Linkable>(items: T[]): { shown: T[]; parts:
     if (!ref || ref.id === p.id) continue;
     const v = byId.get(ref.id);
     if (!v || v.broken || v.kind !== "video" || motionOf(v.meta) !== p.id || hidden.has(v.id)) continue;
+    if (lockedMeta(p.meta) !== lockedMeta(v.meta)) continue;
     parts.set(p.id, v);
     hidden.add(v.id);
   }

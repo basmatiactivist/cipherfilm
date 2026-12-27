@@ -125,6 +125,17 @@ describe("linking", () => {
     expect(linkMotion([photo({ id: V }), { ...video(P), broken: true }]).shown.length).toBe(2);
     expect(linkMotion([photo({ id: V }), { ...video(P), kind: "image" }]).shown.length).toBe(2);
   });
+  it("doesn't link a photo and a video of which only one is in the locked folder", () => {
+    const locked = <T extends { meta: object }>(x: T): T => ({ ...x, meta: { ...x.meta, locked: true } });
+    const both = linkMotion([locked(photo({ id: V })), locked(video(P))]);
+    expect(both.shown.map((x) => x.id)).toEqual([P]);
+    expect(both.parts.get(P)?.id).toBe(V);
+    for (const list of [[photo({ id: V }), locked(video(P))], [locked(photo({ id: V })), video(P)]]) {
+      const r = linkMotion(list);
+      expect(r.shown.length).toBe(2);
+      expect(r.parts.size).toBe(0);
+    }
+  });
   it("checks the fields' forms", () => {
     expect(motionRef({ motion: { id: "nope" } })).toBeUndefined();
     expect(motionRef({ motion: { id: V, from: "pair" } })).toEqual({ id: V, from: "pair" });

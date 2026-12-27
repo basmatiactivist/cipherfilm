@@ -99,6 +99,29 @@ describe("what belongs in the share", () => {
 
 describe("the catch-up plan", () => {
   const st = newPartnerSettings(SHARE);
+  test("a motion photo's video follows its photo in, right after it, and out again", () => {
+    const vid = (n: number, of: number, over: Partial<PartnerCandidate> = {}) => c(id(n), { motionOf: id(of), goesAlong: true, capture: 1, ...over });
+    const lib = [c(id(1), { capture: 5 }), vid(2, 1), c(id(3), { capture: 9 }), vid(4, 3, { goesAlong: false }), c(id(5), { capture: 1, archived: true }), vid(6, 5)];
+    const p = planCatchUp(lib, [], st, null);
+    // 4 may not go along (a place not included, or its photo's date or place changed); 6's photo isn't shared
+    expect(p.add).toEqual([id(3), id(1), id(2)]);
+    // rows of videos whose photo left, may no longer go along, or that name a photo not in the library: taken out
+    const rows = [row(id(1)), row(id(2)), row(id(4)), row(id(6)), row(id(7))];
+    const out = planCatchUp([...lib, vid(7, 99)], rows, st, null);
+    expect(out.remove).toEqual([id(4), id(6), id(7)]);
+    expect(out.add).toEqual([id(3)]);
+    // the photo leaves (trash, locked folder, before the date): its video goes too
+    const gone = planCatchUp([c(id(1), { trashed: true }), vid(2, 1)], [row(id(1)), row(id(2))], st, null);
+    expect(gone.remove).toEqual([id(1), id(2)]);
+  });
+  test("a motion photo's video is judged by its photo for the date and the people", () => {
+    const people = newPartnerSettings(SHARE, 10 * DAY, ["0011223344556677"]);
+    const lib = [c(id(1), { capture: 10 * DAY }), c(id(2), { motionOf: id(1), goesAlong: true, capture: 0 })];
+    expect(planCatchUp(lib, [], people, new Set([id(1)])).add).toEqual([id(1), id(2)]);
+    expect(planCatchUp(lib, [], people, new Set([id(2)])).add).toEqual([]);
+    // people chosen but not known here: nothing added, the video's row stays with its photo's
+    expect(planCatchUp(lib, [row(id(1)), row(id(2))], people, null)).toEqual({ add: [], remove: [], narrow: [], more: false });
+  });
   test("adds what's missing newest first, takes out what isn't wanted, and is bounded", () => {
     const lib = [c(id(1), { capture: 1 }), c(id(2), { capture: 3 }), c(id(3), { capture: 2 }), c(id(4), { locked: true }), c(id(5), { archived: true })];
     const rows = [row(id(1)), row(id(4)), row(id(5)), row(id(9)), row(id(3), { own: false })];

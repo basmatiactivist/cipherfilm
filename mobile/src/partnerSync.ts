@@ -15,6 +15,7 @@ import { b64, unb64, type Sodium } from "@crypto/sodium";
 import { decryptSharedMeta, encryptSharedMeta, origFor, sharedMetaOf, unwrapShareItemKey, wrapShareItemKey } from "@crypto/share";
 import { CATCH_UP_ADD, CATCH_UP_REMOVE, planCatchUp, type PartnerCandidate, type PartnerRow, type PartnerSettings } from "@crypto/partner";
 import { metaDigest } from "@crypto/metaVersion";
+import { motionGoesAlong } from "@motion/link";
 import { api, ApiError } from "./api";
 import type { Item } from "./library";
 import type { RawShareItem } from "./shareItems";
@@ -33,7 +34,9 @@ export interface PartnerShare {
 
 /** One photo of the library as the pass sees it: `ready` when this phone can vouch for it (finished, readable, its key
  *  wrapped with the master key or uploaded from here: ownUploads.ts matchable); `locked` for the locked folder's. */
-export interface PartnerLibItem { item: Item; ready: boolean; locked: boolean }
+export interface PartnerLibItem { item: Item; ready: boolean; locked: boolean;
+  /** a motion photo's linked video (docs/MOTION.md): its photo's id; it follows the photo in and out */
+  motionOf?: string }
 
 export interface PassInput {
   s: Sodium;
@@ -138,7 +141,13 @@ export async function partnerPass(inp: PassInput, hooks: PassHooks): Promise<Pas
   const adding = !!inp.settings && !share.frozen && !share.keyDue && !!share.key;
   const st: PartnerSettings = inp.settings ?? { v: 1, s: share.id, since: 0, people: [], places: true };
   const ownRows = new Set(rows.filter((r) => r.own).map((r) => r.id));
-  const candidates = inp.library.map((x) => candidateOf(x, ownRows.has(x.item.id)));
+  const candidates = inp.library.map((x) => {
+    const c = candidateOf(x, ownRows.has(x.item.id));
+    if (x.motionOf === undefined) return c;
+    // in only where it may go along with its photo under these places (@motion/link motionGoesAlong)
+    const photo = byId.get(x.motionOf)?.item;
+    return { ...c, motionOf: x.motionOf, goesAlong: !!photo?.meta && !!x.item.meta && motionGoesAlong(photo.meta, x.item.meta, st.places) };
+  });
   const plan = adding
     ? planCatchUp(candidates, rows, st, inp.personItems, limits)
     : (() => { const p = planCatchUp(candidates, rows, { ...st, since: 0, people: [], places: true }, null, { add: 0, remove: limits.remove }); return { ...p, add: [], narrow: [], more: p.remove.length >= limits.remove && rows.length > p.remove.length }; })();

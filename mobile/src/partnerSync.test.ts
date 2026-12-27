@@ -20,6 +20,7 @@ import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
 import { decryptSharedMeta, encryptSharedMeta, newShareKey, sharedMetaOf, unwrapShareItemKey, wrapShareItemKey } from "@crypto/share";
 import { newPartnerSettings, type PartnerSettings } from "@crypto/partner";
 import { metaDigest } from "@crypto/metaVersion";
+import { linkMotion } from "@motion/link";
 import { ApiError } from "./api";
 import { candidateOf, judgeRow, partnerPass, type PartnerLibItem, type PartnerShare } from "./partnerSync";
 import type { Item, ItemMeta } from "./library";
@@ -110,6 +111,27 @@ describe("a catch-up pass", () => {
     expect(got(plain).orig).toBe(1);
     expect(got(withPlace).orig).toBe(0);
     expect(got(video).orig).toBe(0); // "ask" (a video that may hold a place) goes as its still
+  });
+
+  it("a motion photo's video follows its photo, linked for members, never with a place that isn't included", async () => {
+    const pair = (n: number, v: number, pm: Partial<ItemMeta> = {}, vm: Partial<ItemMeta> = {}) => {
+      const photo = lib(n, { motion: { id: hexId(v), from: "file" }, ...pm });
+      const video = { ...lib(v, { name: "v.mp4", mime: "video/mp4", motion_of: hexId(n), ...vm }, { kind: "video" }), motionOf: hexId(n) };
+      return [photo, video];
+    };
+    const [p1, v2] = pair(1, 2);
+    const [p3, v4] = pair(3, 4, {}, { gps: { lat: 47, lon: 8 } }); // its file holds a place, places off
+    const [p5, v6] = pair(5, 6, { orig: { capture_ts: 1 } }); // the photo's date was changed
+    fake.rows.set(v4.item.id, rowOf(v4, true)); // shared with places on before: may no longer go along
+    const r = await run([p1, v2, p3, v4, p5, v6], settings());
+    expect([...fake.rows.keys()].sort()).toEqual([1, 2, 3, 5].map(hexId));
+    expect(r.removed).toBe(1);
+    expect(fake.rows.get(v2.item.id)!.orig).toBe(1);
+    const seen = [p1, v2, p3, p5].map((x) => ({ id: x.item.id, kind: x.item.kind, meta: sharedOf(fake.rows.get(x.item.id)!, x) }));
+    expect(linkMotion(seen).parts.get(hexId(1))?.id).toBe(hexId(2));
+    // the photo moves into the locked folder: the video leaves with it
+    await run([{ ...p1, locked: true }, v2, p3, v4, p5, v6], settings());
+    expect(fake.rows.has(hexId(1)) || fake.rows.has(hexId(2))).toBe(false);
   });
 
   it("with places on, the place goes along and so does the original", async () => {

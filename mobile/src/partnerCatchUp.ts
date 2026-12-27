@@ -11,6 +11,7 @@ import { onWipe, session } from "./session";
 import { currentUnlock } from "./unlock";
 import { libraryItems, libraryLoadedAt, lockedItems, onLibraryLoaded } from "./libraryStore";
 import { matchable } from "./ownUploads";
+import { motionPart } from "./motionParts";
 import { loadPartnerSettings, settingsFor } from "./partnerSettings";
 import { partnerPass, type PartnerLibItem, type PartnerShare } from "./partnerSync";
 import { onPartnerSignals } from "./partnerPing";
@@ -59,10 +60,20 @@ async function personItems(people: string[]): Promise<Set<string> | null> {
 /** The whole library (the locked folder's photos marked), each with whether this phone can vouch for it. */
 async function libraryNow(userId: string): Promise<PartnerLibItem[]> {
   const open = libraryItems(), locked = lockedItems();
-  const all = [...open, ...locked];
+  // the motion photos' linked videos too (the lists leave them out, motionParts.ts): each follows its photo
+  const seen = new Set([...open, ...locked].map((i) => i.id));
+  const parts: { item: (typeof open)[number]; of: string }[] = [];
+  for (const it of open) {
+    const v = it.kind === "image" ? motionPart(it) : undefined;
+    if (v && !v.share && !seen.has(v.id)) { seen.add(v.id); parts.push({ item: v, of: it.id }); }
+  }
+  const all = [...open, ...locked, ...parts.map((x) => x.item)];
   const ok = new Set((await matchable(userId, all)).map((i) => i.id));
   const lockedIds = new Set(locked.map((i) => i.id));
-  return all.map((item) => ({ item, ready: ok.has(item.id), locked: lockedIds.has(item.id) }));
+  return [
+    ...[...open, ...locked].map((item) => ({ item, ready: ok.has(item.id), locked: lockedIds.has(item.id) })),
+    ...parts.map(({ item, of }) => ({ item, ready: ok.has(item.id), locked: false, motionOf: of })),
+  ];
 }
 
 /** Runs the catch-up now (passes until the share is in step, at most a few). Never throws; the error is shown. */

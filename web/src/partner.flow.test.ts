@@ -13,6 +13,7 @@ const st = vi.hoisted(() => ({
   key: new Uint8Array(32).fill(9),
   hooks: new Set<(it: any, meta: any) => void>(),
   rotated: 0,
+  parts: new Map<string, any>(), // a motion photo's linked video, by the photo's id (items.ts motionPart)
 }));
 
 vi.mock("./api", () => {
@@ -48,6 +49,7 @@ vi.mock("./contacts", () => ({ deviceName: () => "dev", ensureContacts: async ()
 vi.mock("./items", () => ({
   metaWritten: st.hooks,
   ownedHere: (it: any) => !it.sealed,
+  motionPart: (it: any) => st.parts.get(it.id),
   writable: (it: any) => !it.broken && !it.stale && !!it.meta && !!it.itemKey,
 }));
 vi.mock("./shares", () => ({
@@ -62,6 +64,7 @@ vi.mock("./shares", () => ({
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
 import { decryptSharedMeta, encryptSharedMeta, sharedMetaOf, unwrapShareItemKey, wrapShareItemKey } from "./crypto/share";
 import { encryptPartnerSettings } from "./crypto/partner";
+import { linkMotion } from "./motion/link";
 
 let s: Sodium;
 beforeAll(async () => { s = await getSodium(); });
@@ -92,7 +95,7 @@ async function fresh() {
 
 describe("the partner catch-up pass", () => {
   beforeEach(() => {
-    st.rows.clear(); st.blob = null; st.calls = []; st.failNextAdd = ""; st.rotated = 0; st.hooks.clear();
+    st.rows.clear(); st.blob = null; st.calls = []; st.failNextAdd = ""; st.rotated = 0; st.hooks.clear(); st.parts.clear();
     st.share = { id: SHARE, kind: "partner", state: "owner", epoch: 1, keyDue: false, frozen: false, members: [], raw: { members: [] } };
   });
 
@@ -113,6 +116,34 @@ describe("the partner catch-up pass", () => {
     st.calls = [];
     expect(await m.partnerPass(lib as any, people)).toEqual({ added: 0, removed: 0, narrowed: 0, more: false });
     expect(st.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+  });
+
+  it("a motion photo's video follows its photo, linked for members, and never with a place that isn't included", async () => {
+    putSettings({ v: 1 }); // places off
+    const video = (n: number, of: number, meta: Record<string, any> = {}) => item(n, {}, { name: `v${n}.mp4`, mime: "video/mp4", motion_of: id(of), gps_read: true, ...meta });
+    const photo = (n: number, v: number, meta: Record<string, any> = {}) => item(n, {}, { motion: { id: id(v), from: "file" }, ...meta });
+    const p1 = photo(1, 2), v2 = { ...video(2, 1), kind: "video" };
+    const p3 = photo(3, 4), v4 = { ...video(4, 3, { gps: { lat: 1, lon: 2 } }), kind: "video" }; // its file holds a place
+    const p5 = photo(5, 6, { orig: { capture_ts: 1 } }), v6 = { ...video(6, 5), kind: "video" }; // the photo's date changed
+    for (const [ph, v] of [[p1, v2], [p3, v4], [p5, v6]] as const) st.parts.set(ph.id, v);
+    st.rows.set(v4.id, ownRow(v4 as any)); // shared before, with places on: may no longer go along
+    const m = await fresh();
+    const r = await m.partnerPass([p1, p3, p5] as any, people);
+    expect([...st.rows.keys()].sort()).toEqual([id(1), id(2), id(3), id(5)]);
+    expect(r.removed).toBe(1);
+    expect(st.rows.get(id(2))!.orig).toBe(true);
+    // what a member decrypts links again: the photo with its moving part, the video hidden
+    const all = [p1, v2, p3, p5].filter((it) => st.rows.has(it.id)).map((it) => ({
+      id: it.id, kind: it.kind, meta: decryptSharedMeta(s, unb64(s, st.rows.get(it.id)!.meta_enc), it.itemKey, SHARE, it.id),
+    }));
+    const linked = linkMotion(all);
+    expect(linked.parts.get(id(1))?.id).toBe(id(2));
+    expect(linked.shown.map((x) => x.id).sort()).toEqual([id(1), id(3), id(5)]);
+    // the photo leaves the share (archived): its video leaves with it
+    const archived = { ...p1, meta: { ...p1.meta, archived: true } };
+    st.parts.set(archived.id, v2);
+    await m.partnerPass([archived, p3, p5] as any, people);
+    expect(st.rows.has(id(1)) || st.rows.has(id(2))).toBe(false);
   });
 
   it("takes out rows that aren't the photo's own, of photos gone, locked or archived; turning places off narrows", async () => {

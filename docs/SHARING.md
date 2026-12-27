@@ -1663,6 +1663,10 @@ The phone's background backup has no master key, so it can't wrap a new photo's 
   written again without it, original taken away where `origFor` says so).
 - Adds the wanted photos without a row, newest first, with `sharedMetaOf(meta, places)` and `origFor` (a video that may
   hold a place goes as its still without places: "ask" counts as 0 here, there is no one to ask).
+- A motion photo's linked video (docs/MOTION.md) follows its photo: added right after it and taken out with it, judged
+  by the photo for the date and the people, and only where it may go along as in an album (`motionGoesAlong`: never
+  after the photo's date or place was changed, only with its original, never with a place that isn't included; with
+  places turned off, a video whose file holds a place leaves). Members see the pair as a motion photo.
 - At most 2000 adds and 2000 removals per pass; the driver runs a few passes per trigger, then waits for the next one.
   Each pass recomputes the whole difference, so it is idempotent and resumes after any interruption. Adds go in
   batches of 500; `epoch_changed` reloads the shares once, `needs_rotation` makes the new key first.

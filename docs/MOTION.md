@@ -108,6 +108,9 @@ web/src/crypto/share.ts). A video that stays out isn't in the share at all, so m
 the photo from an album removes the video too; a later change of the photo's place or date that lowers its `orig`
 takes the video out as well.
 
+A partner share (a shared library, docs/SHARING.md §19.3) follows the same rule: the owner's catch-up pass adds the
+video right after its photo where it may go along, and takes it out with its photo or once it may no longer go along.
+
 ## Older apps
 
 An app before this version doesn't know the fields and shows the video as an ordinary video next to its photo, in the

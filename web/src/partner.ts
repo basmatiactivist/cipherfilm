@@ -21,7 +21,8 @@ import {
 } from "./crypto/partner";
 import { metaDigest } from "./crypto/metaVersion";
 import { deviceName, ensureContacts } from "./contacts";
-import { metaWritten, ownedHere, writable, type Item } from "./items";
+import { metaWritten, motionPart, ownedHere, writable, type Item } from "./items";
+import { motionGoesAlong } from "./motion/link";
 import { mem } from "./state";
 import { loadShares, rotate, seqAbove, shareKeyOf, sharesNow, signedRoster, type Share } from "./shares";
 
@@ -185,6 +186,25 @@ export function candidateOf(it: Item, hasOwnRow = false): PartnerCandidate {
   };
 }
 
+/** The library with the motion photos' linked videos (docs/MOTION.md; the lists leave them out, items.ts motionPart),
+ *  each as a candidate that follows its photo: in only where it may go along under these places (motionGoesAlong). */
+export function withMotionParts(library: Item[], places: boolean, ownRows: ReadonlySet<string>): { items: Item[]; candidates: PartnerCandidate[] } {
+  const items: Item[] = [], candidates: PartnerCandidate[] = [];
+  const seen = new Set(library.map((it) => it.id));
+  for (const it of library) {
+    items.push(it);
+    candidates.push(candidateOf(it, ownRows.has(it.id)));
+  }
+  for (const it of library) {
+    const v = it.kind === "image" && !it.src ? motionPart(it) : undefined;
+    if (!v || v.src || seen.has(v.id)) continue;
+    seen.add(v.id);
+    items.push(v);
+    candidates.push({ ...candidateOf(v, ownRows.has(v.id)), motionOf: it.id, goesAlong: !!it.meta && !!v.meta && motionGoesAlong(it.meta, v.meta, places) });
+  }
+  return { items, candidates };
+}
+
 /** A new row: the key under K_S, the shared copy (a place only with places), the original only where origFor allows it
  *  without asking (a video that may hold a place, places off: its still). */
 function newRow(s: Sodium, share: { id: string; epoch: number }, key: Uint8Array, it: Item, places: boolean) {
@@ -220,17 +240,19 @@ export async function partnerPass(library: Item[], people: PeopleNow, limits = {
     if (!share || share.problem) return none;
   }
   const check = () => { if (mem.masterKey !== master) throw new Error("Unlock your library first."); };
-  const byId = new Map(library.map((it) => [it.id, it]));
+  // without usable settings, or while the share can't grow: only what must leave
+  const adding = !!settings && !share.frozen && !share.keyDue;
+  const st = settings ?? { v: 1, s: share.id, since: 0, people: [], places: true };
+  // the motion photos' videos too, each following its photo (withMotionParts)
+  const libAll = withMotionParts(library, st.places, new Set()).items;
+  const byId = new Map(libAll.map((it) => [it.id, it]));
   const raw = await partnerRows(share.id);
   check();
   let key = shareKeyOf(share);
   const rows = raw.map((r) => judgeRow(s, share!, key, r, byId.get(r.id)));
   const rawById = new Map(raw.map((r) => [r.id, r]));
   const ownRows = new Set(rows.filter((r) => r.own).map((r) => r.id));
-  const candidates = library.map((it) => candidateOf(it, ownRows.has(it.id)));
-  // without usable settings, or while the share can't grow: only what must leave
-  const adding = !!settings && !share.frozen && !share.keyDue;
-  const st = settings ?? { v: 1, s: share.id, since: 0, people: [], places: true };
+  const { candidates } = withMotionParts(library, st.places, ownRows);
   let plan = adding ? planCatchUp(candidates, rows, st, personItems, limits) : null;
   if (!plan) {
     const only = planCatchUp(candidates, rows, { ...st, since: 0, people: [], places: true }, null, { add: 0, remove: limits.remove });

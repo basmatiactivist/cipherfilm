@@ -100,6 +100,11 @@ export interface PartnerCandidate {
   archived: boolean;
   /** capture time, ms (capture_ts; the upload time where there is none) */
   capture: number;
+  /** a motion photo's linked video (docs/MOTION.md): its photo's id. It follows that photo in and out of the share. */
+  motionOf?: string;
+  /** for such a video: it may go along with its photo under these settings (motion/link.ts motionGoesAlong: never
+   *  when the photo's date or place was changed, only with its original, no place that isn't included) */
+  goesAlong?: boolean;
 }
 
 /** A row of the partner share as the owner's device sees it. */
@@ -149,15 +154,29 @@ export function planCatchUp(library: readonly PartnerCandidate[], rows: readonly
   // people chosen but not known on this device (its face groups not ready): nothing is added, and rows go only for
   // what doesn't depend on the people (locked, archived, before the date, gone), so this device doesn't empty the share
   const peopleUnknown = st.people.length > 0 && !personItems;
-  const keeps = (c: PartnerCandidate) => (peopleUnknown ? partnerWants(c, { since: st.since, people: [] }, null) : partnerWants(c, st, personItems));
+  const photoKeeps = (c: PartnerCandidate) => (peopleUnknown ? partnerWants(c, { since: st.since, people: [] }, null) : partnerWants(c, st, personItems));
+  // a motion photo's video goes and stays only with its photo (judged as the photo is: date, people), and only where
+  // it may go along; its own state counts too (ready, not in the trash)
+  const along = (c: PartnerCandidate, photoOk: (p: PartnerCandidate) => boolean) => {
+    if (c.motionOf === undefined) return photoOk(c);
+    const p = byId.get(c.motionOf);
+    return !!c.goesAlong && !!p && p.motionOf === undefined && c.ready && !c.trashed && photoOk(p);
+  };
+  const keeps = (c: PartnerCandidate) => along(c, photoKeeps);
+  const wants = (c: PartnerCandidate) => along(c, (p) => partnerWants(p, st, personItems));
+  // the order of adds: newest photo first, each video right after its photo (so a bounded pass rarely splits them)
+  const orderOf = (c: PartnerCandidate) => (c.motionOf !== undefined ? byId.get(c.motionOf) ?? c : c);
   for (const r of rows) {
     const c = byId.get(r.id);
     if (!r.own || !c || !keeps(c)) { remove.push(r.id); continue; }
     have.add(r.id);
     if (!st.places && r.place) narrow.push(r.id);
   }
-  const want = peopleUnknown ? [] : library.filter((c) => !have.has(c.id) && partnerWants(c, st, personItems))
-    .sort((a, b) => b.capture - a.capture || (a.id < b.id ? -1 : 1));
+  const want = peopleUnknown ? [] : library.filter((c) => !have.has(c.id) && wants(c))
+    .sort((a, b) => {
+      const pa = orderOf(a), pb = orderOf(b);
+      return pb.capture - pa.capture || (pa.id < pb.id ? -1 : pa.id > pb.id ? 1 : 0) || (a.motionOf === undefined ? -1 : 1);
+    });
   remove.sort();
   narrow.sort();
   return {

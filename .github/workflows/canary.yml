@@ -99,7 +99,7 @@ jobs:
           E2E="docker compose -f compose.e2e.yaml"
           $E2E --profile test down -v --remove-orphans
           $E2E up -d --build --wait app proxy
-          SETUP_TOKEN="$($E2E logs app | grep -o 'token: .*' | tail -1 | cut -c8-)" $E2E run --rm -e BROWSER playwright
+          SETUP_TOKEN="$($E2E logs app | grep -o 'token: .*' | tail -1 | cut -c8-)" $E2E run --rm --use-aliases -e BROWSER playwright
           make leakcheck PLAYWRIGHT_VERSION="$PLAYWRIGHT_VERSION"
       - name: keep screenshots and traces of failures
         if: failure()

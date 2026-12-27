@@ -48,7 +48,7 @@ leakcheck: ## assert the e2e stack's data volume holds none of the plaintext mar
 e2e:       ## fresh, self-contained stack (app + Caddy HTTPS) and Playwright; same as in CI
 	$(E2E) --profile test down -v --remove-orphans
 	$(E2E) up -d --build --wait app proxy
-	SETUP_TOKEN="$$($(E2E) logs app | grep -o 'token: .*' | tail -1 | cut -c8-)" $(E2E) run --rm playwright && $(MAKE) leakcheck
+	SETUP_TOKEN="$$($(E2E) logs app | grep -o 'token: .*' | tail -1 | cut -c8-)" $(E2E) run --rm --use-aliases playwright && $(MAKE) leakcheck
 e2e-down:  ## remove the e2e stack and its data
 	$(E2E) --profile test down -v --remove-orphans
 

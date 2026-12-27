@@ -27,17 +27,17 @@ function shown(e: Entry): Shown {
   switch (e.kind) {
     case "memory": {
       const m = e.v, date = fmtDate.format(m.date);
-      return { cover: m.cover, label: yearsAgo(m.yearsAgo), sub: date, name: `${yearsAgo(m.yearsAgo)}, ${date}, ${items(m.total)}` };
+      return { cover: m.cover, label: yearsAgo(m.yearsAgo), sub: date, name: `${yearsAgo(m.yearsAgo)} ${date}, ${items(m.total)}` };
     }
     case "review":
-      return { cover: e.v.cover, label: e.v.r.name, sub: e.v.when, name: `${e.v.r.name}, ${{ day: "daily", week: "weekly", month: "monthly" }[e.v.r.every]}, ${e.v.when}` };
+      return { cover: e.v.cover, label: e.v.r.name, sub: e.v.when, name: `${e.v.r.name} ${e.v.when}, ${{ day: "daily", week: "weekly", month: "monthly" }[e.v.r.every]}` };
     case "trip": {
       const t = e.v, where = whereText(t.where) || "Trip";
       const when = tripDates(t.start, t.end, (ts) => monthFmt.format(ts), (ts) => monthYearFmt.format(ts));
-      return { cover: tripCover(t.items), label: where, sub: when, name: `${where}, ${when}, ${items(t.items.length)}` };
+      return { cover: tripCover(t.items), label: where, sub: when, name: `${where} ${when}, ${items(t.items.length)}` };
     }
     case "year":
-      return { cover: e.v.cover, label: `${e.v.year} in review`, sub: items(e.v.count), name: `${e.v.year} in review, ${items(e.v.count)}` };
+      return { cover: e.v.cover, label: `${e.v.year} in review`, sub: items(e.v.count), name: `${e.v.year} in review ${items(e.v.count)}` };
   }
 }
 

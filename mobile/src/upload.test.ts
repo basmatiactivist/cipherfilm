@@ -252,3 +252,19 @@ describe("the uploads' notification", () => {
     expect(uploadsSummary(0, 1, true)).toEqual({ title: "Upload stopped", text: "Upload stopped because the app locked. Unlock to start it again." });
   });
 });
+
+describe("a file made on the phone (a collage or animation, create.ts)", () => {
+  it("gets the metadata from its sources over what was read from the file", async () => {
+    const s = await getSodium();
+    srv.id = "7d".repeat(16); phoneFile.info = { lat: 1, lon: 2, make: "x" };
+    let key = new Uint8Array(0);
+    try {
+      await uploadFile(file, s, (k) => { key = k.slice(); return new Uint8Array(8); }, () => {}, () => {}, undefined,
+        { meta: (m) => ({ ...m, capture_ts: 4242, gps: undefined, locked: true, created: { kind: "animation", from: ["a".repeat(32)] } }) });
+    } finally { phoneFile.info = {}; }
+    const body = srv.bodies.get(`POST /api/items/${srv.id}/finalize`);
+    const meta = decryptMeta<Record<string, unknown>>(s, unb64(s, body.meta_enc), key, srv.id as string);
+    expect(meta).toMatchObject({ name: "a.jpg", capture_ts: 4242, locked: true, created: { kind: "animation", from: ["a".repeat(32)] } });
+    expect(meta.gps).toBeUndefined();
+  });
+});

@@ -73,7 +73,7 @@ class CfNativeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("CfNative")
 
-    Events("onModelProgress", "onShake", "onLockDue")
+    Events("onModelProgress", "onShake", "onLockDue", "onCreateFrame")
 
     OnCreate {
       ScreenGuard.apply(appContext.currentActivity)
@@ -200,6 +200,15 @@ class CfNativeModule : Module() {
     }
     AsyncFunction("visionText") Coroutine { ids: List<Int> -> withContext(Lanes.vision) { Vision.textVector(ids.toIntArray()) } }
     // no model: only decoding and cropping, next to whatever the models do
+    // collages and animations from a selection (Create.kt): drawn and encoded off the shared AsyncFunction thread
+    AsyncFunction("collage") Coroutine { blob: ByteArray, lengths: List<Int>, src: List<List<Double>>, dst: List<List<Double>>, size: List<Int>, paper: Int, out: String, quality: Int ->
+      require(size.size == 2) { "bad size" }
+      withContext(Dispatchers.Default) { Create.collage(blob, lengths, src, dst, size[0], size[1], paper, out, quality) }
+    }
+    AsyncFunction("animation") Coroutine { blob: ByteArray, lengths: List<Int>, src: List<List<Double>>, size: List<Int>, frameMs: Int, bitRate: Int, out: String ->
+      require(size.size == 2) { "bad size" }
+      withContext(Dispatchers.Default) { Create.animation(blob, lengths, src, size[0], size[1], frameMs, bitRate, out) { n -> sendEvent("onCreateFrame", mapOf("done" to n, "total" to lengths.size)) } }
+    }
     AsyncFunction("faceCrop") Coroutine { jpeg: ByteArray, box: List<Double>, px: Int ->
       withContext(Dispatchers.Default) { if (box.size == 4) Vision.faceCrop(jpeg, box, px.coerceIn(32, 512)) else null }
     }
@@ -247,6 +256,7 @@ class CfNativeModule : Module() {
       Events("onControls", "onBuffering")
       Prop("controlsInset") { view: CfVideoView, v: List<Double>? -> view.setControlsInset(v?.getOrNull(0) ?: 0.0, v?.getOrNull(1) ?: 0.0) }
       Prop("controls") { view: CfVideoView, on: Boolean? -> view.setControls(on ?: true) }
+      Prop("loop") { view: CfVideoView, on: Boolean? -> view.setLoop(on ?: false) }
     }
 
     // ---- thumbnails (Thumbs.kt) ----

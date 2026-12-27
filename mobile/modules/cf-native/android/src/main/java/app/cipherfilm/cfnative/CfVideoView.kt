@@ -42,6 +42,7 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
   private var player: ExoPlayer? = null
   private var item: String? = null
   private var controls = true
+  private var loop = false
   private val onControls by EventDispatcher()
   private val onBuffering by EventDispatcher()
   private val state = object : Player.Listener {
@@ -71,6 +72,7 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
       .setHandleAudioBecomingNoisy(true)
       .build()
     p.addListener(state)
+    p.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     p.setMediaItem(MediaItem.fromUri(VideoVault.uri(id)))
     p.prepare()
     p.playWhenReady = true
@@ -86,6 +88,12 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
     if (player == null) return
     // again when already shown (after a tap): it then stays while the video is paused, as with the bars shown
     if (on) view.showController() else view.hideController()
+  }
+
+  /** Plays over and over: an animation made from photos (Create.kt). */
+  fun setLoop(on: Boolean) {
+    loop = on
+    player?.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
   }
 
   /** Room for the viewer's bars, in dp: the controls sit between them, the picture doesn't. */

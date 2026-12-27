@@ -28,6 +28,8 @@ import { radius, text } from "./tokens";
 import { Loading } from "./Loader";
 import { Veil } from "./veil";
 import { GridLayout, keepGridPositions, metricsOf } from "./gridLayout";
+import { CreateSheet } from "./CreateSheet";
+import { LIMITS, refusal, type CreateKind } from "@edit/create";
 import { locale, t, tn } from "./i18n";
 
 const GAP = 4;
@@ -108,6 +110,9 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   const [albumPicker, setAlbumPicker] = useState(false);
   const [asking, setAsking] = useState<ExtraAction | null>(null);
   const [more, setMore] = useState(false);
+  // a collage or animation from the selection (CreateSheet.tsx): only photos that qualify (@edit/create), never from the trash
+  const [creating, setCreating] = useState<{ kind: CreateKind; items: Item[] } | null>(null);
+  const [makeMenu, setMakeMenu] = useState(false);
   const selecting = selected.size > 0;
   const locked = folder === "locked";
 
@@ -283,6 +288,30 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
     return tn(ids.length, "Added {n} item to {album}.", "Added {n} items to {album}.", { album: a.name });
   });
 
+  const startCreate = (kind: CreateKind) => {
+    setMore(false); setMakeMenu(false);
+    const list = (items ?? []).filter((i) => selected.has(i.id));
+    const why = refusal(list, kind);
+    const { min, max } = LIMITS[kind];
+    if (why === "unusable") setNote({ text: kind === "collage" ? t("Only photos can go into a collage. Videos, and items that couldn't be verified, can't.") : t("Only photos can go into an animation. Videos, and items that couldn't be verified, can't.") });
+    else if (why) setNote({ text: kind === "collage" ? t("Choose {min} to {max} photos for a collage.", { min, max }) : t("Choose {min} to {max} photos for an animation.", { min, max }) });
+    else setCreating({ kind, items: list });
+  };
+  const created = async (lockedResult: boolean) => {
+    const kind = creating?.kind;
+    setSelected(new Set());
+    await refreshLibrary().catch(() => {});
+    setNote({ text: kind === "collage" ? (lockedResult ? t("Collage added to the locked folder.") : t("Collage added to your library.")) : (lockedResult ? t("Animation added to the locked folder.") : t("Animation added to your library.")) });
+  };
+  const makeItems = (
+    <>
+      <List.Item title={t("Make a collage")} description={t("2 to 9 photos in one picture.")} onPress={() => startCreate("collage")}
+        left={() => <View style={st.moreIcon}><Icon name="collage" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
+      <List.Item title={t("Make an animation")} description={t("2 to 30 photos as a short looping video.")} onPress={() => startCreate("animation")}
+        left={() => <View style={st.moreIcon}><Icon name="video" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
+    </>
+  );
+
   const runAction = (a: ExtraAction) => run(a.label, async () => {
     const msg = await a.run([...selected]);
     setSelected(new Set());
@@ -353,6 +382,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
                 <Action icon="share" label={t("Share")} onPress={share} />
                 <Action icon="download" label={t("Save to phone")} onPress={save} />
                 <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} />
+                <Action icon="collage" label={t("Make")} onPress={() => setMakeMenu(true)} />
                 <Action icon="trash" label={t("Delete forever")} onPress={() => setAsking(forever)} />
               </>
             ) : (
@@ -396,6 +426,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
             )}
             <List.Item title={t("Move to locked folder")} description={t("Shown only in the locked folder, after your fingerprint or screen lock. Nothing of it is kept on this phone.")} descriptionNumberOfLines={5} onPress={() => move("locked")}
               left={() => <View style={st.moreIcon}><Icon name="lock" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
+            {makeItems}
             {sharingAllowed(session().me) ? (
               <List.Item title={t("Make a link")} description={tn(selected.size, "Anyone with the link can view this item, without an account. End-to-end encrypted.", "Anyone with the link can view these {n} items, without an account. End-to-end encrypted.")} descriptionNumberOfLines={4}
                 onPress={() => { setMore(false); setLinkFor(picked()); }}
@@ -403,6 +434,11 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
             ) : null}
           </Dialog.Content>
           <Dialog.Actions><Button onPress={() => setMore(false)}>{t("Cancel")}</Button></Dialog.Actions>
+        </Dialog>
+        <Dialog visible={makeMenu} onDismiss={() => setMakeMenu(false)}>
+          <Dialog.Title>{tn(selected.size, "{n} item", "{n} items")}</Dialog.Title>
+          <Dialog.Content style={{ paddingHorizontal: 0 }}>{makeItems}</Dialog.Content>
+          <Dialog.Actions><Button onPress={() => setMakeMenu(false)}>{t("Cancel")}</Button></Dialog.Actions>
         </Dialog>
         {asking?.confirm ? (() => {
           const [title, text, button] = asking.confirm(selected.size);
@@ -418,6 +454,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
           );
         })() : null}
       </Portal>
+      {creating ? <CreateSheet kind={creating.kind} items={creating.items} onClose={() => setCreating(null)} onCreated={created} /> : null}
       <Snackbar visible={!!note} onDismiss={() => setNote(null)} duration={5000} style={{ marginBottom: inset.bottom + bottom + (selecting ? 140 : 80) }}
         action={note?.undo ? { label: t("Undo"), onPress: () => { const u = note.undo!; setNote(null); u(); } } : undefined}>
         {note?.text}

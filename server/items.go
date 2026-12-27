@@ -1043,6 +1043,7 @@ func (a *App) janitor() {
 		a.pruneNotices()
 		a.pruneLinks()
 		a.pruneShareTombstones()
+		a.pruneCommentTombs()
 		time.Sleep(time.Hour)
 	}
 }

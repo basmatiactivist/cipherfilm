@@ -86,6 +86,8 @@ type App struct {
 	lookups    *limiter                 // account lookups for sharing, per session (sharekeys.go)
 	invites    *limiter                 // share invitations sent, per account, per hour (shares.go inviteMember)
 	reports    *limiter                 // reports sent, per account, per day (safety.go)
+	comments   *limiter                 // comments posted in shared albums, per account, per hour (comments.go)
+	hearts     *limiter                 // hearts given in shared albums, per account, per hour (comments.go)
 	linkOpens  *limiter                 // share-link params and opens, per source (links.go)
 	linkWrong  *limiter                 // wrong share-link access proofs, per link, 15 minutes
 	linkWrongD *limiter                 // the same, per day
@@ -200,6 +202,8 @@ func newApp(dataDir string) (*App, error) {
 		modelReqs:  newLimiter(time.Hour, modelsPerHour),
 		invites:    newLimiter(time.Hour, invitesPerHour),
 		reports:    newLimiter(24*time.Hour, reportsPerDay),
+		comments:   newLimiter(time.Hour, commentsPerHour),
+		hearts:     newLimiter(time.Hour, heartsPerHour),
 		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
 		linkWrong:  newLimiter(linkOpenWindow, linkWrongShort),
 		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),

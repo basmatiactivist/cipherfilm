@@ -548,13 +548,17 @@ device decides on its own (`web/src/crypto/rotationDue.ts`, used by the web's `s
 
 The last two are noted on the device as soon as a load finds them, so the next roster the owner signs at epoch n
 (an invitation, a rename, a role), which no longer names them, can't erase the reason. A note holds until the album's
-list shows an epoch above n: neither a failed or interrupted rotation nor an answer that claims success clears it. The
+list shows an epoch above n, in a share that checked out at that epoch (its roster verified, its key opened;
+`dropPassed`): neither a failed or interrupted rotation, nor an answer that claims success, nor a higher epoch the
+server lists for a share that then fails its checks clears it. The
 notes are share ids and epoch numbers only, kept like the roster seqs (in the browser's storage under a name from the
 account's fingerprint, on Android in the app's files) and deleted at sign-out. While a new key is due, the owner's
 device makes it before it adds photos or makes a new link (and Android sends no invitation until it is made). A member whose key
 isn't the one the owner signed still stops the rotation (§2.6): the album stays due, and the owner is told.
-Limit: a note made on one device isn't seen by the owner's other devices; they rotate from the server's hint and
-from what they find in the roster themselves.
+Limits: the notes are per device. A note made on one device, also one left by a rotation that failed there, isn't
+seen by the owner's other devices; they rotate from the server's hint and from what they find in the roster
+themselves. And a device whose clock is far ahead takes a signed link for expired early: it revokes the link and
+makes one new key for it (one rotation, not one per load: the next epoch's roster no longer names the link).
 
 The owner's device does it right after the removal, or at the owner's next unlock if it was interrupted, failed
 (offline) or happened while the owner was away:

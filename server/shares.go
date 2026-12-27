@@ -921,14 +921,15 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	// counted at once (as reports.take), so parallel invitations can't pass the hour's limit together; given back
 	// when the invitation doesn't go through
-	if !a.invites.take(u.ID) {
+	counted, ok := a.invites.takeIn(u.ID)
+	if !ok {
 		fail(w, 429, "too many invitations, try again later")
 		return
 	}
 	sent := false
 	defer func() {
 		if !sent {
-			a.invites.give(u.ID)
+			a.invites.giveIn(u.ID, counted)
 		}
 	}()
 	members, err1 := currentMembers(tx, sh.ID)

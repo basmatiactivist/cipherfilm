@@ -33,6 +33,10 @@ export class TestServer {
   now = Math.floor(Date.now() / 1000);
   /** link answers to make go wrong */
   fail: Partial<Record<"open" | "items", number>> = {};
+  /** a server that lies about a new key: never sets needs_rotation (the owner's device must decide on its own) */
+  quiet = false;
+  /** links a lying server leaves out of the owner's list (and out of what it checks) while it keeps serving them */
+  hidden = new Set<string>();
   private tokens = 0;
   private contacts: { data_enc: string; version: number } | null = null;
 
@@ -122,7 +126,7 @@ export class TestServer {
     if (rest === "links" && method === "POST") {
       if (sh.owner !== this.me) return err(404, "not found");
       if (sh.needs_rotation) return err(409, "make the new key first", { code: "needs_rotation" });
-      const links = [...sh.links.values()].map((l) => ({ id: l.id, wrapped: l.wrapped_key, expires: l.expires_at, pw: !!l.kdf }));
+      const links = this.listed(sh).map((l) => ({ id: l.id, wrapped: l.wrapped_key, expires: l.expires_at, pw: !!l.kdf }));
       links.push({ id: body.id, wrapped: body.wrapped_key, expires: body.expires_at, pw: !!body.kdf });
       const bad = this.roster(sh, body, links, sh.epoch, sh.name_enc);
       if (bad) return bad;
@@ -131,14 +135,14 @@ export class TestServer {
       return ok({ ok: true }, 201);
     }
     if (p[2] === "links" && p[3] && method === "DELETE") {
-      if (sh.owner !== this.me || !sh.links.has(p[3])) return err(404, "not found");
-      const after = [...sh.links.values()].filter((l) => l.id !== p[3]);
+      if (sh.owner !== this.me || !sh.links.has(p[3]) || this.hidden.has(p[3])) return err(404, "not found");
+      const after = this.listed(sh).filter((l) => l.id !== p[3]);
       if (sh.kind === "selection" && after.length === 0) { this.shares.delete(sh.id); this.dropSessions(sh.id); return ok({ ok: true }); }
       const bad = this.roster(sh, body, after.map((l) => ({ id: l.id, wrapped: l.wrapped_key, expires: l.expires_at, pw: !!l.kdf })), sh.epoch, sh.name_enc);
       if (bad) return bad;
       sh.links.delete(p[3]);
       for (const [t, x] of this.sessions) if (x.link === p[3]) this.sessions.delete(t);
-      if (sh.kind === "album") sh.needs_rotation = true;
+      if (sh.kind === "album" && !this.quiet) sh.needs_rotation = true;
       return ok({ ok: true });
     }
     if (rest === "rotate" && method === "POST") {
@@ -164,10 +168,10 @@ export class TestServer {
       if (sh.rotation !== body.rotation) return err(409, "another device started the album's new key", { code: "rotation_replaced" });
       const missing = [...sh.rows].filter(([, r]) => !r.next_wrap).map(([id]) => id);
       if (missing.length) return err(409, "some photos have no new key yet", { code: "missing", missing });
-      if (Object.keys(body.grants).sort().join() !== [...sh.members.keys()].sort().join() || Object.keys(body.links).sort().join() !== [...sh.links.keys()].sort().join()) {
+      if (Object.keys(body.grants).sort().join() !== [...sh.members.keys()].sort().join() || Object.keys(body.links).sort().join() !== this.listed(sh).map((l) => l.id).sort().join()) {
         return err(409, "the members or links changed meanwhile", { code: "members_changed" });
       }
-      const links = [...sh.links.values()].map((l) => ({ id: l.id, wrapped: body.links[l.id], expires: l.expires_at, pw: !!l.kdf }));
+      const links = this.listed(sh).map((l) => ({ id: l.id, wrapped: body.links[l.id], expires: l.expires_at, pw: !!l.kdf }));
       const bad = this.roster(sh, body, links, body.epoch, body.name_enc);
       if (bad) return bad;
       for (const r of sh.rows.values()) { r.key_wrap = r.next_wrap!; r.next_wrap = undefined; }
@@ -213,9 +217,12 @@ export class TestServer {
       members: [...sh.members].map(([uid, m]) => { const u = this.users.get(uid)!; return { user_id: uid, email: u.email, state: m.state, role: m.role, sig_pubkey: u.sig_pubkey, identity_sig: u.identity_sig, pubkey: u.pubkey, kem_pubkey: u.kem_pubkey }; }),
       can_add: mine || sh.members.get(this.me)!.role === "add", frozen: false, rev: 1,
       item_count: sh.rows.size, created_at: sh.created_at,
-      ...(mine ? { needs_rotation: sh.needs_rotation, links: [...sh.links.values()].map((l) => ({ id: l.id, expires_at: l.expires_at, has_password: !!l.kdf, created_at: l.created_at, last_used_at: 0, opens: l.opens, wrong_recent: l.wrong, owner_copy: l.owner_copy })) } : {}),
+      ...(mine ? { needs_rotation: sh.needs_rotation, links: this.listed(sh).map((l) => ({ id: l.id, expires_at: l.expires_at, has_password: !!l.kdf, created_at: l.created_at, last_used_at: 0, opens: l.opens, wrong_recent: l.wrong, owner_copy: l.owner_copy })) } : {}),
     };
   }
+
+  /** The share's links as the owner is told (a lying server's hidden ones left out). */
+  private listed(sh: Share): Link[] { return [...sh.links.values()].filter((l) => !this.hidden.has(l.id)); }
 
   private dropSessions(share: string) { for (const [t, x] of this.sessions) if (x.share === share) this.sessions.delete(t); }
 

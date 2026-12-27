@@ -11,7 +11,7 @@ import { api } from "../api";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { fingerprint, sign, SIGN_LABEL, type SigningKeys } from "../crypto/sign";
 import { signingReady } from "../sigkey";
-import { addPlanned, createShare as createShareFor, loadShares as reloadShareStore, noteSeq, planAdd, rotateShareById, seenSeq, seqAbove, sharesNow } from "../shares";
+import { addPlanned, createShare as createShareFor, loadShares as reloadShareStore, markKeyDue, noteSeq, planAdd, rotateShareById, seenSeq, seqAbove, sharesNow } from "../shares";
 import {
   checkRoster, decryptShareName, encodeRoster, encryptShareName, encryptSharedMeta, hash32, newShareKey, openOwnShareKey, origFor,
   sharedMetaOf, wrapOwnShareKey, wrapShareItemKey, type Roster, type RosterLink, type ShareKind,
@@ -272,7 +272,9 @@ export async function createAlbumLink(album: { id: string; name: string }, items
   const keys = await signingKeysReady(s);
   const owned = async () => (await loadShares()).find((x) => x.id === album.id && x.state === "owner");
   let sh = await owned();
-  if (sh && (sh.needs_rotation || sh.next_epoch)) {
+  // a new key due, as this device decides it (shares.ts keyDue; the server's flag is only a hint): made first, so the
+  // new link never gets the key someone who lost access still holds
+  if (sh && (await reloadShareStore()).find((x) => x.id === album.id)?.keyDue) {
     onProgress?.("Securing the album…");
     await rotateShareById(album.id);
     sh = await owned();
@@ -303,20 +305,28 @@ export async function createAlbumLink(album: { id: string; name: string }, items
 /**
  * Revokes a link: the server deletes it and ends its sessions at once. A selection's last link takes the selection
  * with it. An album link's holders had the album key, so the album then gets a new one right away (shares.ts rotate,
- * the one rotation driver). rotated false: the new key couldn't be made now (it is tried again at the next unlock or
- * link change); droppedLinks: older links with a password whose owner copy holds f alone (no K_L), which had to go;
- * droppedRows: photos whose key couldn't be opened, taken out at the new key.
+ * the one rotation driver), noted as due on this device before the revoke goes (markKeyDue): whether the server says
+ * so or not, and also when it no longer lists the link the owner signed (it may still serve it). rotated false: the
+ * new key couldn't be made now (it is tried again at the next unlock); droppedLinks: older links with a password
+ * whose owner copy holds f alone (no K_L), which had to go; droppedRows: photos whose key couldn't be opened, taken
+ * out at the new key.
  */
 export async function revokeLink(shareId: string, linkId: string, onProgress?: (text: string) => void): Promise<{ rotated: boolean; droppedLinks: number; droppedRows: number; replaced?: boolean; error?: string }> {
   const { me } = need();
   const s = await getSodium();
   const sh = (await loadShares()).find((x) => x.id === shareId && x.state === "owner");
-  if (!sh?.links?.some((l) => l.id === linkId)) return { rotated: true, droppedLinks: 0, droppedRows: 0 }; // gone already
+  if (!sh) return { rotated: true, droppedLinks: 0, droppedRows: 0 }; // the share is gone (a selection's last link took it)
   const keys = await signingKeysReady(s);
   const prev = ownRoster(s, keys, sh, me.user.id);
-  const next = nextRoster(prev, { links: prev.links.filter((l) => l.linkId !== linkId) });
-  await api("DELETE", `/api/shares/${shareId}/links/${linkId}`, signRoster(s, keys, next));
-  noteSeq(s, shareId, next.seq);
+  const listed = !!sh.links?.some((l) => l.id === linkId);
+  const signed = prev.links.some((l) => l.linkId === linkId);
+  if (sh.kind === "album" && (listed || signed)) markKeyDue(s, shareId, sh.epoch);
+  if (listed) {
+    const next = nextRoster(prev, { links: prev.links.filter((l) => l.linkId !== linkId) });
+    await api("DELETE", `/api/shares/${shareId}/links/${linkId}`, signRoster(s, keys, next));
+    noteSeq(s, shareId, next.seq);
+  }
+  // not listed but signed: the server dropped it (or another device revoked it); the new key's roster leaves it out
   if (sh.kind !== "album") { storeChanged(); return { rotated: true, droppedLinks: 0, droppedRows: 0 }; }
   onProgress?.("Securing the album…");
   try {

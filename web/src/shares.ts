@@ -20,6 +20,7 @@ import { kemKeyPair } from "./crypto/sealed";
 import { segmentCount } from "./crypto/file";
 import { metaDigest, metaVersion } from "./crypto/metaVersion";
 import { LINK_OWNER_COPY_LEN, wrapLinkKey } from "./crypto/link";
+import { expired, keyDue, markedDue, parseDueMarks, type DueMarks } from "./crypto/rotationDue";
 import type { Identity, PublicKeys } from "./crypto/contacts";
 import { checkIdentityNow, deviceName, ensureContacts, forgetDeviceContacts, loadContacts, noteRosterSeqsInContacts, notedRosterSeq, pinContact } from "./contacts";
 import { ownSigning } from "./sigkey";
@@ -67,7 +68,11 @@ export interface Share {
   frozen: boolean;
   epoch: number;
   nextEpoch: number | null;
+  /** the server's hint that a new key is due (needs_rotation) */
   needsRotation: boolean;
+  /** the owner's album needs a new key (§3.8), decided here: this device removed or revoked someone, the signed roster
+   *  names someone the server no longer lists, or a signed link expired (crypto/rotationDue.ts); or the server's hint */
+  keyDue: boolean;
   seq: number;
   itemCount: number;
   createdAt: number;
@@ -135,6 +140,31 @@ export function noteSeq(s: Sodium, id: string, seq: number) {
   try { localStorage.setItem(st.name, JSON.stringify(st.m)); } catch { /* storage off: this session only */ }
 }
 
+// ---- a new key due, noted on this device (§3.8, crypto/rotationDue.ts) ----
+
+const DUE = "cf-share-due:";
+let dues: { name: string; m: DueMarks } | null = null;
+function dueStore(s: Sodium): { name: string; m: DueMarks } {
+  const name = DUE + deviceName(s);
+  if (dues?.name === name) return dues;
+  let text: string | null = null;
+  try { text = localStorage.getItem(name); } catch { /* storage off */ }
+  dues = { name, m: parseDueMarks(text) };
+  return dues;
+}
+function saveDue(st: { name: string; m: DueMarks }, m: DueMarks) {
+  st.m = m;
+  try { localStorage.setItem(st.name, JSON.stringify(m)); } catch { /* storage off: this session only */ }
+}
+/** Notes that the album needs a new key after its epoch (the owner removes a member or revokes a link here): noted
+ *  before the request goes, kept until a list shows a higher epoch, so neither a server that keeps quiet about it nor
+ *  an interrupted rotation leaves the album on the key someone still holds. */
+export function markKeyDue(s: Sodium, id: string, epoch: number) {
+  const st = dueStore(s);
+  if (!markedDue(st.m, id, epoch)) saveDue(st, { ...st.m, [id]: epoch });
+}
+const nowSec = () => Math.floor(Date.now() / 1000);
+
 // ---- loading and checking ----
 
 let list: Share[] | null = null;
@@ -197,9 +227,19 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
       email: self ? ctx.selfEmail : c?.id.email ?? srv?.email ?? "a former member", state: srv ? srv.state : "left",
     };
   });
+  const hint = !!raw.needs_rotation || !!raw.next_epoch;
+  let due = false;
+  if (raw.state === "owner") {
+    // decided here, from this device's notes and the roster it signed against what the server lists (the server's
+    // flag only adds to it); what it finds is noted, so the next roster at this epoch can't erase it
+    const st = dueStore(s);
+    const d = keyDue(st.m, { id: raw.id, kind: raw.kind, epoch: raw.epoch, hint, roster: view.roster, listedMembers: raw.members.map((m) => m.user_id), listedLinks: (raw.links ?? []).map((l) => l.id) }, nowSec());
+    if (d.changed) saveDue(st, d.marks);
+    due = d.due;
+  }
   const share: Share = {
     id: raw.id, kind: raw.kind, state: raw.state, role: roleName(view.role), canAdd: !!raw.can_add && view.role !== ROLE.view,
-    frozen: !!raw.frozen, epoch: raw.epoch, nextEpoch: raw.next_epoch ?? null, needsRotation: !!raw.needs_rotation, seq: raw.seq,
+    frozen: !!raw.frozen, epoch: raw.epoch, nextEpoch: raw.next_epoch ?? null, needsRotation: !!raw.needs_rotation, keyDue: due, seq: raw.seq,
     itemCount: raw.item_count, createdAt: raw.created_at, name, members, links: raw.links ?? [], unsigned: view.unsigned, raw, roster: view.roster,
     owner: { userId: raw.owner.user_id, email: raw.state === "owner" ? ctx.selfEmail : ownerId?.email ?? raw.owner.email, id: ownerId, compared: ownerCompared },
   };
@@ -212,10 +252,11 @@ export class ChangedKey extends Error {
 }
 
 /** A share that failed its checks: only its plain facts, so it can be declined or left. */
-function refused(raw: RawShare, problem: Share["problem"], owner: Identity | null): Share {
+function refused(s: Sodium, raw: RawShare, problem: Share["problem"], owner: Identity | null): Share {
+  const keyDue = raw.state === "owner" && (!!raw.needs_rotation || !!raw.next_epoch || markedDue(dueStore(s).m, raw.id, raw.epoch));
   return {
     id: raw.id, kind: raw.kind, state: raw.state, role: raw.state === "owner" ? "owner" : "view", canAdd: false, frozen: !!raw.frozen,
-    epoch: raw.epoch, nextEpoch: raw.next_epoch ?? null, needsRotation: !!raw.needs_rotation, seq: raw.seq, itemCount: raw.item_count,
+    epoch: raw.epoch, nextEpoch: raw.next_epoch ?? null, needsRotation: !!raw.needs_rotation, keyDue, seq: raw.seq, itemCount: raw.item_count,
     createdAt: raw.created_at, name: "", members: [], links: raw.links ?? [], unsigned: [], problem, raw,
     owner: { userId: raw.owner.user_id, email: owner?.email ?? raw.owner.email, id: owner, compared: false },
   };
@@ -252,7 +293,7 @@ export function loadShares(): Promise<Share[]> {
         fresh.set(raw.id, { epoch: raw.epoch, key: o.key });
       } catch (e) {
         if (!(e instanceof ChangedKey) && !(e instanceof RosterError)) console.warn("Cipherfilm: a shared album couldn't be opened:", e);
-        out.push(refused(raw, e instanceof ChangedKey ? "changed_key" : "unverified", e instanceof ChangedKey ? e.id : null));
+        out.push(refused(s, raw, e instanceof ChangedKey ? "changed_key" : "unverified", e instanceof ChangedKey ? e.id : null));
       }
     }
     if (kem) s.memzero(kem);
@@ -421,14 +462,17 @@ export async function renameShare(share: Share, name: string): Promise<void> {
   await loadShares();
 }
 
-/** The owner removes a member (their photos leave the album with them), then makes the new key at once. */
+/** The owner removes a member (their photos leave the album with them), then makes the new key at once. The new key
+ *  is noted as due before the removal goes (markKeyDue): it is made whatever the server says, and at the next unlock
+ *  if it can't be made now. */
 export async function removeMember(share: Share, userId: string, onProgress?: (done: number, total: number) => void): Promise<void> {
   const s = await getSodium();
   const r = nextRoster(share);
+  markKeyDue(s, share.id, share.epoch);
   await api("DELETE", `/api/shares/${share.id}/members/${userId}`, signedRoster(s, { ...r, members: r.members.filter((m) => m.userId !== userId) }));
   noteSeq(s, share.id, r.seq);
   const now = (await loadShares()).find((x) => x.id === share.id);
-  if (now && now.state === "owner" && (now.needsRotation || now.nextEpoch)) await rotate(now, onProgress);
+  if (now && now.state === "owner" && !now.problem && now.keyDue) await rotate(now, onProgress);
 }
 
 /** Stops sharing: members lose the album, their photos stay in their libraries; the album stays private. */
@@ -521,7 +565,7 @@ export async function rotate(share: Share, onProgress?: (done: number, total: nu
       if (!changedMeanwhile(e) || tries >= 2) throw e;
       const again = (await loadShares()).find((x) => x.id === share.id);
       if (!again || again.problem || again.state !== "owner") throw e;
-      if (!again.needsRotation && !again.nextEpoch) break; // another of the owner's devices made it meanwhile
+      if (!again.keyDue) break; // another of the owner's devices made it meanwhile (the epoch went up)
       sh = again;
     }
   }
@@ -530,12 +574,12 @@ export async function rotate(share: Share, onProgress?: (done: number, total: nu
   return done;
 }
 
-/** The new key for a share by its id, if one is due (a revoked album link, linkowner.ts). */
+/** The new key for a share by its id, if one is due as this device decides (keyDue: a revoked album link, linkowner.ts). */
 export async function rotateShareById(id: string, onProgress?: (done: number, total: number) => void): Promise<Rotated> {
   const sh = (await loadShares()).find((x) => x.id === id);
   if (!sh) throw new ShareError("This album isn't shared any more.");
   if (sh.problem || sh.state !== "owner") throw new ShareError("Only the album's owner can make its new key.");
-  if (!sh.needsRotation && !sh.nextEpoch) return { droppedLinks: 0, droppedRows: 0 };
+  if (!sh.keyDue) return { droppedLinks: 0, droppedRows: 0 };
   return rotate(sh, onProgress);
 }
 
@@ -543,12 +587,15 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
   const { master } = need();
   const s = await getSodium();
   if (share.state !== "owner" || !share.roster) throw new ShareError("Only the album's owner can make its new key.");
-  // links with a password in the first owner-copy form go first, each with its own roster
-  for (const l of share.links.filter((x) => oldPasswordLink(s, x))) {
+  // links with a password in the first owner-copy form go first, each with its own roster; so do links whose signed
+  // expiry has passed that the server still lists (their holders lost access: they never get the new key)
+  const signedExpired = (l: RawLink) => { const e = share.roster!.links.find((x) => x.linkId === l.id); return !!e && expired(e.expiresAt, nowSec()); };
+  for (const l of share.links.filter((x) => oldPasswordLink(s, x) || signedExpired(x))) {
     const r = nextRoster(share);
+    const olderForm = oldPasswordLink(s, l) && !signedExpired(l);
     await api("DELETE", `/api/shares/${share.id}/links/${l.id}`, signedRoster(s, { ...r, links: r.links.filter((x) => x.linkId !== l.id) }));
     noteSeq(s, share.id, r.seq);
-    done.droppedLinks++;
+    if (olderForm) done.droppedLinks++;
     const again = (await loadShares()).find((x) => x.id === share.id);
     if (!again || again.problem || again.state !== "owner") throw new ShareError("This album isn't shared any more.");
     share = again;
@@ -570,6 +617,8 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
   const signedLinks = share.links.map((l) => {
     const entry = share.roster!.links.find((x) => x.linkId === l.id);
     if (!entry || entry.hasPassword !== l.has_password || entry.expiresAt !== l.expires_at) throw new ShareError("The links of this album aren't the ones you made. Nothing was changed.");
+    // an expired link never gets the new key (revoked above; one that expired just now: next time)
+    if (expired(entry.expiresAt, nowSec())) throw new ShareError("A link of this album expired just now. Try again.");
     return { l, entry };
   });
   // the links' keys first: one that can't be opened stops the rotation before anything is sent
@@ -658,7 +707,7 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
  *  earlier one was interrupted), run one after another. Returns the albums it couldn't finish, with why. */
 export async function runRotations(onProgress?: (share: Share, done: number, total: number) => void): Promise<{ share: Share; error: string }[]> {
   const failed: { share: Share; error: string }[] = [];
-  for (const sh of (list ?? []).filter((x) => x.state === "owner" && !x.problem && (x.needsRotation || x.nextEpoch))) {
+  for (const sh of (list ?? []).filter((x) => x.state === "owner" && !x.problem && x.keyDue)) {
     try { await rotate(sh, (d, t) => onProgress?.(sh, d, t)); } catch (e) { failed.push({ share: sh, error: e instanceof Error ? e.message : "Couldn't make the album's new key." }); }
   }
   return failed;
@@ -703,6 +752,15 @@ export async function addPlanned(share: Share, plan: AddPlan, places: boolean): 
   if (!share.canAdd) throw new ShareError(share.frozen ? "Sharing is turned off on this server, so nothing can be added." : "You can view this album but not add to it.");
   const s = await getSodium();
   let sh = share;
+  // the owner's album waits for its new key (someone lost access, decided here): it is made first, so nothing new
+  // goes in under the key they still hold
+  if (sh.state === "owner" && sh.keyDue) {
+    await rotate(sh);
+    const again = shareById(sh.id);
+    if (!again || again.problem) throw new ShareError("This shared album couldn't be opened. Reload the page and try again.");
+    if (again.keyDue) throw new KeyRenewing();
+    sh = again;
+  }
   for (let tries = 0; ; tries++) {
     const key = keyOf(sh);
     const rows = plan.add.map(({ it, orig }) => ({
@@ -720,7 +778,7 @@ export async function addPlanned(share: Share, plan: AddPlan, places: boolean): 
       if (tries >= 1) throw e;
       let again = (await loadShares()).find((x) => x.id === sh.id);
       if (!again || again.problem) throw e;
-      if (due && again.state === "owner" && (again.needsRotation || again.nextEpoch)) {
+      if (due && again.state === "owner" && again.keyDue) {
         await rotate(again);
         again = shareById(sh.id);
         if (!again || again.problem) throw e;
@@ -757,7 +815,6 @@ async function rewriteShared(s: Sodium, share: Share, shared: Item, own: Item, p
 
 /** The shares whose photos this account can see. */
 const open = () => (list ?? []).filter((x) => !x.problem && (x.state === "owner" || x.state === "joined"));
-
 /** After an own photo's metadata was written here: every share holding it gets the new shared copy. */
 export async function updateSharedCopies(it: Item, meta: ItemMeta): Promise<void> {
   if (it.src || !mem.me) return;
@@ -817,16 +874,16 @@ export function forgetShares(): void {
   keys.clear();
   for (const e of items.values()) { e.sync.forget(); for (const k of e.known.values()) k.item.itemKey?.fill(0); }
   items.clear();
-  list = null; listMaster = null; loadingList = null; seqs = null;
+  list = null; listMaster = null; loadingList = null; seqs = null; dues = null;
   changed();
 }
 
 /** At sign-out: what this browser keeps over locks (the rosters' seq, the pinned contacts) goes too. */
 export function forgetShareDevice(): void {
   try {
-    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith(SEQ)) localStorage.removeItem(k); }
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith(SEQ) || k?.startsWith(DUE)) localStorage.removeItem(k); }
   } catch { /* storage off */ }
-  seqs = null;
+  seqs = null; dues = null;
   forgetDeviceContacts();
 }
 

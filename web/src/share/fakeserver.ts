@@ -55,6 +55,10 @@ export class FakeServer {
   onRotateCommit: (() => void) | null = null;
   /** answers the next PUT of items with 409 epoch_changed (another device made a new key just then) */
   refuseNextAdd = false;
+  /** a server that lies about a new key: never sets needs_rotation (the owner's device must decide on its own) */
+  quiet = false;
+  /** members a lying server leaves out of the owner's list while they stay in the share (and keep fetching) */
+  hidden = new Set<string>();
   constructor(private s: Sodium) {}
 
   add(a: Account) { this.accounts.set(a.id, a); this.published.set(a.id, a.pub); return a; }
@@ -74,7 +78,7 @@ export class FakeServer {
       id: sh.id, kind: sh.kind, owner: this.published.get(sh.owner), state: own ? "owner" : m!.state, role: own ? "add" : m!.role,
       can_add: !sh.frozen && (own || (m!.state === "joined" && m!.role === "add")), frozen: sh.frozen, epoch: sh.epoch, next_epoch: sh.next_epoch,
       seq: sh.seq, rev: 1, name_enc: sh.name_enc, key: own ? sh.owner_wrap : m!.grant, roster: sh.roster, roster_sig: sh.roster_sig,
-      members: [...sh.members].map(([uid, x]) => ({ ...this.published.get(uid)!, state: x.state, role: x.role })),
+      members: [...sh.members].filter(([uid]) => !(own && this.hidden.has(uid))).map(([uid, x]) => ({ ...this.published.get(uid)!, state: x.state, role: x.role })),
       item_count: sh.rows.size, created_at: 1, ...(own ? { needs_rotation: sh.needs_rotation, links: [] } : {}),
     };
   }
@@ -149,7 +153,7 @@ export class FakeServer {
     if ((m = rest.match(/^\/members\/([0-9a-f]{32})$/)) && method === "DELETE") {
       sh.members.delete(m[1]);
       for (const [id, r] of sh.rows) if (r.added_by === m[1]) sh.rows.delete(id);
-      sh.needs_rotation = true;
+      if (!this.quiet) sh.needs_rotation = true;
       if (owner && body) { sh.roster = body.roster; sh.roster_sig = body.roster_sig; sh.seq = decodeRoster(unb64(this.s, body.roster)).seq; }
       return json(204);
     }

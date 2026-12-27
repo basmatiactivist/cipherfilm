@@ -426,7 +426,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
   const addedBy = useMemo(() => { const m = new Map<string, number>(); for (const i of p.items) if (i.addedBy) m.set(i.addedBy, (m.get(i.addedBy) ?? 0) + 1); return m; }, [p.items]);
   const [rotating, setRotating] = useState("");
   const [rotError, setRotError] = useState("");
-  const pending = owner && (share.needsRotation || share.nextEpoch);
+  const pending = owner && share.keyDue;
   return (
     <Dialog title={comparing ? "Verify encryption" : owner ? "People" : "In this album"} icon={comparing ? "shield" : undefined} cols={owner && !comparing} class={comparing ? "verifydlg" : undefined} onClose={p.onClose}>
       {comparing ? (

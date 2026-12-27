@@ -56,7 +56,8 @@ export function useShares(): { shares: Share[] | null; error: string; reload: ()
 
 // ---- dialogs ----
 
-export function Dialog(p: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
+/** A sharing dialog: a centred dialog on a desktop (cols: two columns side by side), a sheet from the bottom on a phone. */
+export function Dialog(p: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean; cols?: boolean }) {
   const dlg = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -64,7 +65,7 @@ export function Dialog(p: { title: string; onClose: () => void; children: Compon
     return () => setTimeout(() => { if (opener?.isConnected) opener.focus(); });
   }, []);
   return (
-    <dialog ref={dlg} class={"helpdlg sharedlg" + (p.wide ? " wide" : "")} aria-label={p.title} onCancel={(e) => { e.preventDefault(); p.onClose(); }}>
+    <dialog ref={dlg} class={"helpdlg sharedlg sheet" + (p.wide ? " wide" : p.cols ? " cols" : "")} aria-label={p.title} onCancel={(e) => { e.preventDefault(); p.onClose(); }}>
       <div class="helphead"><h2><Icon name="users" />{p.title}</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
       {p.children}
     </dialog>
@@ -435,7 +436,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
   const [rotError, setRotError] = useState("");
   const pending = owner && (share.needsRotation || share.nextEpoch);
   return (
-    <Dialog title={owner ? "People" : "In this album"} onClose={p.onClose}>
+    <Dialog title={owner ? "People" : "In this album"} cols={owner && !comparing} onClose={p.onClose}>
       {comparing ? (
         <SafetyCode id={comparing.id} changed={comparing.changed} onDone={(ok) => { setComparing(null); if (ok) void loadShares(); }} />
       ) : (
@@ -448,14 +449,22 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
               <button class="btn small" disabled={!!rotating} onClick={async () => { setRotError(""); setRotating("Making the new key…"); try { const r = await rotate(share, (d, t) => setRotating(`Making the new key: ${d} of ${t}…`)); if (r.droppedLinks) p.setNote(`The album has a new key. ${plural(r.droppedLinks, "link with a password")} made by an older version had to be revoked; make ${r.droppedLinks === 1 ? "it" : "them"} again if needed.`); else if (r.droppedRows) p.setNote(`The album has a new key. ${plural(r.droppedRows, "photo")} that couldn't be opened ${r.droppedRows === 1 ? "was" : "were"} taken out of it.`); } catch (e) { setRotError(msg(e)); } finally { setRotating(""); } }}>Make the new key</button>
             </div>
           )}
+          <div class={owner ? "sharecols" : undefined}>
+          <section class="colmain" aria-label="People in this album">
           <ul class="people">
             <OwnerRow share={share} onCompare={() => setComparing({ id: share.owner.id!, changed: false })} setNote={p.setNote} onLeft={() => { p.onClose(); p.onLeft?.(); }} />
             {share.members.map((m) => <MemberRow key={m.userId} share={share} m={m} added={addedBy.get(m.userId) ?? 0} onCompare={(id, changed) => setComparing({ id, changed })} onChanged={() => {}} setNote={p.setNote} onLeft={() => { p.onClose(); p.onLeft?.(); }} />)}
           </ul>
           {share.unsigned.length > 0 && <p class="warning small">The server lists {plural(share.unsigned.length, "account")} as {share.unsigned.length === 1 ? "a member" : "members"} that the owner never added. {share.unsigned.length === 1 ? "It gets" : "They get"} nothing from this device.</p>}
-          {owner && !share.frozen && !pending && (<><h3>Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} /></>)}
-          {owner && share.frozen && <p class="small">Sharing is turned off on this server, so no one can be invited.</p>}
-          {owner && linksPanel && share.kind === "album" && linksPanel(share, () => {})}
+          </section>
+          {owner && (
+            <section class="colside" aria-label="Invite and links">
+              {!share.frozen && !pending && (<><h3><Icon name="user" size={18} />Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} /></>)}
+              {share.frozen && <p class="small">Sharing is turned off on this server, so no one can be invited.</p>}
+              {linksPanel && share.kind === "album" && linksPanel(share, () => {})}
+            </section>
+          )}
+          </div>
         </>
       )}
     </Dialog>

@@ -254,7 +254,7 @@ The timeline is a windowed justified-row grid: rows are scaled so every photo ke
 
 Spacing rhythm is 4/8/12/16/20/24 with 44px as the minimum touch target.
 
-Responsive (max 860px): the sidebar becomes a fixed bottom tab bar (62px plus safe area) with stacked icon and 0.75rem label; storage card, sidebar head and separators hide; top bar brand name and Upload label hide; drop tray and scrubber hide; lightbox info panel becomes an overlay. At 600px, button labels collapse to icons and admin rows stack.
+Responsive (max 860px): the sidebar becomes a fixed bottom tab bar (64px plus safe area) of four destinations and More, each a stacked icon and 0.75rem label; storage card, sidebar head and separators hide; top bar brand name and Upload label hide; drop tray and scrubber hide; lightbox info panel becomes an overlay; share dialogs drop to one column. At 600px, button labels collapse to icons, admin rows stack and dialogs become full-width bottom sheets.
 
 Admin is a separate area: the same sidebar slot holds its own navigation (Users, Reports, Storage, Defaults, Server, Activity).
 
@@ -295,8 +295,13 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 ### Navigation
 - **Sidebar item:** 44px, 6px radius, muted semibold text and 22px icon; hover deep paper; current page uses Teal Wash fill with teal-ink text. Items: Timeline, Favorites, Albums, People (only when the Android app has indexed faces), Map (unless the server turned the map off), Archive, Locked folder, Trash. Storage card at the bottom: bordered 8px card, lock icon with "Private to you", and a 5px teal meter.
 - **Top bar:** brand (mark plus serif name), search (names, dates, places, cameras, albums, people, the text in photos and what is in a photo once the Android app has indexed it; filters show as removable chips above the results), Upload, the notices bell (security and sharing notices, with a count of unread ones), avatar button (40px circle, teal ring on hover or open) opening a 280px menu with Account, Duplicates and similar, Admin (admins), Lock, Keyboard shortcuts, Report a problem, Sign out.
-- **Phones:** the sidebar becomes a bottom tab bar with the same current-state treatment.
+- **Phones:** the sidebar becomes a bottom tab bar of the four first-ranked destinations (library: Timeline, Albums, Map, Favorites; admin: Users, Reports, Activity, Server) plus More; with five or fewer destinations all of them show and there is no More. Each item is a 56 by 30 icon pill over an ellipsised 0.75rem label, the whole item at least 44px; the current destination fills the pill with Teal Wash and turns the label teal-ink. More (three dots) opens a bottom sheet listing the rest in sidebar order with the storage card at its foot; More itself takes the current state when the page shown is one of those. The sheet closes itself when the window grows past 860px. Albums is also current on a shared album's page.
 - **Admin:** own sidebar items Users, Reports, Storage, Defaults, Server, Activity.
+
+### Dialogs and Sheets
+- Paper dialog, 1px strong-sand border, 8px radius, 24px side padding, a header row of serif title with its 24px icon and a 44px close button. Widths: 560px for help and forms, 640px for sharing, 940px for the two-column share dialogs (People with the owner's invite form, an album's links): the list on the left (1.15fr), the actions on the right (min 300px) after a 1px rule, each side headed by a bold body-size label with a teal 18px icon. Under 860px the columns stack with a rule between them.
+- Phones (max 600px): every sharing dialog is a bottom sheet: full width, top corners 8px, top border only, safe-area bottom padding, a sticky 56px header with a rule under it; full-size buttons in a row share the width. It rises over `motion.medium` unless reduced motion is on.
+- An open Block or Report form in a people list takes the row's full width (under the avatar too) and the row's actions move under it. On wider dialogs the report reasons sit in two columns.
 
 ### Timeline Tiles
 - 3px radius, deep paper placeholder, 12% ink hover veil. Selected tile gets a 4px inset teal outline and a 26px check dot (teal when on). Video tiles carry a 26px dark disc badge (lower left); favorites a filled heart in the same disc (lower right). Unverifiable items show a brick-wash "Couldn't be verified" tile and are never rendered.
@@ -311,7 +316,7 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
   sign-in, sign-in passkeys, recovery key, password, reload, devices, sharing); About; Delete account last. Each device and its last upload is listed once, under Devices.
 
 ### Lightbox
-- Full-screen black dialog. Top row of 44px icon-only buttons (back, favorite, info, download, trash or restore) with the file name and "n of m" beside them; 44px translucent circular prev/next; filmstrip of 52px thumbnails (4px radius, white border on current); info panel 340px in paper and ink (overlay on phones) showing date, file, size, camera, location and the people in the photo.
+- Full-screen black dialog. Top row of 44px icon-only buttons (back, favorite, info, share, edit, download, trash or restore) with the file name and "n of m" beside them (on phones under 480px with six or more buttons, the name drops to its own line under them); Share opens a menu (Share by link…, Add to shared album…) and is left out in the trash, the locked folder and when sharing is off. A link to one photo or video opens in this viewer with the mark in place of back, the link's name and expiry as the title, and no prev/next or filmstrip; 44px translucent circular prev/next; filmstrip of 52px thumbnails (4px radius, white border on current); info panel 340px in paper and ink (overlay on phones) showing date, file, size, camera, location and the people in the photo.
 
 ### Loading Badge
 - One design on both clients (`web/src/loader.tsx`, `mobile/src/Loader.tsx`),

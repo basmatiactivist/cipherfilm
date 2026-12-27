@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { Fragment, type ComponentChildren } from "preact";
+import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
 import { Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile } from "./items";
 import { archived, mainGrid, splitLocked, type Folder } from "./edit/folders";
@@ -72,12 +74,74 @@ const readDragIds = (e: DragEvent): string[] => {
   } catch { return []; }
 };
 
-function NavItem(p: { icon: IconName; label: string; current: boolean; onClick: () => void; badge?: number }) {
+function NavItem(p: { icon: IconName; label: string; current: boolean; onClick: () => void; badge?: number; extra?: boolean }) {
   return (
-    <button class="navitem" aria-current={p.current ? "page" : undefined} onClick={p.onClick}>
-      <Icon name={p.icon} size={22} />
+    <button class={"navitem" + (p.extra ? " navx" : "")} aria-current={p.current ? "page" : undefined} onClick={p.onClick}>
+      <span class="navicon"><Icon name={p.icon} size={22} /></span>
       <span class="navlabel">{p.label}{p.badge ? ` (${p.badge})` : ""}</span>
     </button>
+  );
+}
+
+/** A place in the navigation; rank: how often people go there (navsplit.ts picks the phone's bottom bar by it). */
+interface Place extends NavEntry { icon: IconName; label: string; current: boolean; go: () => void; badge?: number; sep?: boolean }
+
+/** The sections: the sidebar on a desktop shows all; a phone's bottom bar shows four and More, which opens a sheet
+ *  with the rest (and the storage line the sidebar has). */
+function Places(p: { places: Place[]; foot?: ComponentChildren }) {
+  const { more } = splitNav(p.places);
+  const extra = new Set(more.map((x) => x.key));
+  const [sheet, setSheet] = useState(false);
+  const here = currentInMore(more);
+  return (
+    <>
+      {p.places.map((x) => (
+        <Fragment key={x.key}>
+          {x.sep && <div class="navsep" />}
+          <NavItem icon={x.icon} label={x.label} badge={x.badge} current={x.current} extra={extra.has(x.key)} onClick={x.go} />
+        </Fragment>
+      ))}
+      {more.length > 0 && (
+        <button class={"navitem navmore" + (here ? " here" : "")} aria-haspopup="dialog" aria-expanded={sheet} aria-label={here ? `More, now ${here.label}` : "More"} onClick={() => setSheet(true)}>
+          <span class="navicon"><Icon name="more" size={22} /></span>
+          <span class="navlabel">More</span>
+        </button>
+      )}
+      {sheet && <MoreSheet places={more} foot={p.foot} onClose={() => setSheet(false)} />}
+    </>
+  );
+}
+
+function MoreSheet(p: { places: Place[]; foot?: ComponentChildren; onClose: () => void }) {
+  const dlg = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dlg.current!.showModal();
+    // a wider window has no bottom bar: the sheet goes with it
+    const mq = matchMedia("(min-width: 861px)");
+    const wide = () => { if (mq.matches) p.onClose(); };
+    mq.addEventListener("change", wide);
+    return () => { mq.removeEventListener("change", wide); setTimeout(() => { if (opener?.isConnected) opener.focus(); }); };
+  }, []);
+  return (
+    <dialog ref={dlg} class="helpdlg sheet navsheet" aria-labelledby="more-h" onCancel={(e) => { e.preventDefault(); p.onClose(); }}
+      onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
+      <div class="helphead"><h2 id="more-h">More</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
+      <nav aria-label="More sections">
+        <ul class="sheetnav">
+          {p.places.map((x) => (
+            <li key={x.key}>
+              <button class="navitem" aria-current={x.current ? "page" : undefined} onClick={() => { p.onClose(); x.go(); }}>
+                <span class="navicon"><Icon name={x.icon} size={22} /></span>
+                <span class="navlabel">{x.label}</span>
+                {x.badge ? <span class="navbadge" aria-label={`${x.badge} items`}>{x.badge}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {p.foot}
+    </dialog>
   );
 }
 
@@ -482,6 +546,13 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const libraryView = page.n === "timeline" || page.n === "favorites" || page.n === "archive" || page.n === "locked" || page.n === "albums" || page.n === "album" || page.n === "people" || page.n === "person" || page.n === "map" || page.n === "trash" || page.n === "trip";
   const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", reports: "Reports", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
   const pct = usage && !usage.unlimited && usage.quota_bytes ? Math.min(100, Math.round((usage.used_bytes / usage.quota_bytes) * 100)) : 0;
+  const storeCard = usage && (
+    <div class="storecard" role="img" aria-label={usage.unlimited ? `${fmtGB(usage.used_bytes)} used` : `${fmtGB(usage.used_bytes)} of ${fmtGB(usage.quota_bytes)} used`}>
+      <div class="lockline"><Icon name="lock" size={16} />Private to you</div>
+      {!usage.unlimited && <div class="meterbar"><div style={{ width: `${pct}%` }} /></div>}
+      <span>{fmtGB(usage.used_bytes)}{usage.unlimited ? " used" : ` of ${fmtGB(usage.quota_bytes)}`}</span>
+    </div>
+  );
 
   // the library is filtered 150 ms after typing stops, not on every key: matching a big library takes a moment.
   // Clearing the box shows everything again at once.
@@ -812,37 +883,26 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
       <div class="body">
         <nav class="side" aria-label="Sections">
-          {adminPage ? (
-            <>
-              <div class="sidehead">Administration</div>
-              <NavItem icon="users" label="Users" current={adminSection === "users"} onClick={() => setAdminSection("users")} />
-              <NavItem icon="flag" label="Reports" current={adminSection === "reports"} onClick={() => setAdminSection("reports")} />
-              <NavItem icon="upload" label="Storage" current={adminSection === "storage"} onClick={() => setAdminSection("storage")} />
-              <NavItem icon="cloud" label="Defaults" current={adminSection === "defaults"} onClick={() => setAdminSection("defaults")} />
-              <NavItem icon="home" label="Server" current={adminSection === "server"} onClick={() => setAdminSection("server")} />
-              <NavItem icon="restore" label="Activity" current={adminSection === "activity"} onClick={() => setAdminSection("activity")} />
-              <div class="navsep" />
-              <NavItem icon="back" label="Back to library" current={false} onClick={() => go({ n: "timeline" })} />
-            </>
-          ) : (
-            <>
-              <NavItem icon="photos" label="Timeline" current={page.n === "timeline" || page.n === "recap"} onClick={() => go({ n: "timeline" })} />
-              <NavItem icon="heart" label="Favorites" current={page.n === "favorites"} onClick={() => go({ n: "favorites" })} />
-              <NavItem icon="albums" label="Albums" current={page.n === "albums" || page.n === "album" || page.n === "trip"} onClick={() => go({ n: "albums" })} />
-              {(hasIndex() || page.n === "people" || page.n === "person") && <NavItem icon="users" label="People" current={page.n === "people" || page.n === "person"} onClick={() => go({ n: "people" })} />}
-              {mem.me?.map && <NavItem icon="map" label="Map" current={page.n === "map"} onClick={() => go({ n: "map" })} />}
-              <NavItem icon="archive" label="Archive" current={page.n === "archive"} onClick={() => go({ n: "archive" })} />
-              <NavItem icon="lock" label="Locked folder" current={page.n === "locked"} onClick={() => go({ n: "locked" })} />
-              <NavItem icon="trash" label="Trash" badge={trash && trash.length > 0 ? trash.length : undefined} current={page.n === "trash"} onClick={() => { go({ n: "trash" }); refreshTrash(); }} />
-            </>
-          )}
-          {usage && (
-            <div class="storecard" role="img" aria-label={usage.unlimited ? `${fmtGB(usage.used_bytes)} used` : `${fmtGB(usage.used_bytes)} of ${fmtGB(usage.quota_bytes)} used`}>
-              <div class="lockline"><Icon name="lock" size={16} />Private to you</div>
-              {!usage.unlimited && <div class="meterbar"><div style={{ width: `${pct}%` }} /></div>}
-              <span>{fmtGB(usage.used_bytes)}{usage.unlimited ? " used" : ` of ${fmtGB(usage.quota_bytes)}`}</span>
-            </div>
-          )}
+          {adminPage && <div class="sidehead">Administration</div>}
+          <Places key={adminPage ? "admin" : "library"} foot={storeCard} places={adminPage ? [
+            { key: "users", rank: 1, icon: "users", label: "Users", current: adminSection === "users", go: () => setAdminSection("users") },
+            { key: "reports", rank: 2, icon: "flag", label: "Reports", current: adminSection === "reports", go: () => setAdminSection("reports") },
+            { key: "storage", rank: 5, icon: "upload", label: "Storage", current: adminSection === "storage", go: () => setAdminSection("storage") },
+            { key: "defaults", rank: 6, icon: "cloud", label: "Defaults", current: adminSection === "defaults", go: () => setAdminSection("defaults") },
+            { key: "server", rank: 4, icon: "home", label: "Server", current: adminSection === "server", go: () => setAdminSection("server") },
+            { key: "activity", rank: 3, icon: "restore", label: "Activity", current: adminSection === "activity", go: () => setAdminSection("activity") },
+            { key: "back", rank: 7, icon: "back", label: "Back to library", current: false, go: () => go({ n: "timeline" }), sep: true },
+          ] : ([
+            { key: "timeline", rank: 1, icon: "photos", label: "Timeline", current: page.n === "timeline" || page.n === "recap", go: () => go({ n: "timeline" }) },
+            { key: "favorites", rank: 4, icon: "heart", label: "Favorites", current: page.n === "favorites", go: () => go({ n: "favorites" }) },
+            { key: "albums", rank: 2, icon: "albums", label: "Albums", current: page.n === "albums" || page.n === "album" || page.n === "trip" || page.n === "shared", go: () => go({ n: "albums" }) },
+            (hasIndex() || page.n === "people" || page.n === "person") && { key: "people", rank: 5, icon: "users", label: "People", current: page.n === "people" || page.n === "person", go: () => go({ n: "people" }) },
+            mem.me?.map && { key: "map", rank: 3, icon: "map", label: "Map", current: page.n === "map", go: () => go({ n: "map" }) },
+            { key: "archive", rank: 6, icon: "archive", label: "Archive", current: page.n === "archive", go: () => go({ n: "archive" }) },
+            { key: "locked", rank: 7, icon: "lock", label: "Locked folder", current: page.n === "locked", go: () => go({ n: "locked" }) },
+            { key: "trash", rank: 8, icon: "trash", label: "Trash", badge: trash && trash.length > 0 ? trash.length : undefined, current: page.n === "trash", go: () => { go({ n: "trash" }); refreshTrash(); } },
+          ] as (Place | false | undefined)[]).filter((x): x is Place => !!x)} />
+          {storeCard}
         </nav>
 
         <main id="main" tabIndex={-1} class="content">

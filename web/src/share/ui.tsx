@@ -1,7 +1,8 @@
 // Shared albums on screen (docs/SHARING.md §3, §7.2): invitations, the albums others share with this account, a shared
 // album's page (its photos, adding, leaving, the owner's people panel), Verify encryption (verify.tsx), and the question before
 // photos go in (places off by default, §3.6). The store is shares.ts; the people's keys are pinned in contacts.ts.
-// Links (WP5) plug in through setLinksPanel: the owner's people panel shows them in their own section.
+// Links (WP5) plug in through setLinksPanel: the owner's Share dialog (PeoplePanel) shows them in their own section, so
+// a shared album has one Share dialog for its people and its links.
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
@@ -219,44 +220,42 @@ export const addTargets = (shares: Share[] | null): Share[] =>
   (shares ?? []).filter((s) => s.kind === "album" && !s.problem && s.canAdd && (s.state === "owner" || s.state === "joined"))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-/** "Add to shared album…" from the viewer: a shared album to add to, or one of the own albums that isn't shared yet
- *  (then the whole album is shared, and people are invited next). */
-export function ShareTargetDialog(p: { shares: Share[] | null; albums: { id: string; name: string }[]; onShared: (s: Share) => void; onAlbum: (a: { id: string; name: string }) => void; onClose: () => void }) {
+/** Where photos can go from the Share dialog (share/sharedlg.tsx): a shared album to add to, or one of the own albums
+ *  that isn't shared yet (then the whole album is shared, and people are invited next). */
+export function ShareTargets(p: { shares: Share[] | null; albums: { id: string; name: string }[]; onShared: (s: Share) => void; onAlbum: (a: { id: string; name: string }) => void }) {
   const targets = addTargets(p.shares);
   const shared = new Set((p.shares ?? []).map((s) => s.id));
   const own = p.albums.filter((a) => !shared.has(a.id)).sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <Dialog title="Add to shared album" onClose={p.onClose}>
-      <div class="targets">
-        <section aria-labelledby="tg-shared">
-          <h3 id="tg-shared">Shared albums</h3>
-          {targets.length === 0 ? <p class="small">No shared albums you can add to yet.</p> : (
-            <ul class="targetlist">
-              {targets.map((s) => (
-                <li key={s.id}><button class="target" onClick={() => p.onShared(s)}>
-                  <Icon name="users" size={20} />
-                  <span class="tmain"><strong dir="auto">{s.name}</strong><span class="small">{s.state === "owner" ? `Yours · ${plural(s.members.filter((m) => m.state === "joined").length, "person", "people")}` : <>Shared by <span class="email">{s.owner.email}</span></>}</span></span>
-                </button></li>
-              ))}
-            </ul>
-          )}
-        </section>
-        {own.length > 0 && (
-          <section aria-labelledby="tg-own">
-            <h3 id="tg-own">Share one of your albums</h3>
-            <p class="small">The album and everything in it is shared, then you choose whom to invite.</p>
-            <ul class="targetlist">
-              {own.map((a) => (
-                <li key={a.id}><button class="target" onClick={() => p.onAlbum(a)}>
-                  <Icon name="albums" size={20} />
-                  <span class="tmain"><strong dir="auto">{a.name}</strong></span>
-                </button></li>
-              ))}
-            </ul>
-          </section>
+    <div class="targets">
+      <section aria-labelledby="tg-shared">
+        <h4 id="tg-shared">Shared albums</h4>
+        {targets.length === 0 ? <p class="small">No shared albums you can add to yet.</p> : (
+          <ul class="targetlist">
+            {targets.map((s) => (
+              <li key={s.id}><button class="target" onClick={() => p.onShared(s)}>
+                <Icon name="users" size={20} />
+                <span class="tmain"><strong dir="auto">{s.name}</strong><span class="small">{s.state === "owner" ? `Yours · ${plural(s.members.filter((m) => m.state === "joined").length, "person", "people")}` : <>Shared by <span class="email">{s.owner.email}</span></>}</span></span>
+              </button></li>
+            ))}
+          </ul>
         )}
-      </div>
-    </Dialog>
+      </section>
+      {own.length > 0 && (
+        <section aria-labelledby="tg-own">
+          <h4 id="tg-own">Share one of your albums</h4>
+          <p class="small">The album and everything in it is shared, then you choose whom to invite.</p>
+          <ul class="targetlist">
+            {own.map((a) => (
+              <li key={a.id}><button class="target" onClick={() => p.onAlbum(a)}>
+                <Icon name="albums" size={20} />
+                <span class="tmain"><strong dir="auto">{a.name}</strong></span>
+              </button></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -441,7 +440,8 @@ function OwnerRow(p: { share: Share; onCompare: () => void; setNote: (t: string)
   );
 }
 
-/** The people of a shared album: the owner invites, changes roles and removes; a member sees who is in it. */
+/** The people of a shared album: the owner invites, changes roles and removes, and makes links (the album's one Share
+ *  dialog, "Share…" on its page); a member sees who is in it. */
 export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => void; setNote: (t: string) => void; onLeft?: () => void; invite?: boolean }) {
   const [comparing, setComparing] = useState<{ id: Identity; changed: boolean } | null>(null);
   const [, tick] = useState(0);
@@ -453,7 +453,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
   const [rotError, setRotError] = useState("");
   const pending = owner && share.keyDue;
   return (
-    <Dialog title={comparing ? "Verify encryption" : owner ? "People" : share.kind === "partner" ? "Who sees this library" : "In this album"} icon={comparing ? "shield" : undefined} cols={owner && !comparing} class={comparing ? "verifydlg" : undefined} onClose={p.onClose}>
+    <Dialog title={comparing ? "Verify encryption" : owner ? (share.kind === "album" ? `Share “${share.name}”` : "People") : share.kind === "partner" ? "Who sees this library" : "In this album"} icon={comparing ? "shield" : undefined} cols={owner && !comparing} class={comparing ? "verifydlg" : undefined} onClose={p.onClose}>
       {comparing ? (
         <VerifyPanel id={comparing.id} email={comparing.id.email} onVerified={() => { void loadShares(); }} onClose={() => setComparing(null)} />
       ) : (
@@ -615,7 +615,7 @@ export function SharedAlbum(p: SharedAlbumProps) {
               <p class="hint">{plural(missing.length, "photo")} of your album {missing.length === 1 ? "isn't" : "aren't"} shared yet. <button class="link" onClick={() => setAdding({ items: missing })}>Review and add</button></p>
             )}
             <div class="row">
-              <button class="btn secondary small" onClick={() => setPeople(true)}><Icon name="users" size={18} />{owner ? "People" : "Who's in it"}</button>
+              <button class="btn secondary small" onClick={() => setPeople(true)}><Icon name={owner && !partner ? "share" : "users"} size={18} />{owner ? (partner ? "People" : "Share…") : "Who's in it"}</button>
               <AlbumComments share={share} setNote={p.setNote} Dialog={Dialog} />
               {share.canAdd && <button class="btn small" onClick={() => setPicking(true)}><Icon name="plus" size={18} />Add from library</button>}
               {share.canAdd && <button class="btn secondary small" onClick={() => setAdding({ uploads: true })}><Icon name="upload" size={18} />Upload</button>}
@@ -686,35 +686,14 @@ export function SharedAlbum(p: SharedAlbumProps) {
   );
 }
 
-/** "Share…" on an own album that isn't shared yet: makes the share and adds what the album holds (places off by
- *  default, as asked), then opens the people panel. */
-/** Makes the share of an own album and adds what the album holds as planned (AddDialog); a video left out leaves the
- *  album, since the album and the share are one list. */
+/** Makes the share of an own album and adds what the album holds as planned (AddDialog, places off by default); a
+ *  video left out leaves the album, since the album and the share are one list. Invite people in the Share dialog
+ *  (share/sharedlg.tsx) ends here, then the album's Share dialog opens for the first invitation. */
 export async function shareAlbumNow(album: { id: string; name: string }, plan?: AddPlan, places = false): Promise<Share> {
   const sh = await createShare(album);
   if (plan?.add.length) await addPlanned(sh, plan, places);
   for (const v of plan?.leftOut ?? []) await removeFromAlbum(album.id, v.id).catch(() => {});
   return sh;
-}
-
-export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds: string[] }; library: Item[]; onShared: (s: Share) => void; setError: (t: string) => void }) {
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const inAlbum = useMemo(() => { const ids = new Set(p.album.itemIds); return p.library.filter((i) => ids.has(i.id)); }, [p.album, p.library]);
-  const start = async (plan?: AddPlan, places = false) => {
-    setBusy(true);
-    try {
-      p.onShared(await shareAlbumNow(p.album, plan, places));
-    } catch (e) { p.setError(msg(e)); } finally { setBusy(false); setAsking(false); }
-  };
-  const draft = useMemo<Share>(() => ({ id: p.album.id, name: p.album.name } as Share), [p.album]);
-  if (!sharingOn()) return null;
-  return (
-    <>
-      <button class="btn secondary small" disabled={busy} onClick={() => { if (inAlbum.length) setAsking(true); else void start(); }}><Icon name="users" size={18} />{busy ? "Sharing…" : "Share…"}</button>
-      {asking && <AddDialog share={draft} items={inAlbum} sharing onClose={() => setAsking(false)} onDone={async ({ plan, places }) => { await start(plan, places); }} />}
-    </>
-  );
 }
 
 /** The server's copy of this account's signing key isn't the one its devices make (sigkey.ts): said on the albums

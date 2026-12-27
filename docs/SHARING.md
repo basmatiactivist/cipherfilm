@@ -428,7 +428,12 @@ library's selection ("Add to album" lists shared albums too).
 albums and those joined with the right to add (never a view-only one, an open invitation, a share that didn't check
 out, or a frozen one), and the own albums not shared yet: picking one puts the photo in it and starts sharing the whole
 album (web: the add dialog, then the album's people; Android: the album's People screen). Android's Share keeps "Send a
-copy…" to another app. In a shared album's viewer Share stays as it was: only the owner makes links, and a photo of
+copy…" to another app. On the web both ways are one dialog: the viewer's Share button, and Share… under the
+selection's More, open it with "Add to a shared album" (the same list, for every photo picked) beside "Share by link"
+(a selection link). An album has one Share… too (its page and its context menu): one not shared yet gets a dialog with
+"Invite someone" (Invite people… shares the album first, after the places question, then opens its Share dialog with
+the invitation form) and its links; a shared album's owner gets its people, the invite form and its links in one
+dialog, titled the same ("Share “album”"). Members keep "Who's in it". In a shared album's viewer Share stays as it was: only the owner makes links, and a photo of
 someone else's can't be re-shared.
 
 For each item: unwrap the item key, make the item key wrap under the current `K_S`, the shared metadata (§3.6), and
@@ -976,7 +981,7 @@ All binary encoders are byte-exact and covered by the vectors (§13.2).
    per share (`?since`, `reset` on epoch change), dropped at lock and sign-out like albums.
 3. **Share dialog** on an album: members with their states and "Verify encryption", "Invite by e-mail", remove,
    links (make with expiry and optional password, copy, revoke), "Stop sharing". Selection links from the library's
-   selection bar ("Share link").
+   selection bar (More › Share…, the same dialog as the viewer's Share, §3.4).
 4. **Item sources:** the grid, lightbox, player, download and Service Worker key hand-off take a source that says how
    to get a photo's key, metadata and file URLs: the library (today) or a share (key via `K_S`, shared metadata,
    `/api/shares/{id}/…` paths) or a link (`/api/link/…` with `X-CF-Link`). Thumbnails of shares are cached in the
@@ -1356,7 +1361,8 @@ Deviations and limits:
   a valid statement with another key ("changed") is covered by the unit tests, as the e2e can't sign one.
 - Rotation and links with a password: settled in WP5 (a password link's owner copy holds `f ‖ K_L`, §4.2); the
   rotation takes every link's key from `ownerLinkKey` (integration, below).
-- Links in the owner's people panel: `share/ui.tsx` shows `AlbumLinksPanel` (links.tsx, loaded lazily) there.
+- Links in the owner's people panel: `share/ui.tsx` shows `AlbumLinksPanel` (links.tsx, loaded lazily) there. Since
+  the one-Share change, `share/sharedlg.tsx` holds the Share dialogs of an album not shared yet and of photos.
 
 **WP5 — Web: links and the link page**
 Files: `web/src/crypto/link.ts` (from WP2), `web/src/share/linkview.tsx`, `web/src/main.tsx` (`/s` route before

@@ -70,7 +70,7 @@ export function Duplicates(p: { items: Item[] | null; retention: number; onTrash
         <ul class="dupchecks small">
           <li>{found.checked === 0 ? "There is nothing in your library to check yet." : found.checked === 1 ? "Checked 1 photo or video for exact copies." : `Checked all ${found.checked} photos and videos for exact copies.`}</li>
           {similar === "off" ? (
-            <li>Similar photos (bursts, near-identical shots) were not checked: that needs search. Turn it on in the Android app, under Search and people; this browser then uses what the app found.</li>
+            <li>Similar photos weren't checked: turn on Search and people in the Android app first.</li>
           ) : similar === "partial" ? (
             <li>{found.indexed} of {found.images} photos are indexed, so only those were checked for similar photos. The Android app indexes the rest while search is on there.</li>
           ) : similar === "complete" ? (

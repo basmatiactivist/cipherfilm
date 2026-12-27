@@ -151,7 +151,7 @@ export function VerifyPanel(p: { id: Identity | null; email: string; why?: "bad"
                     {scan.state !== "camera" && <button class="btn secondary" onClick={() => setScan({ state: "camera" })}><Icon name="qr" size={18} />Scan their code</button>}
                   </>
                 ) : (
-                  <p>Let <span class="email">{p.email}</span> scan this code with their phone. This browser can't scan codes itself; compare the number below instead.</p>
+                  <p>Let <span class="email">{p.email}</span> scan this code with their phone. Or compare the number below.</p>
                 )}
                 {scan.state === "result" && <ScanNote result={scan.result} email={p.email} />}
               </div>

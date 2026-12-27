@@ -240,9 +240,9 @@ function MemoriesPanel() {
   return (
     <Acc icon="photos" title="Memories" sub={on ? "On in this browser" : "Off in this browser"}>
       <label class="check"><input type="checkbox" checked={on} onChange={(e) => setMemoriesOn((e.target as HTMLInputElement).checked)} /> Show “On this day”, year recaps and trips</label>
-      <p class="hint">Photos from around today's date in earlier years, a look back at each year, and trips suggested in Albums. Worked out in this browser from the encrypted dates and places; the server learns nothing about it unless you save a trip as an album.</p>
+      <p class="hint">This day in earlier years, each year in review, and trips in Albums. Worked out in this browser; the server learns nothing.</p>
       <h3>Custom reviews</h3>
-      <p class="hint">A search you save, played as a story daily, weekly or monthly, with other photos each time. Shared by your devices, encrypted so the server can't read it.</p>
+      <p class="hint">A saved search played as a story, daily, weekly or monthly. Encrypted, like your photos.</p>
       <div class="row"><button class="btn secondary" onClick={openReviewsMenu}>Custom reviews…</button></div>
     </Acc>
   );
@@ -962,7 +962,7 @@ function SharingPanel({ open }: { open?: boolean }) {
         </div>
       )}
       {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
-      <p>Your sharing fingerprint. To be sure who you share with, open Verify encryption next to a person and scan their code or compare the number together.</p>
+      <p>Your sharing fingerprint. To check someone's, use Verify encryption next to them in an album.</p>
       <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
       <BlockedList />
       <h3>People you share with</h3>

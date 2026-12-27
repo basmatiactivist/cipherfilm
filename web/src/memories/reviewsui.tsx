@@ -65,7 +65,7 @@ export function ReviewsDialog(p: { doc: ReviewDoc | null; error: string; start?:
   }, []);
   const close = () => (edit && p.start === undefined ? setEdit(null) : p.onClose());
   return (
-    <dialog ref={dlg} class="helpdlg reviewsdlg" aria-labelledby="reviews-title" onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
+    <dialog ref={dlg} class="helpdlg reviewsdlg sheet" aria-labelledby="reviews-title" onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
       <div class="helphead">
         <h2 id="reviews-title"><Icon name="photos" />{edit ? (edit.id ? "Edit review" : "New review") : "Custom reviews"}</h2>
         <button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button>
@@ -81,7 +81,7 @@ function List(p: { doc: ReviewDoc | null; error: string; onEdit: (r: Review) => 
   const now = new Date();
   return (
     <>
-      <p class="small">A search you save, played as a story like the year in review: daily, weekly or monthly, with other photos each time. Worked out in this browser; the server keeps it encrypted and can't read it.</p>
+      <p class="small">A saved search played as a story, daily, weekly or monthly. Worked out in this browser; the server can't read it.</p>
       {p.doc.reviews.length === 0 ? <p>No reviews yet.</p> : (
         <ul class="reviewlist">
           {ordered(p.doc, now).map((r) => (

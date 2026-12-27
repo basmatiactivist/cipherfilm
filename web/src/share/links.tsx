@@ -78,7 +78,7 @@ export function LinkList(p: { shareId?: string; refresh?: number; empty?: string
               </div>
               {asking === l.id ? (
                 <div class="row">
-                  <span class="small">Revoke? It stops working for everyone at once.</span>
+                  <span class="small">Revoke? It stops working at once; what people downloaded stays with them.</span>
                   <button class="btn danger small" disabled={busy === l.id} aria-busy={busy === l.id} onClick={() => revoke(l)}>{busy === l.id ? <><Loader />Revoking…</> : "Revoke"}</button>
                   <button class="btn secondary small" onClick={() => setAsking("")}>Keep</button>
                 </div>
@@ -92,7 +92,6 @@ export function LinkList(p: { shareId?: string; refresh?: number; empty?: string
           ))}
         </ul>
       )}
-      <p class="small">People keep anything they already downloaded.</p>
     </div>
   );
 }
@@ -155,7 +154,7 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
       {withPlace > 0 && (
         <>
           <label class="check"><input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />Include places</label>
-          {!places && <p class="hint">{plural(withPlace, "photo has", "photos have")} a place. Without places, those are shared as previews, without the original file{usable.some((i) => i.kind === "video" && placeMatters(i)) ? ", and videos that may hold a place only as a still" : ""}.</p>}
+          {!places && <p class="hint">{plural(withPlace, "photo has", "photos have")} a place, so {withPlace === 1 ? "it goes" : "they go"} without the original file{usable.some((i) => i.kind === "video" && placeMatters(i)) ? " (a video only as a still)" : ""}.</p>}
         </>
       )}
       {p.target.kind === "selection" && left > 0 && <p class="hint">{plural(left, "item", "items")} can't be shared and will be left out.</p>}
@@ -176,7 +175,7 @@ function MadeLink({ url, onAnother }: { url: string; onAnother?: () => void }) {
         <CopyButton get={async () => url} />
         {onAnother && <button class="btn secondary small" onClick={onAnother}>Make another</button>}
       </div>
-      <p class="small">Anyone with this link can see these photos and download them. The key is in the link itself, so the server can't open them.</p>
+      <p class="small">Anyone with this link can see and download these photos. The key is in the link, so the server can't open them.</p>
     </div>
   );
 }
@@ -197,13 +196,13 @@ export function LinksDialog(p: { target: LinkTarget; onClose: () => void }) {
     <dialog ref={dlg} class={"helpdlg linksdlg sheet" + (p.target.kind === "album" ? " cols" : "")} aria-labelledby="links-title" onCancel={(e) => { e.preventDefault(); p.onClose(); }}
       onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
       <div class="helphead"><h2 id="links-title"><Icon name="link" />{title}</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
-      <p class="small">People without an account can view and download what a link shows. Nothing else of your library.</p>
+      <p class="small">Anyone with a link can view and download what it shows, nothing else.</p>
       <div class={p.target.kind === "album" ? "sharecols" : undefined}>
         {p.target.kind === "album" && <section class="colmain" aria-label="Links"><LinkList shareId={p.target.album.id} refresh={refresh} empty="No links to this album yet." /></section>}
         <section class="colside" aria-label="New link">
           {made ? <MadeLink url={made} onAnother={p.target.kind === "album" ? () => { setMade(""); setMaking(true); } : undefined} /> :
             making ? <NewLinkForm target={p.target} onMade={(u) => { setMade(u); setMaking(false); setRefresh((n) => n + 1); }} /> :
-              <div class="row"><button class="btn" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
+              <div class="row"><button class="btn secondary" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
         </section>
       </div>
     </dialog>
@@ -219,11 +218,10 @@ export function AlbumLinksPanel(p: { album: { id: string; name: string }; items?
   return (
     <section class="linkspanel" aria-labelledby={`links-${p.album.id}`}>
       <h3 id={`links-${p.album.id}`}><Icon name="link" size={18} />Links</h3>
-      <p class="small">People without an account can view and download what a link shows.</p>
       <LinkList shareId={p.album.id} refresh={refresh} empty="No links to this album yet." onChanged={p.onChanged} />
       {made ? <MadeLink url={made} onAnother={() => { setMade(""); setMaking(true); }} /> :
         making ? <NewLinkForm target={target} onMade={(u) => { setMade(u); setMaking(false); setRefresh((n) => n + 1); p.onChanged?.(); }} /> :
-          <div class="row"><button class="btn" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
+          <div class="row"><button class="btn secondary" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
     </section>
   );
 }

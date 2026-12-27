@@ -175,7 +175,9 @@ Android app (`@edit/create`), with unit tests.
 edited; the preview stands in for a photo the browser can't decode), an animation from the 2048 px previews. Android
 draws both from the previews, decrypted into memory and handed to the native module (`Create.kt`) as bytes; only the
 finished collage or video is written to a file, in the outbox, and deleted right after its upload (and with the outbox
-at every lock). Nothing is sent anywhere until the result goes up encrypted.
+at every lock). While it uploads (as while an edit reads its decrypted original) the folder is held: the clean-ups that
+run while the app is open skip it, and a lease file renewed every minute keeps the native sweep off it; a lease counts
+for at most a day, and a crashed run's folder goes like any other (`mobile/src/outboxLease.ts`, `Outbox.kt`). Nothing is sent anywhere until the result goes up encrypted.
 
 **Video format.** H.264 in an MP4, every frame a key frame (each one is a new photo anyway), no audio, no location or
 other metadata. Chosen because every app and browser that plays videos plays it, and both platforms can encode it

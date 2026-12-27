@@ -11,6 +11,7 @@ import {
 import N from "../modules/cf-native/src/CfNativeModule";
 import { imageBytes, type Item } from "./library";
 import { OUT, sweepLater } from "./outbox";
+import { holdOutbox } from "./outboxLease";
 import { uploadShared } from "./upload";
 import { t } from "./i18n";
 
@@ -66,6 +67,7 @@ export async function createItem(p: Plan, onStep: (label: string, progress: numb
   const s = await getSodium();
   const dir = new Directory(OUT(), "create", s.to_hex(s.randombytes_buf(8)));
   dir.create({ intermediates: true, idempotent: true });
+  const release = holdOutbox(dir); // the clean-ups while the app is open leave it until it is uploaded
   sweepLater();
   let blob: Uint8Array | undefined;
   try {
@@ -103,6 +105,7 @@ export async function createItem(p: Plan, onStep: (label: string, progress: numb
     return { id, locked: !!fields.locked };
   } finally {
     blob?.fill(0);
+    release();
     try { if (dir.exists) dir.delete(); } catch { /* the outbox is cleared anyway */ }
   }
 }

@@ -13,7 +13,7 @@ import { refreshShareItems, refreshShares, shareById, takePendingAdd, hasPending
 import { accept, leave, takeOut, type Share } from "../../shares";
 import { VerifyButton } from "../../VerifyButton";
 import { ShareAddDialog } from "../../ShareAddDialog";
-import { libraryItems, refreshLibrary } from "../../libraryStore";
+import { libraryItems, refreshLibrary, useLibrary, withoutLocked } from "../../libraryStore";
 import { pickToShare } from "../../sharePick";
 import { useSession } from "../../session";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
@@ -42,7 +42,10 @@ export default function SharedAlbum() {
   const [reporting, setReporting] = useState(false);
   // after blocking the owner from here: blocking doesn't take anyone out, leaving does
   const [afterBlock, setAfterBlock] = useState(false);
-  const list = sh ? items.get(sh.id) ?? null : null;
+  // the account's own photos it moved into the locked folder show only there (they stay in the share for members)
+  const { items: lib } = useLibrary();
+  const raw = sh ? items.get(sh.id) ?? null : null;
+  const list = useMemo(() => withoutLocked(raw), [raw, lib]);
   const inShare = useMemo(() => new Set((list ?? []).map((i) => i.id)), [list]);
 
   // back from uploading for this album: what was uploaded is offered here

@@ -5,7 +5,7 @@ import { Image } from "expo-image";
 import { Button, Dialog, IconButton, Menu, Modal, Portal, ProgressBar, Snackbar, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { previewUri, when, type Item } from "../../library";
-import { libraryItems, refreshLibrary, setFavorite, useLibrary } from "../../libraryStore";
+import { libraryItems, refreshLibrary, setFavorite, useLibrary, withoutLocked } from "../../libraryStore";
 import { canEdit } from "../../edit";
 import { normEdit, pictureKey } from "@edit/edit";
 import { asLocked, folderOf, mainGrid, type Folder } from "@edit/folders";
@@ -68,7 +68,7 @@ export default function Viewer() {
   const { me } = useSession();
   // opened from an album: swiping stays inside it
   const [list, setList] = useState(() => {
-    const all = (inShared ? shareItemsNow(shared!) ?? [] : inLocked ? lockedFolderItems() : libraryItems()).filter((i) => !i.broken);
+    const all = (inShared ? withoutLocked(shareItemsNow(shared!) ?? []) : inLocked ? lockedFolderItems() : libraryItems()).filter((i) => !i.broken);
     if (inShared) return all;
     if (within) { // search results, a person or a memory: in that order
       const byId = new Map(all.map((i) => [i.id, i]));
@@ -85,7 +85,10 @@ export default function Viewer() {
   const { items: libOpen } = useLibrary();
   const { open: lockedOpen, items: lockedNow } = useLockedFolder();
   const { items: sharedLists } = useShareItems();
-  const libNow = inShared ? sharedLists.get(shared!) ?? null : inLocked ? lockedNow : libOpen;
+  // a shared album: never the account's own locked photos (as the album's screen)
+  const sharedNow = inShared ? sharedLists.get(shared!) ?? null : null;
+  const sharedShown = useMemo(() => withoutLocked(sharedNow), [sharedNow, libOpen]);
+  const libNow = inShared ? sharedShown : inLocked ? lockedNow : libOpen;
   // opened from the locked folder, which closed meanwhile: nothing of it stays on screen, back to the folder's check
   const folderGone = mustLeaveFolder(within, lockedOpen);
   useEffect(() => {

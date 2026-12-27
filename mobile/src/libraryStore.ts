@@ -29,6 +29,17 @@ export const libraryItems = () => (items && owner === session().me?.user.id && s
 
 /** The locked items, for the locked folder only (lockedFolder.ts, after its check); every other screen reads `items`. */
 export const lockedItems = () => (owner === session().me?.user.id && session().masterKey ? locked : []);
+/** A shared album's photos as this account's screens show them: without its own locked items (and stale ones, as
+ *  splitLocked), which show only in the locked folder (docs/EDITING.md). Moving one in doesn't take it out of the
+ *  share, so members still see it; this phone just doesn't show it outside the folder. */
+export function withoutLocked<T extends { id: string }>(list: T[]): T[];
+export function withoutLocked<T extends { id: string }>(list: T[] | null): T[] | null;
+export function withoutLocked<T extends { id: string }>(list: T[] | null): T[] | null {
+  const hidden = lockedItems();
+  if (!list || !hidden.length) return list;
+  const ids = new Set(hidden.map((i) => i.id));
+  return list.filter((i) => !ids.has(i.id));
+}
 /** Called when the locked items changed (a load, a lock): the open locked folder follows. */
 export const onLockedChange = (f: () => void) => { lockedSubs.add(f); return () => { lockedSubs.delete(f); }; };
 

@@ -79,6 +79,19 @@ describe("archived and locked items in the app's lists", () => {
     expect(st.remembered.sort()).toEqual(["both", "old", "plain", "secret"]);
   });
 
+  it("a shared album's screens leave out the account's own locked photos (they stay in the share for members)", async () => {
+    const store = await import("./libraryStore");
+    const shared = [{ id: "plain" }, { id: "secret" }, { id: "theirs" }, { id: "both" }];
+    expect(ids(store.withoutLocked(shared))).toEqual(["both", "plain", "secret", "theirs"]); // not loaded yet: nothing known as locked
+    await store.refreshLibrary();
+    expect(ids(store.withoutLocked(shared))).toEqual(["plain", "theirs"]);
+    expect(store.withoutLocked(null)).toBeNull();
+    // moved back out: shown again
+    st.list = [item("plain"), item("secret"), item("both", {}, { locked: true })];
+    await store.refreshLibrary();
+    expect(ids(store.withoutLocked(shared))).toEqual(["plain", "secret", "theirs"]);
+  });
+
   it("the locked folder shows them only after the phone's check, every time, and forgets them when left", async () => {
     const store = await import("./libraryStore");
     const folder = await import("./lockedFolder");

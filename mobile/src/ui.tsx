@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppTheme } from "./theme";
 import { radius } from "./tokens";
 import { t } from "./i18n";
+import { plainText } from "./emailWrap";
 
 export const useAppTheme = () => useTheme<AppTheme>();
 
@@ -103,7 +104,8 @@ export function Problem({ children }: { children?: ReactNode }) {
   if (!children) return null;
   return (
     <View accessibilityLiveRegion="polite" style={[s.problem, { backgroundColor: th.colors.errorContainer, borderColor: th.colors.error }]}>
-      <Text variant="bodyMedium" style={{ color: th.colors.onErrorContainer, fontWeight: "600" }}>{children}</Text>
+      {/* a text with an e-mail kept in one piece (emailWrap) is read out without its invisible joiners */}
+      <Text variant="bodyMedium" accessibilityLabel={typeof children === "string" ? plainText(children) : undefined} style={{ color: th.colors.onErrorContainer, fontWeight: "600" }}>{children}</Text>
     </View>
   );
 }

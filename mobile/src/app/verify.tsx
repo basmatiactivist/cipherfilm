@@ -21,6 +21,7 @@ import { Icon } from "../icons";
 import { busyIcon, Loading } from "../Loader";
 import { radius, space, text } from "../tokens";
 import { locale, t } from "../i18n";
+import { plainText, shownEmail } from "../emailWrap";
 
 const day = (unix: number) => new Date(unix * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
 
@@ -58,7 +59,7 @@ export default function Verify() {
   if (!target || !person) {
     return <Shell><Text variant="bodyMedium" style={{ padding: 16 }}>{t("Open Verify encryption from a person in an album's People, or from Account › Sharing.")}</Text></Shell>;
   }
-  const email = target.email;
+  const email = shownEmail(target.email); // kept in one piece on screen; labels below read the plain address
   const verified = status.kind === "verified";
 
   const confirm = async () => {
@@ -82,7 +83,7 @@ export default function Verify() {
         <View style={s_.status} accessibilityLiveRegion="polite">
           <Art kind={status.kind} />
           <Text style={[text.title, { color: status.kind === "changed" ? th.colors.error : th.colors.onSurface, textAlign: "center", marginTop: space.s4 }]} accessibilityRole="header">{st.title}</Text>
-          <Text variant="bodyMedium" style={{ color: th.colors.onSurfaceVariant, textAlign: "center", marginTop: space.s2 }}>{st.body}</Text>
+          <Text variant="bodyMedium" accessibilityLabel={plainText(st.body)} style={{ color: th.colors.onSurfaceVariant, textAlign: "center", marginTop: space.s2 }}>{st.body}</Text>
         </View>
 
         {id ? (
@@ -91,7 +92,7 @@ export default function Verify() {
             <List.Subheader>{t("Scan QR code")}</List.Subheader>
             <View style={s_.block}>
               {qr ? (
-                <View style={s_.qr} accessible accessibilityLabel={t("Your QR code with {email}", { email })}>
+                <View style={s_.qr} accessible accessibilityLabel={t("Your QR code with {email}", { email: target.email })}>
                   <Svg width={220} height={220} viewBox={`0 0 ${qr.size + 8} ${qr.size + 8}`}>
                     {/* always dark on white: scanners expect it, also in dark mode */}
                     <Rect x={0} y={0} width={qr.size + 8} height={qr.size + 8} fill="#ffffff" />
@@ -100,7 +101,7 @@ export default function Verify() {
                 </View>
               ) : <Loading inline label={t("Making the code…")} />}
               <Text variant="labelMedium" style={{ color: th.colors.onSurfaceVariant, textAlign: "center", marginTop: space.s2 }}>{t("Your QR code")}</Text>
-              <Text variant="bodyMedium" style={{ marginTop: space.s4 }}>{t("Scan the code on {email}'s screen, or let them scan yours.", { email })}</Text>
+              <Plain variant="bodyMedium" style={{ marginTop: space.s4 }}>{t("Scan the code on {email}'s screen, or let them scan yours.", { email })}</Plain>
               <ScanNote result={scan} email={email} />
               <Button mode="outlined" icon={() => <Icon name="qr" color={th.colors.primary} size={18} />} onPress={() => { setScan(null); setScanning(true); }}
                 style={{ alignSelf: "flex-start", marginTop: space.s3 }} contentStyle={{ height: 48 }}>{t("Scan their code")}</Button>
@@ -109,7 +110,7 @@ export default function Verify() {
             <Divider style={{ marginTop: space.s4 }} />
             <List.Subheader>{t("Compare the number")}</List.Subheader>
             <View style={s_.block}>
-              <Text variant="bodyMedium">{t("Check that {email} sees the same 60 digits.", { email })}</Text>
+              <Plain variant="bodyMedium">{t("Check that {email} sees the same 60 digits.", { email })}</Plain>
               {number === null ? <Loading inline label={t("Working out the number…")} /> : (
                 <View style={[s_.number, { backgroundColor: th.colors.surfaceVariant }]} accessible accessibilityLabel={t("Safety number: {digits}", { digits: number.join(" ") })}>
                   {number.map((g, i) => <Text key={i} selectable style={[s_.group, { color: th.colors.onSurface }]}>{g}</Text>)}
@@ -181,7 +182,7 @@ function statusText(st: VerifyStatus, email: string, why?: "bad" | "new"): { tit
 function ScanNote({ result, email }: { result: ScanResult | null; email: string }) {
   const th = useAppTheme();
   if (!result) return null;
-  if (result === "match") return <Text style={[text.label, { color: th.cf.ok, marginTop: space.s3 }]} accessibilityLiveRegion="polite">{t("The codes match. {email} is verified.", { email })}</Text>;
+  if (result === "match") return <Plain style={[text.label, { color: th.cf.ok, marginTop: space.s3 }]} accessibilityLiveRegion="polite">{t("The codes match. {email} is verified.", { email })}</Plain>;
   return (
     <Problem>{result === "mismatch"
       ? t("This code doesn't match. The keys you and {email} see aren't the same: someone may be in between, or one of you has a new key. Nothing was changed. Don't share with this account until you know why.", { email })
@@ -237,7 +238,7 @@ function Camera({ email, onText, onCancel }: { email: string; onText: (text: str
   return (
     <Shell onBack={onCancel}>
       <View style={{ flex: 1, padding: space.s4, paddingBottom: inset.bottom + space.s4, gap: space.s4 }}>
-        <Text variant="bodyMedium">{t("Point your camera at the QR code on {email}'s screen.", { email })}</Text>
+        <Plain variant="bodyMedium">{t("Point your camera at the QR code on {email}'s screen.", { email })}</Plain>
         <View style={[s_.frame, { borderColor: th.colors.outlineVariant, backgroundColor: th.colors.surfaceVariant }]}>
           {allowed && !why ? (
             <QrScanner style={StyleSheet.absoluteFill} active
@@ -252,6 +253,11 @@ function Camera({ email, onText, onCancel }: { email: string; onText: (text: str
       </View>
     </Shell>
   );
+}
+
+/** Text with an e-mail from shownEmail in it: drawn as it is, read out as plain text. */
+function Plain(p: React.ComponentProps<typeof Text> & { children: string }) {
+  return <Text {...p} accessibilityLabel={plainText(p.children)} />;
 }
 
 function Shell({ children, onBack }: { children: React.ReactNode; onBack?: () => void }) {

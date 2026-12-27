@@ -7,12 +7,13 @@ import type { Item } from "../items";
 import type { ItemMeta } from "../media";
 import { checkIdentity, contactList, ensureContacts, loadContacts, notedRosterSeq, pinContact } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById,
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById, withoutLocked,
   forgetShareDevice, forgetShares, noteSeq, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
 } from "../shares";
 import { decryptSharedMeta, openGrant } from "../crypto/share";
 import { kemKeyPair } from "../crypto/sealed";
 import { FakeServer, hexId, makeAccount, type Account } from "./fakeserver";
+import { splitLocked, withFolder } from "../edit/folders";
 
 // The sharing flows against a server held in memory (fakeserver.ts), with the owner and a member signing in in turn:
 // every check of docs/SHARING.md §2.7 the client makes, the roles, the new key after a removal, and what members get
@@ -488,6 +489,26 @@ describe("planning what goes in (§3.6)", () => {
     const [it] = await loadShareItems(shareById(ALBUM)!);
     expect(it.meta!.name).toBe("renamed.jpg");
     expect(it.meta!.gps).toBeUndefined();
+  });
+
+  it("an own photo moved into the locked folder leaves the owner's shared album view; members still see it", async () => {
+    await sharedWithMember();
+    srv.as(owner);
+    await loadShares();
+    const kept = photo(11), hidden = photo(12);
+    await addPlanned(shareById(ALBUM)!, planAdd([kept, hidden], false), false);
+    // the owner moves one into the locked folder: only its own metadata changes, the share keeps it
+    const library = [kept, { ...hidden, meta: withFolder(hidden.meta!, "locked") } as Item];
+    const { locked } = splitLocked(library);
+    expect(locked.map((i) => i.id)).toEqual([hidden.id]);
+    const ownView = await loadShareItems(shareById(ALBUM)!);
+    expect(ownView.map((i) => i.id).sort()).toEqual([kept.id, hidden.id].sort());
+    expect(withoutLocked(ownView, locked).map((i) => i.id)).toEqual([kept.id]);
+    // the member's library has nothing locked: both photos stay in their view
+    srv.as(member);
+    await loadShares();
+    const memberView = await loadShareItems(shareById(ALBUM)!);
+    expect(withoutLocked(memberView, []).map((i) => i.id).sort()).toEqual([kept.id, hidden.id].sort());
   });
 
   it("unlock upkeep never adds album photos the server lists; the album screen offers them", async () => {

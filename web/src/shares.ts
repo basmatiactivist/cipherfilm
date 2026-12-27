@@ -900,6 +900,16 @@ export async function upkeep(library: Item[], _albums: { id: string; itemIds: st
 
 /** The own photos of an own shared album that aren't in the share (put in the album by an app of 2.15.0 or before):
  *  offered on the album screen, added only when the person says so (AddDialog). Archived ones are left out. */
+/** A shared album's photos as this account sees them: without its own photos it moved into the locked folder (`locked`:
+ *  the library's locked items, edit/folders.ts splitLocked), which show only in that folder (docs/EDITING.md). The
+ *  move doesn't take them out of the share, so members still see them; this account just doesn't, outside the folder
+ *  (as the Android app's withoutLocked). */
+export function withoutLocked<T extends { id: string }>(shared: readonly T[], locked: readonly { id: string }[]): T[] {
+  if (!locked.length) return [...shared];
+  const ids = new Set(locked.map((i) => i.id));
+  return shared.filter((x) => !ids.has(x.id));
+}
+
 export function missingFromShare(share: Share, album: { itemIds: string[] }, library: Item[], shared: Item[]): Item[] {
   if (share.state !== "owner" || share.problem || !share.canAdd) return [];
   const inShare = new Set(shared.map((x) => x.id));

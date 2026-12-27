@@ -21,7 +21,7 @@ import type { Identity, PublicKeys } from "../crypto/contacts";
 import { checkIdentity, pinContact } from "../contacts";
 import { VerifyPanel } from "./verify";
 import {
-  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, placesDefault, planAdd, rememberPlaces,
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, withoutLocked, placesDefault, planAdd, rememberPlaces,
   removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
 } from "../shares";
 import { blockedInvite } from "./safety";
@@ -469,6 +469,8 @@ export interface SharedAlbumProps {
   share: Share;
   /** the account's own library (what can be added from) */
   library: Item[] | null;
+  /** the library's locked items: the account's own photos among them aren't shown here (withoutLocked) */
+  locked?: Item[];
   /** the owner's own album with the same id (its photos as the server lists them) */
   album?: { itemIds: string[] };
   /** uploads new files into the library, then calls added with each new item's id */
@@ -501,7 +503,9 @@ export function SharedAlbum(p: SharedAlbumProps) {
   useEffect(() => { setItems(null); void refresh(); }, [share.id, share.epoch]);
   useEffect(() => onShares(() => { void refresh(); }), [share.id]);
   const emails = useMemo(() => new Map<string, string>([[share.owner.userId, share.owner.email], ...share.members.map((m) => [m.userId, m.email] as [string, string])]), [share]);
-  const shown = useMemo(() => (items ?? []).filter((i) => !i.broken), [items]);
+  // own photos moved into the locked folder show only there; members still see them
+  const visible = useMemo(() => (items ? withoutLocked(items, p.locked ?? []) : null), [items, p.locked]);
+  const shown = useMemo(() => (visible ?? []).filter((i) => !i.broken), [visible]);
   const inShare = useMemo(() => new Set((items ?? []).map((i) => i.id)), [items]);
   // own album photos not in the share (an older app put them in the album): offered, never added without asking
   const missing = useMemo(() => (items && p.library && p.album ? missingFromShare(share, p.album, p.library, items) : []), [items, p.library, p.album, share]);
@@ -596,7 +600,7 @@ export function SharedAlbum(p: SharedAlbumProps) {
       ) : (
         <Timeline items={shown} selectMode={false} selected={new Set()} onToggle={() => {}} onOpen={(id) => setLb(shown.findIndex((i) => i.id === id))} />
       )}
-      {(items?.length ?? 0) > shown.length && <p class="small">{plural((items?.length ?? 0) - shown.length, "item")} in this album couldn't be opened.</p>}
+      {(visible?.length ?? 0) > shown.length && <p class="small">{plural((visible?.length ?? 0) - shown.length, "item")} in this album couldn't be opened.</p>}
       {lb !== null && shown[lb] && (
         <Lightbox items={shown} index={lb} onIndex={setLb} onClose={() => setLb(null)}
           addedBy={(it) => (it.addedBy === self ? "You" : emails.get(it.addedBy ?? "") ?? "A former member")}

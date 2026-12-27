@@ -17,23 +17,13 @@ export const unwrapItemKey = (s: Sodium, wrapped: Uint8Array, masterKey: Uint8Ar
 
 // Item keys made where the master key is not available (the phone's background backup) are sealed to the account's
 // public key instead: that uploader can add photos but never read any. The item id is sealed in with the key, so a
-// key can't be moved to another item. version(2) || crypto_box_seal(itemKey || item id as 16 bytes)
-const SEALED = 2;
+// key can't be moved to another item. Version 3 (crypto/sealed.ts): sealed to the account's X-Wing key, 1209 bytes.
+// Version 2, version(2) || crypto_box_seal(itemKey || item id as 16 bytes) to the X25519 key, is only read: no app
+// writes it any more (docs/CRYPTO.md section 3) and the server refuses a new one; the writer is kept for tests only
+// (v2fixture.ts).
+export const SEALED = 2;
 export const SEALED_ITEM_KEY_LEN = 1 + 48 + 48;
-/** Version 3 (crypto/sealed.ts): the same plaintext, sealed to the account's X-Wing key. 1209 bytes. */
 export const SEALED_V3_ITEM_KEY_LEN = SEALED_V3_OVERHEAD + 48;
-
-export function sealItemKey(s: Sodium, itemKey: Uint8Array, pubkey: Uint8Array, itemId: string): Uint8Array {
-  const pt = new Uint8Array(48);
-  pt.set(itemKey);
-  pt.set(s.from_hex(itemId), 32);
-  const c = s.crypto_box_seal(pt, pubkey);
-  s.memzero(pt);
-  const out = new Uint8Array(1 + c.length);
-  out[0] = SEALED;
-  out.set(c, 1);
-  return out;
-}
 
 export function openSealedItemKey(s: Sodium, blob: Uint8Array, pair: KeyPair, itemId: string): Uint8Array {
   if (blob.length !== SEALED_ITEM_KEY_LEN || blob[0] !== SEALED) throw new Error("bad blob");

@@ -33,13 +33,15 @@ your data: no e-mail address, no photos, no videos, no usage data.
 
 1. Open Cipherfilm and unlock it.
 2. Tap **Account**.
-3. Tap **Delete account**, read the warning, enter your password and confirm.
+3. Tap **Delete account**, read the warning, enter your password (and, if two-step sign-in is on, a code or your
+   passkey) and confirm.
 
 ## Delete it in the browser
 
 1. Open your Cipherfilm server's address in a browser and sign in.
-2. Open **Account** (your avatar, top right) → **Delete account**.
-3. Enter your password, tick the confirmation and tap **Delete account**.
+2. Open **Account** (your avatar, top right) → **Delete account** → **Delete my account…**.
+3. Enter your password (and, if two-step sign-in is on, a code or your passkey), tick the confirmation and tap
+   **Delete account**.
 
 You don't need the Android app installed for this.
 
@@ -61,6 +63,8 @@ Immediately, from that server:
 - your account and the e-mail address you sign in with,
 - all your photos and videos, including the trash,
 - your albums, favourites, people and search data,
+- the albums you share and your share links (the people you shared with lose access), your place in albums others
+  shared with you, and the photos you added to them,
 - your encryption keys stored on the server (all of them encrypted),
 - every signed-in device: they are all signed out.
 
@@ -101,16 +105,20 @@ keine Nutzungsdaten.
 ## In der Android-App löschen
 
 1. Öffnen und entsperren Sie Cipherfilm.
-2. Tippen Sie auf **Account**.
-3. Tippen Sie auf **Delete account**, lesen Sie die Warnung, geben Sie Ihr Passwort ein und bestätigen Sie.
+2. Tippen Sie auf **Konto**.
+3. Tippen Sie auf **Konto löschen**, lesen Sie die Warnung, geben Sie Ihr Passwort ein (und, wenn die Anmeldung in
+   zwei Schritten an ist, einen Code oder Ihren Passkey) und bestätigen Sie.
 
-(Die App ist derzeit auf Englisch.)
+(Ist das Handy auf Englisch eingestellt, heißen die Punkte **Account** und **Delete account**.)
 
 ## Im Browser löschen
 
 1. Öffnen Sie die Adresse Ihres Cipherfilm-Servers im Browser und melden Sie sich an.
-2. Öffnen Sie **Account** (Ihr Profilbild oben rechts) → **Delete account**.
-3. Geben Sie Ihr Passwort ein, setzen Sie das Häkchen und tippen Sie auf **Delete account**.
+2. Öffnen Sie **Account** (Ihr Profilbild oben rechts) → **Delete account** → **Delete my account…**.
+3. Geben Sie Ihr Passwort ein (und, wenn die Anmeldung in zwei Schritten an ist, einen Code oder Ihren Passkey),
+   setzen Sie das Häkchen und tippen Sie auf **Delete account**.
+
+(Die Web-App ist derzeit auf Englisch.)
 
 Dafür muss die Android-App nicht installiert sein.
 
@@ -132,6 +140,8 @@ Sofort und endgültig, auf diesem Server:
 - Ihr Konto und die E-Mail-Adresse, mit der Sie sich anmelden,
 - alle Ihre Fotos und Videos, auch der Papierkorb,
 - Ihre Alben, Favoriten, Personen und Suchdaten,
+- die Alben, die Sie teilen, und Ihre Links (wer sie von Ihnen hat, verliert den Zugriff), Ihre
+  Mitgliedschaft in Alben, die andere mit Ihnen teilen, und die Fotos, die Sie dort hinzugefügt haben,
 - Ihre auf dem Server gespeicherten Schlüssel (alle verschlüsselt),
 - alle angemeldeten Geräte: Sie werden überall abgemeldet.
 

@@ -130,7 +130,10 @@ every session (an older backup would revive revoked ones), so invites made from 
 after the backup is taken over from the replaced data: devices signed out since, changed passwords and recovery keys,
 two-step sign-in turned on or off, passkeys and new recovery codes (and the notices for the devices), the sign-outs
 owed to devices left unused and the idle limit each person chose,
-roles, storage limits (and the default one for new people), explicit search, and disabled or deleted accounts (those stay disabled; their e-mail addresses are printed). This applies only
+roles, storage limits (and the default one for new people), explicit search, and disabled or deleted accounts (those stay disabled; their e-mail addresses are printed).
+Sharing that was taken away since stays so: shares stopped, members removed or gone, links revoked or expired and
+photos taken out of a share (those albums get a new key at the owner's next unlock), and sharing turned off or on for the
+server or an account, and sharing keys people replaced. This applies only
 when the replaced data is from the same server (the same `secret`).
 
 If the last step (`after-restore`) fails, the script stops with the app stopped: the replaced data stays in
@@ -147,7 +150,9 @@ docker compose exec -T app /app backup      # a database snapshot first, then le
 docker compose pull && docker compose up -d
 ```
 
-Database changes are applied automatically at start; browsers pick up the new web app on the next load. The image
+Database changes are applied automatically at start; browsers pick up the new web app on the next load. Read the
+release notes first: some releases need the apps updated before the server (2.16.0 refuses photos sealed the old
+way, so every Android app must be on 2.15.0 or newer to keep backing up). The image
 `ghcr.io/basmatiactivist/cipherfilm:2` (amd64 and arm64) follows every 2.x release; a new major version (3.x) is
 never pulled on its own, as it may need changes. `:X.Y.Z` pins one version, `:latest` follows everything. Release
 notes: [CHANGELOG.md](../CHANGELOG.md) and the Releases page.
@@ -172,12 +177,14 @@ lost device, turn off someone's two-step sign-in, make an invite link, status). 
 | `TRUST_PROXY` | `.env` | `1` | trust the last `X-Forwarded-For` entry from exactly one proxy; `0` for a chain, a Cloudflare Tunnel or Tailscale Serve |
 | `TRUST_TAILSCALE_HEADERS` | `.env` | `0` | `1` behind Tailscale Serve with `TRUST_PROXY=0`: requests from loopback are limited per tailnet user (`Tailscale-User-Login`) instead of all as `127.0.0.1`. Only when Serve is the only thing reaching the app on loopback |
 | `TRUSTED_PROXIES` | `.env` | empty (loopback and private networks) | addresses or CIDRs whose `X-Forwarded-For` is believed, comma-separated |
+| `AUTH_PARAMS_PER_SOURCE` | `.env` | `300` | answers of `GET /api/auth/params` (asked once by each sign-in from a new browser) per source address per 15 minutes, 10 to 100000; raise it if many people sign in from one address and get "too many attempts" (docs/THREAT_MODEL.md) |
 | `MAP_STYLE` | `.env` | empty (OpenFreeMap, VersaTiles as fallback) | the map tab's base map: `off`, or `LIGHT_STYLE_URL DARK_STYLE_URL` (your own MapLibre styles over https); photo locations never leave the devices, the tile server only sees which map areas are viewed ([docs/MAP.md](MAP.md); your own map server: [Your own map tiles](MAP.md#your-own-map-tiles)) |
 | `ANDROID_APP_CERTS` | `.env` | the official app's release key | SHA-256 fingerprints of the Android app signing certificates whose passkey requests are accepted (as `keytool -list -v` or Play Console › App integrity show them, with or without colons; comma-separated), and listed in `/.well-known/assetlinks.json`; `none` for no app. Add your own key for a self-built app, or the debug key of a test build |
 | `ANDROID_APP_PACKAGES` | `.env` | `app.cipherfilm` | the Android packages listed in `/.well-known/assetlinks.json` (`app.cipherfilm.test` for a test build) |
 | `APP_PORT` | `.env` | `8080` | port your proxy connects to |
 | `APP_BIND` | `.env` | `127.0.0.1` | address the app listens on; the Docker bridge's address for a proxy in a container (see Deploy) |
 | `DATA_VOLUME` | `.env` | `cipherfilm_data` | Docker volume for database and files |
+| `CIPHERFILM_IMAGE` | `.env` | `ghcr.io/basmatiactivist/cipherfilm:2` | the image to run: `:X.Y.Z` pins one version, or your own build (see Updating) |
 | `LISTEN_ADDR`, `DATA_DIR` | app env | `:8080`, `/data` | inside the container |
 
 Built-in limits: 20 GB per invited user (changeable; thumbnails and previews count too), 50 unfinished uploads per user, 8 GB per file, sessions end 30 days after their last use (7 or 14 if the person chose that under Devices) or a year after signing in, 50 signed-in devices per account (a new sign-in beyond that ends first one already unused for longer than its limit, then one signed in within the last day, then the one unused longest), trash empties after 30 days, 10 failed sign-ins per account and source address and 30 per source address overall, per 15 minutes, and at most 4 sign-in or recovery checks from new browsers at once per source address. There is no ceiling across all sources, on purpose: it would let a stranger lock you out. Browsers that signed in before have their own limit of 20 per account. Live-update streams: 8 per session (browser tabs share one), 32 per account, 2000 in all.
@@ -227,7 +234,13 @@ only on the server your administrator runs.
 
 ## Admin area
 
-**Admin** (visible to administrators only) shows who is on the server and how much they use, last sign-in per person, open invites (revocable), a default storage limit for new people, per-person limits, role changes (make someone an administrator or a regular user), server status (disk, data size, signed-in devices, last backup) and an activity log. The log shows every administrator the last administrative events (invites, limit and role changes, disabling, deleting, people joining or deleting their own account) and, apart from those, the changes people made to their own sign-in: signing out a device (with that device's label) or all other or unused devices, turning two-step sign-in on or off, adding or removing an authenticator app or a passkey, making new recovery codes; each with the time and the e-mail addresses involved. None of it exposes photos, album names or file names.
+**Admin** (visible to administrators only) shows who is on the server and how much they use, last sign-in per person, open invites (revocable), a default storage limit for new people, per-person limits, role changes (make someone an administrator or a regular user), server status (disk, data size, signed-in devices, last backup), sharing switches, reports and an activity log. The log shows every administrator the last administrative events (invites, limit and role changes, disabling, deleting, people joining or deleting their own account) and, apart from those, the changes people made to their own sign-in: signing out a device (with that device's label) or all other or unused devices, turning two-step sign-in on or off, adding or removing an authenticator app or a passkey, making new recovery codes; each with the time and the e-mail addresses involved. None of it exposes photos, album names or file names.
+
+**Sharing** (shared albums and share links, [docs/SHARING.md](SHARING.md)) is on by default. Admin › Server turns
+it off for the whole server, Admin › Users for one account; albums shared before stay readable but can't grow.
+People can block someone and report someone they share with: **Admin › Reports** shows who reported whom, the reason
+and their note (never the photos, which stay encrypted), and can turn sharing off for the reported account or
+close the report. Administrators can't see what is shared.
 
 **Admin › Storage** is a storage and backup overview: the server's total use and free disk space, and per account its use
 against its limit with a split into photos, videos, other files, thumbnails and previews, and search index and
@@ -245,7 +258,7 @@ that under Devices ("Sign out devices not used for"). Such a device is signed ou
 deletes what it keeps of the library when it comes back. "Sign out unused devices now" ends them at once, never the
 device it is chosen on.
 
-The same is in the apps for administrators: on Android under **Account › Administration** (an invite link goes out
-through the share sheet). It uses the same API; the server checks
+Most of this is in the Android app for administrators too, under **Account › Administration** (an invite link goes
+out through the share sheet); reports and the sharing switches are on the web only. It uses the same API; the server checks
 every request, so a regular account gets "not found" whatever an app shows. The Google Play
 build leaves out the explicit-search permission (manage it on the web).

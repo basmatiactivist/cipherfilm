@@ -71,7 +71,8 @@ vi.mock("./session", () => ({
 // items whose key only the public key sealed, not uploaded here: what matchable leaves out
 vi.mock("./ownUploads", () => ({ matchable: async (_u: string, items: { id: string }[]) => items.filter((it) => !st.foreign.has(it.id)) }));
 // "v2:…" stands for a key sealed with version 2 (first byte 2)
-vi.mock("@crypto/sodium", () => ({ getSodium: async () => ({ memzero: () => {} }), unb64: (_s: unknown, v: string) => (v.startsWith("v2:") ? new Uint8Array([2, 0]) : v), b64: (_s: unknown, v: string) => v }));
+// "k-…": a key wrapped with the master key (version 1); "v2:…": one sealed to the X25519 key
+vi.mock("@crypto/sodium", () => ({ getSodium: async () => ({ memzero: () => {} }), unb64: (_s: unknown, v: string) => (v.startsWith("v2:") ? new Uint8Array([2, 0]) : v.startsWith("k-") ? new Uint8Array([1, 0]) : v), b64: (_s: unknown, v: string) => v }));
 vi.mock("./rewrap", () => ({ noteSealedV2: (id: string) => { st.noted.push(id); }, kickRewrap: () => { st.kicked++; } }));
 vi.mock("@crypto/account", () => ({ normEmail: (e: string) => e }));
 vi.mock("@crypto/item", () => ({

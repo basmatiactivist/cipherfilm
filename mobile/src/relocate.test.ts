@@ -41,7 +41,8 @@ vi.mock("./libraryStore", () => ({ libraryItems: () => lib.items, refreshLibrary
 const { lacking, matchOnPhone, relocate } = await import("./relocate");
 const { noteOwnUpload } = await import("./ownUploads");
 const { getSodium, b64 } = await import("@crypto/sodium");
-const { decryptMeta, newItemKey, sealItemKey, unwrapAnyItemKey } = await import("@crypto/item");
+const { decryptMeta, newItemKey, unwrapAnyItemKey } = await import("@crypto/item");
+const { sealItemKey } = await import("@crypto/v2fixture");
 const { seal, LABEL } = await import("@crypto/wrap");
 type Item = Parameters<typeof lacking>[0][number];
 

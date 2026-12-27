@@ -3,8 +3,8 @@
 # the pinned hash, compile with the NDK, and place libsodium.so per ABI in android/src/main/jniLibs/ (not committed).
 #   ANDROID_NDK_HOME=~/Library/Android/sdk/ndk/<version> modules/cf-native/scripts/build-libsodium.sh
 set -eu
-VERSION=1.0.22
-SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
+VERSION=1.0.23
+SHA256=7a43b97568d3a6b6dbfe1ccef8f13a7a0a04d8ec06499c0353014d5bfe47adf4
 PUBKEY=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3   # libsodium's release key (libsodium.org docs)
 : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the NDK directory}"
 command -v minisign >/dev/null || { echo "minisign is needed (brew install minisign)" >&2; exit 1; }

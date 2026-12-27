@@ -34,6 +34,14 @@ describe("i18n", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("addresses the person as Sie in every German text, never du", () => {
+    // pronouns of du/ihr, and the du imperatives of the verbs the app's texts begin sentences with
+    const du = /\b(du|dich|dir|dein|deine|deinen|deinem|deiner|deines|euch|euer|eure)\b/i;
+    const imperative = /(^|[.!?:]\s+)(Öffne|Tippe|Wähle|Entsperre|Melde|Gib|Schalte|Lege|Prüfe|Versuche|Mach|Erlaube|Teile|Sieh)\s/;
+    const wrong = Object.entries(de).filter(([, g]) => du.test(g) || imperative.test(g)).map(([en]) => en);
+    expect(wrong).toEqual([]);
+  });
+
   it("picks German only for German locales and fills placeholders", () => {
     expect(detectLang("de-CH")).toBe("de");
     expect(detectLang("de")).toBe("de");

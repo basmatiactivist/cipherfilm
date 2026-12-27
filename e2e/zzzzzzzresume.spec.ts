@@ -1,5 +1,6 @@
 import { Browser, expect, Page, test } from "@playwright/test";
 import { pw } from "./creds";
+import { stayUnlockedOnReload } from "./nav";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 
@@ -10,6 +11,7 @@ const count = async (page: Page) => ((await (await page.request.get("/api/items"
 
 async function signIn(browser: Browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+  await stayUnlockedOnReload(ctx);
   const page = await ctx.newPage();
   await page.goto("/");
   await page.getByLabel("E-mail").fill(CAROL);
@@ -44,7 +46,7 @@ test.describe.serial("interrupted uploads", () => {
     await expect(page.locator(".jobs")).toContainText("Stopped", { timeout: 90_000 });
     await page.unroute("**/segments/2");
 
-    await page.reload(); // stays unlocked: the tab keeps the key across a reload (web/src/keep.ts)
+    await page.reload(); // stays unlocked: switched on for this browser (signIn), the tab keeps the key (web/src/keep.ts)
     await expect(page.getByText("“resume-me.bin” didn't finish uploading.")).toBeVisible({ timeout: 30_000 });
 
     const parts: string[] = [];

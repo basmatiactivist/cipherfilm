@@ -4,7 +4,7 @@
 // A notice is shown at most once per phone: its id goes into the "seen" list as soon as it was shown as a
 // notification, or in the app behind the bell (then no notification follows). Old ones (from before RECENT) are only
 // marked seen: a phone that was off for a week doesn't get a pile of them, the notifications list still shows them.
-import { isTwoStepChange, type Notice, noticeText } from "./notices";
+import { isShareNotice, isTwoStepChange, type Notice, noticeText } from "./notices";
 import { t } from "./i18n";
 
 export interface Seen {
@@ -64,6 +64,15 @@ export function readSeen(v: unknown): Seen | null {
  * the public version the lock screen shows, which says nothing about the device or the time.
  */
 export function alertText(n: Notice): { title: string; text: string; publicTitle: string } {
+  // shared albums: no e-mail and no album name in a notification (the lock screen, the notification history and
+  // anything that reads notifications would get them); the app behind the bell names the person
+  if (isShareNotice(n.kind)) {
+    const text = n.kind === "share_invited" ? t("Someone wants to share an album with you. Open Cipherfilm to see who.")
+      : n.kind === "share_joined" ? t("Someone joined an album you share.")
+      : n.kind === "share_left" ? t("Someone left an album you share.")
+      : t("You were removed from a shared album.");
+    return { title: t("Shared albums"), text, publicTitle: t("Notice from Cipherfilm") };
+  }
   const title = n.kind === "sign_in" ? t("New sign-in") : n.kind === "2fa_reset" || n.kind === "2fa_off" ? t("Two-step sign-in turned off")
     : n.kind === "passkey_unlock" ? t("Sign-in passkey added") : isTwoStepChange(n.kind) ? t("Two-step sign-in changed") : n.kind === "recovery_key" ? t("New recovery key made") : t("Unfinished sign-in");
   const publicTitle = n.kind === "sign_in" ? t("New sign-in to Cipherfilm") : t("Security notice from Cipherfilm");

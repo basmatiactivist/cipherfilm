@@ -103,14 +103,14 @@ Questions for that category:
 | Language (profanity, crude humour) | No | |
 | Controlled substances (drugs, alcohol, tobacco) | No | |
 | Gambling, simulated gambling, real-money betting | No | |
-| Does the app natively allow users to interact or exchange content with other users (chat, sharing images, voice)? | **No** | Each account's library is private. There is no sharing between users, no comments, no messaging. "Share to Cipherfilm" uploads from the phone into the user's own library only. |
-| Does the app share the user's current physical location with other users? | No | Location is read only from photo EXIF, encrypted on the device, and never shown to other users. The optional map (docs/MAP.md) loads map images from OpenFreeMap: see Data safety, Approximate location. |
+| Does the app natively allow users to interact or exchange content with other users (chat, sharing images, voice)? | **Yes** (changed with shared albums and share links) | People can share albums with other accounts on the same self-hosted server, and share an album or a few photos by link. There is no chat, no comments, no public feed and no discovery of strangers: one invites a person by their e-mail on the same server, and an invitation shows nothing until it is accepted. Safeguards for the User Generated Content policy (docs/SHARING.md §17): sharing rules accepted once per account before the first share, invitation or link (no illegal content, nothing that sexualises minors, no harassment; the administrator can turn sharing off and sees reports; the person is responsible for what they share); Block a person (their invitations and notices no longer reach the blocker; they aren't told); Report a person or an album, in the app. Content is end-to-end encrypted on servers the users or their administrator run; the developer can't see it and runs no service. So reports go to **that server's administrators**, who see them under Administration › Reports in the web app and can turn sharing off for an account. |
+| Does the app share the user's current physical location with other users? | No | The app never reads the phone's current location: it requests no location permission. Places exist only as the place a photo was taken, in the photo's own metadata, encrypted on the device. Photos added to a shared album or a link go **without their places by default**; a person can choose "Include places" for an add, which shares where those photos were taken (past places, chosen per photo set), never where the person is. The optional map (docs/MAP.md) loads map images from OpenFreeMap: see Data safety, Approximate location. |
 | Does the app allow users to purchase digital goods? | No | Free, no in-app purchases. |
 | Does the app contain any swastikas or other hate symbols? (some questionnaire versions) | No | |
 | Is the app a web browser or search engine / provides unrestricted internet access? | No | It connects only to the one server the user signs in to, and once to Hugging Face to download the open search models. "Search" is a local search of the user's own photos. |
 | Is this a news or educational product? (if asked) | No | |
 
-Expected result: ESRB Everyone, PEGI 3, USK 0, IARC 3+, ClassInd L.
+Expected result: the same ages as before (ESRB Everyone, PEGI 3, USK 0, IARC 3+, ClassInd L), with the interactive element "Users Interact" added for the sharing answer. Answer the questionnaire again when the version with sharing goes to Play; the rating is redone from the new answers.
 
 ### 4.5 Target audience and content
 
@@ -141,7 +141,7 @@ declared. This matches REQUIREMENTS §4.6.
 
 | Question | Answer | Why |
 |---|---|---|
-| Does your app collect or share any of the required user data types? | **Yes** | The sign-in e-mail address goes to the user's server in readable form. |
+| Does your app collect or share any of the required user data types? | **Yes** | The sign-in e-mail address goes to the user's server in readable form, and with sharing also whom the user shares with (Contacts, below). |
 | Is all of the user data collected by your app encrypted in transit? | **Yes** | The app only talks to `https://` servers and refuses plain http (`mobile/src/session.ts`; the model download too). |
 | Which of the following methods of account creation does your app support? | **Username and password** and **Username, password and other authentication** (optional two-step sign-in and passkeys; ticked 2026-11-20) (accounts are created through an invite link from the server's administrator, in the browser) | The app itself only signs in; the sign-in screen points new users to the web app for invites, which counts as directing to account creation (REQUIREMENTS §4.7). |
 | Do you provide a way for users to request that their data is deleted? | **Yes** | In the app (Account → Delete account), in the web app, and via the server's administrator. |
@@ -162,7 +162,8 @@ declared. This matches REQUIREMENTS §4.6.
 | **Photos and videos** → Photos, Videos | **No** (exempt) | No | Encrypted on the phone with a per-file key before upload. The keys are locked with the user's password or recovery key, which never leave the device. Neither the server operator nor the developer can decrypt them. This is exactly the E2E exemption. |
 | Audio files, voice recordings, music | No | No | Videos are uploaded as files, end-to-end encrypted (as above). |
 | Files and docs | No | No | |
-| Calendar, Contacts | No | No | |
+| Calendar | No | No | |
+| **Contacts** | **Yes**, optional, App functionality, not shared, not ephemeral | No | With sharing (2.16.0): the user's server reads whom the user shares with, by e-mail address and account (owner and members of each shared album, invitations, blocks, reports), which is social-graph information in Play's sense. Only used when the person shares; the app never reads the phone's contacts (no contacts permission). The people one compared safety codes with are kept in an encrypted contacts document (E2E exemption). |
 | **Location** → Approximate | **Yes**, optional, App functionality, not shared, not ephemeral | No | GPS positions exist only inside photo EXIF, encrypted on the device with the photo; that part is exempt. But the optional map (off until the person turns it on, docs/MAP.md) requests map images from OpenFreeMap (via Cloudflare): the areas viewed, and at district level (zoom 11) the area of a photo whose details are opened. That is approximate location sent to a third party. Entered in the Console on 2026-11-09. |
 | **Location** → Precise | **No** | No | The small map never goes past zoom 11 and can't be zoomed; the map tab's areas are chosen by the person. The app requests no location permission. |
 | Web browsing history | No | No | |
@@ -292,7 +293,7 @@ the transfer. Use a test account only.
 
 ## 5. Export compliance note
 
-The app uses standard, publicly available encryption (libsodium: XChaCha20-Poly1305, X25519, Argon2id) for
+The app uses standard, publicly available encryption (libsodium: XChaCha20-Poly1305, X25519 and X-Wing with ML-KEM-768, Ed25519 and ML-DSA-44, Argon2id) for
 data protection, and the source is published under AGPL-3.0. Play shows the US export-laws checkbox at app
 creation; there is no separate encryption form on Play. (Distribution in France formerly needed a declaration for
 encryption software; publicly available open-source encryption is generally exempt. Owner to confirm if French

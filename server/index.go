@@ -32,7 +32,7 @@ var modelNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // explicit search) and the custom reviews (saved searches played as stories, docs/MEMORIES.md). Anything else is
 // refused, so an account cannot pile up rows under names of its own; both stores also count toward the storage limit
 // (usedBytesSQL, usage.go).
-var blobNames = map[string]topic{"people": tPeople, "reviews": tReviews}
+var blobNames = map[string]topic{"people": tPeople, "reviews": tReviews, "contacts": tContacts}
 
 // The index has one model family for everyone: LAION's OpenCLIP ViT-B/32 (docs/SEARCH.md, docs/MODELS.md). Entries of
 // MobileCLIP S2 ("mcs2", and those from before 1.9.0 without a tag, which were MobileCLIP's too) are no longer written:
@@ -109,6 +109,12 @@ func (a *App) putIndex(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 	dec.DisallowUnknownFields()
 	if dec.Decode(&req) != nil || !blobOK(req.DataEnc, maxIndexBytes) || len(req.Model) > 64 {
 		fail(w, 400, "invalid request")
+		return
+	}
+	// a new entry sealed to X25519 alone (version 2) is refused, as new item keys are (keys.go sealedV2Retired); those
+	// stored before stay and are served, and the indexing phone seals them again with version 3
+	if sealedV2(req.DataEnc) {
+		sealedV2Retired(w)
 		return
 	}
 	// An older app that still computes MobileCLIP's entries (or, before 1.9.0, untagged ones) may no longer

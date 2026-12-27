@@ -18,13 +18,16 @@ Every release has both for macOS (`darwin-arm64` for Apple silicon, `darwin-amd6
 
 - `--server https://photos.example.com --email you@example.org`. Only `https://` addresses; the certificate is
   checked. For a server with its own certificate authority add `--ca-file ca.pem`; there is no switch that turns the
-  check off. Redirects are not followed, so the password proof only ever goes to `--server`.
+  check off. Redirects are not followed, so the password proof only ever goes to `--server`. Only TLS 1.3: with
+  Go's default settings the tool offers the post-quantum hybrid key exchange X25519MLKEM768 first, which current
+  Caddy, Cloudflare and Tailscale Serve take, so a recorded session can't be opened by a future quantum computer. A
+  server or proxy that speaks only TLS 1.2 is refused.
 - The password is asked for (nothing is shown), or read from a file with `--password-file`. It is never taken from
   the command line. (`import` still reads `CIPHERFILM_PASSWORD` for older scripts; `export` does not.)
 - With two-step sign-in on, it asks for the code from your authenticator app; a recovery code works too. Passkeys
   need a browser or the phone, so an account whose only second step is a passkey has to type a recovery code (which
-  is then used up), or add an authenticator app in Settings first.
-- The session shows as "cipherfilm CLI" under Settings › Devices, and it signs out at the end, also after Ctrl-C.
+  is then used up), or add an authenticator app under Account › Two-step sign-in first.
+- The session shows as "cipherfilm CLI" under Account › Devices, and it signs out at the end, also after Ctrl-C.
 
 ## Import: upload a large folder
 
@@ -80,13 +83,32 @@ included, could add an item of that kind. The apps show such items too.
 `make upload-test` runs the unit tests (also the hostile-server cases), `make cli-e2e` imports and exports end to end
 against a throwaway local server (Docker only), `make upload-e2e` tests the import on a Mac with real HEIC and video.
 
+## Shared albums and share links
+
+Both tools export what is **your own**, as before sharing existed (docs/SHARING.md §7.4):
+
+- Your photos, wherever they are shared: in `Library/` as always. An album of yours that you share is an album folder
+  under `Albums/` with **your** photos in it; photos other people added to it are theirs and are not exported.
+- Albums other people share with you, and photos you shared by link only (a selection), are not exported: the
+  selection's photos are in `Library/` anyway, and the people who added the others keep them in their own libraries.
+- `cipherfilm import` adds to your library only, never to a shared album. Add the photos to a shared album in the app
+  afterwards.
+- The database of a backup holds the sharing tables too (`shares`, `share_items`, `share_links` and others);
+  `cipherfilm-decrypt` reads around them, and restoring a backup restores them with the rest.
+
+Both tools already carry the sharing formats (`share.go`, the same file in each): they open a grant, a shared
+album's key, its photos' keys and name, a link's keys and its owner copy (the 73-byte and the 105-byte form), and
+check a roster and its hybrid signature (Ed25519 and ML-DSA-44), byte for byte against the web's test vectors
+(`tools/decrypt/testdata/sharing.json`). Exporting other people's photos of a shared album is planned for a later
+version.
+
 ## Getting your photos back without a server
 
 If the server or its container is gone, your data is still enough. `tools/decrypt` is a separate, self-contained
 program (no network, no Docker, no Cipherfilm code) that restores the original files straight from the data folder.
 
 **Download it now and keep the binary next to your data and your backups.** You can build it again from
-`tools/decrypt` at any time with Go 1.26 or newer.
+`tools/decrypt` at any time with Go 1.27 or newer.
 
 ```bash
 ./cipherfilm-decrypt-darwin-arm64 --list DATA_FOLDER                                  # accounts in it, needs no password
@@ -109,13 +131,19 @@ If a folder holds both a live database and an older snapshot in `backup/`, the n
 - It reads the data but never changes it. The database is copied to a temporary folder first. If the app is running and
   someone uploads at that moment, the very last upload can be missing; stop the app first for a complete picture.
 - A hostile folder cannot make it write outside `--out`, but a tampered database can still hide or move items: it
-  decrypts what the keys authenticate and nothing else.
+  decrypts what the keys authenticate and nothing else. `--out` must lie outside the data folder (a folder inside it
+  is refused, also by way of a link), no folder link inside `--out` is followed, and nothing already in `--out` is
+  replaced: a name that is taken gets the item id's start added. A name in the Windows 8.3 short form (such as
+  `IMG_00~1.JPG`), which could stand for another restored file on Windows or on a FAT drive, gets it too.
 
 ## Run it on your Mac (OrbStack)
 
-`deploy/mac-local/` is a ready-made setup for one instance on your own Mac at `https://<name>.orb.local`, reachable only
-from that Mac: a `compose.yaml` (hardened, data in a `data/` folder next to it), a `fotocrypt.sh` helper
-(`start`, `stop`, `status`, `logs`, `backup`, `restore`, `update`, `list`, `export`) and a German `LIES-MICH.md`.
-Create a folder, copy the three files in, build the image once (`docker build -t fotocrypt:local .` in the project) and
-run `./fotocrypt.sh start`. The first-account token is printed in the container log (`./fotocrypt.sh token`).
+`deploy/mac-local/` is a ready-made setup for one instance on your own Mac at `https://fotocrypt.orb.local`, reachable
+only from that Mac: a `compose.yaml` (hardened, data in a `data/` folder next to it), a `fotocrypt.sh` helper
+(`start`, `stop`, `restart`, `status`, `logs`, `open`, `token`, `backup`, `restore`, `update`, `list`, `export`) and a
+German `LIES-MICH.md`. Create a folder, copy the three files in, make the folders `backups/`, `image/` and `tools/`
+next to them, put the release's decrypt tool into `tools/` as `fotocrypt-decrypt-mac-arm64` (Apple silicon) or
+`fotocrypt-decrypt-mac-intel` (for `list` and `export`), build the image once (`docker build -t fotocrypt:local .` in
+the project) and run `./fotocrypt.sh start`. `./fotocrypt.sh token` writes the first-account token from the container
+log into `SETUP-TOKEN.txt`.
 Moving to a server later is a backup, a copy and `scripts/restore.sh`: step by step in [docs/MIGRATION.md](MIGRATION.md).

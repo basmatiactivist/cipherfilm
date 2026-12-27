@@ -2,17 +2,19 @@
 
 Researched 2026-11-05 against the official Play Console Help, Play policy and Android Developers pages linked in each section. Play rules change often, so check every date-bound item again in Play Console before submitting.
 
-**Status (2.7.1, 2026-11-12):** the app is in Play Console and in a **closed test** (track `alpha`, testers join
-through the Google Group `cipherfilm-testers`, then https://play.google.com/apps/testing/app.cipherfilm). Every
-release uploads the Play bundle to internal testing and the closed test by itself; production is the hand-started
-"Google Play promote" workflow (docs/RELEASING.md, "Google Play from CI"). Done in the code since this checklist was
+**Status (2.16.0, 2026-12-26):** the app is on Google Play in **production** (since 2.11.1, after the closed test;
+testers still join the closed test, track `alpha`, through the Google Group `cipherfilm-testers`, then
+https://play.google.com/apps/testing/app.cipherfilm). Every release uploads the Play bundle to internal testing, the
+closed test and production (full rollout; Play reviews it there) by itself; the hand-started "Google Play promote"
+workflow stays for a staged rollout or a re-run (docs/RELEASING.md, "Google Play from CI"). Done in the code since this checklist was
 written: the AAB build (`CF_STORE=play`, signed with the key Play takes for uploads), no battery-exemption permission
 and no explicit search in the Play build (checked by `mobile/scripts/check-play-manifest.sh`), `READ_EXTERNAL_STORAGE`
 up to Android 12, search indexing out of the foreground service, the prominent disclosure before the photo
 permission, limited photo access, account deletion (`DELETE /api/me`, Account › Delete account in every app), and
 the 16 KB page check of every build, and the privacy-policy link inside the app (connect screen and Account, since
-2.1.8). The closed test runs with two Google Groups (`cipherfilm-testers`, `testers-community`). Still open: the production-access
-application after the closed test, and the items in §7 not marked done. The tables below keep the state they were
+2.1.8). The closed test runs with two Google Groups (`cipherfilm-testers`, `testers-community`). Since 2.16.0 the
+app has sharing between accounts and share links, so the content rating and Data safety answers changed
+(`listing/console-answers.md` §4.4, §4.8). Still open: the items in §7 not marked done. The tables below keep the state they were
 researched in, with corrections where the code changed.
 
 App facts this checklist is written for (from `mobile/app.json`, `mobile/app.config.js`, `mobile/android/app/src/main/AndroidManifest.xml`, `mobile/modules/cf-native/android/src/main/AndroidManifest.xml`, the library manifests and `.github/workflows/android.yml`):
@@ -20,10 +22,10 @@ App facts this checklist is written for (from `mobile/app.json`, `mobile/app.con
 | Item | Current value |
 |---|---|
 | Package | `app.cipherfilm` |
-| Expo / RN | Expo SDK 58, React Native 0.88.1 |
+| Expo / RN | Expo SDK 58, React Native 0.88.2 |
 | compileSdk / targetSdk / minSdk | 37 / **36** / 24 (from RN's `libs.versions.toml` via the Expo root-project plugin) |
 | NDK | CI installs r30 (30.0.16248370, pinned hash); `useLegacyPackaging=true` (native libs compressed in the package) |
-| Native libs | React Native/Hermes, `com.microsoft.onnxruntime:onnxruntime-android:1.31.1`, libsodium (via `Sodium.kt`), etc. |
+| Native libs | React Native/Hermes, `com.microsoft.onnxruntime:onnxruntime-android:1.32.0`, libsodium (via `Sodium.kt`), etc. |
 | ABIs | CI builds `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) |
 | Build output | Signed **APK** (`assembleRelease`, GitHub releases) and the **AAB** for Play (`bundleRelease`, `CF_STORE=play`, `cipherfilm-play-X.Y.Z.aab`) |
 | versionCode | `major*1_000_000 + minor*1_000 + patch` |
@@ -102,7 +104,7 @@ Source: [Support 16 KB page sizes](https://developer.android.com/guide/practices
 - [ ] `useLegacyPackaging=true` means the `.so` files are compressed, so zip alignment doesn't matter. **ELF LOAD segments must still be aligned to 16 KB (`2**14`)**, and the RELRO end must be 16 KB-safe. Check every `.so` in the AAB/APK:
   - `check_elf_alignment.sh app-release.apk` (AOSP script), or `llvm-objdump -p lib.so | grep LOAD`, or the Android Studio APK Analyzer "Alignment" column.
   - `bundletool dump config --bundle=app-release.aab | grep alignment` should show `PAGE_ALIGNMENT_16K`.
-- [ ] NDK r27 doesn't align to 16 KB by default (r28+ does). Make sure any code built by this project (RN/Expo modules with CMake) gets `-Wl,-z,max-page-size=16384`, or upgrade the NDK to r28+. ONNX Runtime 1.31.1 and RN 0.88 prebuilts should be aligned, but verify with the script.
+- [ ] NDK r27 doesn't align to 16 KB by default (r28+ does). Make sure any code built by this project (RN/Expo modules with CMake) gets `-Wl,-z,max-page-size=16384`, or upgrade the NDK to r28+. ONNX Runtime 1.32.0 and RN 0.88 prebuilts should be aligned, but verify with the script.
 - [ ] Test on a 16 KB emulator image (`adb shell getconf PAGE_SIZE` should return 16384) and make sure no "page size compat mode" dialog appears.
 
 ### 1.5 64-bit and versionCode
@@ -159,7 +161,7 @@ Sources: [Testing requirements for personal accounts](https://support.google.com
 Source: [User Data policy](https://support.google.com/googleplay/android-developer/answer/10144311)
 - [ ] Linked in Play Console **and inside the app** (Settings/Account screen, and the sign-in screen).
 - [ ] Must contain: the developer entity exactly as named on the store listing (or the app name), a privacy contact, the data types accessed, collected, used and shared, secure handling, and retention and deletion. It must be labelled as a privacy policy.
-- [ ] Cipherfilm-specific content: the developer runs no service and receives no data. Everything goes to the server the user enters. Photos, videos, filenames, EXIF/GPS (`ACCESS_MEDIA_LOCATION`), capture dates, album names, the search index and the face list are end-to-end encrypted. The server operator can see email, sign-in times, counts and sizes, album structure and a device label (list from `docs/THREAT_MODEL.md`). ML runs on the device. Models are downloaded once from Hugging Face, where they are published (it sees the phone's IP address, no user data). There are no analytics, ads or crash reporting, and ONNX telemetry is removed. Biometric data never leaves the OS. Deletion is covered in §4.7.
+- [ ] Cipherfilm-specific content: the developer runs no service and receives no data. Everything goes to the server the user enters. Photos, videos, filenames, EXIF/GPS (`ACCESS_MEDIA_LOCATION`), capture dates, album names, the search index and the face list are end-to-end encrypted. The server operator can see email, sign-in times, counts and sizes, album structure, a device label and, with sharing, who shares with whom (list from `docs/THREAT_MODEL.md`). ML runs on the device. Models are downloaded once from Hugging Face, where they are published (it sees the phone's IP address, no user data). There are no analytics, ads or crash reporting, and ONNX telemetry is removed. Biometric data never leaves the OS. Deletion is covered in §4.7.
 
 ### 4.2 Photo and video permissions (`READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO`)
 Source: [Details on Google Play's Photo and Video Permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180)
@@ -213,6 +215,7 @@ Source: [Data safety section](https://support.google.com/googleplay/android-deve
 | Personal info → **Email address** | Collected, **not shared**, required, purposes: **App functionality, Account management**. Not processed ephemerally. |
 | Photos and videos | **Not declared**: end-to-end encrypted, the server and developer can't read them (E2E exemption). Mention this in the privacy policy. |
 | Location (EXIF GPS) | Not declared: inside the E2E-encrypted metadata only. Corrected since: the optional map sends viewed areas to the map service, so **Approximate location** is declared (`listing/console-answers.md` §4.8). |
+| Contacts | **Declared** since sharing (2.16.0): the server reads whom the user shares with (social graph), optional, App functionality, not shared (`listing/console-answers.md` §4.8). No contacts permission. |
 | Device or other IDs | Not declared (the server stores only a device label, the phone's maker and model followed by "(Android app)"; no identifiers). Declare it if a device ID is ever added. |
 | App activity / app info and performance / diagnostics | **None**: no analytics or crash SDK, ONNX telemetry removed. |
 | Shared with third parties | None |
@@ -243,9 +246,9 @@ Source: [Sexual content and profanity policy](https://support.google.com/googlep
 
 | Item | Answer for Cipherfilm |
 |---|---|
-| **App access** | "All or some functionality is restricted" → add sign-in details (§5) |
+| **App access** | No sign-in details for reviewers (set 2026-12-11, §5) |
 | **Ads** | No ads |
-| **Content rating (IARC)** | Category: *All other app types* (Utility/Productivity/Other). Violence, fear, sexuality, language, controlled substances, gambling: **No**. Users interact or exchange content with other users: **No** (no sharing between accounts; each library is private). Shares user's location with others: **No**. Digital purchases: **No**. Unrestricted web access: **No**. Expected: Everyone / PEGI 3 / USK 0. |
+| **Content rating (IARC)** | Category: *All other app types* (Utility/Productivity/Other). Violence, fear, sexuality, language, controlled substances, gambling: **No**. Users interact or exchange content with other users: **Yes** since 2.16.0 (shared albums between accounts on the same server and share links; no chat or public feed; safeguards in docs/SHARING.md §17). Shares user's location with others: **No**. Digital purchases: **No**. Unrestricted web access: **No**. Expected: Everyone / PEGI 3 / USK 0, with "Users Interact". |
 | **Target audience and content** | **18 and over** (or 16+; avoid any under-13 age groups so the Families policy doesn't apply). "Appeals to children": No. |
 | **News app** | No |
 | **Government app** | No |
@@ -269,7 +272,7 @@ Sources: [App access](https://support.google.com/googleplay/android-developer/an
 
 - Play Console › App access says that no sign-in details are needed (set to "No" on 2026-12-11). Reviewers no longer
   sign in, so there is no public server and no reviewer account to keep running.
-- The production instance is **tailnet-only**, so reviewers can't reach it. Never give it to Google.
+- Never give Google the address of a private server.
 - [ ] The listing and description must make the server requirement obvious, with a link to `docs/INSTALL.md` on the website, to avoid a "minimum functionality / app doesn't work" rejection.
 
 ---

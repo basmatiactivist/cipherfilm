@@ -1,10 +1,10 @@
 module cipherfilm
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/go-webauthn/webauthn v0.18.2
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	modernc.org/sqlite v1.64.0
 )
 

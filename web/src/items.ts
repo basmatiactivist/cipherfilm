@@ -1,4 +1,4 @@
-import { api, getBytes, putBytes } from "./api";
+import { api, putBytes } from "./api";
 import { getSodium, b64, unb64, Sodium } from "./crypto/sodium";
 import { cipherLen, decryptSegment, encryptSegment, segmentCount, segmentPlainLen, SEG_PLAIN } from "./crypto/file";
 import { accountKeyPair, decryptMeta, encryptMeta, encryptPreview, encryptThumb, kemKeyPair, newItemKey, unwrapAnyItemKey, unwrapItemKey, wrapItemKey, type KemPair, type KeyPair } from "./crypto/item";
@@ -10,6 +10,13 @@ import { normEdit, normOrig } from "./edit/edit";
 import { Sha256, SHA256_HEX } from "./crypto/sha256";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "./crypto/metaVersion";
 import { normFolders, withFolder, type Folder } from "./edit/folders";
+import { forgetReseal, kickReseal, noteSealedV2 } from "./rewrap";
+import { fetchFile, srcOf, type ItemSource } from "./source";
+
+/** The first byte of an item key sealed to the X25519 key alone (crypto/item.ts). */
+const SEALED_V2 = 2;
+/** The first byte of an item key wrapped with the master key (crypto/wrap.ts): only the owner's own devices make one. */
+const WRAPPED_V1 = 1;
 
 export interface Item {
   id: string;
@@ -27,11 +34,27 @@ export interface Item {
    *  seen (crypto/metaVersion.ts), and the newer one isn't known here any more: handled as a locked item
    *  (edit/folders.ts asLocked), never changed here, and never downloaded as the original by default. */
   stale?: boolean;
+  /** The item key is only sealed to a public key (version 2 or 3), not wrapped with the master key: anyone holding the
+   *  public key (the server, or a stolen session) could have added the item, under a key of their own. What the person
+   *  chooses for it (a date, a place, a crop, the archive or the locked folder) is never written into it here, as on
+   *  the phone (mobile/src/library.ts ownedHere): it would reach whoever made the key. */
+  sealed?: boolean;
   /** Which sealed copy of the metadata `meta` is (crypto/metaVersion.ts metaDigest): a change names it as its base. */
   base?: string;
   trashed_at?: number;
   purge_at?: number;
   favorite?: boolean;
+  /** Not the account's own library: a shared album's photo (shares.ts), whose key, metadata (the shared copy) and
+   *  files come from the share (source.ts). Never edited, favorited or moved from there. */
+  src?: ItemSource;
+  /** A shared photo whose original this account may not fetch (an image with a place, shared without places): its
+   *  preview stands in for viewing and downloading (docs/SHARING.md §3.6). */
+  noOriginal?: boolean;
+  /** A shared photo's row gives members its original (orig 1), as the server lists it. */
+  sharedOrig?: boolean;
+  /** Who added a shared photo (their user id), and when (unix seconds). */
+  addedBy?: string;
+  addedAt?: number;
 }
 
 const need = () => {
@@ -72,6 +95,7 @@ function highWater(s: Sodium, master: Uint8Array): HighWater {
   return hw;
 }
 export function forgetDecrypted() {
+  forgetReseal();
   for (const k of known.values()) k.item.itemKey?.fill(0);
   known = new Map();
   // the lists hold the same items (and keys): the next load is a whole one
@@ -80,7 +104,7 @@ export function forgetDecrypted() {
 
 /** Decrypted metadata comes from whichever client uploaded the item: fields the app relies on get the expected type
  *  (an unexpected one is replaced, not trusted), and anything that isn't an object at all marks the item unreadable. */
-function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
+export function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
   if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("bad metadata");
   if (typeof m.name !== "string") m.name = "item";
   if (typeof m.mime !== "string") m.mime = "";
@@ -113,14 +137,18 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
       // the same record: keep what was decrypted, take the fields that change (favorite, thumbnail, trash) anew
       const same = k.item;
       if (same.favorite === it.favorite && same.has_thumb === it.has_thumb && same.has_preview === it.has_preview && same.trashed_at === it.trashed_at && same.purge_at === it.purge_at) return same;
-      const next = { ...it, kind: same.kind, itemKey: same.itemKey, meta: same.meta, broken: same.broken, base: same.base };
+      const next = { ...it, kind: same.kind, itemKey: same.itemKey, meta: same.meta, broken: same.broken, base: same.base, sealed: same.sealed };
       known.set(x.id, { ...k, item: next });
       return next;
     }
+    let sealedV2 = false;
     try {
       if (!isItemId(x.id)) throw new Error("bad item id");
       it.base = metaDigest(x.meta_enc);
-      it.itemKey = unwrapAnyItemKey(s, unb64(s, x.wrapped_item_key), master, keyPair, x.id, kemPair);
+      const wrapped = unb64(s, x.wrapped_item_key);
+      it.itemKey = unwrapAnyItemKey(s, wrapped, master, keyPair, x.id, kemPair);
+      sealedV2 = wrapped[0] === SEALED_V2;
+      if (wrapped[0] !== WRAPPED_V1) it.sealed = true;
       it.meta = wellFormed(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id), x.created_at);
       // the size and the number of segments are the server's plain record: both must match what the metadata says
       if (it.meta.size !== it.size || it.segment_count !== segmentCount(it.meta.size)) throw new Error("size mismatch");
@@ -128,7 +156,9 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
     } catch {
       it.broken = true;
     }
-    if (!it.broken && !hw.check(x.id, metaVersion(it.meta), it.base)) {
+    // an item whose key is only sealed to the public key may have been added by anyone holding it: its entry is one
+    // of those that make room in the version store (crypto/metaVersion.ts), so such items can't crowd out the rest
+    if (!it.broken && !hw.check(x.id, metaVersion(it.meta), it.base, !!it.sealed)) {
       // an older version of the metadata than seen before, or another copy at the version seen: the server handed out
       // a copy it kept (a removed place back, an edit undone, out of the locked folder) or one made from an older copy.
       // The one decrypted in this session stays; without it the item is stale (handled as locked, never changed).
@@ -139,15 +169,18 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
       return it;
     }
     if (!it.broken) known.set(x.id, { wrapped: x.wrapped_item_key, meta: x.meta_enc, master, item: it });
+    // sealed to X25519 alone, and the key opened the metadata: sealed again to version 3 in the background (rewrap.ts)
+    if (!it.broken && sealedV2 && it.itemKey) noteSealedV2(x.id, x.created_at, it.itemKey);
     return it;
   });
   hw.flush();
+  kickReseal();
   if (pair) s.memzero(pair.sk);
   if (kem) s.memzero(kem.sk);
   return items.sort(byCapture);
 }
 
-const byCapture = (a: Item, b: Item) => (b.meta?.capture_ts ?? b.created_at * 1000) - (a.meta?.capture_ts ?? a.created_at * 1000);
+export const byCapture = (a: Item, b: Item) => (b.meta?.capture_ts ?? b.created_at * 1000) - (a.meta?.capture_ts ?? a.created_at * 1000);
 
 // the library and the trash, each kept current with ?since (sync.ts); the sodium instance is loaded before the first
 let sodium: Sodium | undefined;
@@ -183,6 +216,12 @@ export class MetaChanged extends Error {
 /** Whether an item's metadata may be changed here: readable, and its newest metadata known (not stale). */
 export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!it.itemKey;
 
+/** Whether this browser writes the person's changes into the item: only one whose key is wrapped with the master key,
+ *  which only the owner's own devices can make. One whose key is only sealed to the public key (`sealed`) is refused,
+ *  as the phone refuses it (mobile/src/library.ts ownedHere); the phone that uploaded it moves its key to version 1. */
+export const ownedHere = (it: Item) => !it.sealed;
+export const NOT_OWNED = "This browser can't confirm that you added this item, so it doesn't change it here. Change it on the device that uploaded it.";
+
 /**
  * Writes `meta` as the next version of an item's metadata (crypto/metaVersion.ts), sealed with the item key, made from
  * the copy decrypted here: the request names that copy (`base`), and the server refuses it (MetaChanged) when another
@@ -191,6 +230,7 @@ export const writable = (it: Item) => !it.broken && !it.stale && !!it.meta && !!
  */
 export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
   if (!writable(it)) throw new Error("This item's newest details aren't known on this device. Reload the page and try again.");
+  if (!ownedHere(it)) throw new Error(NOT_OWNED);
   const s = await getSodium();
   const hw = highWater(s, need());
   // a higher version than any seen here: no device goes back to an older copy the server kept
@@ -204,7 +244,12 @@ export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
   }
   hw.wrote(it.id, next.mv, metaDigest(enc));
   hw.flush();
+  for (const f of metaWritten) { try { f(it, next); } catch { /* a listener's problem stays its own */ } }
 }
+
+/** Told after an item's metadata was written here (an edit, a new date or place, a move): the shared albums holding
+ *  the item write their copy of it again (shares.ts, docs/SHARING.md §3.6). */
+export const metaWritten = new Set<(it: Item, meta: ItemMeta) => void>();
 
 /**
  * Moves items to the library, the archive or the locked folder (edit/folders.ts). The folder is written inside the
@@ -213,10 +258,11 @@ export async function writeMeta(it: Item, meta: ItemMeta): Promise<void> {
  * left alone: writing on top of an older copy would undo a change. One another device changed meanwhile is loaded
  * again and moved from its current metadata. Resolves with the ids that moved.
  */
-export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<{ moved: string[]; failed: number }> {
-  const todo = items.filter(writable);
+export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<{ moved: string[]; failed: number; notOwned: number }> {
+  const notOwned = items.filter((it) => writable(it) && !ownedHere(it)).length;
+  const todo = items.filter((it) => writable(it) && ownedHere(it));
   const moved: string[] = [], changed: Item[] = [];
-  let failed = items.length - todo.length, done = 0, next = 0, last: unknown;
+  let failed = items.length - todo.length - notOwned, done = 0, next = 0, last: unknown;
   const move = async (it: Item, again: boolean) => {
     try {
       await writeMeta(it, withFolder(it.meta!, to));
@@ -239,12 +285,12 @@ export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done
     try { fresh = new Map((await loadItems()).items.map((it) => [it.id, it])); } catch (e) { last = e; }
     for (const old of changed) {
       const it = fresh.get(old.id);
-      if (it && writable(it)) await move(it, true);
+      if (it && writable(it) && ownedHere(it)) await move(it, true);
       else { failed++; last ??= new MetaChanged(); }
     }
   }
   if (!moved.length && last) throw last;
-  return { moved, failed };
+  return { moved, failed, notOwned };
 }
 /** Deletes exactly these trashed items permanently, in batches the server accepts. Emptying the trash passes the ids
  *  that are on screen, so an item trashed on another device in the meantime is not deleted unseen. */
@@ -256,13 +302,15 @@ export async function purgeTrash(ids: string[]): Promise<number> {
 
 /** Decrypt every segment into memory. Fine for photos; the streaming path for large files comes with video/ZIP. */
 export async function fetchOriginal(it: Item, onProgress?: (done: number, total: number) => void): Promise<Blob> {
+  if (it.noOriginal) throw new Error("This photo was shared without its original file.");
   const s = await getSodium();
+  const src = srcOf(it);
   // a count that doesn't fit the size would end the loop early, and a short file would pass for the whole one
   if (!Number.isSafeInteger(it.size) || it.size < 0 || it.segment_count !== segmentCount(it.size)) throw new Error("This file failed verification.");
   const parts: BlobPart[] = [];
   let total = 0;
   for (let i = 0; i < it.segment_count; i++) {
-    const ct = await getBytes(`/api/items/${it.id}/segments/${i}`);
+    const ct = await fetchFile(src, `${src.files}/${it.id}/segments/${i}`);
     const plain = decryptSegment(s, it.itemKey!, it.id, i, it.segment_count, it.size, ct);
     total += plain.length;
     parts.push(plain as BlobPart);

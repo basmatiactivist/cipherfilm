@@ -59,7 +59,8 @@ the person removed or set is left alone by the apps that add missing locations a
   written, and nothing after the picture's end is kept (a motion photo's video). Another format (HEIC, PNG) is drawn
   anew as a JPEG, as an edited copy. "Download original", "Share original" and "Save original" give the file as
   uploaded. Videos keep their place in the file (it is not rewritten).
-- **`tools/decrypt`** exports the originals as uploaded (filed under the date as last set); the edit is not applied.
+- **`cipherfilm-decrypt` and `cipherfilm export`** (docs/TOOLS.md) export the originals as uploaded (filed under the
+  date as last set); the edit is not applied.
 
 An edited copy is a new JPEG: its EXIF holds only the date and place as last set (and orientation "upright"); nothing
 else of the original's EXIF (camera, serial numbers) is copied.
@@ -118,8 +119,9 @@ actions are under More in the selection bar and ⋮ in the viewer; the web has t
 in the right-click menu.
 
 **Older apps.** App versions from before the folders ignore the field and show archived and locked items in the
-library as usual. Update every app before relying on the locked folder. `tools/decrypt` doesn't know the folders
-either and exports archived and locked items like any other.
+library as usual. Update every app before relying on the locked folder. `cipherfilm-decrypt` doesn't know the folders
+either and exports archived and locked items like any other; `cipherfilm export` exports them too, and leaves the
+locked folder out with `--skip-locked`.
 
 ## Limits
 

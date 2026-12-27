@@ -1,0 +1,38 @@
+name: Go vulnerabilities
+# govulncheck (the Go team's checker, pinned) on the server and the two command-line tools: fails when the code calls
+# a function with a known vulnerability, in a dependency or in the Go standard library of the CI's Go version.
+# Vulnerabilities in code that is never called are listed but don't fail. On every pull request and push to master
+# (a required check, docs/RELEASING.md), and every Monday, so a vulnerability published after the last change shows up
+# too. Fix: raise the dependency (go get <module>@<fixed version> && go mod tidy) or the Go version.
+# Locally: make govulncheck.
+on:
+  push: { branches: [master] }
+  pull_request:
+  schedule:
+    - cron: "11 5 * * 1"  # Mondays, 05:11 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # Dependabot can't see a version given to go run: scripts/check-pins.py (pins.yml) reports a newer one; keep the
+  # Makefile's govulncheck target on the same version
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.11.0
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "1.27", cache: false }
+      - name: govulncheck server, tools/decrypt, tools/upload
+        # go run checks the tool against the Go checksum database; every module is checked, then the job fails
+        run: |
+          mkdir -p server/static
+          failed=""
+          for d in server tools/decrypt tools/upload; do
+            echo "== $d"
+            (cd "$d" && go run "$GOVULNCHECK" ./...) || failed="$failed $d"
+          done
+          [ -z "$failed" ] || { echo "reachable vulnerabilities in:$failed"; exit 1; }

@@ -1,7 +1,7 @@
 name: Release
 # Push a tag like v1.0.0 and this builds the multi-arch image, publishes it to ghcr.io,
 # builds the offline decrypt tool for every platform and creates the GitHub Release with notes, then puts the Android
-# bundle on Google Play's internal testing track and closed test.
+# bundle on Google Play: internal testing, closed test and production (full rollout, after Google's review).
 # Only a tag on a commit that is already on master is released. The jobs that sign or push run in the "release"
 # environment, which holds the signing key and admits only v* tags; no job uses an Actions cache (docs/RELEASING.md).
 on:

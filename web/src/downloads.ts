@@ -2,6 +2,7 @@ import { b64, getSodium } from "./crypto/sodium";
 import { BLOB_LIMIT, streamingAvailable } from "./player";
 import { fetchOriginal, Item } from "./items";
 import { dedupe, safeName } from "./names";
+import { srcOf } from "./source";
 
 const clickDownload = (href: string, name?: string) => {
   const a = document.createElement("a");
@@ -18,7 +19,7 @@ async function viaWorker(kind: "file" | "zip", name: string, items: Item[]): Pro
   const s = await getSodium();
   const token = b64(s, s.randombytes_buf(16));
   const entries = items.map((it) => ({
-    id: it.id, key: b64(s, it.itemKey!), size: it.size, count: it.segment_count, mime: "",
+    id: it.id, key: b64(s, it.itemKey!), size: it.size, count: it.segment_count, mime: "", base: srcOf(it).sw,
     name: it.meta?.name ?? "item", mtime: it.meta?.capture_ts ?? Date.now(),
   }));
   await new Promise<void>((res, rej) => {
@@ -32,8 +33,21 @@ async function viaWorker(kind: "file" | "zip", name: string, items: Item[]): Pro
 
 const tooBig = () => new Error("Too large to download in this browser. Select fewer items or use another browser.");
 
+/** A shared photo without its original (docs/SHARING.md §3.6): its preview, as the JPEG it is. */
+export const previewName = (name: string): string => `${name.replace(/\.[^./\\]{1,8}$/, "") || "photo"}.jpg`;
+async function previewFile(it: Item): Promise<Blob> {
+  const { previewBytes } = await import("./cache");
+  return new Blob([await previewBytes(it) as BlobPart], { type: "image/jpeg" });
+}
+
 export async function downloadOriginal(it: Item): Promise<void> {
   const name = it.meta?.name ?? "download";
+  if (it.noOriginal) {
+    const url = URL.createObjectURL(await previewFile(it));
+    clickDownload(url, safeName(previewName(name)));
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    return;
+  }
   if (await streamingAvailable()) return viaWorker("file", name, [it]);
   if (it.size > BLOB_LIMIT) throw tooBig();
   const url = URL.createObjectURL(await fetchOriginal(it));
@@ -58,11 +72,14 @@ export async function downloadItems(items: Item[], zipName: string): Promise<voi
   const ok = items.filter((i) => !i.broken);
   if (ok.length === 0) throw new Error("Nothing here can be downloaded.");
   const name = safeName(zipName).replace(/\.zip$/i, "") + ".zip";
-  if (await streamingAvailable()) return viaWorker("zip", name, ok);
-  if (ok.reduce((n, i) => n + i.size, 0) > BLOB_LIMIT) throw tooBig();
-  const names = dedupe(ok.map((i) => i.meta?.name ?? "item"));
+  // photos shared without their original go in as their previews, which only this page can make: then the whole ZIP
+  // is made here
+  const previews = ok.some((i) => i.noOriginal);
+  if (!previews && await streamingAvailable()) return viaWorker("zip", name, ok);
+  if (ok.reduce((n, i) => n + (i.noOriginal ? 0 : i.size), 0) > BLOB_LIMIT) throw tooBig();
+  const names = dedupe(ok.map((i) => (i.noOriginal ? previewName(i.meta?.name ?? "photo") : i.meta?.name ?? "item")));
   const files: { name: string; lastModified: number; input: Blob }[] = [];
-  for (let i = 0; i < ok.length; i++) files.push({ name: names[i], lastModified: ok[i].meta?.capture_ts ?? Date.now(), input: await fetchOriginal(ok[i]) });
+  for (let i = 0; i < ok.length; i++) files.push({ name: names[i], lastModified: ok[i].meta?.capture_ts ?? Date.now(), input: ok[i].noOriginal ? await previewFile(ok[i]) : await fetchOriginal(ok[i]) });
   const { downloadZip } = await import("client-zip");
   const url = URL.createObjectURL(await downloadZip(files).blob());
   clickDownload(url, name);

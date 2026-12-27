@@ -194,6 +194,12 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	// shared albums and share links (shares.go): tables, columns and triggers; after migrate, before the usage
+	// counter's triggers, which count the share rows
+	if err := migrateSharing(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// list pages read only their own rows (items.go listItems, index.go listIndex): the library alone (finished, not
 	// in the trash) in its order, and one model's index entries in theirs. After migrate, which gives item_index its
 	// model.
@@ -343,6 +349,12 @@ func migrate(db *sql.DB) error {
 	// newest time, never which items
 	if !scols["last_upload_at"] {
 		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN last_upload_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	// sessions.app_version: the Android app's version as it says (X-CF-App, appversion.go), for oldAndroidApps
+	if !scols["app_version"] {
+		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN app_version TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}

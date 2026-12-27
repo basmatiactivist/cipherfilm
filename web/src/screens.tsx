@@ -6,6 +6,7 @@ import * as auth from "./auth";
 import { mem } from "./state";
 import { mapProvider, mapProviderLong, PRIVACY_URL, setMapOn, useMapOn } from "./map/consent";
 import { setMemoriesOn, useMemoriesOn } from "./memories/setting";
+import { keepOn, onKeepChange } from "./keep";
 import { openReviewsMenu } from "./memories/reviews";
 import { browserAlertsPossible, setBrowserAlerts, useBrowserAlerts } from "./noticeAlerts";
 import { Loader, Loading } from "./loader";
@@ -21,7 +22,12 @@ import { FAMILY as family, TEXT_MODELS, TOKENIZER } from "./search/rank";
 import * as tf from "./twofactor";
 import * as pk from "./passkeys";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unusedDevices } from "./devices";
+import { SharedLinksPanel } from "./share/links";
+import { AdminReports, reasonLabel } from "./share/adminreports";
+import { BlockedList, RulesSummary } from "./share/safetyui";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
+import { onSigState, replaceSigKey, sigState } from "./sigkey";
+import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
 
 type Nav = (to: string) => void;
 
@@ -81,7 +87,8 @@ export function Invite({ token, onKeys, nav }: { token: string; onKeys: (k: auth
 
 /** Shows a new recovery key; a replacement is stored only on Continue, after "I've saved it", so until then the
  *  previous key keeps working. A new account's key was stored with the account (auth.PendingKey). */
-export function RecoveryKey({ pending, onDone, title = "Save your recovery key", replacing = false }: { pending: auth.PendingKey; onDone: () => void; title?: string; replacing?: boolean }) {
+export function RecoveryKey({ pending, onDone, onRestart, title = "Save your recovery key", replacing = false, lead = "The only way back in if you forget your password." }:
+  { pending: auth.PendingKey; onDone: () => void; onRestart?: () => void; title?: string; replacing?: boolean; lead?: string }) {
   const { words, email } = pending;
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -92,11 +99,13 @@ export function RecoveryKey({ pending, onDone, title = "Save your recovery key",
   const step = useSecondStep(need ? { on: need.on, passkey: need.passkey && pk.passkeysSupported(), challenge: need.challenge } : replacing ? {} : { on: false });
   useEffect(() => { if (saved) step.warm(); }, [saved, step.passkey]);
   const go = (withPasskey = false) => run(() => step.send(async (sec) => { await pending.commit(sec); onDone(); }, withPasskey));
+  // a password change that can't be saved any more (or was saved without the key): Continue can't help, start over
+  const ended = !!onRestart && (error === auth.PASSWORD_CHANGE_ENDED || error === auth.KEY_NOT_KEPT);
   const text = words.join(" ");
   const file = `Cipherfilm recovery key for ${email}\n\n${words.map((w, i) => `${i + 1}. ${w}`).join("\n")}\n\nKeep this somewhere safe and private. Anyone with it can reset your password.\n`;
   return (
     <Card title={title} sealed wide>
-      <p class="lead">The only way back in if you forget your password.</p>
+      <p class="lead">{lead}</p>
       <ol class="words" aria-label="Recovery key, 24 words in order">
         {words.map((w, i) => <li key={i}><span class="n">{i + 1}</span>{w}</li>)}
       </ol>
@@ -111,8 +120,9 @@ export function RecoveryKey({ pending, onDone, title = "Save your recovery key",
       {step.on && <div class="no-print"><p class="small">Your account uses two-step sign-in: confirm the new key with {need && !need.totp ? "a recovery code" : "a code from your app or a recovery code"}{step.passkey ? ", or a passkey" : ""}.</p>{step.field}
         {need && <p class="hint small">Lost your phone, your passkeys and your recovery codes? Ask your administrator to turn off two-step sign-in for your account.</p>}</div>}
       {error === auth.RECOVERY_ENDED ? <><ErrorLine text={error} /><a class="btn no-print" href="/recover">Start again</a></>
+        : ended ? <><ErrorLine text={error} /><button class="btn no-print" onClick={onRestart}>{error === auth.KEY_NOT_KEPT ? "Back to Account" : "Start again"}</button></>
         : error && <ErrorLine text={`The new key isn't saved yet. ${error} Press Continue to try again.`} />}
-      {error !== auth.RECOVERY_ENDED && <>
+      {error !== auth.RECOVERY_ENDED && !ended && <>
       <button class="btn no-print" disabled={!saved || busy || (step.on && !step.code.trim())} onClick={() => go()}>{busy ? <><Loader />Saving…</> : "Continue"}</button>
       {step.passkey && <button class="btn secondary no-print" disabled={!saved || busy} onClick={() => go(true)}>Continue with a passkey</button>}
       </>}
@@ -170,7 +180,14 @@ export function Recover({ nav, onKeys }: { nav: Nav; onKeys: (k: auth.PendingKey
 /** open: the panel a notice led to ("devices", "2fa", "signin", "password" or "recovery"). */
 export function Account({ open }: { open?: string }) {
   const [kit, setKit] = useState<auth.PendingKey | null>(null);
+  // a password change shows its new recovery key first, and is stored with it on Continue
+  const [pwKit, setPwKit] = useState<auth.PendingKey | null>(null);
+  const [changed, setChanged] = useState(false);
   if (kit) return <RecoveryKey pending={kit} title="Save your new recovery key" replacing onDone={() => setKit(null)} />;
+  if (pwKit) {
+    return <RecoveryKey pending={pwKit} title="Save your new recovery key" replacing onDone={() => { setPwKit(null); setChanged(true); }} onRestart={() => setPwKit(null)}
+      lead="Your new password comes with a new recovery key. Once you continue, the password changes and your old recovery key stops working." />;
+  }
   return (
     <div class="settings">
       <section class="panel profile" aria-label="You">
@@ -184,12 +201,15 @@ export function Account({ open }: { open?: string }) {
       <SearchPanel />
       <MemoriesPanel />
       {mem.me!.map && <MapPanel />}
+      <SharedLinksPanel />
       <h2 class="sethead">Security</h2>
       <TwoFactorPanel open={open === "2fa"} />
       <SigninPasskeysPanel open={open === "signin"} />
       <RecoveryKeyPanel onNew={setKit} open={open === "recovery"} />
-      <ChangePassword open={open === "password"} />
+      <ChangePassword open={open === "password" || changed} changed={changed} onKey={(k) => { setChanged(false); setPwKit(k); }} />
+      <ReloadPanel />
       <DevicesPanel open={open === "devices"} />
+      {mem.me!.sharing !== undefined && <SharingPanel open={open === "sharing"} />}
       <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
       {/* the sources ask to be named: GeoNames (CC BY 4.0) for the place names, always used; OpenStreetMap (ODbL) for the map */}
@@ -225,31 +245,39 @@ function MemoriesPanel() {
   );
 }
 
-function ChangePassword({ open }: { open?: boolean }) {
+/** Staying unlocked across a reload of the tab (keep.ts): off unless chosen, for this browser only. */
+function ReloadPanel() {
+  const [on, setOn] = useState(keepOn);
+  useEffect(() => onKeepChange(() => setOn(keepOn())), []);
+  return (
+    <Acc icon="lock" title="Reload" sub={on ? "Stays unlocked in this browser" : "Asks for the password"}>
+      <label class="check"><input type="checkbox" checked={on} onChange={(e) => void auth.setStayUnlocked((e.target as HTMLInputElement).checked)} /> Stay unlocked when this tab reloads</label>
+      <p class="hint">Otherwise a reload asks for your password again. While on, the browser stores your key, encrypted, on this computer; leave it off on a shared computer. Only this browser, not your other devices.</p>
+    </Acc>
+  );
+}
+
+/** The new password and a new recovery key go together: the key is shown next (onKey), and both are stored once it is
+ *  saved, with the second step while two-step sign-in is on. */
+function ChangePassword({ open, changed, onKey }: { open?: boolean; changed?: boolean; onKey: (k: auth.PendingKey) => void }) {
   const [cur, setCur] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
-  const [done, setDone] = useState(false);
   const { busy, error, setError, run } = useAction();
-  const step = useSecondStep();
-  const go = (withPasskey = false) => {
-    setDone(false);
+  const go = () => {
     const p = passwordProblem(pw, pw2);
     if (p) return setError(p);
-    run(() => step.send(async (sec) => { await auth.changePassword(cur, pw, sec); setCur(""); setPw(""); setPw2(""); step.setCode(""); setDone(true); }, withPasskey));
+    run(async () => onKey(await auth.changePassword(cur, pw)));
   };
   return (
     <Acc icon="lock" title="Change password" sub="Signs out your other devices" open={open}>
-      <p>Your photos stay as they are. Your other devices are signed out.</p>
-      {/* the passkey's challenge only once the form is used, not each time Account opens */}
-      <form onFocusIn={step.warm} onSubmit={(e) => { e.preventDefault(); go(); }}>
+      <p>Your photos stay as they are. Your other devices are signed out, and you get a new recovery key: the old one stops working.</p>
+      <form onSubmit={(e) => { e.preventDefault(); go(); }}>
         <Field label="Current password" id="current" type="password" value={cur} onInput={setCur} autocomplete="current-password" />
         <NewPasswordFields label="New password" pw={pw} setPw={setPw} pw2={pw2} setPw2={setPw2} />
-        {step.field}
         <ErrorLine text={error} />
-        {done && <p class="ok" role="status">Password changed.</p>}
-        <Submit busy={busy} label="Change password" busyLabel="Changing…" />
-        {step.passkey && <button type="button" class="btn secondary" disabled={busy || !cur || !pw} onClick={() => go(true)}>Change password with a passkey</button>}
+        {changed && <p class="ok" role="status">Password changed. Your new recovery key is saved.</p>}
+        <Submit busy={busy} label="Change password" busyLabel="Creating keys…" />
       </form>
     </Acc>
   );
@@ -882,6 +910,72 @@ function SearchPanel() {
   );
 }
 
+/** Sharing (docs/SHARING.md §2): this account's fingerprint, the people whose keys it pinned, and the warnings: the
+ *  server's copy of the signing key isn't this account's (put the right one back), the pins were rolled back. */
+function SharingPanel({ open }: { open?: boolean }) {
+  const [state, setState] = useState(sigState());
+  const [, tick] = useState(0);
+  const [fp, setFp] = useState<string[]>([]);
+  const [fixing, setFixing] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    const a = onSigState(() => setState(sigState()));
+    const b = onContacts(() => tick((n) => n + 1));
+    ownFingerprint().then(setFp, () => {});
+    loadContacts().catch((e) => setErr(e instanceof Error ? e.message : "Couldn't load your contacts."));
+    return () => { a(); b(); };
+  }, []);
+  const list = contactList();
+  const off = mem.me!.sharing === false;
+  return (
+    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" || contactsBlocked() ? "Sharing needs attention" : `${list.length} ${list.length === 1 ? "contact" : "contacts"}`} open={open || state === "mismatch" || !!contactsBlocked() || undefined}>
+      {state === "mismatch" && (
+        <div class="warning" role="alert">
+          <p><strong>Your sharing key on the server isn't the one your devices make.</strong> Someone with access to the server may have changed it, so people who share with you could be sending to the wrong key. Put your own key back.</p>
+          {fixing ? <ProofForm intro="" submit="Put my key back" second={!!mem.me!.two_factor} passkey={false} onSubmit={async (proof) => { await replaceSigKey(proof); setFixing(false); }} onCancel={() => setFixing(false)} />
+            : <button class="btn small" onClick={() => setFixing(true)}>Put my key back…</button>}
+        </div>
+      )}
+      {contactsRolledBack() && !contactsBlocked() && <p class="warning small" role="alert">The server sent an older copy of your contacts than this browser has seen. This browser's copy is used.</p>}
+      {contactsBlocked() === "account" && (
+        <div class="warning" role="alert"><p><strong>Sharing is stopped.</strong> The server reports your account differently than this browser knows it. Someone with access to the server may be trying to swap keys. Ask your administrator.</p></div>
+      )}
+      {(contactsBlocked() === "missing" || contactsBlocked() === "unreadable") && (
+        <div class="warning" role="alert">
+          <p><strong>Sharing is stopped: your list of trusted keys is {contactsBlocked() === "missing" ? "missing on the server" : "unreadable"}.</strong> Someone with access to the server may have hidden it to swap the key of a person you share with. Try again later, or sign in on a device you used for sharing before.</p>
+          {restarting ? (
+            <>
+              <p>Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, compare the safety code again with everyone you share with.</p>
+              <div class="row">
+                <button class="btn danger small" onClick={() => { setErr(""); startContactsAgain().then(() => setRestarting(false), (e) => setErr(e instanceof Error ? e.message : "Couldn't start a new list.")); }}>Start a new list</button>
+                <button class="btn secondary small" onClick={() => setRestarting(false)}>Cancel</button>
+              </div>
+            </>
+          ) : <button class="btn secondary small" onClick={() => setRestarting(true)}>Start a new list…</button>}
+        </div>
+      )}
+      {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
+      <p>Your sharing fingerprint. People who share with you can compare the safety code shown next to your name with theirs.</p>
+      <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
+      <RulesSummary />
+      <BlockedList />
+      <h3>Contacts</h3>
+      <ErrorLine text={err} />
+      {list.length === 0 ? <p class="small">No one yet. People you share with, or who share with you, show up here.</p> : (
+        <ul class="people">
+          {list.map((c) => (
+            <li key={c.userId} class="person">
+              <span class="avatar" aria-hidden="true">{c.email.slice(0, 1).toUpperCase()}</span>
+              <div class="pmain"><strong class="email">{c.email}</strong><span class="pmeta">{c.compared ? <span class="pill active">Safety code compared</span> : <span class="pill">Not compared</span>}<span class="small">Since {new Date(c.at * 1000).toLocaleDateString()}</span></span></div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Acc>
+  );
+}
+
 function Acc(p: { icon: IconName; title: string; sub: string; children: any; open?: boolean }) {
   // opened (and shown) when a notice led here ("Review devices")
   const ref = useRef<HTMLDetailsElement>(null);
@@ -971,6 +1065,11 @@ function describe(a: AuditEntry, myEmail: string): { icon: IconName; text: any; 
     case "turned off two-step sign-in": return { icon: "key", text: <>{who} turned off two-step sign-in</> };
     case "made new recovery codes": return { icon: "key", text: <>{who} made new recovery codes for two-step sign-in</> };
     case "made a new recovery key": return { icon: "key", text: <>{who} made a new recovery key</> };
+    case "strengthened the password hash": return { icon: "key", text: <>{who}'s password is now stored more strongly</> };
+    case "reported someone": return { icon: "flag", text: <>{who} reported {t}{a.detail ? <span class="small"> ({reasonLabel(a.detail)})</span> : null}</>, warn: true };
+    case "dismissed a report about": return { icon: "check", text: <>{who} dismissed a report about {t}</> };
+    case "turned sharing off": return { icon: "users", text: <>{who} turned off sharing {a.target ? <>for {t}</> : "on this server"}{a.detail === "report" ? " after a report" : ""}</>, warn: true };
+    case "turned sharing on": return { icon: "users", text: <>{who} turned on sharing {a.target ? <>for {t}</> : "on this server"}</> };
     case "signed out every device": return { icon: "logout", text: <>{who} signed out every device of {t}{a.detail ? ", and they delete what they keep" : ""}</>, warn: !!a.detail };
   }
   return { icon: "info", text: <>{who} {a.action}{a.target ? <> · {t}</> : null}{a.detail ? <span class="small"> ({a.detail})</span> : null}</> };
@@ -982,7 +1081,7 @@ const ago = (ts: number): string => {
   return d <= 0 ? "active today" : d === 1 ? "active yesterday" : `active ${d} days ago`;
 };
 
-export function Admin({ section }: { section: "users" | "storage" | "defaults" | "server" | "activity" }) {
+export function Admin({ section }: { section: "users" | "reports" | "storage" | "defaults" | "server" | "activity" }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<AdminInvite[]>([]);
   const [email, setEmail] = useState("");
@@ -1011,6 +1110,10 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
     changed();
   };
   const me = mem.me!.user.id;
+  // sharing (docs/SHARING.md §16): on or off for the server, and per account; an older server has neither
+  const [sharing, setSharing] = useState<{ enabled: boolean; off: Set<string> } | null>(null);
+  const loadSharing = () => api<{ enabled: boolean; users_off?: { id: string }[] }>("GET", "/api/admin/sharing").then((r) => setSharing({ enabled: r.enabled, off: new Set((r.users_off ?? []).map((u) => u.id)) }), () => setSharing(null));
+  useEffect(() => { void loadSharing(); }, []);
   const stored = users.reduce((n, u) => n + u.used_bytes, 0);
   const items = users.reduce((n, u) => n + u.item_count, 0);
   return (
@@ -1066,10 +1169,16 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
               <span class="avatar" aria-hidden="true">{u.email.slice(0, 1).toUpperCase()}</span>
               <div class="pmain">
                 <strong class="email">{u.email}</strong>
-                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span><span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">sign-in passkey</span>}<span class="small">{ago(u.last_login_at)}</span></span>
+                <span class="pmeta"><span class={"pill " + u.role}>{u.role}</span>{sharing?.off.has(u.id) && <span class="pill disabled">sharing off</span>}<span class={"pill " + u.status}>{u.status}</span>{u.nsfw && <span class="pill">explicit search</span>}{u.two_factor && <span class="pill">two-step sign-in</span>}{!!u.passkey_unlock && <span class="pill">sign-in passkey</span>}<span class="small">{ago(u.last_login_at)}</span></span>
                 <Storage u={u} onSaved={changed} />
               </div>
               <div class="pactions">
+                {sharing && confirm !== u.id && (
+                  <button class="btn secondary small" aria-pressed={!sharing.off.has(u.id)} title="Whether this account can share albums and be invited. Albums shared before stay readable."
+                    onClick={() => act(async () => { await api("PATCH", `/api/admin/users/${u.id}/sharing`, { enabled: sharing.off.has(u.id) }); await loadSharing(); })}>
+                    <Icon name="users" size={18} />{sharing.off.has(u.id) ? "Allow sharing" : "Turn off sharing"}<span class="sr"> for {u.email}</span>
+                  </button>
+                )}
                 {/* off for everyone by default; the person still turns it on in their app. Admins may allow it for themselves. */}
                 {confirm !== u.id && (
                   <button class="btn secondary small" aria-pressed={u.nsfw} title="Lets the person turn off the filter that leaves explicit photos out of search (not in the Android app from the app store). Off for everyone by default."
@@ -1106,6 +1215,7 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
         </ul>
       </section>
       </>)}
+      {section === "reports" && <AdminReports />}
       {section === "storage" && <AdminStorage />}
       {section === "defaults" && <DefaultLimit current={defaultQuota} onSaved={changed} />}
       {section === "server" && (
@@ -1125,6 +1235,16 @@ export function Admin({ section }: { section: "users" | "storage" | "defaults" |
             </dl>
           </>
         ) : <Loading inline label="Checking…" />}
+        {sharing && (
+          <div class="switchrow">
+            <h3>Sharing</h3>
+            {actError && <p class="error" role="alert">{actError}</p>}
+            <p class="small">{sharing.enabled ? "People can share albums with others on this server." : "Off: nothing new can be shared. Albums shared before stay readable, but can't grow."} Administrators can't see what is shared.</p>
+            <button class="btn secondary small" aria-pressed={sharing.enabled} onClick={() => act(async () => { await api("PATCH", "/api/admin/sharing", { enabled: !sharing.enabled }); await loadSharing(); })}>
+              <Icon name="users" size={18} />{sharing.enabled ? "Turn off sharing" : "Turn on sharing"}
+            </button>
+          </div>
+        )}
       </section>)}
       {section === "activity" && (
       <section class="panel" aria-labelledby="act-h">
@@ -1210,7 +1330,7 @@ export function PasskeyHandoff() {
       <p class="small">{location.host}</p>
       <ErrorLine text={error} />
       <div class="row">
-        <button class="btn" disabled={busy} onClick={() => run(async () => back(h.pk ? await unlockAnswer(h.options, h.pk) : h.op === "get" ? await pk.getPasskey(h.options) : await pk.createPasskey(h.options)))}>
+        <button class="btn" disabled={busy} onClick={() => run(async () => back(pk.unlocks(h) ? await unlockAnswer(h.options, h) : h.op === "get" ? await pk.getPasskey(h.options) : await pk.createPasskey(h.options)))}>
           {busy ? L.waiting : h.op === "get" ? L.use : L.create}
         </button>
         <button class="btn secondary" onClick={() => back(null, "cancelled")}>{L.cancel}</button>
@@ -1220,16 +1340,20 @@ export function PasskeyHandoff() {
 }
 
 /** An unlock for an app (passkey unlock): the passkey's answer, and its secret for the PRF salt sealed to the app's
- *  one-time public key (crypto_box_seal), so it never travels in the clear in the address back to the app. The answer
- *  itself carries no extension results (credentialJSON); the app takes "sealed_prf" off before it goes to the server. */
-async function unlockAnswer(options: Record<string, unknown>, appKey: string): Promise<Record<string, unknown>> {
+ *  one-time public key (crypto/handoff.ts: X-Wing, or X25519 for an app from before), so it never travels in the clear
+ *  in the address back to the app. The answer itself carries no extension results (credentialJSON); the app takes
+ *  "sealed_prf3" (and "sealed_prf") off before it goes to the server. */
+async function unlockAnswer(options: Record<string, unknown>, h: pk.Handoff): Promise<Record<string, unknown>> {
   const { getSodium, unb64 } = await import("./crypto/sodium");
   const { prfSalt } = await import("./crypto/account");
+  const { handoffSeal } = await import("./crypto/handoff");
   const s = await getSodium();
+  const keys = { ...(h.xpk ? { xpk: unb64(s, h.xpk) } : {}), ...(h.pk ? { pk: unb64(s, h.pk) } : {}) };
   const { answer, secret } = await pk.getPasskeyWithSecret(options, prfSalt(s));
   if (!secret) throw new Error(pk.NO_SECRET);
   try {
-    return { ...answer, sealed_prf: pk.toB64u(s.crypto_box_seal(secret, unb64(s, appKey))) };
+    const sealed = handoffSeal(s, secret, keys);
+    return { ...answer, ...Object.fromEntries(Object.entries(sealed).map(([k, v]) => [k, pk.toB64u(v)])) };
   } finally {
     s.memzero(secret);
   }
@@ -1245,6 +1369,7 @@ const PASSKEY_PAGE = {
     waiting: "Waiting…", use: "Use your passkey", create: "Create the passkey", cancel: "Cancel",
     unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
     signsIn: "This can sign the app in to your account. If you didn't just sign in or confirm a change in the Cipherfilm app, cancel.",
+    creates: "This saves a new passkey for this server, which can take the place of one you saved for it before. If you didn't just add a passkey in the Cipherfilm app, cancel.",
   },
   de: {
     nothing: "Die Cipherfilm-App auf Ihrem Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
@@ -1254,6 +1379,7 @@ const PASSKEY_PAGE = {
     waiting: "Warten …", use: "Passkey verwenden", create: "Passkey erstellen", cancel: "Abbrechen",
     unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort. Wenn Sie nicht gerade in der Cipherfilm-App «Passkey verwenden» gewählt oder das Entsperren eingeschaltet haben, brechen Sie ab.",
     signsIn: "Damit kann die App bei Ihrem Konto angemeldet werden. Wenn Sie sich nicht gerade in der Cipherfilm-App angemeldet oder dort eine Änderung bestätigt haben, brechen Sie ab.",
+    creates: "Damit wird ein neuer Passkey für diesen Server gespeichert, der einen früher dafür gespeicherten ersetzen kann. Wenn Sie nicht gerade in der Cipherfilm-App einen Passkey hinzugefügt haben, brechen Sie ab.",
   },
 };
 const L = (typeof navigator !== "undefined" && /^de\b/i.test(navigator.language ?? "")) ? PASSKEY_PAGE.de : PASSKEY_PAGE.en;

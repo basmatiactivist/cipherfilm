@@ -53,7 +53,9 @@ function VideoPlayer({ item }: { item: Item }) {
 
 const Editor = lazy(() => import("./edit/editor").then((m) => m.Editor), () => null);
 
-export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number) => void; onClose: () => void; action?: { label: string; icon?: IconName; run: (it: Item) => Promise<void> }; people?: { all: Group[]; ready: boolean }; onPerson?: (key: string) => void; onFavorite?: (it: Item) => void; onMap?: () => void; onEdited?: (id: string) => void; found?: Map<string, string> }) {
+export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number) => void; onClose: () => void; action?: { label: string; icon?: IconName; run: (it: Item) => Promise<void> }; people?: { all: Group[]; ready: boolean }; onPerson?: (key: string) => void; onFavorite?: (it: Item) => void; onMap?: () => void; onEdited?: (id: string) => void; found?: Map<string, string>;
+  /** a shared album's photos (shares.ts): who added each, shown in the details; an action only for some photos */
+  addedBy?: (it: Item) => string; canAct?: (it: Item) => boolean }) {
   const dlg = useRef<HTMLDialogElement>(null);
   const startX = useRef<number | null>(null);
   const it = p.items[p.index];
@@ -62,11 +64,12 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState(false);
   const [editing, setEditing] = useState(false);
-  const editable = !!p.onEdited && canEdit(it);
+  const editable = !!p.onEdited && !it.src && canEdit(it);
+  const act = p.action && (p.canAct?.(it) ?? true) ? p.action : undefined;
   const turned = !!normEdit(it.meta?.edit);
   // an edited photo downloads as edited, also one whose date or place changed (a removed place isn't handed out in the
   // file); the original is in the details (and Shift+D)
-  const edited = !it.broken && leavesAs(it.kind, it.meta, it.stale) !== "original";
+  const edited = !it.broken && !it.noOriginal && leavesAs(it.kind, it.meta, it.stale) !== "original";
   const download = (original = false) => {
     if (busy) return;
     setBusy(true);
@@ -114,7 +117,7 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
         else if (e.key === "f" && !e.metaKey && !e.ctrlKey && !e.altKey && p.onFavorite && !it.broken) p.onFavorite(it);
         else if ((e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey && !e.altKey && !it.broken) download(e.shiftKey)
         else if (e.key === "e" && !e.ctrlKey && !e.metaKey && !e.altKey && editable) setEditing(true);
-        else if ((e.key === "Delete" || e.key === "Backspace") && p.action?.label === "Move to trash" && !busy) { e.preventDefault(); setBusy(true); p.action.run(it).catch((x) => { setErr(x instanceof Error ? x.message : "That didn't work."); setBusy(false); }); } }}>
+        else if ((e.key === "Delete" || e.key === "Backspace") && act?.label === "Move to trash" && !busy) { e.preventDefault(); setBusy(true); act.run(it).catch((x) => { setErr(x instanceof Error ? x.message : "That didn't work."); setBusy(false); }); } }}>
       <div class="lbtop">
         <button class="lbbtn" onClick={p.onClose} aria-label="Close"><Icon name="back" /></button>
         <div class="lbtitle"><strong class="lbname" dir="auto">{name}</strong><span class="lbcount" aria-live="polite">{p.index + 1} of {p.items.length}</span></div>
@@ -128,13 +131,13 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
           <button class="lbbtn" aria-label="Edit" title="Edit (E)" onClick={() => setEditing(true)}><Icon name="edit" /></button>
         )}
         {!it.broken && (
-          <button class="lbbtn" aria-label={edited ? "Download edited photo" : "Download original"} title={edited ? "Download edited photo (D)" : "Download original (D)"} disabled={busy} onClick={() => download()}>
+          <button class="lbbtn" aria-label={it.noOriginal ? "Download" : edited ? "Download edited photo" : "Download original"} title={it.noOriginal ? "Download (D)" : edited ? "Download edited photo (D)" : "Download original (D)"} disabled={busy} onClick={() => download()}>
             <Icon name="download" />
           </button>
         )}
-        {p.action && (
-          <button class="lbbtn" aria-label={p.action.label} disabled={busy} onClick={async () => { setBusy(true); try { await p.action!.run(it); } catch (e) { setErr(e instanceof Error ? e.message : "That didn't work."); setBusy(false); } }}>
-            <Icon name={p.action.icon ?? (p.action.label === "Restore" ? "restore" : "trash")} />
+        {act && (
+          <button class="lbbtn" aria-label={act.label} disabled={busy} onClick={async () => { setBusy(true); try { await act.run(it); setBusy(false); } catch (e) { setErr(e instanceof Error ? e.message : "That didn't work."); setBusy(false); } }}>
+            <Icon name={act.icon ?? (act.label === "Restore" ? "restore" : "trash")} />
           </button>
         )}
       </div>
@@ -144,6 +147,8 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
         <button class="nav prev" onClick={() => go(-1)} disabled={p.index === 0} aria-label="Previous"><Icon name="back" size={24} /></button>
         {it.broken || err ? (
           <p class="lbmsg">{err || "This item couldn't be verified, so it isn't shown. Your other photos are fine. You can move it to the trash."}</p>
+        ) : it.kind === "video" && it.noOriginal ? (
+          url ? <figure class="lbstill"><img src={url} alt={name} draggable={false} /><figcaption class="lbmsg">Shared without its video file, so it can't play here.</figcaption></figure> : <Loading stage label="Decrypting…" />
         ) : it.kind === "video" ? (
           <VideoPlayer key={it.id} item={it} />
         ) : url ? (
@@ -172,6 +177,8 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
             <div><dt>File</dt><dd class="lbfull" dir="auto">{name}</dd></div>
             <div><dt>Size</dt><dd>{fmtBytes(it.size)}{m?.width ? `, ${m.width} × ${m.height}` : ""}{m?.mime ? `, ${m.mime}` : ""}</dd></div>
             {(m?.make || m?.model) && <div><dt>Camera</dt><dd>{[m.make, m.model].filter(Boolean).join(" ")}</dd></div>}
+            {p.addedBy && <div><dt>Added by</dt><dd class="email">{p.addedBy(it)}</dd></div>}
+            {it.noOriginal && <div><dt>Original</dt><dd>Shared without its original file{it.kind === "video" ? "" : ": you see and download the preview"}.</dd></div>}
             {m?.gps && <div><dt>Location</dt><dd><PlaceName item={it} />{m.gps.lat.toFixed(4)}, {m.gps.lon.toFixed(4)}</dd></div>}
             {m?.gps && Number.isFinite(m.gps.lat) && Number.isFinite(m.gps.lon) && <MiniMap lat={m.gps.lat} lon={m.gps.lon} onShowMap={p.onMap} />}
             {m?.duration ? <div><dt>Length</dt><dd>{Math.round(m.duration)} s</dd></div> : null}

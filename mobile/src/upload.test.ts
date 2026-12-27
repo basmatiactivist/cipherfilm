@@ -117,19 +117,19 @@ describe("shareSummary", () => {
 describe("the uploads' notification", () => {
   beforeEach(() => { notes.shown = []; notes.only = true; vi.useFakeTimers(); });
 
-  it("is one, updated in place with the file and n of m, at most once a second between files", () => {
-    showUploads(1, 3, "a.jpg", 0, true);
-    showUploads(1, 3, "a.jpg", 0.1); // too soon: dropped
+  it("is one, updated in place with n of m and how far (never the file's name), at most once a second between files", () => {
+    showUploads(1, 3, 0, true);
+    showUploads(1, 3, 0.1); // too soon: dropped
     vi.advanceTimersByTime(1500);
-    showUploads(1, 3, "a.jpg", 0.2);
-    showUploads(2, 3, "b.jpg", 0.4, true); // a new file always shows
-    expect(notes.shown).toEqual([["Uploading 1 of 3", "a.jpg", 0, true], ["Uploading 1 of 3", "a.jpg", 0.2, true], ["Uploading 2 of 3", "b.jpg", 0.4, true]]);
+    showUploads(1, 3, 0.2);
+    showUploads(2, 3, 0.4, true); // a new file always shows
+    expect(notes.shown).toEqual([["Uploading 1 of 3", "0 % done", 0, true], ["Uploading 1 of 3", "20 % done", 0.2, true], ["Uploading 2 of 3", "40 % done", 0.4, true]]);
     vi.useRealTimers();
   });
 
   it("leaves the notification to the backup while it runs", () => {
     notes.only = false;
-    showUploads(1, 2, "a.jpg", 0, true);
+    showUploads(1, 2, 0, true);
     expect(notes.shown).toEqual([]);
     vi.useRealTimers();
   });

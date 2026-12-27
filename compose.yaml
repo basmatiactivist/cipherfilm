@@ -33,6 +33,8 @@ services:
       # all as 127.0.0.1; only if nothing else that passes on client headers reaches the app on loopback
       TRUST_TAILSCALE_HEADERS: "${TRUST_TAILSCALE_HEADERS:-0}"
       MAP_STYLE: "${MAP_STYLE:-}"         # the map tab's base map (docs/MAP.md); empty: the default
+      # answers before a sign-in per source address per 15 minutes (docs/SELF-HOSTING.md); empty: 300
+      AUTH_PARAMS_PER_SOURCE: "${AUTH_PARAMS_PER_SOURCE:-}"
       # the Android apps that may use this server's passkeys (docs/SELF-HOSTING.md); empty: the official app
       ANDROID_APP_CERTS: "${ANDROID_APP_CERTS:-}"
       ANDROID_APP_PACKAGES: "${ANDROID_APP_PACKAGES:-}"

@@ -196,8 +196,12 @@ func (a *App) owned(w http.ResponseWriter, r *http.Request, u *user) (*ownedItem
 // usedBytesSQL is the storage an account takes: its files plus its encrypted index entries and documents, which live
 // in app.db. id is the SQL expression for the account's id. It sums the whole library, so requests read the counter
 // users.used_bytes instead (usage.go); this full sum sets the counter at start and serves the admin reports.
+//
+// An item's rows in shares (its key wrap and shared metadata, and a new wrap during a key change, docs/SHARING.md
+// §6.1) count toward the item's owner, inside the items sum so the account's id appears there only once.
 func usedBytesSQL(id string) string {
-	return `(COALESCE((SELECT SUM(stored_bytes) FROM items WHERE user_id=` + id + `),0)
+	return `(COALESCE((SELECT SUM(stored_bytes + COALESCE((SELECT SUM(` + shareRowBytes("si") + `) FROM share_items si WHERE si.item_id=items.id),0))
+		FROM items WHERE user_id=` + id + `),0)
 		+ COALESCE((SELECT SUM(LENGTH(data_enc)) FROM item_index WHERE user_id=` + id + `),0)
 		+ COALESCE((SELECT SUM(LENGTH(data_enc)) FROM user_blobs WHERE user_id=` + id + `),0))`
 }
@@ -578,6 +582,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 			return
 		}
 		a.changed(u.ID, tItems)
+		a.pingShares(a.sharesOfItems([]string{it.ID})...) // members see the new thumbnail or preview
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
 }
@@ -641,6 +646,10 @@ func (a *App) finalizeItem(w http.ResponseWriter, r *http.Request, u *user, s *s
 		return
 	}
 	meta, err := b64.DecodeString(req.MetaEnc)
+	if sealedV2(req.WrappedItemKey) {
+		sealedV2Retired(w)
+		return
+	}
 	badKey := !itemKeyOK(req.WrappedItemKey)
 	if badKey || err != nil || len(meta) < 1+24+16 || len(meta) > maxMetaBytes {
 		fail(w, 400, "invalid request")
@@ -742,17 +751,24 @@ func (a *App) putMeta(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 		return
 	}
 	a.changed(u.ID, tItems)
+	// the owner's other devices rewrite the shared copies (docs/SHARING.md §3.6); the members' only learn of it then
+	a.pingShares(a.sharesOfItems([]string{it.ID})...)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // rewrapRead runs between reading the stored key and replacing it: the tests change the key there.
 var rewrapRead = func() {}
 
-// rewrapItemKey replaces an item key sealed with version 2 (X25519 alone) by the same key wrapped again under the
-// master key (version 1), so the item no longer rests on X25519 (docs/CRYPTO.md, sealed blobs version 3). The client
-// checked that the new key opens to the same item key; the server can't, and so only ever lets a version-2 key be
-// replaced, never another kind, and only by a version-1 key. The change is made only if the key is still the one read
-// here (a concurrent change answers 409), and reaches the other devices like any other (items_rev_upd).
+// rewrapItemKey replaces an item key sealed to a public key by the same key in another form (docs/CRYPTO.md, sealed
+// blobs version 3): one sealed with version 2 (X25519 alone) by the same key wrapped again under the master key
+// (version 1), which the uploading phone sends for its own uploads, or sealed again to the account's X-Wing key
+// (version 3), which any unlocked client of the owner sends for the rest; one sealed with version 3 (the phone's
+// background backup) only by version 1, which the uploading phone sends for its own uploads, so they don't stay
+// sealed ones. The client checked that the new key opens to the same item key; the server can't, and so only ever
+// lets a version-2 key be replaced by a version-1 or a version-3 key, and a version-3 key by a version-1 key: never a
+// version-1 key, never anything by version 2, never version 3 by version 3. The change is made only if the key is still the one read here (a concurrent change, such as another
+// device moving the same key first, answers 409), and reaches the other devices like any other (items_rev_upd). A
+// version-3 key is larger: it counts toward the storage limit as at finalize (413 when it would go over).
 func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	it, ok := a.owned(w, r, u)
 	if !ok {
@@ -764,7 +780,8 @@ func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if nk, err := b64.DecodeString(req.WrappedItemKey); err != nil || len(nk) != wrappedLen || nk[0] != 0x01 {
+	nk, err := b64.DecodeString(req.WrappedItemKey)
+	if err != nil || !((len(nk) == wrappedLen && nk[0] == 0x01) || (len(nk) == sealedV3ItemKeyLen && nk[0] == 0x03)) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -778,12 +795,25 @@ func (a *App) rewrapItemKey(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	rewrapRead()
-	if cur, err := b64.DecodeString(old); err != nil || len(cur) == 0 || cur[0] != 0x02 {
+	if cur, err := b64.DecodeString(old); err != nil || len(cur) == 0 || !(cur[0] == 0x02 || (cur[0] == 0x03 && nk[0] == 0x01)) {
 		writeJSON(w, 409, map[string]string{"error": "not_sealed", "code": "not_sealed"})
 		return
 	}
-	// the key counts toward the storage limit as at finalize; the new one is smaller, so nothing is reserved
+	// a version-3 key can't be opened by Android apps before 2.15.0: while one of the account's is signed in (or one
+	// that never said its version), the server refuses, whatever the client believes (docs/CRYPTO.md §3)
+	if nk[0] == 0x03 && a.oldAndroidApps(u.ID) {
+		writeJSON(w, 409, map[string]string{"error": "an older Android app is signed in", "code": "old_android_apps"})
+		return
+	}
+	// the key counts toward the storage limit as at finalize: a version-1 key is smaller (nothing reserved), a
+	// version-3 one larger
 	grow := int64(len(req.WrappedItemKey) - len(old))
+	release, ok := a.reserveBytes(u.ID, grow)
+	if !ok {
+		fail(w, 413, "this would go over your storage limit")
+		return
+	}
+	defer release()
 	res, err := a.db.Exec(`UPDATE items SET wrapped_item_key=?, stored_bytes=MAX(0, stored_bytes+?) WHERE id=? AND user_id=? AND state='ready' AND wrapped_item_key=?`,
 		req.WrappedItemKey, grow, it.ID, u.ID, old)
 	if rowsAffected(res, err) != 1 {
@@ -1011,6 +1041,8 @@ func (a *App) janitor() {
 		a.pruneAlbumTombstones()
 		a.sweepOrphans()
 		a.pruneNotices()
+		a.pruneLinks()
+		a.pruneShareTombstones()
 		time.Sleep(time.Hour)
 	}
 }
@@ -1091,8 +1123,9 @@ func (a *App) trashItems(toTrash bool) func(http.ResponseWriter, *http.Request, 
 			fail(w, 500, "server error")
 			return
 		}
-		// albums list only what is not in the trash
+		// albums list only what is not in the trash; nor do shares (docs/SHARING.md §3.5)
 		a.changed(u.ID, tItems|tTrash|tAlbums)
+		a.pingShares(a.sharesOfItems(req.ItemIDs)...)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}
 }
@@ -1157,6 +1190,7 @@ func (a *App) purgeTrash(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		return
 	}
 	ids := req.ItemIDs
+	shares := a.sharesOfItems(ids) // before the rows go with the items
 	removed := 0
 	for _, id := range ids {
 		res, err := a.db.Exec(`DELETE FROM items WHERE id=? AND user_id=? AND trashed_at IS NOT NULL`, id, u.ID)
@@ -1167,6 +1201,7 @@ func (a *App) purgeTrash(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	if removed > 0 {
 		a.changed(u.ID, tTrash)
+		a.pingShares(shares...)
 	}
 	writeJSON(w, 200, map[string]int{"removed": removed})
 }
@@ -1187,10 +1222,12 @@ func (a *App) purgeExpiredTrash() {
 	rows.Close()
 	for i, id := range ids {
 		// the condition again: the item may have been restored from the trash since the select
+		shares := a.sharesOfItems([]string{id})
 		res, err := a.db.Exec(`DELETE FROM items WHERE id=? AND trashed_at IS NOT NULL AND trashed_at < ?`, id, cutoff)
 		if rowsAffected(res, err) == 1 {
 			a.removeBlobs(id)
 			a.changed(users[i], tTrash)
+			a.pingShares(shares...)
 		}
 	}
 	if len(ids) > 0 {

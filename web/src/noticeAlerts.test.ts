@@ -42,9 +42,14 @@ describe("notices as browser notifications", () => {
     alertNotices([n(2), n(1)], () => {});
     expect(posted.map((p) => p.tag)).toEqual(["cf-notice-2"]); // 1 was seen while off
     expect(posted[0].title).toBe("New sign-in to Cipherfilm");
-    expect(posted[0].body).toContain("Pixel 8");
+    // nothing of the notice in the body (a locked screen may show it): no device label, no time
+    expect(posted[0].body).toBe("Open Cipherfilm to see it.");
+    expect(posted[0].body).not.toContain("Pixel 8");
     alertNotices([n(2), n(1)], () => {});
     expect(posted.length).toBe(1);
+    // a sharing notice doesn't name the other person either (audit #38)
+    alertNotices([{ ...n(3, now() - 60, "share_invited"), actor: "bob@example.org" }], () => {});
+    expect(posted[1]).toMatchObject({ title: "Security notice from Cipherfilm", body: "Open Cipherfilm to see it." });
   });
 
   it("posts nothing while the tab is visible (the banner shows it), nor later", async () => {

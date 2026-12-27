@@ -12,6 +12,12 @@ import { Problem, useAppTheme } from "../../ui";
 import { text } from "../../tokens";
 import { busyIcon } from "../../Loader";
 import { t, tn } from "../../i18n";
+import { refreshShareItems, refreshShares, useShareItems, useShares } from "../../sharesStore";
+import { renameShare, stopSharing } from "../../shares";
+import { ShareAddDialog } from "../../ShareAddDialog";
+import { sharingAllowed } from "../../sigkey";
+import { useSession } from "../../session";
+import type { Item } from "../../library";
 
 /** One album: the same timeline, only its photos; Remove from album, rename and delete (the photos stay). */
 export default function AlbumScreen() {
@@ -26,10 +32,20 @@ export default function AlbumScreen() {
   const [deleting, setDeleting] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
+  // shared (docs/SHARING.md section 3.5): the album's share, its photos, and what of the album isn't in it yet
+  const { me } = useSession();
+  const { shares } = useShares();
+  const { items: shareLists } = useShareItems();
+  const share = shares?.find((x) => x.id === id && x.state === "owner");
+  useEffect(() => { if (share?.key && !share.problem) refreshShareItems(share.id).catch(() => {}); }, [share?.id, share?.epoch]);
+  const [adding, setAdding] = useState<Item[] | null>(null);
   const remove = async () => {
     setDeleteBusy(true); setDeleteError(undefined);
     try {
+      // a shared album: first the share (members lose it; their photos stay theirs), then the album
+      if (share) await stopSharing(id);
       await deleteAlbum(id);
+      refreshShares().catch(() => {});
       await refreshAlbums();
       setDeleting(false);
       router.back();
@@ -39,7 +55,7 @@ export default function AlbumScreen() {
       setDeleteBusy(false);
     }
   };
-  useEffect(() => { if (!albums) refreshAlbums(); if (!items) refreshLibrary(); }, []);
+  useEffect(() => { if (!albums) refreshAlbums(); if (!items) refreshLibrary(); if (me && "sig_pubkey" in me) refreshShares().catch(() => {}); }, []);
   const album = id ? albums?.find((a) => a.id === id) : undefined;
   // deleted meanwhile (on another device), or not an album id at all: said so, instead of the loading badge for ever
   const gone = !id || (!!albums && !album);
@@ -49,6 +65,9 @@ export default function AlbumScreen() {
     const ids = new Set(album.itemIds);
     return items.filter((i) => ids.has(i.id));
   }, [album, items, gone]);
+  const sharedIds = useMemo(() => new Set((share ? shareLists.get(share.id) ?? [] : []).map((i) => i.id)), [share, shareLists]);
+  const notShared = share && shareLists.get(share.id) ? (shown ?? []).filter((i) => !sharedIds.has(i.id)) : [];
+  const others = share ? (shareLists.get(share.id) ?? []).filter((i) => !i.share?.own).length : 0;
 
   return (
     <View style={{ flex: 1 }}>
@@ -59,14 +78,28 @@ export default function AlbumScreen() {
           <Appbar.Header style={{ backgroundColor: th.colors.background }}>
             <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
             <Appbar.Content title={album?.name ?? ""} titleStyle={text.page} />
+            {share ? <Appbar.Action icon="users" accessibilityLabel={t("People and links")} onPress={() => router.push({ pathname: "/shared/people", params: { id } })} /> : null}
             {album && (
               <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={<Appbar.Action icon="more" accessibilityLabel={t("Album options")} onPress={() => setMenu(true)} />}>
+                {share || sharingAllowed(me) ? <Menu.Item leadingIcon="users" title={share ? t("People and links") : t("Share album")} onPress={() => { setMenu(false); router.push({ pathname: "/shared/people", params: { id } }); }} /> : null}
                 <Menu.Item leadingIcon="edit" title={t("Rename")} onPress={() => { setMenu(false); setRenaming(true); }} />
                 <Menu.Item leadingIcon="trash" title={t("Delete album")} onPress={() => { setMenu(false); setDeleteError(undefined); setDeleting(true); }} />
               </Menu>
             )}
           </Appbar.Header>
         }
+        top={share ? (
+          <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 4 }}>
+            <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>
+              {tn(share.members.filter((m) => m.state !== "left").length, "Shared with {n} person.", "Shared with {n} people.")}
+              {others ? " " + tn(others, "{n} photo from members.", "{n} photos from members.") : ""}
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", marginLeft: -12 }}>
+              <Button compact onPress={() => router.push({ pathname: "/shared/[id]", params: { id } })}>{t("See the shared album")}</Button>
+              {notShared.length && share.canAdd ? <Button compact onPress={() => setAdding(notShared)}>{tn(notShared.length, "Share {n} new photo", "Share {n} new photos")}</Button> : null}
+            </View>
+          </View>
+        ) : undefined}
         empty={
           <View style={st.empty}>
             <Icon name="albums" size={32} color={th.colors.onSurfaceVariant} />
@@ -82,12 +115,15 @@ export default function AlbumScreen() {
       />
       <Portal>
         <NameDialog visible={renaming} title={t("Rename album")} action={t("Rename")} initial={album?.name ?? ""} onDismiss={() => setRenaming(false)}
-          onSubmit={async (name) => { await renameAlbum(id, name); await refreshAlbums(); setRenaming(false); }} />
+          onSubmit={async (name) => { const n = await renameAlbum(id, name); if (share) await renameShare(id, n); await refreshAlbums(); if (share) refreshShares().catch(() => {}); setRenaming(false); }} />
+        <ShareAddDialog visible={!!adding} share={share ?? null} items={adding ?? []} inShare={sharedIds} onDismiss={() => setAdding(null)}
+          onDone={() => { setAdding(null); if (share) refreshShareItems(share.id).catch(() => {}); }} />
         <Dialog visible={deleting} onDismiss={() => setDeleting(false)}>
           <Dialog.Title>{t("Delete this album?")}</Dialog.Title>
           <Dialog.Content>
             <Problem>{deleteError}</Problem>
             <Text variant="bodyMedium">{tn(shown?.length ?? 0, "Its {n} item stays in Photos.", "Its {n} items stay in Photos.")}</Text>
+            {share ? <Text variant="bodyMedium" style={{ marginTop: 8 }}>{t("Members will lose this album. Their photos stay in their libraries. Links stop working.")}</Text> : null}
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setDeleting(false)}>{t("Cancel")}</Button>

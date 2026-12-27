@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -440,9 +441,11 @@ func TestOldUnlockRoutesSayUpdate(t *testing.T) {
 func TestPasswordlessSignInFreesItselfWhenFull(t *testing.T) {
 	e := newEnv(t)
 	clk := e.pinClock()
-	for i := 0; i < unlockPending; i++ {
-		e.app.waLogin.put(randToken(), &waChallenge{expires: clk.at.Add(waTTL)}, clk.at)
+	// full, every source (this one too) holding one: no source holds more than this one, so nothing is taken
+	for i := 0; i < unlockPending-1; i++ {
+		e.app.waLogin.put(randToken(), &waChallenge{source: itoa(int64(i)), expires: clk.at.Add(waTTL)}, clk.at)
 	}
+	e.app.waLogin.put(randToken(), &waChallenge{source: "127.0.0.1", expires: clk.at.Add(waTTL)}, clk.at)
 	if r := e.hostClient().post("/api/auth/passkey/begin", map[string]any{}); r.code != 503 {
 		t.Fatalf("full: %d", r.code)
 	}
@@ -576,12 +579,68 @@ func TestPasswordlessChallengesAreCappedPerSource(t *testing.T) {
 	if r := c.post("/api/auth/passkey", map[string]any{"token": first, "credential": map[string]any{}}); r.code != 401 || r.body["code"] != "passkey_expired" {
 		t.Fatalf("the oldest wasn't replaced: %d %v", r.code, r.body)
 	}
-	// the server-wide cap stays below that
+	// over the server's cap, a source at its own cap still replaces its oldest: the store doesn't grow
 	for i := 0; i < unlockPending; i++ {
 		e.app.waLogin.put(randToken(), &waChallenge{source: itoa(int64(i)), expires: clk.at.Add(waTTL)}, clk.at)
 	}
-	if r := c.post("/api/auth/passkey/begin", map[string]any{}); r.code != 503 {
-		t.Fatalf("over the server's cap: %d", r.code)
+	n := e.app.waLogin.live(clk.at)
+	if r := c.post("/api/auth/passkey/begin", map[string]any{}); r.code != 200 {
+		t.Fatalf("replacing its own oldest over the server's cap: %d", r.code)
+	}
+	if e.app.waLogin.live(clk.at) != n {
+		t.Fatal("the store grew")
+	}
+}
+
+// A full store of open passwordless sign-ins, filled from many sources, never shuts a new source out: the new one
+// takes the place of the oldest of the source that holds the most. Only when no source holds more than the new one's
+// is it refused.
+func TestPasswordlessChallengesDegradeGracefullyWhenFull(t *testing.T) {
+	now := time.Now()
+	st := newChallengeStore()
+	put := func(src string) bool {
+		return st.putFrom(randToken(), &waChallenge{source: src, expires: now.Add(waTTL)}, now, unlockPending, unlockPerSource)
+	}
+	for i := 0; i < unlockPending/unlockPerSource; i++ { // about 100 sources fill it, each at its own cap
+		for j := 0; j < unlockPerSource; j++ {
+			if !put(fmt.Sprintf("attacker%d", i)) {
+				t.Fatal("filling")
+			}
+		}
+	}
+	if !put("person") {
+		t.Fatal("a new source was shut out of a full store")
+	}
+	if n := st.live(now); n != unlockPending {
+		t.Fatalf("%d open, want %d", n, unlockPending)
+	}
+	counts := map[string]int{}
+	for _, x := range st.m {
+		counts[x.source]++
+	}
+	if counts["person"] != 1 || counts["attacker0"] != unlockPerSource-1 {
+		t.Fatalf("taken from the wrong source: %v", counts["attacker0"])
+	}
+	// renewing from the many sources doesn't push the new source's one out: it holds the fewest
+	for i := 0; i < 10*unlockPending; i++ {
+		put(fmt.Sprintf("attacker%d", i%(unlockPending/unlockPerSource)))
+	}
+	counts = map[string]int{}
+	for _, x := range st.m {
+		counts[x.source]++
+	}
+	if counts["person"] != 1 {
+		t.Fatal("the attacker's renewals pushed the person's sign-in out")
+	}
+}
+
+// An IPv6 source counts by its /48 for the open passwordless sign-ins, IPv4 by its address.
+func TestChallengeSourceWidensIPv6(t *testing.T) {
+	a := challengeSource(limiterIP("2001:db8:1:1::1"))
+	b := challengeSource(limiterIP("2001:db8:1:ffff::1"))
+	c := challengeSource(limiterIP("2001:db8:2::1"))
+	if a != b || a == c || challengeSource("192.0.2.1") != "192.0.2.1" {
+		t.Fatalf("%s %s %s", a, b, c)
 	}
 }
 

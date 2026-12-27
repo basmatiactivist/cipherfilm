@@ -42,8 +42,9 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", async () => {
 
 import type { Sodium } from "@crypto/sodium";
 import { kemKeyPair, type KemPair } from "@crypto/sealed";
-import { openSealedItemKeyV3, sealItemKey, sealItemKeyV3, SEALED_V3_ITEM_KEY_LEN as SEALED_ITEM_KEY_V3_LEN, unwrapAnyItemKey, wrapItemKey, type KeyPair } from "@crypto/item";
-import { openIndexEntry, sealIndexEntry, sealIndexEntryV3 } from "@crypto/search";
+import { openSealedItemKeyV3, sealItemKeyV3, SEALED_V3_ITEM_KEY_LEN as SEALED_ITEM_KEY_V3_LEN, unwrapAnyItemKey, wrapItemKey, type KeyPair } from "@crypto/item";
+import { openIndexEntry, sealIndexEntryV3 } from "@crypto/search";
+import { sealIndexEntry, sealItemKey } from "@crypto/v2fixture";
 import shim from "./libsodium";
 import v from "../../../tools/decrypt/testdata/xwing.json";
 import { backgroundSealTo, kemToPin, pinnableKem, pinnedKem, sealIndexEntryTo, sealItemKeyTo, serverHasKem } from "./sealed3";
@@ -148,24 +149,25 @@ describe("sealing", () => {
     expect(() => n.crypto_kem_xwing_dec(new Uint8Array(1119), new Uint8Array(32))).toThrow();
   });
 
-  it("without the master key: version 3 once the X-Wing key is pinned, version 2 until then", () => {
+  it("without the master key: only version 3, to the X-Wing key; what an earlier version sealed with version 2 still opens", () => {
     const x = sodium.crypto_box_keypair();
     const kp = kemKeyPair(s, master);
     const key = sodium.randombytes_buf(32);
-    const v2 = sealItemKeyTo(s, key, { pk: x.publicKey }, id);
-    expect(v2[0]).toBe(2);
-    expect(v2.length).toBe(97);
-    const v3 = sealItemKeyTo(s, key, { pk: x.publicKey, kemPk: kp.pk }, id);
+    const v3 = sealItemKeyTo(s, key, { kemPk: kp.pk }, id);
     expect(v3[0]).toBe(3);
+    // there is no version 2 to choose: without an X-Wing key nothing is sealed
+    expect(() => sealItemKeyTo(s, key, { kemPk: null as never }, id)).toThrow();
+    const v2 = sealItemKey(s, key, x.publicKey, id); // as an earlier version stored it (test-only writer)
+    expect([v2[0], v2.length]).toEqual([2, 97]);
     // both open with what the unlocked app has
     const pair = { pk: x.publicKey, sk: x.privateKey };
     expect(sodium.memcmp(openAnyItemKey(s, v2, master, () => pair, noPair, id), key)).toBe(true);
     expect(sodium.memcmp(openAnyItemKey(s, v3, master, noPair, () => kp, id), key)).toBe(true);
     const entry = { v: 1 as const, m: "laionb32/f", clip: "AQ" };
-    expect(sealIndexEntryTo(s, entry, { pk: x.publicKey, kemPk: null }, id)[0]).toBe(2);
-    expect(sealIndexEntryTo(s, entry, { pk: x.publicKey, kemPk: kp.pk }, id)[0]).toBe(3);
+    expect(sealIndexEntryTo(s, entry, { kemPk: kp.pk }, id)[0]).toBe(3);
+    expect(() => sealIndexEntryTo(s, entry, { kemPk: null as never }, id)).toThrow();
     expect(openAnyIndexEntry(s, sealIndexEntry(s, entry, x.publicKey, id), () => pair, noPair, id)).toEqual(entry);
-    expect(openAnyIndexEntry(s, sealIndexEntryTo(s, entry, { pk: x.publicKey, kemPk: kp.pk }, id), noPair, () => kp, id)).toEqual(entry);
+    expect(openAnyIndexEntry(s, sealIndexEntryTo(s, entry, { kemPk: kp.pk }, id), noPair, () => kp, id)).toEqual(entry);
     // a version 1 key still opens under the master key
     expect(sodium.memcmp(openAnyItemKey(s, wrapItemKey(s, key, master, id), master, noPair, noPair, id), key)).toBe(true);
     expect(sodium.memcmp(openAnyItemKey(s, sealItemKey(s, key, x.publicKey, id), master, () => pair, noPair, id), key)).toBe(true);
@@ -197,12 +199,12 @@ describe("pinning", () => {
     expect(kemToPin(s, master, {})).toBeUndefined();
   });
 
-  it("the background: version 2 until a key is pinned, version 3 after, and never version 2 again", () => {
-    const pk = new Uint8Array(32);
-    expect(backgroundSealTo(s, pk, undefined, { kem_pubkey: "" })).toEqual({ pk, kemPk: null });
-    expect(backgroundSealTo(s, pk, undefined, {})).toEqual({ pk, kemPk: null });
-    expect(backgroundSealTo(s, pk, v.kem_pubkey, { kem_pubkey: "" })!.kemPk!.length).toBe(1216);
-    expect(backgroundSealTo(s, pk, v.kem_pubkey, { user: {} })).toBeNull(); // the bundle dropped kem_pubkey: nothing written
+  it("the background: version 3 with a pinned key on a server that knows it; otherwise paused with the reason, never version 2", () => {
+    expect((backgroundSealTo(s, v.kem_pubkey, { kem_pubkey: "" }) as { kemPk: Uint8Array }).kemPk.length).toBe(1216);
+    expect(backgroundSealTo(s, undefined, { kem_pubkey: "" })).toBe("unpinned"); // the next unlock pins it
+    expect(backgroundSealTo(s, "AAAA", { kem_pubkey: "" })).toBe("unpinned"); // an unusable pin: not version 2 either
+    expect(backgroundSealTo(s, undefined, {})).toBe("server"); // a server from before version 3
+    expect(backgroundSealTo(s, v.kem_pubkey, { user: {} })).toBe("server"); // the bundle dropped kem_pubkey
   });
 
   it("a pinned key is used only when it has the right length", () => {

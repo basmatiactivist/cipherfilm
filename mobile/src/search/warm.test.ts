@@ -60,7 +60,6 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
 vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32), sk: new Uint8Array(32) }) }));
 vi.mock("@crypto/search", () => ({
   openIndexEntry: () => { st.opened++; return { ...st.entry }; },
-  sealIndexEntry: () => new Uint8Array(1),
   entryText: (e: { t?: string }) => (e.t ?? "").trim(),
   OCR_TAG: "ppocr3det+ppocr5latin/1",
   textSlot: (x: string) => x.padEnd(1022, " "),

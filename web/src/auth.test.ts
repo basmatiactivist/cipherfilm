@@ -41,6 +41,7 @@ vi.mock("./crypto/account", () => ({
     return { bundle: { auth: `auth:${password}`, wrapped_master_pw: `m${n}`, recovery_verifier: `r${n}` }, masterKey: new Uint8Array([n]), recoveryWords: [`word${n}`] };
   },
   loginProof: async (_s: unknown, password: string) => ({ auth: `auth:${password}`, kek: new Uint8Array() }),
+  loginProofs: async (_s: unknown, password: string) => ({ auth: `auth:${password}`, kek: new Uint8Array(), raise: null }),
   unlockMasterKey: (_s: unknown, _e: string, _k: Uint8Array, wrapped: string) => new Uint8Array([Number(wrapped.slice(1))]),
 }));
 vi.mock("./cache", () => ({ clearCaches: () => {} }));

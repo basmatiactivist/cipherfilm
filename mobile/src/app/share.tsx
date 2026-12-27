@@ -10,8 +10,10 @@ import N from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { describe, fmtSize, shareSummary, showUploads, SignedOut, uploadShared, uploadsSummary, type Shared } from "../upload";
 import { anyHolder, keepRunning, letGo } from "../keepAlive";
-import { useSession } from "../session";
+import { session, useSession } from "../session";
+import { galleryWhy, noteRemoved, noteSafe, updateOffer } from "../freeSpaceOffer";
 import { refreshLibrary } from "../libraryStore";
+import { setPendingAdd } from "../sharesStore";
 import { takePicked } from "../pending";
 import { Problem, useAppTheme } from "../ui";
 import { Icon } from "../icons";
@@ -28,7 +30,9 @@ export default function ShareScreen() {
   const theme = useAppTheme();
   const inset = useSafeAreaInsets();
   const { phase, me } = useSession();
-  const { from } = useLocalSearchParams<{ from?: string }>();
+  // toShare: picked in a shared album ("Add photos › From this phone"): uploaded into the library, then offered there
+  const { from, toShare } = useLocalSearchParams<{ from?: string; toShare?: string }>();
+  const uploaded = useRef<string[]>([]);
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [problem, setProblem] = useState<string>();
   const [note, setNote] = useState<string>();
@@ -85,23 +89,24 @@ export default function ShareScreen() {
     const results = new Map<string, boolean>();
     let stoppedByLock = false; // the app locked meanwhile (also after waiting as long as a lock may for the uploads)
     // one notification for all of them, held from the first file to the last (not started again for each file), and
-    // updated with the file, n of m and the bytes of all together
+    // updated with n of m and the bytes of all together (never a file name, notifyText.ts)
     const totalBytes = list.reduce((a, j) => a + Math.max(1, j.file.size), 0);
     const doneBytes = new Map<string, number>();
     const overall = () => [...doneBytes.values()].reduce((a, b) => a + b, 0) / totalBytes;
     let started = 0;
-    keepRunning("upload", list.length === 1 ? t("Uploading to Cipherfilm") : tn(list.length, "Uploading {n} file", "Uploading {n} files"), list[0]?.file.name ?? "");
+    keepRunning("upload", list.length === 1 ? t("Uploading to Cipherfilm") : tn(list.length, "Uploading {n} file", "Uploading {n} files"), "");
     const worker = async () => {
       for (let j = queue.shift(); j; j = queue.shift()) {
         const job = j;
         patch(job.file.uri, { state: "working" });
-        showUploads(++started, list.length, job.file.name, overall(), true);
+        showUploads(++started, list.length, overall(), true);
         try {
-          await uploadShared(job.file, (done) => {
+          const id = await uploadShared(job.file, (done) => {
             patch(job.file.uri, { done });
             doneBytes.set(job.file.uri, done);
-            showUploads(started, list.length, job.file.name, overall());
+            showUploads(started, list.length, overall());
           }, signal.current);
+          uploaded.current.push(id);
           patch(job.file.uri, { state: "done", done: job.file.size });
           doneBytes.set(job.file.uri, Math.max(1, job.file.size));
           results.set(job.file.uri, true);
@@ -121,10 +126,15 @@ export default function ShareScreen() {
       if (!anyHolder()) N.backupNotifyCancel();
     }
     const ok = [...results.values()].filter(Boolean).length;
+    // the originals are still on this phone: Photos suggests Free up space later if they stay (freeSpaceOffer.ts)
+    const safe = list.filter((j) => results.get(j.file.uri) && j.file.deletable).length;
+    const owner = session().me?.user.id;
+    if (safe && owner && !signal.current.cancelled) await updateOffer((o) => noteSafe(o, owner, safe));
     const summary = signal.current.cancelled ? null : uploadsSummary(ok, results.size - ok, stoppedByLock);
     if (summary) N.backupNotify(summary.title, summary.text, 0, false);
     forgetShare(); // handled: a lock now doesn't bring the same files up again after the unlock
     refreshLibrary();
+    if (toShare && uploaded.current.length) setPendingAdd(toShare, uploaded.current);
     setFinished(true);
     // picked here: straight to Android's own confirmation (one for all, with previews), only for files that are safely
     // on the server and that Android lets us remove; failed ones always stay. A share waits for Remove from phone.
@@ -156,6 +166,8 @@ export default function ShareScreen() {
     // into the phone's own trash, as Free up space does: restorable for 30 days
     const ok = await away(() => N.trashFromLibrary(uris));
     setRemoved(ok);
+    const owner = session().me?.user.id;
+    if (ok && owner) await updateOffer((o) => noteRemoved(o, owner, uris.length));
     setNote(ok ? tn(uris.length, "Moved {n} item to the phone's trash.", "Moved {n} items to the phone's trash.") : t("Kept on this phone."));
   }
 
@@ -170,6 +182,8 @@ export default function ShareScreen() {
   const close = () => {
     signal.current.cancelled = true;
     forgetShare();
+    // back to the shared album, which offers what was uploaded (sharesStore.ts pending)
+    if (toShare && router.canGoBack()) { router.back(); return; }
     if (router.canDismiss()) router.dismissAll();
     router.replace("/library");
   };
@@ -191,6 +205,7 @@ export default function ShareScreen() {
                 ? (failed.length ? t("{done} of {n} uploaded, {failed} failed.", { done: done.length, n: all.length, failed: failed.length }) : t("{done} of {n} uploaded.", { done: done.length, n: all.length }))
                 : tn(all.length, "Encrypting and uploading {n} file. Keep the app open.", "Encrypting and uploading {n} files. Keep the app open.")}
             </Text>
+            {finished && !removed && deletable.length ? <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginBottom: 8 }}>{galleryWhy()}</Text> : null}
             {finished || asking ? null : <ProgressBar progress={progress} color={theme.colors.primary} style={{ height: 5, borderRadius: 3, backgroundColor: theme.colors.outlineVariant }} />}
           </>
         ) : !problem ? (

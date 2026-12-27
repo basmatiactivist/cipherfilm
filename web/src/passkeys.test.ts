@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { creationOptions, handoffFits, handoffReturn, handoffWarning, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u } from "./passkeys";
+import { creationOptions, HANDOFF_USER_NAME, handoffFits, handoffReturn, handoffWarning, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u, unlocks } from "./passkeys";
 
 // The conversions between the server's WebAuthn JSON and what the browser takes, and the Android app's hand-off.
+/** a user handle as the server makes it: the account id (32 hex characters), base64url */
+const HANDLE = toB64u(new TextEncoder().encode("0123456789abcdef0123456789abcdef"));
 const bytes = (b: BufferSource) => Array.from(new Uint8Array(b instanceof ArrayBuffer ? b : b.buffer));
 
 describe("passkey options", () => {
@@ -67,8 +69,8 @@ describe("the apps' hand-off", () => {
 
   const frag = (x: unknown) => "#" + toB64u(new TextEncoder().encode(JSON.stringify(x)));
   it("knows which app asked, and only the known ones", () => {
-    const base = { op: "create", options: { challenge: "AQID", rp: { id: "photos.test" } } };
-    for (const app of ["android", "android-test"] as const) expect(readHandoff(frag({ ...base, app }))).toEqual({ ...base, options: { ...base.options, attestation: "none" }, app });
+    const base = { op: "create", options: { challenge: "AQID", rp: { id: "photos.test" }, user: { id: HANDLE } } };
+    for (const app of ["android", "android-test"] as const) expect(readHandoff(frag({ ...base, app }))).toEqual({ ...base, options: { ...base.options, user: { id: HANDLE, name: "Cipherfilm", displayName: "Cipherfilm" }, attestation: "none" }, app });
     // "mac": the discontinued Mac app's custom scheme, which any app on a Mac could claim, is never answered any more
     for (const app of ["mac", "ios", "", "cipherfilm://evil", null, 1, {}, "__proto__", "toString"]) expect(readHandoff(frag({ ...base, app }))).toBeNull();
   });
@@ -88,10 +90,10 @@ describe("the hand-off page and links made by someone else", () => {
   const frag = (h: unknown) => "#" + toB64u(new TextEncoder().encode(JSON.stringify(h)));
   it("asks the browser only for the fields the server sets", () => {
     const h = readHandoff(frag({ op: "create", app: "android", options: {
-      challenge: "c", rp: { id: "photos.example.org", name: "Cipherfilm", icon: "x" }, user: { id: "u", name: "a@b", displayName: "A", extra: 1 },
+      challenge: "c", rp: { id: "photos.example.org", name: "Cipherfilm", icon: "x" }, user: { id: HANDLE, name: "a@b", displayName: "A", extra: 1 },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }], attestation: "direct", extensions: { prf: {} }, hints: ["hybrid"],
     } }))!;
-    expect(h.options).toEqual({ challenge: "c", rp: { id: "photos.example.org", name: "Cipherfilm" }, user: { id: "u", name: "a@b", displayName: "A" },
+    expect(h.options).toEqual({ challenge: "c", rp: { id: "photos.example.org", name: "Cipherfilm" }, user: { id: HANDLE, name: "Cipherfilm", displayName: "Cipherfilm" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }], attestation: "none" });
     const g = readHandoff(frag({ op: "get", app: "android", options: { challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }], extensions: { appid: "https://evil" }, mediation: "silent" } }))!;
     expect(g.options).toEqual({ challenge: "c", rpId: "photos.example.org", allowCredentials: [{ id: "k", type: "public-key" }] });
@@ -107,6 +109,17 @@ describe("the hand-off page and links made by someone else", () => {
     }
   });
 
+  it("never takes a passkey's user name from the link, and its handle only in the server's form (audit #39)", () => {
+    // a link someone else wrote can't plant a passkey under a name of its choice, nor for a handle the server never makes
+    const make = (user: unknown) => readHandoff(frag({ op: "create", app: "android", options: { challenge: "c", rp: { id: "photos.test" }, user } }));
+    const h = make({ id: HANDLE, name: "support@evil.test", displayName: "Your bank" })!;
+    expect(h.options.user).toEqual({ id: HANDLE, name: HANDOFF_USER_NAME, displayName: HANDOFF_USER_NAME });
+    expect(make({ name: "x" })).toBeNull();
+    expect(make(undefined)).toBeNull();
+    for (const id of ["u", toB64u(new TextEncoder().encode("A".repeat(32))), toB64u(new TextEncoder().encode("0".repeat(31))), HANDLE + "A", 5]) expect(make({ id })).toBeNull();
+    expect(handoffWarning(h)).toBe("creates");
+  });
+
   it("takes an unlock's one-time key only for a get, and only of the right form", () => {
     const key = "A".repeat(43);
     const named = { challenge: "c", allowCredentials: [{ id: "k", type: "public-key" }] };
@@ -115,6 +128,24 @@ describe("the hand-off page and links made by someone else", () => {
     expect(readHandoff(frag({ op: "create", app: "android", pk: key, options: { challenge: "c" } }))).toBeNull();
     expect(readHandoff(frag({ op: "get", app: "android", pk: "short", options: { challenge: "c" } }))).toBeNull();
     expect(readHandoff(frag({ op: "get", app: "android", options: named }))?.pk).toBeUndefined();
+  });
+
+  it("takes the one-time X-Wing key (xpk) only for a get and of the right length, with or without the older X25519 key", () => {
+    const xpk = "B".repeat(1622), key = "A".repeat(43);
+    const named = { challenge: "c", allowCredentials: [{ id: "k", type: "public-key" }] };
+    const both = readHandoff(frag({ op: "get", app: "android", pk: key, xpk, options: { challenge: "c" } }))!;
+    expect(both.xpk).toBe(xpk);
+    expect(both.pk).toBe(key);
+    expect(unlocks(both)).toBe(true);
+    // a sign-in by passkey alone with the X-Wing key alone (no older key) is an unlock as well
+    const only = readHandoff(frag({ op: "get", app: "android", xpk, options: { challenge: "c" } }))!;
+    expect(only.xpk).toBe(xpk);
+    expect(handoffWarning(only)).toBe("unlocks");
+    expect(readHandoff(frag({ op: "create", app: "android", xpk, options: { challenge: "c" } }))).toBeNull();
+    for (const bad of ["B".repeat(1621), "B".repeat(1623), "B".repeat(1621) + "+", 7]) {
+      expect(readHandoff(frag({ op: "get", app: "android", pk: key, xpk: bad, options: { challenge: "c" } }))).toBeNull();
+    }
+    expect(unlocks(readHandoff(frag({ op: "get", app: "android", options: named }))!)).toBe(false);
   });
 
   it("runs a sign-in by passkey alone only for an app that sent its one-time key", () => {
@@ -130,7 +161,7 @@ describe("the hand-off page and links made by someone else", () => {
     expect(handoffWarning(readHandoff(frag({ op: "get", options: named, app: "android" }))!)).toBe("signsIn");
     expect(handoffWarning(readHandoff(frag({ op: "get", options: named, app: "android", state: "s".repeat(16) }))!)).toBe("signsIn");
     expect(handoffWarning(readHandoff(frag({ op: "get", options: { challenge: "x" }, app: "android", pk }))!)).toBe("unlocks");
-    expect(handoffWarning(readHandoff(frag({ op: "create", options: { challenge: "x" }, app: "android" }))!)).toBeNull();
+    expect(handoffWarning(readHandoff(frag({ op: "create", options: { challenge: "x", user: { id: HANDLE } }, app: "android" }))!)).toBe("creates");
   });
 
   it("sends an answer back only to an app that can be on this device", () => {

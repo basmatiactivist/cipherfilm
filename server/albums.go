@@ -112,7 +112,13 @@ func (a *App) deleteAlbum(w http.ResponseWriter, r *http.Request, u *user, s *se
 	if !ok {
 		return
 	}
-	a.db.Exec(`DELETE FROM albums WHERE id=? AND user_id=?`, id, u.ID)
+	// a shared album first stops being shared (docs/SHARING.md §3.5): this protects its members from an app that
+	// doesn't know sharing (2.15.0), which would otherwise delete it from under them
+	res, err := a.db.Exec(`DELETE FROM albums WHERE id=? AND user_id=? AND NOT EXISTS (SELECT 1 FROM shares WHERE id=albums.id)`, id, u.ID)
+	if err == nil && rowsAffected(res, nil) == 0 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "this album is shared; stop sharing it first", "code": "album_shared"})
+		return
+	}
 	a.changed(u.ID, tAlbums)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -183,5 +189,6 @@ func (a *App) removeAlbumItem(w http.ResponseWriter, r *http.Request, u *user, s
 	}
 	a.db.Exec(`DELETE FROM album_items WHERE album_id=? AND item_id=?`, id, iid)
 	a.changed(u.ID, tAlbums)
+	a.pingShares(id) // an album share loses the owner's photo with it (album_items_share_del)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

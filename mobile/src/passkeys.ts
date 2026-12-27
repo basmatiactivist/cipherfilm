@@ -6,8 +6,10 @@ import { api, server } from "./api";
 import { passkeyFor, passkeyTrouble } from "./twoStep";
 import { hostOf, privateHost, viaBrowser, viaBrowserPasskey } from "./passkeyHandoff";
 import { t } from "./i18n";
-import { getSodium } from "@crypto/sodium";
+import { getSodium, type Sodium } from "@crypto/sodium";
 import { prfSalt } from "@crypto/account";
+import { handoffKeyPair, openPrf } from "@crypto/handoff";
+import type { KemPair } from "@crypto/sealed";
 
 type J = Record<string, unknown>;
 export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
@@ -147,6 +149,20 @@ let askBrowser: AskBrowser = askOnPhone;
 /** For the unit tests: what the question answers. */
 export function setAskBrowser(f: AskBrowser | null) { askBrowser = f ?? askOnPhone; }
 
+/** The passkey's secret as the /passkey page sealed it to this request's one-time keys (crypto/handoff.ts): X-Wing
+ *  (sealed_prf3) from a page of this version, X25519 (sealed_prf) only from a server whose page is from before and
+ *  doesn't know X-Wing. That page is the server's, which sees the secret anyway on this path (docs/THREAT_MODEL.md),
+ *  so taking its older form gives nobody else anything. Null when neither opens. */
+export function openHandoffSecret(s: Sodium, got: { sealed?: unknown; sealed3?: unknown }, kp: { publicKey: Uint8Array; privateKey: Uint8Array }, xw: KemPair): Uint8Array | null {
+  const raw = (v: string) => s.from_base64(v, s.base64_variants.URLSAFE_NO_PADDING);
+  let secret: Uint8Array | null = null;
+  try {
+    if (typeof got.sealed3 === "string") secret = openPrf(s, raw(got.sealed3), xw.sk);
+    else if (typeof got.sealed === "string") secret = s.crypto_box_seal_open(raw(got.sealed), kp.publicKey, kp.privateKey);
+  } catch { secret = null; }
+  return secret && secret.length === 32 ? secret : null;
+}
+
 /** A passkey's answer and the secret its provider derived for this app's PRF salt (null: the provider has none). The
  *  salt is always this app's own, never the server's. The secret never goes to the server: Android's answer carries it
  *  in its extension results, which are taken off here; through the browser it comes back sealed to a one-time key of
@@ -157,16 +173,16 @@ export async function passkeyWithSecret(options: J): Promise<{ answer: J; secret
   const opts: J = { ...requestOnly(options), extensions: { prf: { eval: { first: b64uOf(s, prfSalt(s)) } } } };
   const srv = server();
   const viaPage = async (): Promise<{ answer: J; secret: Uint8Array | null }> => {
+    // one-time keys for this request: X-Wing, and X25519 for a server whose page is from before (it knows only that)
     const kp = s.crypto_box_keypair();
+    const xw = handoffKeyPair(s);
     try {
-      const { sealed_prf: sealed, ...answer } = await viaBrowserPasskey(srv, "get", options, undefined, b64uOf(s, kp.publicKey));
-      let secret: Uint8Array | null = null;
-      if (typeof sealed === "string") {
-        try { secret = s.crypto_box_seal_open(s.from_base64(sealed, s.base64_variants.URLSAFE_NO_PADDING), kp.publicKey, kp.privateKey); } catch { secret = null; }
-      }
-      return { answer, secret: secret && secret.length === 32 ? secret : null };
+      const { sealed_prf: sealed, sealed_prf3: sealed3, ...answer } =
+        await viaBrowserPasskey(srv, "get", options, undefined, { pk: b64uOf(s, kp.publicKey), xpk: b64uOf(s, xw.pk) });
+      return { answer, secret: openHandoffSecret(s, { sealed, sealed3 }, kp, xw) };
     } finally {
       s.memzero(kp.privateKey);
+      s.memzero(xw.sk);
     }
   };
   const native = async (): Promise<{ answer: J; secret: Uint8Array | null }> => {

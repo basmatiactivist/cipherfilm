@@ -21,7 +21,9 @@ masterKey (32 random B)
    ├─► wrapped by KEK            (wrapped_master_pw)
    ├─► wrapped by recoveryKEK    (wrapped_master_recovery)
    ├─► wrapped by prfKEK         (wrapped_master_prf, one per sign-in passkey)
-   ├─► wraps X25519 secret key   (wrapped_privkey)   [future sharing, unused in v1]
+   ├─► wraps X25519 secret key   (wrapped_privkey)
+   ├─► signing key (Ed25519 + ML-DSA-44) = from KDF(masterKey, "SIGNED25"/"SIGNMLDS", 1), derived (Sharing, below)
+   ├─► wraps each share key K_S of the account's own shares, and each share link's secret (Sharing, below)
    ├─► albumKey / album name key = KDF(masterKey, "ALBUMNAM", 0)
    └─► wraps each itemKey        (wrapped_item_key)
 
@@ -37,8 +39,8 @@ The recoveryKey is high-entropy, so it is not stretched; its verifier is still h
 ## 2. Password hashing
 
 - Argon2id via `crypto_pwhash` (`ALG_ARGON2ID13`), 32-byte output (then split with `crypto_kdf`), salt 16 random bytes per user.
-- Default params: `opslimit=3`, `memlimit=64 MiB`, tuned at M2 on a mid-range phone to ~1-2 s; stored per user as `{alg, ops, mem, salt, v}` and are meant to be raised on a later login if below the current minimum (not yet implemented; the client does refuse KDF settings outside the server's own range, ops 2-10 and 32 MiB-1 GiB) (client re-wraps and uploads new `auth`).
-- Server-side: `argon2id(authKey, serverSalt, t=2, m=32 MiB, p=1)`; compared in constant time. Unknown e-mails get a deterministic fake salt (`HMAC(serverSecret, email)`) and the same timing path, to resist enumeration.
+- Default params: `opslimit=3`, `memlimit=64 MiB`, tuned at M2 on a mid-range phone to ~1-2 s; stored per user as `{alg, ops, mem, salt, v}` (the client refuses KDF settings outside the server's own range, ops 2-10 and 32 MiB-1 GiB). Settings below the default are raised at the next sign-in with the password (server/kdfupgrade.go, web and Android): the client, seeing them in `GET /api/auth/params`, derives from the same password a second `authKey`/`KEK` with `{max(ops, 3), max(mem, 64 MiB)}` and a fresh salt, and sends `new_kdf` and `new_auth` with `POST /api/auth/login` itself, so the raise is authorised by exactly the sign-in's proof (the password and, with two-step sign-in on, the second step: it waits with the pending sign-in and goes on only when `POST /api/auth/login/2fa` accepts the code or passkey). The server takes only exactly those settings, and only for an account below the default (so this path can't set settings so costly that a phone with little memory can no longer sign in), and leaves the raise open for the session the sign-in starts (`kdf_upgrade: true` in the answer; 5 minutes, once, in memory). The client opens the master key, wraps it under the new `KEK`, checks the wrap opens, and finishes with `POST /api/auth/kdf-upgrade {new_auth, new_wrapped_master_pw}`: stored only from that session, with the same `new_auth` the sign-in sent (its SHA-256 was kept, so a stolen session cookie alone can't finish it), and only while the account still has the proof hash and settings the sign-in was checked against (a password change or recovery meanwhile wins) and, if the sign-in checked no second step, while two-step sign-in is still off. A server of 2.15.0 or before refuses the unknown fields (400, before it counts the attempt); the clients then send the same sign-in once more without them. The other devices get no notice of their own: the sign-in is shown to them already, the password stays the same, and older apps drop notice kinds they don't know. Then `kdf`, `auth_hash` and `wrapped_master_pw` change together; the master key, the recovery wrap, the private key and the sign-in passkeys' copies stay as they are. The wrap can't come with the sign-in itself: only the sign-in's answer brings the master key. It never fails a sign-in: if it doesn't go through, the next one tries again. The calling browser gets a device cookie for the new password hash; the account's other signed-in devices get theirs with their next request, and before they send a password proof they fetch the settings again (`/api/me`), since another device may have raised them. Passkey sign-ins without a password skip it. In the activity log ("strengthened the password hash").
+- Server-side: `argon2id(authKey, serverSalt, t=2, m=32 MiB, p=1)`; compared in constant time. Unknown e-mails get a deterministic fake salt (`HMAC(serverSecret, email)`) with the default settings and the same timing path, to resist enumeration; real settings are sent in exactly the same form. `GET /api/auth/params` answers each source 60 times per 15 minutes (a browser with a valid device cookie for the account isn't counted), because an account whose stored settings differ from the default, or whose salt changes with a new password, can still be told from an unknown address by someone who asks often.
 
 ## 3. Wrapping format
 
@@ -46,7 +48,7 @@ The recoveryKey is high-entropy, so it is not stretched; its verifier is still h
 
 `ctx` is a fixed ASCII label per slot (e.g. `"wrap/master/pw"`) and `owner` is the normalised e-mail for account keys (immutable in v1) or the item id for item keys, so a wrapped blob cannot be replayed in another slot or for another owner. Versioned by the first byte. A passkey's copy of the master key (`"wrap/master/prf"`) has `owner = email || 0x00 || credential id` (the id as base64url without padding, as the server stores it), so the AD is `"wrap/master/prf" || 0x00 || email || 0x00 || credId` and a copy can't be moved to another passkey.
 
-**Item keys from the Android background backup (version 2).** The background has no master key, so it seals each new item key to the account's X25519 public key instead:
+**Item keys from the Android background backup (version 2, read only).** The background has no master key, so up to 2.15.0 it could seal a new item key to the account's X25519 public key instead (since then it seals with version 3 only, below; version 2 is still read, and moved off X25519):
 
 `wrapped = 0x02 || crypto_box_seal(plaintext = itemKey(32) || itemId(16 raw bytes), pk)` (97 bytes)
 
@@ -69,24 +71,73 @@ wrapped            = 0x03 || ct(1120) || nonce(24) || AEAD(plaintext, ad = label
 version 2 (`itemKey(32) || itemId(16)`, and `itemId(16) || sodium_pad(JSON, 512)`), so an item key is 1209 bytes.
 The key pair is derived, not stored: every client that holds the master key computes it, so a password change or a
 recovery keeps it. The server stores only `kem_pubkey` (account bundle, `PUT /api/me/kem-pubkey`); the clients that
-hold the master key set it when it is missing or differs from the one they compute. The Android background backup
+hold the master key set it when it is missing or differs from the one they compute, and the web sends it with a new
+account's key bundle (setup, invite acceptance), so an account has one from the start. Setting it later, the first
+time or in place of another, takes the answer to a possession challenge (`POST /api/me/kem-pubkey/challenge`: 32
+random bytes sealed to `users.pubkey` with `crypto_box_seal`, kept for the session for 5 minutes, used once;
+`possession = BLAKE2b-256(key = secret, "cipherfilm/kem-possession/v1" ‖ 0 ‖ user_id ‖ 0 ‖ kem_pubkey)`, web/src/crypto/
+sign.ts `kemPossessionProof`, the secret refused unless exactly 32 bytes), or, to replace one, the password proof and
+the second step (`current_auth`, `code`/`passkey`); without either the server answers 403 `possession`. The same key
+again takes the session alone and changes nothing. A 2.15.0 app sends no answer: refused, it leaves the key as it is.
+The challenge is sealed with X25519 alone on purpose: a live, one-time, session-bound proof, of no use once answered
+(docs/THREAT_MODEL.md, "A quantum computer later"). The Android background backup
 pins `kemPk` the same way it pins the X25519 key (only after checking it against the one it derives from the master
-key) and seals new item keys and index entries with version 3 from then on; until it has pinned one, it keeps
-writing version 2. Every reader opens versions 2 and 3.
+key) and seals new item keys and index entries with version 3; the unlocked app's indexer seals to the `kemPk` it
+computes from the master key. Every reader opens versions 2 and 3.
 
-Once a phone has pinned `kemPk` for an account and server it keeps writing version 3: a later account bundle
-without `kem_pubkey` is reported as a backup problem, not answered by falling back to version 2, so a server can't
-quietly downgrade it. Before the first pin, a server whose bundle has no `kem_pubkey` field (an older server) gets
-version 2 as before.
+**Nothing is written as version 2 any more** (from the version after 2.15.0). No client has a version-2 writer: not the web, not the
+Android background backup or search indexer, not the `cipherfilm` command-line tool (which has the master key and
+always wraps as version 1). Without a pinned `kemPk` (backup or search turned on by an older app, not unlocked since),
+or with a server whose bundle has no `kem_pubkey` field (one from before 2.15.0, rolled back, or one trying to get
+version 2 back), the background backup and indexer pause and the Backup screen (or search's status) says why: the
+next unlock pins the key, and every 2.15+ app publishes it. A server can't downgrade a phone this way, pinned or not,
+whatever user id it reports. The server refuses a new version-2 item key at finalize and a new version-2 index entry
+(`400`, code `sealed_v2_retired`), so an older app (before 2.15.0) can no longer add X25519-only blobs either; it has
+to be updated. Version-2 blobs already stored are kept, listed and served, and `rewrap` still replaces them.
 
-Existing version-2 blobs are moved off X25519 by the phone that made them: an item key that the phone's own-upload
-record proves it uploaded is wrapped again under the master key as version 1 (`POST /api/items/{id}/rewrap`, which
-only replaces a version-2 key with a version-1 key, after the phone has checked that the new one opens to the same
-key), and the indexing phone seals its index entries again as version 3. No other client re-wraps: anyone holding the
-public key, the server included, can make a version-2 key, and version 1 counts as made by the owner's devices
-(docs/THREAT_MODEL.md), so a client that can't prove where a key came from must leave it sealed. Version-2 keys from a
-phone that is gone stay version 2. None of this helps against a copy taken before; it stops new X25519-only blobs from
-piling up. Version 3 needs current readers on every device of the account: an older app or command-line tool shows a
+Existing version-2 blobs are moved off X25519 (`POST /api/items/{id}/rewrap`, which replaces a version-2 key by a
+version-1 or a version-3 key, and a version-3 key only by a version-1 key, never anything by version 2 and never a
+version-1 key, and only if it is still the one the server read; web/src/crypto/reseal.ts):
+
+- An item key that the phone's own-upload record proves it uploaded is wrapped again by that phone under the master
+  key as version 1 (mobile/src/rewrap.ts), version 2 or version 3: the phone's background backup seals its uploads
+  as version 3 (it has no master key), and once the app is unlocked they become version 1 like the uploads of the
+  owner's other devices, so the web edits them and their metadata versions aren't among those that make room in the
+  version store.
+- Any other version-2 item key is sealed again to the account's X-Wing key as version 3 by any unlocked web or
+  Android client of the owner (web/src/rewrap.ts, mobile/src/rewrap.ts), with the key pair computed from the master
+  key (never the server's copy of `kem_pubkey`), so items from a phone that is no longer used don't stay X25519-only.
+  Never as version 1: anyone holding the public key, the server included, can make a version-2 key, and version 1
+  counts as made by the owner's devices (docs/THREAT_MODEL.md, "Server inserts items"), so a key whose origin a
+  client can't prove stays a sealed one (version 3 is no more than version 2 was: also made with a public key).
+- Only while no signed-in Android app of the account is older than 2.15.0, the first to open version 3: the app says
+  its version with every request (`X-CF-App`, kept per session, server/appversion.go), and the account bundle says
+  `old_android_apps: true` while any live session of the Android app is older or never said it (2.15.0 and before
+  count as old, so re-sealing waits until every Android app of the account runs this version). The clients re-seal
+  only on an explicit `false`; a server that doesn't say (2.15.0) gets nothing. A browser or the upload tool doesn't
+  count: their readers are served with the server. The version is only the device's word; it only holds back the
+  account's own clients, so a lie gets nobody anything (at worst an old app shows a re-sealed item as one it can't
+  open until it is updated; nothing is deleted).
+- Only keys whose item the server created more than 90 days ago (`RESEAL_AFTER_S`), so the uploading phone, if still
+  in use, moves its own to version 1 first, at its next unlock. Once another device has sealed one to version 3, the
+  uploading phone no longer knows it as its own (its record holds the version-2 key it sent): the photo stays readable
+  everywhere, but Free up space no longer offers its original and the location isn't added from it. Why 90 days and
+  nothing more elaborate: a session ends after at most 30 days unused (a background upload counts as use), and a
+  signed-out phone deletes its own-upload record, so a phone gone that long can't make version 1 anyway; the wait is
+  for a phone that keeps backing up but isn't unlocked, and every phone with version-2 uploads that has run 2.15.0
+  unlocked once has already moved them. Having the server record which session uploaded an item would keep more per
+  item and still be only the server's word.
+- The version-3 key is about 1.1 KB larger and counts toward the storage limit (413 when it would go over; the client
+  stops for that unlock, as on a 400 from a 2.15.0 server, which takes only version 1).
+- Every client checks before it sends a new key that it opens, with the master key or the X-Wing pair, back to the
+  very item key that opened the item's metadata; a wrong key would make the item unreadable. Two devices moving the
+  same key at once: the first wins, the other gets 409 and leaves it. The background backup (no master key) never
+  re-wraps; the server can't tell a session's requests apart, but a session cookie alone could already delete items
+  for good (trash, purge), so the endpoint gives it nothing new.
+- The indexing phone seals the index entries again as version 3 (the device that indexes next takes over from one that
+  is gone, docs/SEARCH.md).
+
+None of this helps against a copy taken before; it stops X25519-only blobs from staying. Version 3 needs current readers on every device of the account: an older app or command-line tool shows a
 version-3 item as one it can't open (nothing is deleted). Test vectors: `tools/decrypt/testdata/xwing.json` (made by `xwing-gen.c` with libsodium; the
 command-line tools compute X-Wing from Go's `crypto/mlkem`, `crypto/ecdh` and `crypto/sha3` and must match them).
 
@@ -102,6 +153,70 @@ doesn't change the entry's size. The people list (names) is
 between unlocks in its cache, encrypted with AEAD under `KDF(master, "IDXCOPY1", 1)` with
 `ad = "cipherfilm search index copy v1|" ‖ user id ‖ "|" ‖ model family`, and deletes it at sign-out. Details:
 docs/SEARCH.md.
+
+### Sharing (shared albums, share links, contacts)
+
+The full design is docs/SHARING.md; these are the formats, as built in `web/src/crypto/sign.ts`, `share.ts`,
+`link.ts` and `contacts.ts` (shared with Android through `@crypto/*`) and read by the server
+(`server/sharekeys.go`) and both Go tools (`sign.go`, `share.go`). Integers are big-endian; an epoch inside an
+associated-data string is decimal; `H(x)` = BLAKE2b-256 without a key; `id16` = the 16 raw bytes of a server id.
+
+KDF contexts (all 8 bytes, unique with the ones above):
+
+| Context | From, id | For |
+|---|---|---|
+| `SIGNED25` | master key, 1 | Ed25519 seed of the account's signing key |
+| `SIGNMLDS` | master key, 1 | ML-DSA-44 seed of the account's signing key |
+| `CONTACTS` | master key, 0 | the contacts document |
+| `SHARENAM` | share key `K_S`, epoch | the share's name |
+| `SHAREMET` | item key, 0 | the shared copy of an item's metadata |
+| `LINKLOOK` | link secret `f`, 1 | a link's lookup value |
+| `LINKKEY1` | link secret `f`, 1 | a link key's base |
+| `LINKAUTH` | link key `K_L`, 1 | a link's access proof |
+
+```
+signing key   sig_pubkey = 0x01 || Ed25519 pk(32) || ML-DSA-44 pk(1312)                      1345 B, derived, not stored
+signature     sig = 0x01 || Ed25519(M)(64) || ML-DSA-44(M, context "cipherfilm")(2420), M = label || 0x00 || payload
+              valid only if both halves verify; labels "cipherfilm/identity/v1", "cipherfilm/roster/v1"
+fingerprint   fp = H("cipherfilm/fp/v1" || sig_pubkey)
+safety code   H("cipherfilm/pair/v1" || min(fpA, fpB) || max(fpA, fpB)), first 30 bytes as 6 x (u40 mod 100000)
+identity      P = id16(user_id) || u16(len) || e-mail (normalised) || sig_pubkey || pubkey(32) || kem_pubkey(1216)
+
+share key     K_S = 32 random bytes per share and epoch (epochs 1 to 2^31 - 1)
+owner copy    wrap(K_S, master, "wrap/share/own", share_id ":" epoch)                                   73 B
+grant         0x03 || ct(1120) || nonce(24) || AEAD(K_S || u32(epoch) || id16(share_id),                  1213 B
+                  ad = "sealed/share" 0x00 share_id 0x00 recipient_id 0x00 epoch, key = KDF(ss, "SEALEDV3", 1))
+item key      wrap(itemKey, K_S, "wrap/share/item", share_id ":" epoch ":" item_id)                     73 B
+share name    wrap(pad(name, 64), KDF(K_S, "SHARENAM", epoch), "share/name", share_id ":" epoch)
+shared meta   wrap(pad(JSON, 256), KDF(itemKey, "SHAREMET", 0), "share/meta", share_id ":" item_id)
+roster        P = id16(share_id) || id16(owner_id) || u8(kind 1 album, 2 selection) || u64(seq) || u32(epoch)
+                  || H(name blob) || u16(n) || n x [id16(user_id) || fp || H(grant) || u8(role 1 view, 2 add)]
+                  || u16(m) || m x [id16(link_id) || H(wrapped key) || u64(expires_at) || u8(has_password)]
+              members and links strictly ascending by id, the owner not a member; signed by the owner
+
+link          f = 32 random bytes, only in the URL fragment (/s#base64url(f), 43 characters)
+              lookup = KDF(f, "LINKLOOK", 1), base = KDF(f, "LINKKEY1", 1)
+              K_L = base, or with a password BLAKE2b-256(key = base, "cipherfilm link password v1" ||
+                    Argon2id(32, NFC(password), salt(16), ops, mem))
+              access = KDF(K_L, "LINKAUTH", 1); the server stores SHA-256(lookup) and SHA-256(access)
+              wrapped = wrap(K_S, K_L, "wrap/link/key", link_id ":" epoch)
+              owner copy = wrap(f || K_L, master, "wrap/link/own", link_id), 105 B, for a password link (never the
+                    password); without a password wrap(f, ...), 73 B, K_L comes from f
+
+contacts      wrap(pad(JSON, 1024), KDF(master, "CONTACTS", 0), "blob/contacts", user_id)
+              {"v": n, "c": {"<user_id>": {"e", "k": b64 sig_pubkey, "at", "ok"}}}; v rises at every write
+```
+
+The shared copy of the metadata keeps only `name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`,
+`duration`, `edit`, `mv`, and `gps` only when the person adding chose "Include places" (an allow-list, applied again
+when it is read). Readers refuse: a grant for another person, share or epoch (both the AD and the plaintext carry
+them); a wrap under another epoch, share, item or link; a roster that doesn't verify against the owner's pinned key,
+that is older than one the device saw, names another share, owner, kind or epoch, lacks the reader's own entry with its
+fingerprint and grant hash, or doesn't hash the name blob it came with; a contacts document older than the newest the
+device saw. A link's Argon2id settings must be in the sign-in range (ops 2-10, 32 MiB-1 GiB). Test vectors:
+`tools/decrypt/testdata/sharing.json` (written by `web/src/crypto/vectors.gen.test.ts` with fixed keys, nonces and
+X-Wing encapsulation seed: byte-exact everywhere except the ML-DSA halves, which libsodium randomises and checkers
+verify), checked by the web, Android's libsodium stand-in, both Go tools and the server's own code.
 
 ## 4. File (item) format
 
@@ -133,8 +248,9 @@ ad for every chunk = "seg" || itemId || u32(i) || u32(segment_count) || u64(tota
   higher than the metadata it changes; an upload writes
   none (version 0). The `ad` binds the metadata to its item but not to a point in time, so a server could hand out an
   older sealed copy it kept. The web and Android apps remember the highest version they have seen per item (item ids
-  and numbers only, at most 50,000 items, in the browser's storage or the app's private files under a name derived
-  from the account's public key, deleted at sign-out) and
+  and numbers only, at most 50,000 items, of which at most 10,000 of items whose key is only sealed to a public key,
+  whose oldest make room; the device's own changes are always recorded; in the browser's storage or the app's
+  private files under a name derived from the account's public key, deleted at sign-out) and
   never show a lower one: the newer metadata decrypted since the last lock stays; without it (after a lock or a
   restart) the item is marked stale and is never downloaded, shared or saved as the original by default (a copy with
   no place). Older clients keep or ignore the field; `cipherfilm-decrypt` ignores it.
@@ -146,15 +262,18 @@ Failure policy: any AEAD failure aborts decryption for that object, nothing is r
 - Login: `POST auth` with `authKey`; server verifies, issues a random 256-bit session token in an `HttpOnly; Secure; SameSite=Strict; Path=/` cookie (`__Host-` prefix). Only `SHA-256(token)` is stored. CSRF: double-submit token derived per session plus a required custom header and Origin check.
 - Two-step sign-in (optional, server/twofactor.go): for such an account the password step answers 401 `two_factor_required` with only a pending token (random 256 bits, stored as SHA-256 in memory, 5 minutes, single use); `POST /api/auth/login/2fa` with that token and a TOTP code (RFC 6238: HMAC-SHA-1, 6 digits, 30 s, ±1 step, each step accepted once) or a recovery code (80 random bits; stored as `HMAC-SHA256(HMAC(serverSecret, label), user id ‖ code)`) then issues the session and the bundle below. The client keeps the `KEK` derived in the password step in memory until then and zeroes it on success, on "start over" and on expiry. The TOTP secret is stored as `AES-256-GCM(key = HMAC(serverSecret, label), ad = "totp|" ‖ slot ‖ "|" ‖ user id)`. None of this touches the key hierarchy: two-step sign-in guards the session, not the keys.
 - Passkeys (server/passkeys.go, WebAuthn via go-webauthn) are the same kind of second step: `POST /api/auth/login/2fa/passkey` with the pending token returns a challenge (32 random bytes) bound to that pending sign-in, and `POST /api/auth/login/2fa` with the token and the passkey's assertion (signed over the relying party id = the server's name and the challenge, origin `https://<name>` or the Android app's `android:apk-key-hash:<SHA-256 of its signing certificate>`) issues the session. The credential record (public key, signature counter, transports, AAGUID, flags) is stored as `AES-256-GCM(key = HMAC(serverSecret, "cipherfilm passkey at rest v1"), ad = "passkey|" ‖ user id ‖ "|" ‖ credential id)`. When a passkey is made the clients ask for `prf: {}` (no evaluation, only so a security key turns hmac-secret on; it can't be turned on later); no largeBlob. A passkey of two-step sign-in is never asked for a PRF value and never derives or unwraps a key; sign-in passkeys (below) are a list of their own.
-- **Sign-in passkeys** (optional; server/signinpasskeys.go), a list apart from the passkeys of two-step sign-in. Adding one: `POST /api/me/signin-passkeys/begin` with the password proof (and the second step while two-step sign-in is on) gives creation options with `residentKey: required`, `userVerification: required` and `extensions.prf = {}`; `POST …/check` with the new passkey (UV flag required) gives request options for that passkey only, with the PRF salt below; the client reads `prf.results.first`, wraps the master key and sends `PUT /api/me/signin-passkeys` with that answer (without its extension results) and the copy, and only then is the passkey stored. In detail, as 2.12.0 did it per two-step passkey: the challenge has `userVerification: required` and `extensions.prf.eval.first = SHA-256("cipherfilm prf unlock v1")` (the clients always put in this salt themselves, never one from the server). The client reads `prf.results.first` (32 bytes), wraps the master key under `KDF(prf, "PRFWRAP1", 1)` (§3, owner as above), opens it again to check, and sends the answer **without its extension results** and the 73-byte copy; the server refuses an answer that carries PRF results. Signing in: `POST /api/auth/passkey/begin` (no e-mail; a discoverable request, the same for everyone; a token for this one challenge) and `POST /api/auth/passkey` with the answer; a right one with the UV flag, from a sign-in passkey, starts a session and returns the usual bundle plus `wrapped_master_prf` and `cred_id`. The client opens the copy and accepts the master key only if it opens `wrapped_privkey`; otherwise it ends the session. A passkey of two-step sign-in gets `403 passkey_no_unlock` and no session. A signed-in browser that dropped its key unlocks the same way with `POST /api/me/unlock/passkey(/begin)` (no new session). One fixed salt rather than one per passkey: the server can't know which passkey will answer a request without an e-mail, and the PRF output differs per credential anyway; `salt_v` (1) is stored with each copy for a later change. An app that goes through the browser (Android for a private server) puts a one-time X25519 public key in the `/passkey` address (`pk`); the page returns `sealed_prf = crypto_box_seal(prf, pk)` with the answer and the app opens it with the one-time secret key. A password change or a recovery keeps the sign-in passkeys: the master key stays the same, so the copies still open (docs/THREAT_MODEL.md says what that means). 2.12.0 kept the copies per two-step passkey (`passkey_unlock`); the server moves those to sign-in passkeys once, with the same credential and copy. On Android's browser path the `/passkey` page served by the server evaluates the PRF, so there the server is trusted as for the web app (docs/THREAT_MODEL.md, "Sign-in passkeys"); Android's own passkey dialog is asked only for `challenge`, `rpId`, `allowCredentials`, `userVerification` and `timeout`, and its extension results are dropped, for every passkey prompt. Test vector: `tools/decrypt/testdata/prf.json` (web and `tools/decrypt` check it).
+- **Sign-in passkeys** (optional; server/signinpasskeys.go), a list apart from the passkeys of two-step sign-in. Adding one: `POST /api/me/signin-passkeys/begin` with the password proof (and the second step while two-step sign-in is on) gives creation options with `residentKey: required`, `userVerification: required` and `extensions.prf = {}`; `POST …/check` with the new passkey (UV flag required) gives request options for that passkey only, with the PRF salt below; the client reads `prf.results.first`, wraps the master key and sends `PUT /api/me/signin-passkeys` with that answer (without its extension results) and the copy, and only then is the passkey stored. In detail, as 2.12.0 did it per two-step passkey: the challenge has `userVerification: required` and `extensions.prf.eval.first = SHA-256("cipherfilm prf unlock v1")` (the clients always put in this salt themselves, never one from the server). The client reads `prf.results.first` (32 bytes), wraps the master key under `KDF(prf, "PRFWRAP1", 1)` (§3, owner as above), opens it again to check, and sends the answer **without its extension results** and the 73-byte copy; the server refuses an answer that carries PRF results. Signing in: `POST /api/auth/passkey/begin` (no e-mail; a discoverable request, the same for everyone; a token for this one challenge) and `POST /api/auth/passkey` with the answer; a right one with the UV flag, from a sign-in passkey, starts a session and returns the usual bundle plus `wrapped_master_prf` and `cred_id`. The client opens the copy and accepts the master key only if it opens `wrapped_privkey`; otherwise it ends the session. A passkey of two-step sign-in gets `403 passkey_no_unlock` and no session. A signed-in browser that dropped its key unlocks the same way with `POST /api/me/unlock/passkey(/begin)` (no new session). One fixed salt rather than one per passkey: the server can't know which passkey will answer a request without an e-mail, and the PRF output differs per credential anyway; `salt_v` (1) is stored with each copy for a later change. An app that goes through the browser (Android for a private server) puts a one-time X-Wing public key in the `/passkey` address (`xpk`, 1216 bytes, a fresh pair per request from random bytes); the page returns `sealed_prf3 = 0x03 || ct(1120) || nonce(24) || AEAD(prf, ad = "sealed/prf", key = KDF(ss, "SEALEDV3", 1))` (the version 3 sealed format of §3, 1193 bytes) with the answer, and the app opens it with the one-time secret key and wipes that key (web/src/crypto/handoff.ts; test vector `tools/decrypt/testdata/handoff.json`). For compatibility the app also sends a one-time X25519 key (`pk`): a page from 2.15.0 or before knows only that one and returns `sealed_prf = crypto_box_seal(prf, pk)`, which the app still opens; a page of this version seals to `xpk` whenever it is there, and answers `pk` alone only for an app from 2.15.0 or before. Taking the older form is no downgrade anyone else can force: on this path the page is the server's, which sees the secret anyway, and the address with the keys and the one with the answer never leave the phone. This X25519 fallback is kept only for apps and servers of 2.15.0, and only in this release: the release after this one removes it (the app then sends `xpk` alone and refuses `sealed_prf`, and the page answers only `xpk`). A password change or a recovery keeps the sign-in passkeys: the master key stays the same, so the copies still open (docs/THREAT_MODEL.md says what that means). 2.12.0 kept the copies per two-step passkey (`passkey_unlock`); the server moves those to sign-in passkeys once, with the same credential and copy. On Android's browser path the `/passkey` page served by the server evaluates the PRF, so there the server is trusted as for the web app (docs/THREAT_MODEL.md, "Sign-in passkeys"); Android's own passkey dialog is asked only for `challenge`, `rpId`, `allowCredentials`, `userVerification` and `timeout`, and its extension results are dropped, for every passkey prompt. Test vector: `tools/decrypt/testdata/prf.json` (web and `tools/decrypt` check it).
 - The server returns `wrapped_master_pw`; the browser derives `KEK` from the password again and unwraps. A wrong password fails at Argon2/AEAD locally, and also at server-side auth.
-- Password change: verify current, derive new `authKey`/`KEK` with a fresh salt, re-wrap `masterKey`, upload, invalidate other sessions. Data is not re-encrypted.
+- Password change: verify current, derive new `authKey`/`KEK` with a fresh salt, re-wrap `masterKey`, and make a new recovery key (as `POST /api/auth/recovery-key` does: `new_wrapped_master_recovery`, `new_recovery_verifier`), shown to the person first; both go in one `POST /api/auth/password`, stored in one transaction (the new key counts as made by this device; open recoveries end; in the activity log and told to the account's devices as a new recovery key is), and the other sessions are invalidated. The old recovery key stops working, whoever made it. The new fields are optional: a client of 2.15.0 or before sends neither, and its change keeps the recovery key as it is (then, if that key was made from another session, the changing device is told again where; the answer has `recovery_key_elsewhere`). The answer's `recovery_key_replaced` says the new key was stored. Data is not re-encrypted.
 - Recovery: user enters e-mail + 24 words; client derives `recoveryAuth`, server verifies, returns `wrapped_master_recovery`; client unwraps `masterKey`, sets a new password (new salt, new wrap), and **rotates the recovery key** (new `wrapped_master_recovery` + new verifier) shown once again.
 
 ## 6. Session key storage (web)
 
-`masterKey` lives in the page's memory (`web/src/state.ts`, on the main thread), never in storage in the clear. To
-survive a reload of the same tab (`web/src/keep.ts`), it is encrypted at unlock with AES-256-GCM under a random,
+`masterKey` lives in the page's memory (`web/src/state.ts`, on the main thread), never in storage in the clear. By
+default a reload asks for the password again and nothing below is written. Only when "Stay unlocked when this tab
+reloads" is switched on under Account › Reload (a choice of this browser, stored in its `localStorage` as
+`cf-keep-reload`, never sent to the server; off unless chosen, also for browsers that kept keys before the setting
+existed) does the key survive a reload of the same tab (`web/src/keep.ts`): it is encrypted at unlock with AES-256-GCM under a random,
 non-extractable WebCrypto key made for that tab and unlock and kept in IndexedDB under a random id (the user id as
 associated data). The ciphertext stays in the page's memory and is written to that tab's `sessionStorage` only on
 pagehide; the next page takes it out at once, deletes that AES key, and checks that the key opens the account's private
@@ -169,6 +288,13 @@ holds (tabs closed while unlocked) and deletes those still unheld 30 seconds lat
 tab can take its own first. A key that is still being stored when the tab locks is deleted. Limit: a tab closed
 or a browser quit while unlocked leaves its key and ciphertext on disk until 30 seconds after the next page of the app starts
 (docs/THREAT_MODEL.md).
+
+While the setting is off, unlocking keeps nothing, pagehide writes nothing (and removes a slot that is there), a page
+finding a slot refuses it and deletes its AES key, and every page start deletes the `sessionStorage` slot and all AES
+keys in IndexedDB, so what an earlier version or an earlier choice left behind goes at the next page of the app.
+Switching it off deletes this tab's slot and every tab's AES key at once; the other open tabs see the change (storage
+event) and drop the key they hold in memory. Switching it on keeps the key that is open now, so the next reload already
+finds it.
 
 ## 7. Randomness and memory hygiene
 

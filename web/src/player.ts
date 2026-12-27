@@ -1,11 +1,13 @@
 import { getSodium, b64 } from "./crypto/sodium";
 import { playMime } from "./sw-range";
 import type { Item } from "./items";
+import { srcOf } from "./source";
 
 /** Fallback when no Service Worker is available: decrypt the whole file in memory, up to this size. */
 export const BLOB_LIMIT = 512 * 1024 * 1024;
 
-interface Params { key: string; size: number; count: number; mime: string }
+/** base: where the worker fetches the segments (source.ts: the library's or a shared album's files) */
+interface Params { key: string; size: number; count: number; mime: string; base: string }
 const params = new Map<string, Params>();
 
 // The Service Worker asks the page for an item's key when it needs one (e.g. after the worker was restarted).
@@ -37,8 +39,9 @@ export async function streamingAvailable(): Promise<boolean> {
 
 /** Hands the item's key to the in-memory table the worker reads from, and returns the stream URL. */
 export async function prepareStream(it: Item): Promise<string> {
+  if (it.noOriginal) throw new Error("This video was shared without its original file.");
   const s = await getSodium();
-  params.set(it.id, { key: b64(s, it.itemKey!), size: it.size, count: it.segment_count, mime: playMime(it.meta?.mime ?? "", it.meta?.name ?? "") });
+  params.set(it.id, { key: b64(s, it.itemKey!), size: it.size, count: it.segment_count, mime: playMime(it.meta?.mime ?? "", it.meta?.name ?? ""), base: srcOf(it).sw });
   return `/sw/stream/${it.id}`;
 }
 

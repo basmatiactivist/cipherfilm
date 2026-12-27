@@ -22,7 +22,7 @@ export function VerifyButton({ person, email, onVerified, beforeOpen }: { person
     <View style={{ gap: 4 }}>
       {changed ? <Problem>{line}</Problem> : <Text variant="bodySmall" style={{ color: st.kind === "verified" ? th.cf.ok : th.colors.onSurfaceVariant }}>{line}</Text>}
       <Button mode={changed ? "contained" : "outlined"} icon={() => <Icon name="shield" color={changed ? th.colors.onPrimary : th.colors.primary} size={18} />}
-        onPress={() => { beforeOpen?.(); openVerify({ person, email, onVerified }); }} style={{ alignSelf: "flex-start", marginTop: 4 }}>
+        onPress={() => { beforeOpen?.(); openVerify({ person, email, onVerified }); }} style={{ alignSelf: "flex-start", maxWidth: "100%", marginTop: 4 }}>
         {t("Verify encryption")}
       </Button>
     </View>

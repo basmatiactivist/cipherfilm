@@ -59,8 +59,8 @@ export function AlbumPicker({ visible, onDismiss, onPick }: { visible: boolean; 
             <List.Item key={x.id} title={x.name} description={t("From {email}", { email: x.ownerEmail })} onPress={() => onPick({ id: x.id, name: x.name, itemIds: [] }, x)}
               left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="users" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
           )) : null}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingVertical: 12 }}>
-            <TextInput mode="outlined" outlineStyle={{ borderRadius: radius.control }} dense label={t("New album")} value={name} onChangeText={setName} style={{ flex: 1 }} onSubmitEditing={() => name.trim() && create()} />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingVertical: 12 }}>
+            <TextInput mode="outlined" outlineStyle={{ borderRadius: radius.control }} dense label={t("New album")} value={name} onChangeText={setName} style={{ flexGrow: 1, flexBasis: 180 }} onSubmitEditing={() => name.trim() && create()} />
             <Button mode="contained" onPress={create} disabled={!name.trim()}>{t("Create")}</Button>
           </View>
         </ScrollView>

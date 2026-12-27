@@ -75,4 +75,6 @@ export const deSimplify: Record<string, string> = {
     "Bis zu fünf Personen auf diesem Server können Ihre Fotos ansehen, Ende-zu-Ende-verschlüsselt, und Kopien speichern; Ihr gesperrter Ordner und das Archiv werden nie geteilt.",
   "Allow notifications to learn when your account signs in on another device, even while Cipherfilm is closed; the lock screen never shows which device or when.":
     "Erlauben Sie Mitteilungen, um zu erfahren, wenn sich Ihr Konto auf einem anderen Gerät anmeldet, auch wenn Cipherfilm geschlossen ist; der Sperrbildschirm zeigt nie, welches Gerät oder wann.",
+  "{email} won't be told; their invitations and notices no longer reach you, and albums you share stay as they are.":
+    "{email} erfährt es nicht; Einladungen und Mitteilungen der Person erreichen Sie nicht mehr, und gemeinsame Alben bleiben, wie sie sind.",
 };

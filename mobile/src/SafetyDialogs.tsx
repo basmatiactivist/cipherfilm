@@ -25,7 +25,7 @@ export function BlockDialog({ person, onDismiss, onBlocked }: { person: { userId
       <Dialog.Title>{t("Block this person?")}</Dialog.Title>
       <Dialog.Content>
         <Problem>{error}</Problem>
-        <Text variant="bodyMedium">{t("Block {email}? They won't be told. Their invitations won't reach you, and you won't get notices from them. Albums you're both in stay as they are: you still see what they add.", { email: person?.email ?? "" })}</Text>
+        <Text variant="bodyMedium">{t("{email} won't be told; their invitations and notices no longer reach you, and albums you share stay as they are.", { email: person?.email ?? "" })}</Text>
       </Dialog.Content>
       <Dialog.Actions>
         <Button onPress={onDismiss} disabled={busy}>{t("Cancel")}</Button>

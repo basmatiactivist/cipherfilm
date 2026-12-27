@@ -45,6 +45,7 @@ const (
 
 	rosterAlbum     = 1
 	rosterSelection = 2
+	rosterPartner   = 3 // the whole library, kept filled by the owner's devices (docs/SHARING.md §18)
 )
 
 // hashB is H(x) of the spec: BLAKE2b-256 without a key.
@@ -168,7 +169,7 @@ func parseRoster(p []byte) (*roster, error) {
 		}
 		r.Links = append(r.Links, l)
 	}
-	if rd.bad || len(rd.b) != 0 || (r.Kind != rosterAlbum && r.Kind != rosterSelection) || r.Seq == 0 || r.Epoch == 0 {
+	if rd.bad || len(rd.b) != 0 || (r.Kind != rosterAlbum && r.Kind != rosterSelection && r.Kind != rosterPartner) || r.Seq == 0 || r.Epoch == 0 {
 		return nil, errRoster
 	}
 	return r, nil

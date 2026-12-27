@@ -66,7 +66,7 @@ describe("thumbnails of an upload that fails", () => {
     const gate = new Promise<void>((r) => { decoded = r; });
     phoneFile.jpeg = async () => { await gate; return { bytes: new Uint8Array([1, 2, 3]), width: 4, height: 3 }; };
     phoneFile.readFails = true;
-    let key = new Uint8Array(0);
+    let key: Uint8Array = new Uint8Array(0);
     try {
       await expect(uploadFile(file, await getSodium(), (k) => { key = k; return new Uint8Array(8); }, () => {}, () => {})).rejects.toThrow(/SHORT_READ/);
       expect(key.every((b) => b === 0)).toBe(true); // zeroed by the failed upload

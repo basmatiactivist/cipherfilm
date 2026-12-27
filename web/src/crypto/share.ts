@@ -201,6 +201,20 @@ export function sharedRewrite(meta: Record<string, unknown>, prev: { gps?: unkno
 }
 
 /**
+ * The shared copy after the owner's photo's metadata changed, for a share this device couldn't verify (a changed key,
+ * a roster that didn't check out): only what takes something away from members reaches it, nothing new (no new date,
+ * name or edit, never a place). A place removed or moved leaves the copy (`shared`, as it is now); a place or date
+ * changed after sharing takes the original away (lowerOrig). null: nothing to take away. Once the share checks out
+ * again, the full rewrite follows (its version is still behind).
+ */
+export function sharedNarrowed(meta: Record<string, unknown>, prev: { gps?: unknown } | null | undefined, shared: Record<string, unknown>, rowOrig: boolean, kind: "image" | "video" | "other"): { meta: SharedMeta; lowerOrig: boolean } | null {
+  const r = sharedRewrite(meta, prev, shared, rowOrig, kind);
+  const dropPlace = shared.gps != null && !samePlace(shared.gps, r.meta.gps);
+  if (!dropPlace && !r.lowerOrig) return null;
+  return { meta: sharedMetaOf(shared, shared.gps != null && !dropPlace), lowerOrig: r.lowerOrig };
+}
+
+/**
  * Whether the item's original file can carry a place: its metadata has one, or had one before the person removed or
  * changed it (the values before an edit, `orig`, keep it: the file itself still holds it). The web and Android ask this.
  */

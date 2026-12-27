@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -122,6 +123,65 @@ func TestOpenInvitationCaps(t *testing.T) {
 	db.Exec(`DELETE FROM shares WHERE roster=''`)
 	if code, out := m1.c.do("POST", "/api/shares/"+sid+"/accept", nil, true); code != 200 {
 		t.Fatalf("accept: %d %v", code, out)
+	}
+}
+
+// The hour's invitation limit is counted when the invitation starts, not after it went through: invitations sent at
+// the same time can't pass it together, and one the server refuses gives its count back.
+func TestInvitationsPerHourCountedAtOnce(t *testing.T) {
+	e, p := sharingEnv(t, 6)
+	owner := p[0]
+	e.app.invites = newLimiter(time.Hour, 2)
+	// refused (a roster that isn't one above the stored one): not counted
+	bad := e.newShare(owner, "album")
+	if code, _ := owner.c.do("POST", bad.path("/members"), with(bad.signed(), "user_id", p[1].id, "grant", newGrant()), true); code == 201 || code == 429 {
+		t.Fatalf("a stale roster: %d", code)
+	}
+	shares := make([]*mShare, 5)
+	for i := range shares {
+		shares[i] = e.newShare(owner, "album")
+	}
+	codes := make([]int, len(shares))
+	var wg sync.WaitGroup
+	for i, m := range shares {
+		wg.Add(1)
+		go func(i int, m *mShare, s *sharer) {
+			defer wg.Done()
+			codes[i], _ = m.invite(s, roleAdd)
+		}(i, m, p[1+i])
+	}
+	wg.Wait()
+	// at once: never more than the limit (a request the database turned away, 500, gives its count back)
+	sent := 0
+	for _, c := range codes {
+		switch c {
+		case 201:
+			sent++
+		case 429, 500:
+		default:
+			t.Fatalf("unexpected answer %d", c)
+		}
+	}
+	if sent > 2 {
+		t.Fatalf("%d invitations went through at once, the limit is 2", sent)
+	}
+	// one after another: exactly up to the limit, so nothing refused or failed was counted
+	for i, m := range shares {
+		if codes[i] == 201 || sent == 2 {
+			continue
+		}
+		if code, out := m.invite(p[1+i], roleAdd); code != 201 {
+			t.Fatalf("invitation %d of 2: %d %v", sent+1, code, out)
+		}
+		sent++
+	}
+	for i, m := range shares {
+		if codes[i] != 201 && m.members[p[1+i].id] == nil {
+			if code, _ := m.invite(p[1+i], roleAdd); code != 429 {
+				t.Fatalf("over the limit: %d", code)
+			}
+			break
+		}
 	}
 }
 

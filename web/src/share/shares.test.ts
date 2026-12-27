@@ -7,9 +7,11 @@ import type { Item } from "../items";
 import type { ItemMeta } from "../media";
 import { checkIdentity, contactList, ensureContacts, loadContacts, notedRosterSeq, pinContact } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, rotate, setRole, shareById,
-  forgetShareDevice, noteSeq, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
+  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById,
+  forgetShareDevice, forgetShares, noteSeq, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
 } from "../shares";
+import { decryptSharedMeta, openGrant } from "../crypto/share";
+import { kemKeyPair } from "../crypto/sealed";
 import { FakeServer, hexId, makeAccount, type Account } from "./fakeserver";
 
 // The sharing flows against a server held in memory (fakeserver.ts), with the owner and a member signing in in turn:
@@ -511,5 +513,128 @@ describe("planning what goes in (§3.6)", () => {
     const [it] = await loadShareItems(shareById(ALBUM)!);
     expect(it.meta!.name).toBe("renamed.jpg");
     expect(it.meta!.gps).toBeUndefined();
+  });
+});
+
+// The owner's device decides that a new key is due from what it did and from the roster it signed (crypto/
+// rotationDue.ts); the server's needs_rotation is only a hint. Here the server never sets it.
+describe("a new key without the server's word (§3.8)", () => {
+  it("removing a member makes epoch 2 at once, though the server never says a new key is due", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.quiet = true;
+    srv.as(owner);
+    await loadShares();
+    await addPlanned(shareById(ALBUM)!, planAdd([photo(1)], false), false);
+    await removeMember(shareById(ALBUM)!, member.id);
+    const fake = srv.shares.get(ALBUM)!;
+    expect([fake.epoch, fake.needs_rotation]).toEqual([2, false]);
+    expect(shareById(ALBUM)!.keyDue).toBe(false);
+    expect((await loadShareItems(shareById(ALBUM)!)).map((i) => !!i.broken)).toEqual([false]);
+  });
+
+  it("a removal whose new key couldn't be made is made at the next unlock, also after a lock", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.quiet = true;
+    srv.as(owner);
+    await loadShares();
+    const fetch0 = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) =>
+      String(path).endsWith("/rotate") ? new Response(JSON.stringify({ error: "offline" }), { status: 503, headers: { "Content-Type": "application/json" } }) : fetch0(path, init));
+    await expect(removeMember(shareById(ALBUM)!, member.id)).rejects.toThrow();
+    vi.stubGlobal("fetch", fetch0);
+    const fake = srv.shares.get(ALBUM)!;
+    expect(fake.epoch).toBe(1);
+    forgetShares(); // the lock: the note stays on the device
+    await loadShares();
+    expect(shareById(ALBUM)!.keyDue).toBe(true);
+    const r = await upkeep([]);
+    expect(r.rotations).toEqual([]);
+    expect([fake.epoch, shareById(ALBUM)!.keyDue]).toEqual([2, false]);
+  });
+
+  it("a member the server stops listing (still in the album there): a new key, which they don't get; the next roster can't erase it", async () => {
+    await sharedWithMember(ROLE.add);
+    const k = (await checkIdentity(srv.published.get(other.id)!))!;
+    srv.as(owner);
+    await loadShares();
+    await pinContact(k.id);
+    await invite(shareById(ALBUM)!, k.id, ROLE.view);
+    srv.quiet = true;
+    srv.hidden.add(member.id);
+    await loadShares();
+    expect(shareById(ALBUM)!.keyDue).toBe(true);
+    // a rename signs a roster at epoch 1 without the member: the reason for the new key is noted, not lost
+    await renameShare(shareById(ALBUM)!, "Holidays 2");
+    expect(decodeRoster(unb64(s, srv.shares.get(ALBUM)!.roster)).members.map((m) => m.userId)).toEqual([other.id]);
+    expect(shareById(ALBUM)!.keyDue).toBe(true);
+    // the owner's next add makes the new key first; nothing goes in under the old one
+    const p = photo(5);
+    expect(await addPlanned(shareById(ALBUM)!, planAdd([p], false), false)).toBe(1);
+    const fake = srv.shares.get(ALBUM)!;
+    expect(fake.epoch).toBe(2);
+    expect(srv.log.filter((x) => x.method === "PUT" && x.path === `/api/shares/${ALBUM}/items`).at(-1)!.body.epoch).toBe(2);
+    // the hidden member's grant is still the one of epoch 1: epoch 2's key isn't theirs
+    expect(() => openGrant(s, unb64(s, fake.members.get(member.id)!.grant), kemKeyPair(s, member.master).sk, ALBUM, member.id, 2)).toThrow();
+    expect(openGrant(s, unb64(s, fake.members.get(other.id)!.grant), kemKeyPair(s, other.master).sk, ALBUM, other.id, 2)).toHaveLength(32);
+  });
+
+  it("a changed key still stops the new key; it stays due", async () => {
+    await sharedWithMember(ROLE.add);
+    const k = (await checkIdentity(srv.published.get(other.id)!))!;
+    srv.as(owner);
+    await loadShares();
+    await pinContact(k.id);
+    await invite(shareById(ALBUM)!, k.id, ROLE.view);
+    srv.quiet = true;
+    srv.published.set(other.id, makeAccount(s, 3, "other@example.org", 97).pub); // the server swaps the staying member's key
+    srv.as(owner);
+    await loadShares();
+    await expect(removeMember(shareById(ALBUM)!, member.id)).rejects.toThrow(/isn't the one you shared with/);
+    expect(srv.shares.get(ALBUM)!.epoch).toBe(1);
+    await loadShares();
+    expect(shareById(ALBUM)!.keyDue).toBe(true);
+    const r = await upkeep([]);
+    expect(r.rotations.map((x) => x.share.id)).toEqual([ALBUM]);
+    expect(srv.shares.get(ALBUM)!.epoch).toBe(1);
+  });
+});
+
+describe("an edit while a share isn't verified (§3.6)", () => {
+  it("a place removed still leaves the shared copy, and the original goes; nothing new reaches it", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(member);
+    await loadShares();
+    const p = photo(1, { gps: { lat: 3, lon: 4 } });
+    await addPlanned(shareById(ALBUM)!, planAdd([p], true), true);
+    expect(srv.shares.get(ALBUM)!.rows.get(p.id)!.orig).toBe(true);
+    // the server hands out another key for the owner: the member's device refuses the share until they compare
+    srv.published.set(owner.id, makeAccount(s, 1, "owner@example.org", 99).pub);
+    srv.as(member);
+    await loadShares();
+    expect(shareById(ALBUM)!.problem).toBe("changed_key");
+    await updateSharedCopies(p, { ...p.meta!, gps: undefined, name: "new-name.jpg", orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as ItemMeta);
+    const row = srv.shares.get(ALBUM)!.rows.get(p.id)!;
+    expect(row.orig).toBe(false);
+    const copy = decryptSharedMeta(s, unb64(s, row.meta_enc), p.itemKey!, ALBUM, p.id) as unknown as Record<string, unknown>;
+    expect(copy.gps).toBeUndefined();
+    expect(copy.name).toBe(p.meta!.name); // the new name waits until the share checks out again
+    // the catch-up at unlock has nothing more to take away
+    const puts = srv.metaPuts.length;
+    await upkeep([{ ...p, meta: { ...p.meta!, gps: undefined, orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as ItemMeta }]);
+    expect(srv.metaPuts.length).toBe(puts);
+  });
+
+  it("a row whose copy doesn't open under the photo's own key gets nothing", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(member);
+    await loadShares();
+    const p = photo(2, { gps: { lat: 3, lon: 4 } });
+    await addPlanned(shareById(ALBUM)!, planAdd([p], true), true);
+    srv.published.set(owner.id, makeAccount(s, 1, "owner@example.org", 99).pub);
+    srv.as(member);
+    await loadShares();
+    const other = { ...p, itemKey: s.randombytes_buf(32) };
+    await updateSharedCopies(other, { ...p.meta!, gps: undefined, orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as ItemMeta);
+    expect(srv.metaPuts).toEqual([]);
   });
 });

@@ -182,3 +182,49 @@ func TestAlbumEntriesAreBounded(t *testing.T) {
 		t.Fatalf("album past the limit: %d", code)
 	}
 }
+
+// Album ids and share ids are one space: an album can't take the id of a share that is there (someone else's album
+// share or selection), and removing a photo from an album tells only the people of the owner's own album share.
+func TestAlbumIdCantBeAShareId(t *testing.T) {
+	e, p := sharingEnv(t, 2)
+	owner, m1, m2 := p[0], p[1], p[2]
+	album := e.newShare(owner, "album")
+	album.join(m1, roleView)
+	sel := e.newShare(owner, "selection")
+	for _, id := range []string{album.id, sel.id} {
+		if code, _ := m2.c.do("POST", "/api/albums", map[string]any{"id": id, "name_enc": rb(60)}, true); code != 409 {
+			t.Fatalf("an album with a share's id: %d", code)
+		}
+	}
+	if code, _ := m2.c.do("POST", "/api/albums", map[string]any{"id": randID(), "name_enc": rb(60)}, true); code != 201 {
+		t.Fatalf("an album with a new id: %d", code)
+	}
+	// an album that has a share's id already (made before this check): its removals don't reach that share's people
+	e.app.db.Exec(`INSERT INTO albums(id,user_id,name_enc,created_at) VALUES (?,?,?,1)`, sel.id, m2.id, rb(60))
+	shareOwner := e.app.live.version(owner.id)
+	if code, _ := m2.c.do("DELETE", "/api/albums/"+sel.id+"/items/"+randID(), nil, true); code != 200 {
+		t.Fatalf("remove: %d", code)
+	}
+	if e.app.live.version(owner.id) != shareOwner {
+		t.Fatal("another account's album removal pinged the people of a share with the same id")
+	}
+	// the owner's own album share: a photo that went pings the member; one that wasn't in it doesn't
+	before := e.app.live.version(m1.id)
+	if code, _ := owner.c.do("DELETE", "/api/albums/"+album.id+"/items/"+randID(), nil, true); code != 200 {
+		t.Fatalf("remove: %d", code)
+	}
+	if e.app.live.version(m1.id) != before {
+		t.Fatal("a removal that removed nothing pinged the members")
+	}
+	it := e.readyItem(owner.c)
+	if code, _ := owner.c.do("PUT", "/api/albums/"+album.id+"/items", map[string]any{"item_ids": []string{it}}, true); code != 200 {
+		t.Fatalf("add: %d", code)
+	}
+	before = e.app.live.version(m1.id)
+	if code, _ := owner.c.do("DELETE", "/api/albums/"+album.id+"/items/"+it, nil, true); code != 200 {
+		t.Fatalf("remove: %d", code)
+	}
+	if e.app.live.version(m1.id) == before {
+		t.Fatal("the members of the owner's album share weren't told a photo left it")
+	}
+}

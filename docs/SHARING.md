@@ -328,8 +328,8 @@ What a member's device checks, every time it loads the share:
    the server lists whom the roster doesn't name is never shown as a member (`checkRoster` reports them apart).
    One exception: a member who left (or whose account was deleted) is still in the roster until the owner's device
    signs the next one at the new epoch (§3.8). Meanwhile devices show such an entry as "left" when the server no
-   longer lists the person. The server could claim this for someone who is still in; the next signed roster settles
-   it, and the new epoch's grants go only to those the owner lists.
+   longer lists the person. The server could claim this for someone who is still in; the owner's device takes such
+   an entry as lost access and makes the new key (§3.8), whose grants go only to those the owner lists.
 
 So the server can't invent a share "from" someone, can't give a member a key the owner didn't send them, can't hide a
 member or a link from the members, and can't roll the roster back on a device that saw a newer one.
@@ -488,6 +488,13 @@ by someone who holds the item key can't turn places on. When the change moves or
 of a photo whose row gives out the original, the request also sets `orig = 0` (the route only lowers it; an original
 is given out again only by adding the photo again): the file still holds the old value.
 
+A share that doesn't pass its checks on the editing device (a changed key not verified yet, a roster that didn't
+verify) still gets what takes something away, so members fetching meanwhile don't keep the old place or the original:
+a moved or removed place leaves its copy and a changed place or date lowers `orig`, but nothing new is written (no new
+name, date or edit) until the share checks out again, when the full rewrite follows (`mv` is still behind). Without
+the share's key, a row counts as the photo's own only when its shared copy opens under the photo's own item key
+(`sharedNarrowed` in `web/src/crypto/share.ts`).
+
 ### 3.7 Leaving and removal
 
 - A member leaves (`DELETE /api/shares/{id}/members/{own id}`), or the owner removes one (same route with their id).
@@ -503,12 +510,36 @@ the album."
 
 ### 3.8 New epoch (key rotation)
 
-When `needs_rotation` is set (member removed, member left, member account deleted, album link revoked), the server
-already refuses the person (or link) everything. The new key makes that hold cryptographically too, against a former
-member who kept `K_S` and later gets ciphertext some other way (a backup copy, a server that helps them).
+When someone loses access (member removed, member left, member account deleted, album link revoked or expired), the
+server already refuses the person (or link) everything. The new key makes that hold cryptographically too, against a
+former member who kept `K_S` and later gets ciphertext some other way (a backup copy, a server that helps them).
 
-The owner's device does it right after the removal, or at the owner's next unlock if it was interrupted or happened
-while the owner was away:
+**Who decides that a new key is due: the owner's device.** The server's `needs_rotation` (and `next_epoch`, a
+rotation under way) is only a hint, since a server that helps a former member could leave it unset. The owner's
+device decides on its own (`web/src/crypto/rotationDue.ts`, used by the web's `shares.ts` and Android's
+`shares.ts`), for an album at epoch n:
+
+- **Its own removal or revoke.** Before it removes a member or revokes an album link it notes on the device that
+  epoch n needs a new key; the note is made before the request goes, so an answer lost on the way or a server that
+  keeps quiet changes nothing. Revoking a link the server no longer lists (but the signed roster names) still makes
+  the new key; it is never "gone already".
+- **An entry the server no longer lists.** A member or link in the roster the owner signed that the server no longer
+  lists (left, removed or revoked elsewhere, or a server hiding someone it still serves) counts as lost access.
+- **An expired link.** A link whose signed expiry has passed counts as lost access, also while the server still
+  lists it. Such a link is revoked before the new key is made (a roster without it) and never gets `K_S'`.
+
+The last two are noted on the device as soon as a load finds them, so the next roster the owner signs at epoch n
+(an invitation, a rename, a role), which no longer names them, can't erase the reason. A note holds until the album's
+list shows an epoch above n: neither a failed or interrupted rotation nor an answer that claims success clears it. The
+notes are share ids and epoch numbers only, kept like the roster seqs (in the browser's storage under a name from the
+account's fingerprint, on Android in the app's files) and deleted at sign-out. While a new key is due, the owner's
+device makes it before it adds photos or makes a new link (and Android sends no invitation until it is made). A member whose key
+isn't the one the owner signed still stops the rotation (§2.6): the album stays due, and the owner is told.
+Limit: a note made on one device isn't seen by the owner's other devices; they rotate from the server's hint and
+from what they find in the roster themselves.
+
+The owner's device does it right after the removal, or at the owner's next unlock if it was interrupted, failed
+(offline) or happened while the owner was away:
 
 1. `POST /api/shares/{id}/rotate {epoch: n+1}` → server sets `next_epoch` and a new random `rotation_id`, which it
    answers (`{rotation}`). The batches and the commit carry it; a later start (another of the owner's devices, or an
@@ -525,7 +556,7 @@ while the owner was away:
    wrapped_key}, roster, roster_sig}`. The server swaps everything in one transaction: `key_wrap = next_wrap` for every
    row, new grants for every remaining member, new link keys, new name, new roster, `epoch = n+1`, clears
    `next_epoch` and `needs_rotation`. If any row has no `next_wrap` (a photo added meanwhile, still under epoch n: by a
-   rotation the owner started without one being due, as adds wait while `needs_rotation` is set), it answers 409
+   rotation the server didn't know was due, as adds wait while `needs_rotation` is set), it answers 409
    `{missing: [ids]}`; the device wraps those and commits again.
 4. Members' devices see the epoch change (`shares` topic), reload the share, open their new grant.
 
@@ -604,10 +635,12 @@ the same layout.
 - **Expiry:** optional, chosen when the link is made (1 day, 7 days, 30 days, never). The server refuses an expired
   link and its sessions and deletes it at the next janitor run. An expired album link is deleted earlier, before
   photos are added, someone is invited, a link is made or the owner's share list is answered, so `needs_rotation`
-  (§3.8) holds from the moment it expired. To change the expiry, make a new link.
+  (§3.8) holds from the moment it expired. The owner's device doesn't rely on that: a link whose signed expiry has
+  passed makes the new key due there too, and never gets it (§3.8). To change the expiry, make a new link.
 - **Revoke:** `DELETE /api/shares/{id}/links/{link_id}` deletes the link and ends its sessions at once. For an album
-  link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`. A selection link's share is
-  deleted with its last link.
+  link, the share gets `needs_rotation` (§3.8), because the link's holders had `K_S`; the owner's device notes the
+  new key as due itself before the revoke goes, and makes it at once. A selection link's share is deleted with its
+  last link.
 - Stopping sharing, deleting the album, or deleting the account deletes all its links.
 - **A new epoch and links:** the owner's device opens each link's owner copy and wraps `K_S'` under its `K_L` (from
   the copy for a password link, from `f` for one without), without asking anyone (the one rotation driver on the web is `rotate` in
@@ -980,10 +1013,11 @@ share); an app built without it shows the still.
 
 | Event | Server at once | Owner's device | Members' devices |
 |---|---|---|---|
-| Owner removes Bob | membership row and Bob's share rows deleted, `needs_rotation`, notice to Bob, `shares` ping | new epoch now (§3.8), new roster | reload, new grant |
-| Bob leaves | same, notice to owner | new epoch at next unlock | reload after it |
-| Bob's account deleted | cascade, `needs_rotation` | new epoch at next unlock | reload |
-| Album link revoked | link and sessions gone, `needs_rotation` | new epoch now | reload |
+| Owner removes Bob | membership row and Bob's share rows deleted, `needs_rotation`, notice to Bob, `shares` ping | notes the new key as due first, new roster, new epoch now (§3.8) | reload, new grant |
+| Bob leaves | same, notice to owner | new epoch at next unlock (Bob is in the signed roster, not listed) | reload after it |
+| Bob's account deleted | cascade, `needs_rotation` | new epoch at next unlock (as above) | reload |
+| Album link revoked | link and sessions gone, `needs_rotation` | notes the new key as due first, new epoch now | reload |
+| Album link expired | link deleted (`needs_rotation`) | new epoch at next unlock (signed expiry passed) | reload |
 | Owner stops sharing | share and all rows gone | album stays private | the album disappears; their own photos stay |
 
 ---

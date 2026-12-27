@@ -33,6 +33,13 @@ version into the GitHub release notes, so a release cannot be published without 
   bottom sheets.
 
 ### Fixed
+- Shared albums, web and Android: the owner's device now decides on its own when an album needs a new key after
+  someone lost access (a member removed or no longer listed, a link revoked or expired), instead of waiting for the
+  server to say so. A key change that fails is tried again at the next unlock, and expired links never get the new key.
+- Shared albums, web and Android: removing or moving a photo's place while a shared album can't be verified now also
+  takes the place and the original out of the album's copy (nothing new is shared until it checks out again).
+- Server: the hourly invitation limit can't be passed by sending invitations at the same time, and an album can no
+  longer take the id of an existing share.
 - Android: photos and videos without a date of their own (saved from social and messaging apps, screenshots, edited
   exports) no longer land on the day the backup or an upload sent them, but on the date the phone knows for the file.
   Those already uploaded from the phone move to that date by themselves (docs/EDITING.md).

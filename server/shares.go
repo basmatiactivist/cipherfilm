@@ -919,10 +919,18 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 400, "this person has too many open invitations from you")
 		return
 	}
-	if !a.invites.allowed(u.ID) {
+	// counted at once (as reports.take), so parallel invitations can't pass the hour's limit together; given back
+	// when the invitation doesn't go through
+	if !a.invites.take(u.ID) {
 		fail(w, 429, "too many invitations, try again later")
 		return
 	}
+	sent := false
+	defer func() {
+		if !sent {
+			a.invites.give(u.ID)
+		}
+	}()
 	members, err1 := currentMembers(tx, sh.ID)
 	links, err2 := currentLinks(tx, sh.ID)
 	sp, err3 := b64.DecodeString(sigPub)
@@ -950,7 +958,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 500, "server error")
 		return
 	}
-	a.invites.fail(u.ID) // counts every invitation sent, not only refused ones
+	sent = true // counts every invitation sent, not only refused ones
 	a.notifyActor(req.UserID, noticeShareInvited, u.Email)
 	a.audit(u.Email, "shared an album with", email, "")
 	a.pingPeople(people)

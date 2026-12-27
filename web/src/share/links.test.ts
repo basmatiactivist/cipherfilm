@@ -14,7 +14,7 @@ import { mem, type Me } from "../state";
 import type { Item } from "../items";
 import { TestServer } from "./testserver";
 import { createAlbumLink, createSelectionLink, linkAddress, loadMyLinks, nextRoster, ownerLinkKey, revokeLink, signRoster } from "./linkowner";
-import { addPlanned, forgetShares, loadShares as loadShareStore, noteSeq, planAdd, rotateShareById, ShareError } from "../shares";
+import { addPlanned, forgetShares, loadShares as loadShareStore, noteSeq, planAdd, rotateShareById, runRotations, ShareError } from "../shares";
 import { forgetContacts } from "../contacts";
 import { forgetSigning } from "../sigkey";
 import { findLink, LinkError, listItems, openLink, originalBytes, previewBytes, thumbsBatch } from "./linkclient";
@@ -382,5 +382,96 @@ describe("revoking an album link gives the album a new key", () => {
     srv.users.get(MEMBER)!.sig_pubkey = b64(s, signingKeys(s, s.randombytes_buf(32)).pk); // the server swaps the member's key
     await expect(rotateShareById(album.id)).rejects.toThrow(/isn't the one you shared with/);
     expect(sh.epoch).toBe(1);
+  });
+});
+
+// The owner's device decides that an album link's holders lost the key, from its own revoke, from the roster it signed
+// and from the links' expiry (crypto/rotationDue.ts); here the server never sets needs_rotation.
+describe("an album link's new key without the server's word (§3.8)", () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k), key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; },
+    });
+    srv.quiet = true;
+  });
+  const album = { id: "e".repeat(32), name: "Winter" };
+  const rosterLinks = () => decodeRoster(unb64(s, srv.shares.get(album.id)!.roster)).links.map((l) => l.linkId).sort();
+
+  test("a revoke makes epoch 2 at once, though the server never says a new key is due", async () => {
+    const gone = await createAlbumLink(album, [item(), item()], { days: 7 });
+    const kept = await createAlbumLink(album, [], { days: 0 });
+    const old = await holder(gone.url);
+    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 0, droppedRows: 0 });
+    const sh = srv.shares.get(album.id)!;
+    expect([sh.epoch, sh.needs_rotation]).toEqual([2, false]);
+    expect(rosterLinks()).toEqual([kept.linkId]);
+    const [id, row] = [...sh.rows][0];
+    expect(() => unwrapShareItemKey(s, unb64(s, row.key_wrap), old.link.shareKey, album.id, 1, id)).toThrow();
+    expect((await holder(kept.url)).link.epoch).toBe(2);
+  });
+
+  test("a link the server no longer lists, revoked: no 'gone already', the album gets its new key", async () => {
+    const gone = await createAlbumLink(album, [item()], { days: 7 });
+    const kept = await createAlbumLink(album, [], { days: 0 });
+    const old = await holder(gone.url);
+    srv.hidden.add(gone.linkId); // left out of the list, still served to its holder
+    const before = srv.calls.length;
+    expect(await revokeLink(album.id, gone.linkId)).toEqual({ rotated: true, droppedLinks: 0, droppedRows: 0 });
+    const sh = srv.shares.get(album.id)!;
+    expect(sh.epoch).toBe(2);
+    expect(srv.calls.slice(before).some((c) => c.init.method === "DELETE")).toBe(false);
+    expect(rosterLinks()).toEqual([kept.linkId]);
+    // the hidden link's holder has epoch 1's key only: it opens none of the new wraps, and the link opens nothing now
+    const [id, row] = [...sh.rows][0];
+    expect(() => unwrapShareItemKey(s, unb64(s, row.key_wrap), old.link.shareKey, album.id, 1, id)).toThrow();
+    await expect(holder(gone.url)).rejects.toThrow();
+  });
+
+  test("a link the server stops listing (not revoked here): due at the next load; the next link gets the new key", async () => {
+    const hid = await createAlbumLink(album, [item()], { days: 7 });
+    srv.hidden.add(hid.linkId);
+    const sh0 = (await loadShareStore()).find((x) => x.id === album.id)!;
+    expect([sh0.needsRotation, sh0.keyDue]).toEqual([false, true]);
+    const next = await createAlbumLink(album, [], { days: 7 });
+    const sh = srv.shares.get(album.id)!;
+    expect(sh.epoch).toBe(2);
+    expect(rosterLinks()).toEqual([next.linkId]);
+    expect((await holder(next.url)).link.epoch).toBe(2);
+    expect((await loadShareStore()).find((x) => x.id === album.id)!.keyDue).toBe(false);
+  });
+
+  test("a link whose signed expiry passed, still listed: revoked, never given the new key", async () => {
+    const short = await createAlbumLink(album, [item()], { days: 1 });
+    const kept = await createAlbumLink(album, [], { days: 0 });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 2 * 86400_000);
+    try {
+      expect((await loadShareStore()).find((x) => x.id === album.id)!.keyDue).toBe(true);
+      expect(await runRotations()).toEqual([]);
+    } finally { clock.mockRestore(); }
+    const sh = srv.shares.get(album.id)!;
+    expect(sh.epoch).toBe(2);
+    expect([...sh.links.keys()]).toEqual([kept.linkId]);
+    expect(rosterLinks()).toEqual([kept.linkId]);
+    expect(srv.calls.some((c) => c.init.method === "DELETE" && c.path.endsWith(`/links/${short.linkId}`))).toBe(true);
+    expect((await holder(kept.url)).link.epoch).toBe(2);
+  });
+
+  test("a revoke whose new key couldn't be made is made at the next unlock, also after a lock", async () => {
+    await createAlbumLink(album, [item()], { days: 7 });
+    const gone = await createAlbumLink(album, [], { days: 7 });
+    const fetch0 = srv.fetch;
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) =>
+      String(input).endsWith("/rotate") ? new Response(JSON.stringify({ error: "offline" }), { status: 503, headers: { "Content-Type": "application/json" } }) : fetch0(input, init));
+    expect((await revokeLink(album.id, gone.linkId)).rotated).toBe(false);
+    vi.stubGlobal("fetch", fetch0);
+    const sh = srv.shares.get(album.id)!;
+    expect([sh.epoch, sh.needs_rotation]).toEqual([1, false]);
+    forgetShares(); // the lock
+    await loadShareStore();
+    expect(await runRotations()).toEqual([]);
+    expect(sh.epoch).toBe(2);
   });
 });

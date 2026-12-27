@@ -97,7 +97,7 @@ async function signInAdmin(page: Page) {
 async function saveWithPassword(page: Page) {
   await page.getByRole("button", { name: "Save…" }).click();
   await page.getByLabel("Your password").fill(ADMIN_PW);
-  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Save settings" }).click();
 }
 
 test.describe.serial("single sign-on", () => {

@@ -157,7 +157,7 @@ test.describe.serial("trips and recaps", () => {
     // one labelled list of cards at the top: the trip (once the place file is read) and the year
     const row = page.getByRole("list", { name: "Memories" });
     await expect(row.getByRole("button", { name: /^2024 in review/ })).toBeVisible({ timeout: 30_000 });
-    const trip = row.getByRole("button", { name: /^Rome, May 2024/ });
+    const trip = row.getByRole("button", { name: /^Rome,? May 2024/ });
     await expect(trip).toBeVisible({ timeout: 30_000 });
     await trip.click();
     await expect(page.locator("h1.pagetitle")).toHaveText("Rome, May 2024");

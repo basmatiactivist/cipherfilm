@@ -97,9 +97,10 @@ export function MemoryRow(p: {
             const s = shown(e);
             return (
               <li key={e.key}>
-                <button class={"hlcard" + (e.kind === "review" && e.v.due ? " due" : "")} onClick={() => open(e)} aria-label={s.name}>
-                  {s.cover ? <Tile plain item={s.cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /> : <span class="memblank"><Icon name="photos" size={28} /></span>}
-                  <span class="hltext" aria-hidden="true">
+                <button class={"hlcard" + (e.kind === "review" && e.v.due ? " due" : "")} onClick={() => open(e)} title={s.name}>
+                  {/* the name comes from the label and line below it, exactly as shown; the cover adds nothing to it */}
+                  <span class="hlcover" aria-hidden="true">{s.cover ? <Tile plain item={s.cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /> : <span class="memblank"><Icon name="photos" size={28} /></span>}</span>
+                  <span class="hltext">
                     <span class="hllabel" dir="auto">{s.label}</span>
                     <span class="hlsub">{s.sub}</span>
                   </span>

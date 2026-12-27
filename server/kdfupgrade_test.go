@@ -326,3 +326,35 @@ func TestSignInRaisesTheOldDefault(t *testing.T) {
 		t.Fatalf("unknown address: %v", p)
 	}
 }
+
+// With "SSO counts as the second step", a sign-in of an account with two-step sign-in on gave no step of the
+// account's own: it raises no password hash (a raise stores a new proof, which is what a password change needs that
+// step for).
+func TestSSOSecondStepSignInRaisesNoPasswordHash(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab := e.weakAdmin()
+	e.enable2FA(admin, ab)
+	clk.tick(30 * time.Second)
+	p := newFakeIdP(t, e.app.now)
+	p.claims["email"] = "admin@x.org"
+	e.useIdP(p, func(c *ssoConfig) { c.SecondStep = true })
+	if err := e.app.ssoLink(ssoUser(e, "admin@x.org").ID, p.issuer, "u-1"); err != nil {
+		t.Fatal(err)
+	}
+	before := mustUser(t, e)
+	c := e.client()
+	e.ssoRound(c, p, "/api/auth/sso/start")
+	tok, _ := e.ssoClaimWeb(c)
+	na := rb(32)
+	login := raiseLogin(ab["auth"], defaultKDF(), na)
+	login["sso"] = tok
+	code, out := c.do("POST", "/api/auth/login", login, false)
+	if code != 200 || out["kdf_upgrade"] != nil {
+		t.Fatalf("sign-in: %d %v", code, out)
+	}
+	if code, _ := c.do("POST", "/api/auth/kdf-upgrade", map[string]any{"new_auth": na, "new_wrapped_master_pw": rb(wrappedLen)}, true); code != 409 {
+		t.Fatalf("finished a raise: %d", code)
+	}
+	unchanged(t, e, before, "an SSO sign-in that counted as the second step")
+}

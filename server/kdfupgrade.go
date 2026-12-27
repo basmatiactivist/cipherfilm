@@ -17,7 +17,8 @@ import (
 // itself (new_kdf, new_auth on POST /api/auth/login). So the raise is authorised by exactly what the sign-in is: the
 // right password and, with two-step sign-in on, the second step (it waits with the pending sign-in and goes on only
 // when POST /api/auth/login/2fa accepts the code or passkey). The password step alone, or a session alone, raises
-// nothing.
+// nothing; nor does a sign-in where the identity provider's sign-in counted as the second step (SSO_SECOND_STEP) of
+// an account with two-step sign-in on, since it gave no step of the account's own.
 //
 // The master key's new wrap can only be made once the client has the master key, which the sign-in's answer brings: so
 // the sign-in leaves the raise open for the session it starts (kdf_upgrade: true in its answer), and the client

@@ -320,6 +320,11 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		a.startPending(w, r, u, up, sso)
 		return
 	}
+	// signed in without the account's own second step (the IdP's counted as it): no raise then, since the new proof it
+	// stores is a password change, which needs that step; the next sign-in that gives it raises the settings
+	if u.twoFactor() {
+		up = nil
+	}
 	if sso != nil && !a.ssoBeforeSession(w, u, sso) {
 		return
 	}

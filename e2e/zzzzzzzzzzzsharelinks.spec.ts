@@ -68,8 +68,9 @@ async function makeLink(page: Page, opts: { days?: string; password?: string; na
     await dlg.getByLabel("Password", { exact: true }).fill(opts.password);
   }
   await dlg.getByRole("button", { name: "Make link" }).click();
-  await expect(dlg.getByLabel("Link")).toHaveValue(/\/s#/, { timeout: 30_000 });
-  const url = await dlg.getByLabel("Link").inputValue();
+  // exact: the dialog's "New link" section is named with the word too
+  await expect(dlg.getByLabel("Link", { exact: true })).toHaveValue(/\/s#/, { timeout: 30_000 });
+  const url = await dlg.getByLabel("Link", { exact: true }).inputValue();
   expect(url).toMatch(/\/s#[A-Za-z0-9_-]{43}$/);
   await dlg.getByRole("button", { name: "Close" }).click();
   await page.locator(".selbar").getByRole("button", { name: "Done" }).click().catch(() => {});

@@ -71,7 +71,19 @@ for (const size of SIZES) {
       await page.keyboard.press("Escape");
 
       for (const tab of ["Albums", "Trash"]) {
-        await page.getByRole("button", { name: new RegExp("^" + tab) }).click();
+        // up to 860px the bottom bar has four places and More; Trash is in More's sheet, which is scanned on the way
+        const more = page.getByRole("button", { name: "More", exact: true });
+        if (tab === "Trash" && await more.isVisible()) {
+          await more.click();
+          const sheet = page.getByRole("dialog", { name: "More" });
+          await expect(sheet).toBeVisible();
+          await page.waitForTimeout(500); // let the sheet's slide-in finish so axe measures it where it stays
+          await scan(page, `${size.name} More sheet`);
+          await sheet.getByRole("button", { name: /^Trash/ }).click();
+          await expect(sheet).toBeHidden();
+        } else {
+          await page.getByRole("button", { name: new RegExp("^" + tab) }).click();
+        }
         await expect(page.locator(".content")).toBeVisible();
         await scan(page, `${size.name} ${tab}`);
         await noHorizontalScroll(page, `${size.name} ${tab}`);

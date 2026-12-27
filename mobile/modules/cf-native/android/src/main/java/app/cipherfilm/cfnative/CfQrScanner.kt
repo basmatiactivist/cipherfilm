@@ -4,11 +4,14 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Size
 import android.view.ViewGroup
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -32,6 +35,10 @@ import java.util.concurrent.Executors
  * Kit model to download, nothing leaves the phone. Nothing is recorded or kept: a frame is read and dropped. `onCode`
  * gets the text of each code it reads (the same text at most once a second); `active` false stops the camera.
  * The app asks for the camera permission before it shows this view (CAMERA, asked only here).
+ *
+ * The code is on a screen held right in front of the camera: frames are analysed at about 1280x720 at most, only
+ * their central square is decoded (what the preview shows), and without ZXing's slow TRY_HARDER pass, so a frame
+ * costs little and a crafted picture can't keep the reader busy for long.
  */
 @SuppressLint("ViewConstructor")
 class CfQrScanner(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
@@ -47,7 +54,7 @@ class CfQrScanner(context: Context, appContext: AppContext) : ExpoView(context, 
   private var last = ""
   private var lastAt = 0L
   private val reader = QRCodeReader()
-  private val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true)
+  private val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))
 
   init {
     addView(preview, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -89,7 +96,11 @@ class CfQrScanner(context: Context, appContext: AppContext) : ExpoView(context, 
         val pool = Executors.newSingleThreadExecutor()
         analyzer = pool
         val show = Preview.Builder().build().also { it.surfaceProvider = preview.surfaceProvider }
+        val size = ResolutionSelector.Builder()
+          .setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+          .build()
         val analysis = ImageAnalysis.Builder()
+          .setResolutionSelector(size)
           .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
           .build()
           .also { it.setAnalyzer(pool) { image -> read(image) } }
@@ -110,13 +121,17 @@ class CfQrScanner(context: Context, appContext: AppContext) : ExpoView(context, 
     analyzer = null
   }
 
-  /** One frame: its luminance plane through ZXing's QR reader. The frame is closed at once, read or not. */
+  /** One frame: the central square of its luminance plane through ZXing's QR reader. The frame is closed at once,
+   *  read or not. */
   private fun read(image: ImageProxy) {
     try {
       val plane = image.planes[0]
       val buf = plane.buffer
       val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
-      val source = PlanarYUVLuminanceSource(bytes, plane.rowStride, image.height, 0, 0, image.width, image.height, false)
+      val side = minOf(image.width, image.height)
+      val left = (image.width - side) / 2
+      val top = (image.height - side) / 2
+      val source = PlanarYUVLuminanceSource(bytes, plane.rowStride, image.height, left, top, side, side, false)
       val text = try {
         reader.decode(BinaryBitmap(HybridBinarizer(source)), hints).text
       } catch (_: NotFoundException) {

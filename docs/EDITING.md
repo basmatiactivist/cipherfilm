@@ -2,7 +2,7 @@
 
 Simple, non-destructive editing: turn a photo by quarter turns, crop it (free or in a common shape), and change when and
 where a photo or video was taken. Available in the web app (lightbox › Edit, key `E`) and the Android app (viewer ›
-Edit).
+Edit). Several selected photos can also be made into a new collage or animation (below).
 
 ## The original is never changed
 
@@ -151,8 +151,65 @@ library as usual. Update every app before relying on the locked folder. `cipherf
 either and exports archived and locked items like any other; `cipherfilm export` exports them too, and leaves the
 locked folder out with `--skip-locked`.
 
+## Collages and animations
+
+Made from a selection, on the web (selection bar › More › Make a collage / Make an animation; in the locked folder
+"Make…") and on Android (selection › More; in the locked folder "Make"), entirely on the device. The result is a new
+item; the photos it was made from stay exactly as they are.
+
+- **Collage:** 2–9 photos in one picture. Layouts: a grid (2 side by side, 3 in a row, 2×2, 3×2, 3×3; 5, 7 and 8 in
+  balanced rows), two stacked, one big photo on top or on the left with the others beside it. Square, portrait (3:4)
+  or landscape (4:3); thin paper-coloured gaps (`#faf7f2`, as in DESIGN.md, in light and dark mode alike) or none. Each
+  photo covers its cell; drag it to move it inside the cell, pinch (or scroll, or the zoom control) to zoom up to 4×,
+  hold it and drag it onto another cell to swap the two. A JPEG, 3000 px on its longer side.
+- **Animation:** 2–30 photos as a short video that loops, each photo shown for 0.25, 0.5 (the default), 1 or 2
+  seconds, in an order the person can change (earlier, later, reverse). Each photo covers the frame, centred; the shape
+  is the one most of the photos have unless chosen. 1088×1088, 960×1280 or 1280×960 pixels.
+
+Only readable photos qualify: no videos, nothing in the trash, nothing that couldn't be verified, no stale item, no
+photo of someone else's shared album. Edited photos go in as edited. The rules (layouts, the crop inside a cell, frame
+timing, the new metadata, which photos qualify) are pure functions in `web/src/edit/create.ts`, shared with the
+Android app (`@edit/create`), with unit tests.
+
+**Drawing.** The web draws a collage from the originals (decrypted in the browser, one at a time, turned and cropped as
+edited; the preview stands in for a photo the browser can't decode), an animation from the 2048 px previews. Android
+draws both from the previews, decrypted into memory and handed to the native module (`Create.kt`) as bytes; only the
+finished collage or video is written to a file, in the outbox, and deleted right after its upload (and with the outbox
+at every lock). Nothing is sent anywhere until the result goes up encrypted.
+
+**Video format.** H.264 in an MP4, every frame a key frame (each one is a new photo anyway), no audio, no location or
+other metadata. Chosen because every app and browser that plays videos plays it, and both platforms can encode it
+without a new library:
+
+- **Web:** WebCodecs' `VideoEncoder` (current Chrome, Edge, Safari and Firefox) encodes the frames as fast as it can,
+  with the exact time each one shows, and a small MP4 writer (`web/src/edit/mp4.ts`, about a hundred lines, with
+  tests) puts them into a file. A browser without it records the frames played onto a canvas in real time with
+  `MediaRecorder` (as long as the animation lasts) and keeps whatever it records (WebM, or MP4 in some browsers).
+  A GIF fallback isn't needed: every browser the web app supports has one of the two.
+- **Android:** `MediaCodec` (the phone's own H.264 encoder, fed YUV pictures with explicit times) and `MediaMuxer`.
+
+**Uploaded like any file**, with a new item key and encrypted metadata (on the web without a resume note: a failed
+upload is thrown away and can be made again). The metadata is the file's own (name, size, type, dimensions, hash) with:
+
+| field | value |
+|---|---|
+| `name` | "Collage 2026-12-27.jpg" or "Animation 2026-12-27.mp4": the day it was made |
+| `capture_ts` | the newest source photo's date, so it sorts next to them |
+| `gps` | only when every source has a place within 1 km of the newest one's, and "Keep the place" is on (it is offered only then, on by default); otherwise none |
+| `gps_read` | `true`: the file was made here and holds no place |
+| `created` | `{ kind: "collage" \| "animation", from: [source item ids] }`, in the order placed (at most 30) |
+| `locked` | `true` when any source is in the locked folder: what is made from the locked folder stays in it |
+
+`created` is optional: older apps, `cipherfilm-decrypt` and `cipherfilm export` ignore it (checked for the web and
+Android decoders and the Go tools); whatever a device reads is checked (`normCreated`) and dropped if it isn't one.
+The web lightbox and the Android viewer play an animation (`created.kind` "animation") in a loop, the web silently
+and by itself. No server change: the server sees a new upload, as for any file.
+
 ## Limits
 
+- Collages on the web are drawn from originals up to 200 MB (larger ones from their preview); Android's collages and
+  both platforms' animations come from the 2048 px previews, so a cell much larger than that, or zoomed far in, is
+  softer than the original.
 - Photos up to 200 MB are edited (they are decoded whole); on Android at most 8192 px on the longer side, so a larger
   edited copy is scaled down. Videos get only a new date and place.
 - Faces found before a photo was turned or cropped are cut from the new thumbnail at their old place, so a face's

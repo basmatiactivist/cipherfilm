@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Make a collage or an animation from selected photos, on the web and Android: a collage of 2 to 9 photos (grid or
+  one big photo, move, zoom and swap them, thin gaps or none), or a short looping video of 2 to 30 photos. It is made on
+  the device and added as a new photo or video with the date of the newest one; the photos stay as they are.
+
 ## [2.17.0] - 2026-12-27
 
 **Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at

@@ -1482,8 +1482,8 @@ What a block does (table `blocks(user_id, blocked_id, at)`, both cascading with 
 
 ### 17.3 Reporting a person or an album
 
-"Report…" next to a person (invitation, people of an album) and "Report album…" for a member (reports the owner, with
-the share). The report holds: the reporter and the reported account, the share id (optional; both must be in that
+"Report…" next to a person (invitation, people of an album; on the web under the person's More) and "Report album…"
+for a member (under More in the album's head; reports the owner, with the share). The report holds: the reporter and the reported account, the share id (optional; both must be in that
 share, and the reported person must own it or have joined it), a reason (`child_safety` "Sexualises minors", `illegal` "Abusive or illegal content", `harassment`, `spam`,
 `other` "Something else") and an optional note (at most 500 characters, line breaks allowed, no other control
 characters, no text-direction marks). **Never photos, names or keys**: the server has none to give. "Also block" blocks right after.

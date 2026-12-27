@@ -20,7 +20,7 @@ import { downloadItems, downloadOriginal } from "./downloads";
 import { dropStored, forgetLocked, prefetchThumbs } from "./cache";
 import { Album, addToAlbum, createAlbum, deleteAlbum, loadAlbums, removeFromAlbum, renameAlbum } from "./albums";
 import { DRAG_TYPE, Mods, Timeline, Tile } from "./grid";
-import { ContextMenu, MenuItem } from "./ctxmenu";
+import { ContextMenu, MenuItem, MoreActions } from "./ctxmenu";
 import { ShortcutsHelp } from "./shortcuts";
 import { ReportDialog } from "./reportdialog";
 import type { LinkTarget } from "./share/links";
@@ -1122,8 +1122,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           <button class="btn secondary small" aria-label="Done" onClick={endSelect}><Icon name="x" size={18} /><span class="lbl">Done</span><span class="lbls">Done</span></button>
           <span class="selcount" aria-live="polite">{selected.size}<span class="selword"> selected</span></span>
           {listed().length > 1 && !narrow && (selected.size < listed().length
-            ? <button class="btn secondary small selall" aria-label="Select all" onClick={selectAll}><Icon name="check" size={18} /><span class="lbl">Select all</span></button>
-            : <button class="btn secondary small selall" aria-label="Select none" onClick={() => setSelected(new Set())}><Icon name="x" size={18} /><span class="lbl">Select none</span></button>)}
+            ? <button class="btn secondary small selall" aria-label="Select all" onClick={selectAll}><Icon name="check" size={18} /><span class="lbl">Select all</span><span class="lbls">All</span></button>
+            : <button class="btn secondary small selall" aria-label="Select none" onClick={() => setSelected(new Set())}><Icon name="x" size={18} /><span class="lbl">Select none</span><span class="lbls">None</span></button>)}
           {view.n !== "trash" && view.n !== "locked" && (() => {
             const picked = pickedItems();
             const allFav = picked.length > 0 && picked.every((i) => i.favorite);
@@ -1342,7 +1342,7 @@ function AlbumList(p: { shared: (id: string) => boolean; onContext: (id: string,
   return (
     <div>
       {p.albums.length === 0 ? (
-        <section class="panel empty"><span class="emptyicon"><Icon name="albums" size={32} /></span><h2>No albums yet</h2><p>Album names are encrypted too. A photo can be in many albums.</p></section>
+        <section class="panel empty fit"><span class="emptyicon"><Icon name="albums" size={32} /></span><h2>No albums yet</h2><p>Album names are encrypted too. A photo can be in many albums.</p></section>
       ) : (
         <ul class="albums" aria-label="Albums">
           {p.albums.map((a) => {
@@ -1396,11 +1396,13 @@ function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onLink
       ) : (
         <>
           <div class="row">
-            <button class="btn secondary small" onClick={() => setEditing(true)}><Icon name="edit" size={18} />Rename</button>
             {p.share}
-            {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
             <button class="btn secondary small" onClick={p.onLinks}><Icon name="link" size={18} />Share by link…</button>
-            <button class="btn secondary small" onClick={() => setConfirm(true)}><Icon name="trash" size={18} />Delete album…</button>
+            {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
+            <MoreActions label="More album actions" items={[
+              { label: "Rename", icon: "edit", run: () => setEditing(true) },
+              { label: "Delete album…", icon: "trash", danger: true, run: () => setConfirm(true) },
+            ]} />
           </div>
         </>
       )}

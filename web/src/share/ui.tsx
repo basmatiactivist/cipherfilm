@@ -10,6 +10,7 @@ import { Loading } from "../loader";
 import { lazy } from "../lazy";
 import { ErrorLine, Field, KeepButton, Submit, useAction } from "../components";
 import { Timeline } from "../grid";
+import { MoreActions } from "../ctxmenu";
 import { loadItems, type Item } from "../items";
 import { mainGrid } from "../edit/folders";
 import { downloadItems } from "../downloads";
@@ -127,7 +128,7 @@ function InvitationRow(p: { s: Share; busy: boolean; act: (s: Share, f: () => Pr
         {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Verify encryption</button>}
         {!s.problem && <button class="btn small" disabled={p.busy} onClick={() => p.act(s, async () => { await accept(s); p.setNote(`You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
         <button class="btn secondary small" disabled={p.busy} onClick={() => p.act(s, async () => { await leave(s); p.setNote("Invitation declined."); })}><Icon name="x" size={18} />Decline</button>
-        {safety.buttons}
+        <MoreActions label={`More for ${s.owner.email}`} items={safety.items} />
       </div>
     </li>
   );
@@ -173,12 +174,12 @@ export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: 
         <input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />
         <span><strong>Include places</strong><span class="small"> Where each photo was taken. Off: the album shows no places.</span></span>
       </label>
-      {!places && !p.uploads && plan.withoutOriginal > 0 && <p class="hint">{plural(plan.withoutOriginal, "photo")} {plan.withoutOriginal === 1 ? "is" : "are"} shared without {plan.withoutOriginal === 1 ? "its" : "their"} original file: a place is or may be written in the file itself. Members see and download a full-size copy without it.</p>}
-      {!places && p.uploads && <p class="hint">Photos whose file holds or may hold a place are shared without their original file, since the place is written in the file itself. Members see and download a full-size copy without it.</p>}
+      {!places && !p.uploads && plan.withoutOriginal > 0 && <p class="hint">{plural(plan.withoutOriginal, "photo")} {plan.withoutOriginal === 1 ? "goes" : "go"} in as a full-size copy without the original file, which may hold the place.</p>}
+      {!places && p.uploads && <p class="hint">Photos that may hold a place in their file go in as a full-size copy without it.</p>}
       {askVideos && (
         <fieldset class="choice">
           <legend>{p.uploads ? "Videos with a place" : `${plural(plan.videosWithPlace, "video")} that may hold a place`}</legend>
-          <p class="small">A video's place is written in the video file (an older video may hold one the app doesn't show yet), and a video can't be shared without its file.</p>
+          <p class="small">A video can't be shared without its file, and the file may hold the place.</p>
           <label class="check"><input type="radio" name="vids" checked={videos === "share"} onChange={() => setVideos("share")} /><span>Share {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} anyway, with the place</span></label>
           <label class="check"><input type="radio" name="vids" checked={videos === "leave"} onChange={() => setVideos("leave")} /><span>Leave {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} out</span></label>
         </fieldset>
@@ -287,12 +288,14 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
       <div class="pmain">
         <strong class="email">{m.email}{m.self ? " (you)" : ""}</strong>
         <span class="pmeta">
-          <span class="pill">{roleText(m.role)}</span>
+          {/* the owner changes the role in the menu beside, which already shows it */}
+          {!(owner && !m.self && m.state !== "left") && <span class="pill">{roleText(m.role)}</span>}
           {m.state === "invited" && <span class="pill invited">Invited</span>}
           {m.state === "left" && <span class="pill disabled">Left</span>}
           {m.status === "unverified" && <span class="pill disabled">Key not verified</span>}
           {m.status === "changed" && <span class="pill disabled">Key changed</span>}
           {m.compared && m.status !== "changed" && <span class="pill active">Verified</span>}
+          {!m.self && safety.blocked && <span class="pill disabled">Blocked</span>}
         </span>
         {m.status === "changed" && <p class="warning small">Their sharing key isn't the one you shared with. Verify the new key; to share with it, remove them and invite them again.</p>}
         {confirm && (
@@ -323,8 +326,12 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
             </select>
           </label>
         )}
-        {owner && !m.self && m.state !== "left" && !confirm && <button class="btn secondary small warn" onClick={() => setConfirm(true)}><Icon name="x" size={18} />Remove…<span class="sr"> {m.email}</span></button>}
-        {!m.self && !confirm && m.state !== "invited" && safety.buttons /* someone only invited did nothing to block or report (server/safety.go related) */}
+        {/* the rarer actions under More: Remove (owner), and Report and Block (not for someone only invited, who did
+            nothing to block or report; server/safety.go related) */}
+        {!m.self && !confirm && <MoreActions label={`More for ${m.email}`} items={[
+          ...(owner && m.state !== "left" ? [{ label: "Remove…", icon: "x" as const, danger: true, run: () => setConfirm(true) }] : []),
+          ...(m.state !== "invited" ? safety.items : []),
+        ]} />}
       </div>
     </li>
   );
@@ -409,12 +416,12 @@ function OwnerRow(p: { share: Share; onCompare: () => void; setNote: (t: string)
     <li class="person">
       <span class="avatar" aria-hidden="true">{share.owner.email.slice(0, 1).toUpperCase()}</span>
       <div class="pmain">
-        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{!owner && share.owner.compared && <span class="pill active">Verified</span>}</span>
+        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{!owner && share.owner.compared && <span class="pill active">Verified</span>}{!owner && safety.blocked && <span class="pill disabled">Blocked</span>}</span>
         {!owner && safety.panel}
       </div>
       <div class="pactions">
         {!owner && share.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Verify<span class="sr"> encryption with {share.owner.email}</span></button>}
-        {!owner && safety.buttons}
+        {!owner && <MoreActions label={`More for ${share.owner.email}`} items={safety.items} />}
       </div>
     </li>
   );
@@ -567,11 +574,14 @@ export function SharedAlbum(p: SharedAlbumProps) {
               {share.canAdd && <button class="btn small" onClick={() => setPicking(true)}><Icon name="plus" size={18} />Add from library</button>}
               {share.canAdd && <button class="btn secondary small" onClick={() => setAdding({ uploads: true })}><Icon name="upload" size={18} />Upload</button>}
               {shown.length > 0 && <button class="btn secondary small" onClick={() => run(async () => { await downloadItems(shown, share.name); p.setNote("Download starting."); })}><Icon name="download" size={18} />Download as ZIP</button>}
-              {owner && <button class="btn secondary small" onClick={() => setRenaming(true)}><Icon name="edit" size={18} />Rename</button>}
-              {owner && <button class="btn secondary small" onClick={() => setConfirm("stop")}><Icon name="slash" size={18} />Stop sharing…</button>}
-              {owner && <button class="btn secondary small" onClick={() => setConfirm("delete")}><Icon name="trash" size={18} />Delete album…</button>}
-              {!owner && <button class="btn secondary small" onClick={() => setConfirm("leave")}><Icon name="logout" size={18} />Leave album…</button>}
-              {!owner && !reporting && <button class="btn secondary small" onClick={() => setReporting("form")}><Icon name="flag" size={18} />Report album…</button>}
+              <MoreActions label="More album actions" items={owner ? [
+                { label: "Rename", icon: "edit", run: () => setRenaming(true) },
+                { label: "Stop sharing…", icon: "slash", run: () => setConfirm("stop") },
+                { label: "Delete album…", icon: "trash", danger: true, run: () => setConfirm("delete") },
+              ] : [
+                { label: "Leave album…", icon: "logout", run: () => setConfirm("leave") },
+                ...(!reporting ? [{ label: "Report album…", icon: "flag" as const, run: () => setReporting("form") }] : []),
+              ]} />
             </div>
             {reporting === "form" && <ReportForm userId={share.owner.userId} email={share.owner.email} shareId={share.id} onCancel={() => setReporting(null)}
               onDone={(alsoBlocked) => { p.setNote(alsoBlocked ? `Sent to the administrators of this server. ${share.owner.email} is blocked.` : "Sent to the administrators of this server."); setReporting(alsoBlocked ? "blocked" : null); }} />}

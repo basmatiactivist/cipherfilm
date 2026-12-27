@@ -3,6 +3,9 @@ package main
 // The export folder's own notes, in <out>/.cipherfilm-export (a folder only the owner can open):
 //   account     which server and account the folder belongs to; another account's export is refused
 //   done.jsonl  one line per exported item: its id, where its file went and its size, so a later run skips it
+//   shared.json        with --shared: the owners' signing keys pinned at first sight, the highest roster seq
+//                      seen per share, and each share's folder (exportshared.go)
+//   shared-done.jsonl  with --shared: as done.jsonl, one line per exported photo of a share, keyed "<share>/<item>"
 //   partial/    downloads that are not finished yet, one file per item id, continued by the next run
 //   lock        keeps two runs on the same folder apart
 // They hold no keys and nothing the folder itself doesn't show (names and sizes of the exported files).
@@ -15,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 )
 
@@ -24,6 +28,8 @@ type doneEntry struct {
 	ID   string `json:"id"`
 	Path string `json:"p"` // relative to the export folder
 	Size int64  `json:"s"`
+	// Preview: only the item's preview was written (a shared photo given out without its original)
+	Preview bool `json:"v,omitempty"`
 }
 
 type manifest struct {
@@ -35,14 +41,18 @@ type manifest struct {
 // openManifest reads done.jsonl (lines cut short by a crash, and entries that do not name a plain path inside the
 // folder, are dropped) and compacts it.
 func openManifest(out, priv string) (*manifest, error) {
-	path := filepath.Join(priv, "done.jsonl")
+	return openManifestFile(out, filepath.Join(priv, "done.jsonl"), idRe)
+}
+
+// openManifestFile is openManifest for any file of such lines whose ids match keyRe.
+func openManifestFile(out, path string, keyRe *regexp.Regexp) (*manifest, error) {
 	m := &manifest{entries: map[string]doneEntry{}}
 	if f, err := os.OpenFile(path, os.O_RDONLY|noFollow, 0); err == nil {
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 64<<10), 1<<20)
 		for sc.Scan() {
 			var e doneEntry
-			if json.Unmarshal(sc.Bytes(), &e) != nil || !idRe.MatchString(e.ID) || e.Size < 0 ||
+			if json.Unmarshal(sc.Bytes(), &e) != nil || !keyRe.MatchString(e.ID) || e.Size < 0 ||
 				e.Path == "" || filepath.IsAbs(e.Path) || filepath.Clean(e.Path) != e.Path || !within(out, filepath.Join(out, e.Path)) {
 				continue
 			}

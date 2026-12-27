@@ -25,6 +25,7 @@ import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unused
 import { SharedLinksPanel } from "./share/links";
 import { AdminReports, reasonLabel } from "./share/adminreports";
 import { BlockedList } from "./share/safetyui";
+import { lazy } from "./lazy";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 import { onSigState, replaceSigKey, sigState } from "./sigkey";
 import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
@@ -912,7 +913,10 @@ function SearchPanel() {
 
 /** Sharing (docs/SHARING.md §2): this account's fingerprint, the people whose keys it pinned, and the warnings: the
  *  server's copy of the signing key isn't this account's (put the right one back), the pins were rolled back. */
+const ContactVerify = lazy(() => import("./share/verifydlg").then((m) => m.ContactVerify), () => null);
+
 function SharingPanel({ open }: { open?: boolean }) {
+  const [verifying, setVerifying] = useState<{ userId: string; email: string } | null>(null);
   const [state, setState] = useState(sigState());
   const [, tick] = useState(0);
   const [fp, setFp] = useState<string[]>([]);
@@ -929,7 +933,7 @@ function SharingPanel({ open }: { open?: boolean }) {
   const list = contactList();
   const off = mem.me!.sharing === false;
   return (
-    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" || contactsBlocked() ? "Sharing needs attention" : `${list.length} ${list.length === 1 ? "contact" : "contacts"}`} open={open || state === "mismatch" || !!contactsBlocked() || undefined}>
+    <Acc icon="users" title="Sharing" sub={off ? "Turned off for your account by an administrator" : state === "mismatch" || contactsBlocked() ? "Sharing needs attention" : `Shares with ${list.length} ${list.length === 1 ? "person" : "people"}`} open={open || state === "mismatch" || !!contactsBlocked() || undefined}>
       {state === "mismatch" && (
         <div class="warning" role="alert">
           <p><strong>Your sharing key on the server isn't the one your devices make.</strong> Someone with access to the server may have changed it, so people who share with you could be sending to the wrong key. Put your own key back.</p>
@@ -946,7 +950,7 @@ function SharingPanel({ open }: { open?: boolean }) {
           <p><strong>Sharing is stopped: your list of trusted keys is {contactsBlocked() === "missing" ? "missing on the server" : "unreadable"}.</strong> Someone with access to the server may have hidden it to swap the key of a person you share with. Try again later, or sign in on a device you used for sharing before.</p>
           {restarting ? (
             <>
-              <p>Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, compare the safety code again with everyone you share with.</p>
+              <p>Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, verify encryption again with everyone you share with.</p>
               <div class="row">
                 <button class="btn danger small" onClick={() => { setErr(""); startContactsAgain().then(() => setRestarting(false), (e) => setErr(e instanceof Error ? e.message : "Couldn't start a new list.")); }}>Start a new list</button>
                 <button class="btn secondary small" onClick={() => setRestarting(false)}>Cancel</button>
@@ -956,21 +960,23 @@ function SharingPanel({ open }: { open?: boolean }) {
         </div>
       )}
       {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
-      <p>Your sharing fingerprint. People who share with you can compare the safety code shown next to your name with theirs.</p>
+      <p>Your sharing fingerprint. To be sure who you share with, open Verify encryption next to a person and scan their code or compare the number together.</p>
       <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
       <BlockedList />
-      <h3>Contacts</h3>
+      <h3>People you share with</h3>
       <ErrorLine text={err} />
       {list.length === 0 ? <p class="small">No one yet. People you share with, or who share with you, show up here.</p> : (
         <ul class="people">
           {list.map((c) => (
             <li key={c.userId} class="person">
               <span class="avatar" aria-hidden="true">{c.email.slice(0, 1).toUpperCase()}</span>
-              <div class="pmain"><strong class="email">{c.email}</strong><span class="pmeta">{c.compared ? <span class="pill active">Safety code compared</span> : <span class="pill">Not compared</span>}<span class="small">Since {new Date(c.at * 1000).toLocaleDateString()}</span></span></div>
+              <div class="pmain"><strong class="email">{c.email}</strong><span class="pmeta">{c.compared ? <span class="pill active">Verified</span> : <span class="pill">Not verified</span>}{c.changedAt !== undefined && <span class="pill disabled">Key changed</span>}<span class="small">Since {new Date(c.at * 1000).toLocaleDateString()}</span></span></div>
+              <div class="pactions"><button class="btn secondary small" onClick={() => setVerifying({ userId: c.userId, email: c.email })}><Icon name="shield" size={18} />Verify<span class="sr"> encryption with {c.email}</span></button></div>
             </li>
           ))}
         </ul>
       )}
+      {verifying && <ContactVerify userId={verifying.userId} email={verifying.email} onClose={() => setVerifying(null)} />}
     </Acc>
   );
 }

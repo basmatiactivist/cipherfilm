@@ -1,11 +1,11 @@
 // Shared albums on screen (docs/SHARING.md §3, §7.2): invitations, the albums others share with this account, a shared
-// album's page (its photos, adding, leaving, the owner's people panel), the safety code, and the question before
+// album's page (its photos, adding, leaving, the owner's people panel), Verify encryption (verify.tsx), and the question before
 // photos go in (places off by default, §3.6). The store is shares.ts; the people's keys are pinned in contacts.ts.
 // Links (WP5) plug in through setLinksPanel: the owner's people panel shows them in their own section.
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
 import { Loading } from "../loader";
 import { lazy } from "../lazy";
 import { ErrorLine, Field, KeepButton, Submit, useAction } from "../components";
@@ -18,7 +18,8 @@ import { mem } from "../state";
 import { onSigState, sigState } from "../sigkey";
 import { ROLE, type Role } from "../crypto/share";
 import type { Identity, PublicKeys } from "../crypto/contacts";
-import { checkIdentity, pinContact, safetyCodeWith } from "../contacts";
+import { checkIdentity, pinContact } from "../contacts";
+import { VerifyPanel } from "./verify";
 import {
   accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, placesDefault, planAdd, rememberPlaces,
   removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
@@ -57,7 +58,7 @@ export function useShares(): { shares: Share[] | null; error: string; reload: ()
 // ---- dialogs ----
 
 /** A sharing dialog: a centred dialog on a desktop (cols: two columns side by side), a sheet from the bottom on a phone. */
-export function Dialog(p: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean; cols?: boolean }) {
+export function Dialog(p: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean; cols?: boolean; icon?: IconName; class?: string }) {
   const dlg = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -65,30 +66,19 @@ export function Dialog(p: { title: string; onClose: () => void; children: Compon
     return () => setTimeout(() => { if (opener?.isConnected) opener.focus(); });
   }, []);
   return (
-    <dialog ref={dlg} class={"helpdlg sharedlg sheet" + (p.wide ? " wide" : p.cols ? " cols" : "")} aria-label={p.title} onCancel={(e) => { e.preventDefault(); p.onClose(); }}>
-      <div class="helphead"><h2><Icon name="users" />{p.title}</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
+    <dialog ref={dlg} class={"helpdlg sharedlg sheet" + (p.wide ? " wide" : p.cols ? " cols" : "") + (p.class ? " " + p.class : "")} aria-label={p.title} onCancel={(e) => { e.preventDefault(); p.onClose(); }}>
+      <div class="helphead"><h2><Icon name={p.icon ?? "users"} />{p.title}</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
       {p.children}
     </dialog>
   );
 }
 
-/** The safety code with one person (§2.6): the same 30 digits on both screens when no one is in between. */
-export function SafetyCode(p: { id: Identity; changed?: boolean; onDone: (compared: boolean) => void }) {
-  const [code, setCode] = useState<string[] | null>(null);
-  const { busy, error, run } = useAction();
-  useEffect(() => { safetyCodeWith(p.id.fp).then(setCode, () => setCode([])); }, [p.id.userId]);
+/** Verify encryption with one person (§2.6, verify.tsx) in a dialog of its own. */
+export function VerifyDialog(p: { id: Identity | null; email: string; onClose: () => void; onVerified?: () => void }) {
   return (
-    <div class="safety">
-      {p.changed && <p class="warning" role="alert"><strong>{p.id.email}'s sharing key has changed.</strong> That happens when they reset their account with the recovery key, or when someone is pretending to be them. Nothing is shared with them until you compare the code below.</p>}
-      <p>Compare this code with <strong class="email">{p.id.email}</strong>, in person or on a call. When it's the same on both screens, no one is in between.</p>
-      {code === null ? <Loading inline label="Working out the code…" /> : <p class="safetycode" aria-label="Safety code">{code.map((g, i) => <span key={i}>{g}</span>)}</p>}
-      <ErrorLine text={error} />
-      <div class="row">
-        <button class="btn" disabled={busy || !code?.length} onClick={() => run(async () => { await pinContact(p.id, true); p.onDone(true); })}>The codes match</button>
-        <button class="btn secondary" onClick={() => p.onDone(false)}>{p.changed ? "Not now" : "Close"}</button>
-      </div>
-      {p.changed && <p class="small">If the codes don't match, don't share anything with this account and tell the person another way.</p>}
-    </div>
+    <Dialog title="Verify encryption" icon="shield" class="verifydlg" onClose={p.onClose}>
+      <VerifyPanel id={p.id} email={p.email} onVerified={p.onVerified} onClose={p.onClose} />
+    </Dialog>
   );
 }
 
@@ -108,11 +98,7 @@ export function Invitations(p: { shares: Share[]; onOpen: (id: string) => void; 
       <ul class="people">
         {list.map((s) => <InvitationRow key={s.id} s={s} busy={busyId === s.id} act={act} onCompare={() => setComparing(s)} onOpen={p.onOpen} setNote={p.setNote} />)}
       </ul>
-      {comparing?.owner.id && (
-        <Dialog title="Safety code" onClose={() => setComparing(null)}>
-          <SafetyCode id={comparing.owner.id} changed={comparing.problem === "changed_key"} onDone={(ok) => { setComparing(null); if (ok) void loadShares(); }} />
-        </Dialog>
-      )}
+      {comparing?.owner.id && <VerifyDialog id={comparing.owner.id} email={comparing.owner.email} onClose={() => setComparing(null)} onVerified={() => { void loadShares(); }} />}
     </section>
   );
 }
@@ -128,17 +114,17 @@ function InvitationRow(p: { s: Share; busy: boolean; act: (s: Share, f: () => Pr
         {s.problem === "unverified" ? (
           <p class="warning small" role="alert">An invitation from <strong class="email">{s.owner.email}</strong> couldn't be verified: it may not come from them. Decline it, and ask them another way.</p>
         ) : s.problem === "changed_key" ? (
-          <p class="warning small" role="alert"><strong class="email">{s.owner.email}</strong>'s sharing key has changed since you last shared. Compare your safety code before you accept.</p>
+          <p class="warning small" role="alert"><strong class="email">{s.owner.email}</strong>'s sharing key has changed since you last shared. Verify the new key before you accept.</p>
         ) : (
           <>
             <strong dir="auto">“{s.name}”</strong>
-            <span class="small"><span class="email">{s.owner.email}</span> invited you. {roleText(s.role)}.{s.owner.compared ? " Safety code compared." : ""}</span>
+            <span class="small"><span class="email">{s.owner.email}</span> invited you. {roleText(s.role)}.{s.owner.compared ? " Verified in person." : ""}</span>
           </>
         )}
         {safety.panel}
       </div>
       <div class="pactions">
-        {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Compare safety code</button>}
+        {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Verify encryption</button>}
         {!s.problem && <button class="btn small" disabled={p.busy} onClick={() => p.act(s, async () => { await accept(s); p.setNote(`You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
         <button class="btn secondary small" disabled={p.busy} onClick={() => p.act(s, async () => { await leave(s); p.setNote("Invitation declined."); })}><Icon name="x" size={18} />Decline</button>
         {safety.buttons}
@@ -306,9 +292,9 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
           {m.state === "left" && <span class="pill disabled">Left</span>}
           {m.status === "unverified" && <span class="pill disabled">Key not verified</span>}
           {m.status === "changed" && <span class="pill disabled">Key changed</span>}
-          {m.compared && <span class="small">Safety code compared</span>}
+          {m.compared && m.status !== "changed" && <span class="pill active">Verified</span>}
         </span>
-        {m.status === "changed" && <p class="warning small">Their sharing key isn't the one you shared with. Compare the safety code; to share with the new key, remove them and invite them again.</p>}
+        {m.status === "changed" && <p class="warning small">Their sharing key isn't the one you shared with. Verify the new key; to share with it, remove them and invite them again.</p>}
         {confirm && (
           <div class="warning" role="alertdialog" aria-label={`Remove ${m.email}?`}>
             <p><strong>Remove {m.email}?</strong> {p.added ? `${m.email}'s ${plural(p.added, "photo")} will leave the album. ` : ""}{m.email} keeps anything they already downloaded. The album gets a new key, so they can't open anything added later.</p>
@@ -327,7 +313,7 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
         {!m.self && !confirm && safety.panel}
       </div>
       <div class="pactions">
-        {!m.self && m.id && <button class="btn secondary small" onClick={() => p.onCompare(m.id!, m.status === "changed")}><Icon name="shield" size={18} />Safety code<span class="sr"> with {m.email}</span></button>}
+        {!m.self && m.id && <button class="btn secondary small" onClick={() => p.onCompare(m.id!, m.status === "changed")}><Icon name="shield" size={18} />Verify<span class="sr"> encryption with {m.email}</span></button>}
         {owner && !m.self && m.state !== "left" && !confirm && (
           <label class="selectwrap small">
             <span class="sr">Role of {m.email}</span>
@@ -344,11 +330,13 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
   );
 }
 
-/** Looks a person up by e-mail and checks their identity; then the invitation, with their safety code at hand. */
+/** Looks a person up by e-mail and checks their identity; then the invitation, with Verify encryption at hand (and
+ *  required first when their key changed). */
 function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: string) => void }) {
   const [email, setEmail] = useState("");
   const [role, setRoleV] = useState<Role>(ROLE.view);
   const [found, setFound] = useState<{ id: Identity; state: "new" | "same" | "changed" } | null>(null);
+  const [verifying, setVerifying] = useState(false);
   const { busy, error, run } = useAction();
   const look = () => run(async () => {
     let k: PublicKeys;
@@ -363,12 +351,17 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
     const c = await checkIdentity(k);
     if (!c) throw new Error("This account's keys couldn't be verified. Nothing was shared.");
     setFound({ id: c.id, state: c.state });
+    setVerifying(c.state === "changed");
   });
   if (found) {
     return (
       <div class="inviteconfirm">
-        <SafetyCode id={found.id} changed={found.state === "changed"} onDone={(ok) => { if (found.state === "changed" && !ok) setFound(null); else if (found.state === "changed") setFound({ ...found, state: "same" }); }} />
-        {found.state !== "changed" && (
+        {verifying ? (
+          <VerifyPanel id={found.id} email={found.id.email} why={found.state === "new" ? "new" : undefined}
+            onVerified={() => setFound({ ...found, state: "same" })}
+            onClose={() => { if (found.state === "changed") setFound(null); setVerifying(false); }} />
+        ) : <p><strong class="email">{found.id.email}</strong> has an account here. <button class="link" onClick={() => setVerifying(true)}>Verify encryption first</button> (optional, but the only way to be sure the key is theirs).</p>}
+        {found.state !== "changed" && !verifying && (
           <>
             <ErrorLine text={error} />
             <div class="row">
@@ -382,7 +375,6 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
               })}>Invite {found.id.email} ({roleText(role).toLowerCase()})</button>
               <button class="btn secondary" onClick={() => setFound(null)}>Cancel</button>
             </div>
-            <p class="small">Comparing the code is optional, but it's the only way to be sure the key belongs to them.</p>
           </>
         )}
       </div>
@@ -413,11 +405,11 @@ function OwnerRow(p: { share: Share; onCompare: () => void; setNote: (t: string)
     <li class="person">
       <span class="avatar" aria-hidden="true">{share.owner.email.slice(0, 1).toUpperCase()}</span>
       <div class="pmain">
-        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{share.owner.compared && <span class="small">Safety code compared</span>}</span>
+        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{!owner && share.owner.compared && <span class="pill active">Verified</span>}</span>
         {!owner && safety.panel}
       </div>
       <div class="pactions">
-        {!owner && share.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Safety code</button>}
+        {!owner && share.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Verify<span class="sr"> encryption with {share.owner.email}</span></button>}
         {!owner && safety.buttons}
       </div>
     </li>
@@ -436,9 +428,9 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
   const [rotError, setRotError] = useState("");
   const pending = owner && (share.needsRotation || share.nextEpoch);
   return (
-    <Dialog title={owner ? "People" : "In this album"} cols={owner && !comparing} onClose={p.onClose}>
+    <Dialog title={comparing ? "Verify encryption" : owner ? "People" : "In this album"} icon={comparing ? "shield" : undefined} cols={owner && !comparing} class={comparing ? "verifydlg" : undefined} onClose={p.onClose}>
       {comparing ? (
-        <SafetyCode id={comparing.id} changed={comparing.changed} onDone={(ok) => { setComparing(null); if (ok) void loadShares(); }} />
+        <VerifyPanel id={comparing.id} email={comparing.id.email} onVerified={() => { void loadShares(); }} onClose={() => setComparing(null)} />
       ) : (
         <>
           {pending && (

@@ -770,7 +770,6 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .sharedlg .people { margin-bottom: var(--space-4); }
 .sharedlg h3 { margin-top: var(--space-5); }
 .pickgrid { max-height: 60dvh; overflow: auto; margin: var(--space-3) 0; }
-.safetycode { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: var(--space-2) var(--space-5); margin: var(--space-4) 0; font-family: ui-monospace, monospace; font-size: var(--text-title); letter-spacing: 0.06em; }
 .fingerprint { font-family: ui-monospace, monospace; word-spacing: 0.3em; overflow-wrap: anywhere; }
 .choice { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-control); }
 .choice legend { padding: 0 var(--space-1); font-weight: 600; }
@@ -824,3 +823,50 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
   .sharedlg .safetybox fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-4); }
 }
 .reporttext { margin: var(--space-1) 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: var(--space-3); border-left: 2px solid var(--rule-strong); }
+
+/* Verify encryption (share/verify.tsx, docs/SHARING.md §2.6): the status, the QR code, the 60-digit number */
+.verify { display: grid; gap: 0; container: verify / inline-size; }
+.verifystatus { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2) var(--space-5); margin: var(--space-2) 0 var(--space-1); padding: var(--space-4) 0 var(--space-5); }
+.verifystatus h3.verifytitle { margin: 0 0 var(--space-1); font-size: var(--text-title); font-weight: 700; color: var(--ink); text-wrap: balance; }
+.verifystatus p { margin: 0; color: var(--muted); max-width: 52ch; }
+.verifystatus.changed h3.verifytitle { color: var(--danger-ink); }
+.verifyart { display: block; padding: var(--space-2); color: var(--teal); background: var(--teal-tint); border-radius: var(--radius-card); }
+.verifyart .seal { fill: var(--card); }
+.verifyart .sheets rect { fill: var(--card); }
+.verifyart.changed { color: var(--danger); background: var(--danger-tint); }
+.verifyart.unknown { color: var(--faint); background: var(--paper-deep); }
+.verifyart.unknown .sheets { stroke-dasharray: 3 4; }
+.verifypart { padding: var(--space-4) 0 var(--space-2); border-top: 1px solid var(--rule); }
+.sharedlg .verifypart h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); font-size: var(--text-body); font-weight: 700; color: var(--ink); }
+.verifypart h3 svg { color: var(--teal); }
+.verifypart > p { margin: 0 0 var(--space-2); }
+.verifyqr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--space-3) var(--space-5); }
+.verifyqr figure { margin: 0; }
+.verifyqr .qr { width: 176px; height: 176px; margin: 0; }
+.verifyqr figcaption { margin-top: var(--space-1); font-size: var(--text-caption); color: var(--muted); text-align: center; }
+.verifyqrtext p { margin: 0 0 var(--space-3); }
+.verifyqrtext .warning, .verifyqrtext .note { margin: var(--space-3) 0 0; }
+.qrcamera { display: grid; gap: var(--space-2); justify-items: start; width: 240px; }
+.qrcamera video { display: block; width: 240px; height: 240px; object-fit: cover; background: var(--ink); border-radius: var(--radius-control); }
+.qrcamera .error { margin: 0; }
+.safetynumber { display: grid; grid-template-columns: repeat(4, max-content); justify-content: center; gap: var(--space-2) var(--space-6); margin: var(--space-3) 0 var(--space-4); padding: var(--space-4) var(--space-5); font-size: var(--text-page); font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums lining-nums; letter-spacing: 0.04em; color: var(--ink); background: var(--paper-deep); border-radius: var(--radius-card); }
+.safetynumber span::selection { background: var(--teal-tint); color: var(--teal-ink); }
+.verifypart .row { align-items: center; }
+.verifypart .row .note { margin: 0; min-height: var(--touch); }
+.verifypart .small { color: var(--muted); }
+.verifyhow { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--rule); }
+.verifyhow summary { display: flex; align-items: center; min-height: var(--touch); font-weight: 600; color: var(--teal-ink); cursor: pointer; }
+.verifyhow summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.verifyhow dl > div { grid-template-columns: 10rem 1fr; }
+.verifyhow dt { font-weight: 600; }
+.verifyhow dd { margin: 0; color: var(--muted); }
+/* narrow: a phone's sheet, or the invite column of People */
+@container verify (max-width: 520px) {
+  .verifystatus { grid-template-columns: 1fr; justify-items: start; padding-top: var(--space-2); }
+  .verifyqr { grid-template-columns: 1fr; justify-items: center; }
+  .verifyqrtext { justify-self: stretch; }
+  .verifyqr .qr { width: 208px; height: 208px; }
+  .safetynumber { justify-content: center; gap: var(--space-2) var(--space-4); padding: var(--space-4) var(--space-2); font-size: var(--text-dialog); }
+  .verifyhow dl > div { grid-template-columns: 1fr; gap: 2px; }
+}
+@container verify (max-width: 340px) { .safetynumber { grid-template-columns: repeat(3, max-content); } }

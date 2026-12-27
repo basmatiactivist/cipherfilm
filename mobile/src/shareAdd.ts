@@ -88,6 +88,16 @@ export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], in
   let share = sh;
   let done = 0;
   let renewed = false;
+  // the owner's album waits for its new key (someone lost access, decided on this phone): made first, so nothing new
+  // goes in under the key they still hold
+  if (share.state === "owner" && share.keyDue && rows.length) {
+    renewed = true;
+    const { rotate } = await import("./sharesUpkeep");
+    await rotate(share.id).catch(() => false);
+    const again = (await refreshShares()).find((x) => x.id === share.id);
+    if (!again || again.keyDue) throw new KeyRenewing();
+    share = again;
+  }
   for (let i = 0; i < rows.length;) {
     if (!share.key) throw new Error(t("This shared album couldn't be verified."));
     const part = rows.slice(i, i + BATCH);
@@ -109,7 +119,7 @@ export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], in
         const { rotate } = await import("./sharesUpkeep");
         await rotate(share.id).catch(() => false);
         const again = (await refreshShares()).find((x) => x.id === share.id);
-        if (!again || again.needsRotation) throw new KeyRenewing();
+        if (!again || again.keyDue) throw new KeyRenewing();
         share = again;
         continue;
       }

@@ -12,7 +12,7 @@ import { openOwnerCopy, wrapOwnerCopy } from "./linkOwnerCopy";
 import { hash32, type RosterLink } from "@crypto/share";
 import { api, server } from "./api";
 import { currentUnlock } from "./unlock";
-import { baseOf, createShare, freshShare, nextSeq, noteSigned, signRoster, type LinkView, type Share } from "./shares";
+import { baseOf, createShare, freshShare, markKeyDue, nextSeq, noteSigned, signRoster, type LinkView, type Share } from "./shares";
 import { addRows, planAdd } from "./shareAdd";
 import type { Item } from "./library";
 import { away } from "./autolock";
@@ -37,7 +37,7 @@ export function linkOrigin(srv: string): string {
 export async function makeLink(shareId: string, expiry: Expiry, password?: string): Promise<string> {
   const sh = await freshShare(shareId);
   if (sh.state !== "owner" || !sh.key || !sh.roster || sh.problem) throw new Error(t("This shared album couldn't be verified."));
-  if (sh.needsRotation) throw new Error(t("The album's key is being renewed. Try again in a moment."));
+  if (sh.keyDue) throw new Error(t("The album's key is being renewed. Try again in a moment."));
   const u = currentUnlock();
   const s = await getSodium();
   const f = newLinkSecret(s);
@@ -105,11 +105,17 @@ export async function revokeLinkOnly(sh: Share, linkId: string): Promise<void> {
   noteSigned(sh.id, seq);
 }
 
-/** Revokes a link, then makes the album's new key (its holders had the old one). */
+/** Revokes a link, then makes the album's new key (its holders had the old one): noted as due before the revoke goes,
+ *  whatever the server says, and also when it no longer lists a link the owner signed (it may still serve it); made
+ *  at the next unlock if it can't be made now. */
 export async function revokeLink(shareId: string, linkId: string): Promise<void> {
   const sh = await freshShare(shareId);
   if (sh.state !== "owner" || !sh.roster) throw new Error(t("This shared album couldn't be verified."));
-  await revokeLinkOnly(sh, linkId);
+  const listed = (sh.raw.links ?? []).some((l) => l.id === linkId);
+  const signed = sh.roster.links.some((l) => l.linkId === linkId);
+  if (sh.kind === "album" && (listed || signed)) markKeyDue(sh.id, sh.epoch);
+  // not listed: the server dropped it (or another device revoked it); the new key's roster leaves it out
+  if (listed) await revokeLinkOnly(sh, linkId);
   if (sh.kind === "album") {
     const { rotate } = await import("./sharesUpkeep");
     await rotate(shareId).catch(() => { /* at the next unlock */ });

@@ -1,11 +1,13 @@
 // What the owner's (and a member's) device does for the shares without being asked (docs/SHARING.md sections 3.6 and
-// 3.8): a new epoch for a share someone lost access to, right after the removal or at the next unlock; and the shared
-// copies of this account's photos' metadata kept in step with the photos' own (an edit here, or on a 2.15.0 app).
+// 3.8): a new epoch for a share someone lost access to, right after the removal or at the next unlock, as this phone
+// decides it (Share.keyDue; the server's needs_rotation is only a hint); and the shared copies of this account's
+// photos' metadata kept in step with the photos' own (an edit here, or on a 2.15.0 app).
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
   decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedRewrite, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type RosterLink, type RosterMember,
 } from "@crypto/share";
+import { expired } from "@crypto/rotationDue";
 import { linkKeyFrom, wrapLinkKey } from "@crypto/link";
 import { openOwnerCopy } from "./linkOwnerCopy";
 import { metaDigest, metaVersion } from "@crypto/metaVersion";
@@ -65,6 +67,13 @@ export function unkeptLinksOf(s: Sodium, master: Uint8Array, sh: Share): string[
   }).map((l) => l.id);
 }
 
+/** The links the server still lists whose signed expiry has passed: their holders lost access, so they are revoked
+ *  before a new epoch and never get its key. */
+export function expiredLinksOf(sh: Share, now = Math.floor(Date.now() / 1000)): string[] {
+  const signed = baseOf(sh).links;
+  return (sh.raw.links ?? []).filter((l) => { const e = signed.find((x) => x.linkId === l.id); return !!e && expired(e.expiresAt, now); }).map((l) => l.id);
+}
+
 /** The roster's next entries at the new epoch: every member's new grant (to the key pinned for them), every link's new
  *  wrapped key. A member whose key isn't the one the owner signed stops the rotation (compare first, or remove). */
 export function nextEpochParts(s: Sodium, u: Unlock, sh: Share, newKey: Uint8Array, epoch: number) {
@@ -86,6 +95,8 @@ export function nextEpochParts(s: Sodium, u: Unlock, sh: Share, newKey: Uint8Arr
     const entry = b.links.find((l) => l.linkId === raw.id);
     // the link as the owner signed it (password, expiry): the server's word for either changes nothing (web: rotateOnce)
     if (!entry || entry.hasPassword !== !!raw.has_password || entry.expiresAt !== raw.expires_at) throw new Error(t("The album's links changed meanwhile. Try again."));
+    // an expired link never gets the new key (revoked before; one that expired just now: next time)
+    if (expired(entry.expiresAt, Math.floor(Date.now() / 1000))) throw new Error(t("The album's links changed meanwhile. Try again."));
     const c = openOwnerCopy(s, unb64(s, raw.owner_copy), u.masterKey, raw.id);
     const f = c.f;
     // a password link: the key kept in the owner's copy; without a password: made again from f
@@ -117,10 +128,11 @@ const replacedBy = (e: unknown) => e instanceof ApiError && (e.body as { code?: 
 export async function rotate(shareId: string): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     let sh = await freshShare(shareId);
-    if (sh.state !== "owner" || !sh.needsRotation) return false;
+    if (sh.state !== "owner" || !sh.keyDue) return false;
     if (!sh.key || !sh.roster || sh.problem) throw new Error(t("This shared album couldn't be verified."));
-    // a password link whose owner copy lacks its key (it would need the password): it stops working at a new epoch
-    for (const lid of unkeptLinksOf(await getSodium(), currentUnlock().masterKey, sh)) {
+    // a password link whose owner copy lacks its key (it would need the password): it stops working at a new epoch;
+    // a link whose signed expiry passed, still listed: its holders lost access
+    for (const lid of new Set([...unkeptLinksOf(await getSodium(), currentUnlock().masterKey, sh), ...expiredLinksOf(sh)])) {
       const { revokeLinkOnly } = await import("./shareLinks");
       await revokeLinkOnly(sh, lid);
       sh = await freshShare(shareId);
@@ -193,11 +205,12 @@ export async function rotate(shareId: string): Promise<boolean> {
   throw new Error(t("The album's key couldn't be renewed. It is tried again at the next unlock."));
 }
 
-/** The owned shares that need a new epoch, done now (at unlock, and after a removal or a revoked link). */
+/** The owned shares that need a new epoch as this phone decides it (keyDue), done now (at unlock, and after a
+ *  removal or a revoked link); one that can't be made now stays due for the next unlock. */
 export async function rotatePending(): Promise<void> {
   const list = sharesNow() ?? (await refreshShares());
   for (const sh of list) {
-    if (sh.state !== "owner" || !sh.needsRotation) continue;
+    if (sh.state !== "owner" || !sh.keyDue) continue;
     try { await rotate(sh.id); } catch { /* the next unlock */ }
   }
 }

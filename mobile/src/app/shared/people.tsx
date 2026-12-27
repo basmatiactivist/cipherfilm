@@ -127,7 +127,7 @@ export default function People() {
                 {sh.links.map((l) => <LinkRow key={l.id} share={sh} link={l} onNote={setNote} />)}
                 {!sh.links.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("Anyone with a link can view the album's photos, without an account. Only you can make links.")}</Text> : null}
                 {allowed ? <Button mode="text" icon="plus" onPress={() => setLinking(true)} style={{ alignSelf: "flex-start", marginLeft: 8, marginTop: 4 }}>{t("Make a link")}</Button> : null}
-                {sh.needsRotation ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, marginTop: 8, color: th.colors.onSurfaceVariant }}>{t("The album's key is being renewed for those who still have access.")}</Text> : null}
+                {sh.keyDue ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, marginTop: 8, color: th.colors.onSurfaceVariant }}>{t("The album's key is being renewed for those who still have access.")}</Text> : null}
                 <Divider style={{ marginTop: 24 }} />
                 <List.Item title={t("Stop sharing")} titleStyle={{ color: th.colors.error }} description={t("Members and links lose the album. It stays yours, private.")} descriptionNumberOfLines={3}
                   left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="slash" color={th.colors.error} /></View>} onPress={() => setStopping(true)} />

@@ -57,6 +57,8 @@ const Editor = lazy(() => import("./edit/editor").then((m) => m.Editor), () => n
 export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number) => void; onClose: () => void; action?: { label: string; icon?: IconName; run: (it: Item) => Promise<void> }; people?: { all: Group[]; ready: boolean }; onPerson?: (key: string) => void; onFavorite?: (it: Item) => void; onMap?: () => void; onEdited?: (id: string) => void; found?: Map<string, string>;
   /** a shared album's photos (shares.ts): who added each, shown in the details; an action only for some photos */
   addedBy?: (it: Item) => string; canAct?: (it: Item) => boolean;
+  /** "Save to my library" for someone else's shared photo (share/keep.ts): a copy of it becomes the account's own */
+  keep?: { run: (it: Item) => Promise<void>; can: (it: Item) => boolean };
   /** Share from the viewer (library.tsx): by link, and into a shared album; each only where it is allowed */
   share?: { link?: (it: Item) => void; album?: (it: Item) => void } }) {
   const dlg = useRef<HTMLDialogElement>(null);
@@ -68,7 +70,7 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
   const [info, setInfo] = useState(false);
   const [editing, setEditing] = useState(false);
   const [shareMenu, setShareMenu] = useState<{ x: number; y: number } | null>(null);
-  const shareItems: MenuItem[] = it.broken ? [] : [
+  const shareItems: MenuItem[] = it.broken || it.theirs ? [] : [
     ...(p.share?.link ? [{ label: "Share by link…", icon: "link", run: () => p.share!.link!(it) } as MenuItem] : []),
     ...(p.share?.album ? [{ label: "Add to shared album…", icon: "users", run: () => p.share!.album!(it) } as MenuItem] : []),
   ];
@@ -122,14 +124,14 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
     <dialog ref={dlg} class="lightbox" aria-label={`${name}, ${p.index + 1} of ${p.items.length}`}
       onCancel={(e) => { e.preventDefault(); if (info) setInfo(false); else p.onClose(); }}
       onKeyDown={(e) => { if (editing || (e.target as HTMLElement | null)?.closest?.("input, textarea")) return; if (e.key === "ArrowLeft") go(-1); else if (e.key === "ArrowRight") go(1); else if (e.key === "i" && !e.metaKey && !e.ctrlKey) setInfo((v) => !v);
-        else if (e.key === "f" && !e.metaKey && !e.ctrlKey && !e.altKey && p.onFavorite && !it.broken) p.onFavorite(it);
+        else if (e.key === "f" && !e.metaKey && !e.ctrlKey && !e.altKey && p.onFavorite && !it.broken && !it.theirs) p.onFavorite(it);
         else if ((e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey && !e.altKey && !it.broken) download(e.shiftKey)
         else if (e.key === "e" && !e.ctrlKey && !e.metaKey && !e.altKey && editable) setEditing(true);
         else if ((e.key === "Delete" || e.key === "Backspace") && act?.label === "Move to trash" && !busy) { e.preventDefault(); setBusy(true); act.run(it).catch((x) => { setErr(x instanceof Error ? x.message : "That didn't work."); setBusy(false); }); } }}>
       <div class="lbtop">
         <button class="lbbtn" onClick={p.onClose} aria-label="Close"><Icon name="back" /></button>
         <div class="lbtitle"><strong class="lbname" dir="auto">{name}</strong><span class="lbcount" aria-live="polite">{p.index + 1} of {p.items.length}</span></div>
-        {p.onFavorite && !it.broken && (
+        {p.onFavorite && !it.broken && !it.theirs && (
           <button class={"lbbtn" + (it.favorite ? " faved" : "")} aria-label="Favorite" aria-pressed={!!it.favorite} title={it.favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => p.onFavorite!(it)}>
             <Icon name="heart" filled={it.favorite} />
           </button>
@@ -147,6 +149,11 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
         {!it.broken && (
           <button class="lbbtn" aria-label={it.noOriginal ? "Download" : edited ? "Download edited photo" : "Download original"} title={it.noOriginal ? "Download (D)" : edited ? "Download edited photo (D)" : "Download original (D)"} disabled={busy} onClick={() => download()}>
             <Icon name="download" />
+          </button>
+        )}
+        {p.keep && !it.broken && p.keep.can(it) && (
+          <button class="lbbtn" aria-label="Save to my library" title="Save to my library" disabled={busy} onClick={async () => { setBusy(true); setErr(""); try { await p.keep!.run(it); } catch (e) { setErr(e instanceof Error ? e.message : "Couldn't save it to your library."); } finally { setBusy(false); } }}>
+            <Icon name="copy" />
           </button>
         )}
         {act && (
@@ -192,6 +199,7 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
             <div><dt>Size</dt><dd>{fmtBytes(it.size)}{m?.width ? `, ${m.width} × ${m.height}` : ""}{m?.mime ? `, ${m.mime}` : ""}</dd></div>
             {(m?.make || m?.model) && <div><dt>Camera</dt><dd>{[m.make, m.model].filter(Boolean).join(" ")}</dd></div>}
             {p.addedBy && <div><dt>Added by</dt><dd class="email">{p.addedBy(it)}</dd></div>}
+            {!p.addedBy && it.theirs && <div><dt>Shared by</dt><dd class="email">{it.theirs}</dd></div>}
             {it.noOriginal && <div><dt>Original</dt><dd>Shared without its original file{it.kind === "video" ? "" : ": you see and download the preview"}.</dd></div>}
             {m?.gps && <div><dt>Location</dt><dd><PlaceName item={it} />{m.gps.lat.toFixed(4)}, {m.gps.lon.toFixed(4)}</dd></div>}
             {m?.gps && Number.isFinite(m.gps.lat) && Number.isFinite(m.gps.lon) && <MiniMap lat={m.gps.lat} lon={m.gps.lon} onShowMap={p.onMap} />}

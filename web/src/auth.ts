@@ -22,6 +22,7 @@ import { type SecondStep, stepFields } from "./twofactor";
 import { forgetKemSync, syncKemPubkey } from "./kem";
 import { forgetSigning, syncSigKey } from "./sigkey";
 import { forgetShares, forgetShareDevice } from "./shares";
+import { forgetPartner } from "./partner";
 import { forgetStanding } from "./share/safety";
 import { forgetContacts } from "./contacts";
 
@@ -389,6 +390,7 @@ export function logout(): Promise<void> {
   if (mem.me) announce({ t: "signed-out", user: mem.me.user.id, session: mem.me.session_id });
   forgetLocal();
   forgetVersions(); // the person's own sign-out: not when the server ends the session (items.ts)
+  forgetPartner(true); // this browser's highest version seen of the partner settings (partner.ts)
   forgetShareDevice(); // the same for the rosters' seq and the pinned contacts this browser keeps (shares.ts, contacts.ts)
   return told;
 }
@@ -411,6 +413,7 @@ export function forgetLocal(): void {
   forgetKemSync();
   forgetSigning(true);
   forgetShares();
+  forgetPartner();
   forgetStanding();
   forgetContacts();
   // what was read and whether the map was agreed to, per account: their keys name the account

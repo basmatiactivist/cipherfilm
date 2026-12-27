@@ -916,6 +916,7 @@ function SearchPanel() {
 /** Sharing (docs/SHARING.md §2): this account's fingerprint, the people whose keys it pinned, and the warnings: the
  *  server's copy of the signing key isn't this account's (put the right one back), the pins were rolled back. */
 const ContactVerify = lazy(() => import("./share/verifydlg").then((m) => m.ContactVerify), () => null);
+const PartnerPanel = lazy(() => import("./share/partnerui").then((m) => m.PartnerPanel), () => null);
 
 function SharingPanel({ open }: { open?: boolean }) {
   const [verifying, setVerifying] = useState<{ userId: string; email: string } | null>(null);
@@ -925,6 +926,7 @@ function SharingPanel({ open }: { open?: boolean }) {
   const [fixing, setFixing] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
   useEffect(() => {
     const a = onSigState(() => setState(sigState()));
     const b = onContacts(() => tick((n) => n + 1));
@@ -965,6 +967,8 @@ function SharingPanel({ open }: { open?: boolean }) {
       <p>Your sharing fingerprint. To be sure who you share with, open Verify encryption next to a person and scan their code or compare the number together.</p>
       <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
       <BlockedList />
+      {!off && !contactsBlocked() && state !== "mismatch" && <PartnerPanel setNote={setNote} />}
+      {note && <p class="small" role="status">{note}</p>}
       <h3>People you share with</h3>
       <ErrorLine text={err} />
       {list.length === 0 ? <p class="small">No one yet. People you share with, or who share with you, show up here.</p> : (

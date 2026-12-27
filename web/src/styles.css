@@ -315,6 +315,7 @@ form.inline { max-width: 420px; }
 .ph.bad { color: var(--danger); background: var(--danger-tint); text-align: center; padding: var(--space-2); }
 .badge { position: absolute; left: 8px; bottom: 8px; display: grid; place-items: center; width: 26px; height: 26px; color: var(--on-badge); background: var(--badge); border-radius: var(--radius-round); }
 .badge.fav { left: auto; right: 8px; }
+.badge.theirs { left: auto; right: 8px; top: 8px; bottom: auto; }
 .check-dot { position: absolute; top: 8px; left: 8px; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; color: var(--on-teal); background: var(--dot); border: 2px solid var(--teal); border-radius: var(--radius-round); }
 .tile.on .check-dot { background: var(--teal); }
 .dragghost { position: fixed; top: -100px; left: -100px; padding: var(--space-2) 14px; font-weight: 700; color: var(--on-teal); background: var(--teal); border-radius: var(--radius-control); }

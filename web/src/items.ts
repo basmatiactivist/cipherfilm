@@ -47,6 +47,9 @@ export interface Item {
   /** Not the account's own library: a shared album's photo (shares.ts), whose key, metadata (the shared copy) and
    *  files come from the share (source.ts). Never edited, favorited or moved from there. */
   src?: ItemSource;
+  /** In the account's own timeline but someone else's: a photo of a partner share (partner.ts) shown there by choice,
+   *  with the owner's e-mail. Opened in a viewer of its own, never selected or changed with the library's actions. */
+  theirs?: string;
   /** A shared photo whose original this account may not fetch (an image with a place, shared without places): its
    *  preview stands in for viewing and downloading (docs/SHARING.md §3.6). */
   noOriginal?: boolean;
@@ -367,7 +370,7 @@ const savePending = (owner: string, f: File, p: Pending | null) => {
  * Encrypts a file in the browser and uploads it segment by segment. Safe to call again for the same
  * file after a failure or a reload: segments the server already has are skipped.
  */
-export async function uploadFile(f: File, onProgress: (done: number, total: number) => void, stop?: { cancelled: boolean }): Promise<string> {
+export async function uploadFile(f: File, onProgress: (done: number, total: number) => void, stop?: { cancelled: boolean }, adjust?: (meta: ItemMeta) => void): Promise<string> {
   const s = await getSodium();
   const master = need();
   // bound to the session that started it: after a sign-out (and maybe someone else's sign-in in this tab) it stops.
@@ -467,6 +470,7 @@ export async function uploadFile(f: File, onProgress: (done: number, total: numb
   if (failure !== undefined) throw failure;
   const meta = await readMeta(f, dims);
   meta.sha256 = hash.hex();
+  adjust?.(meta); // a copy of a shared photo: its capture date and place as shared (share/keep.ts)
   mine();
   await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) });
   savePending(owner, f, null);

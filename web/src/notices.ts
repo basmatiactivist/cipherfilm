@@ -12,7 +12,7 @@ import { api } from "./api";
 const TWO_FACTOR = ["totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off"] as const;
 /** Sharing (docs/SHARING.md §6.3): an invitation to this account, and to the owner someone joining or leaving; to a
  *  member, being removed. They name the other person (actor, their e-mail as the server knows it). */
-const SHARING = ["share_invited", "share_joined", "share_left", "share_removed"] as const;
+const SHARING = ["share_invited", "share_joined", "share_left", "share_removed", "partner_invited"] as const;
 export type Kind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | (typeof TWO_FACTOR)[number] | (typeof SHARING)[number];
 export interface Notice { id: number; kind: Kind; device: string; at: number; actor?: string }
 
@@ -41,6 +41,7 @@ export function noticeText(n: Notice): string {
   const who = n.actor || "Someone";
   switch (n.kind) {
     case "share_invited": return `${who} invited you to a shared album (${when(n.at)}).`;
+    case "partner_invited": return `${who} wants to share their library with you (${when(n.at)}).`;
     case "share_joined": return `${who} joined your shared album (${when(n.at)}).`;
     case "share_left": return `${who} left your shared album (${when(n.at)}).`;
     case "share_removed": return `${who} removed you from a shared album (${when(n.at)}). The photos you added are still in your library.`;
@@ -61,7 +62,7 @@ export function noticeText(n: Notice): string {
 /** Where the notice's link goes: the part of Account it opens, and what it says. */
 export function noticeAction(n: Notice): { open: "devices" | "2fa" | "signin" | "password" | "recovery" | "albums"; label: string } {
   // a sharing notice opens Albums, where the invitations and shared albums are (not Account)
-  if (n.kind === "share_invited") return { open: "albums", label: "Open invitation" };
+  if (n.kind === "share_invited" || n.kind === "partner_invited") return { open: "albums", label: "Open invitation" };
   if (isSharingNotice(n)) return { open: "albums", label: "Open albums" };
   if (n.kind === "sign_in") return { open: "devices", label: "Review devices" };
   if (n.kind === "password_used") return { open: "password", label: "Change your password" };

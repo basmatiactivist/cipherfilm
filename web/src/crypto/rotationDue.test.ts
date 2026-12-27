@@ -55,6 +55,11 @@ describe("rotationDue", () => {
     expect(m).toEqual({ [S]: 3, [A]: 5 }); // never in place
   });
 
+  it("a partner share (a shared library): a member who lost access makes it due, as for an album", () => {
+    expect(keyDue({}, share({ kind: "partner", listedMembers: [A] }), 100)).toEqual({ due: true, marks: { [S]: 3 }, changed: true });
+    expect(keyDue({}, share({ kind: "partner" }), 100).due).toBe(false);
+  });
+
   it("a selection: only the server's hint (it never grows, and has no members)", () => {
     expect(keyDue({ [S]: 3 }, share({ kind: "selection", listedLinks: [] }), 100)).toEqual({ due: false, marks: { [S]: 3 }, changed: false });
   });

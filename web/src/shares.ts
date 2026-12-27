@@ -190,7 +190,7 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
   const pins: Identity[] = [];
   let ownerSig: Uint8Array;
   let ownerId: Identity | null = null, ownerCompared = false;
-  if (raw.kind !== "album" && raw.kind !== "selection") throw new RosterError("format");
+  if (raw.kind !== "album" && raw.kind !== "selection" && raw.kind !== "partner") throw new RosterError("format");
   if (raw.state === "owner") {
     if (raw.owner.user_id !== ctx.self) throw new RosterError("mismatch");
     ownerSig = own.keys.pk; // never the server's copy of it
@@ -238,7 +238,7 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
     due = d.due;
   }
   const share: Share = {
-    id: raw.id, kind: raw.kind, state: raw.state, role: roleName(view.role), canAdd: !!raw.can_add && view.role !== ROLE.view,
+    id: raw.id, kind: raw.kind, state: raw.state, role: roleName(view.role), canAdd: !!raw.can_add && view.role !== ROLE.view && raw.kind !== "partner" /* a shared library is filled by the owner's devices (partner.ts) */,
     frozen: !!raw.frozen, epoch: raw.epoch, nextEpoch: raw.next_epoch ?? null, needsRotation: !!raw.needs_rotation, keyDue: due, seq: raw.seq,
     itemCount: raw.item_count, createdAt: raw.created_at, name, members, links: raw.links ?? [], unsigned: view.unsigned, raw, roster: view.roster,
     owner: { userId: raw.owner.user_id, email: raw.state === "owner" ? ctx.selfEmail : ownerId?.email ?? raw.owner.email, id: ownerId, compared: ownerCompared },

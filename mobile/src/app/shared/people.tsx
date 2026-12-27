@@ -115,7 +115,7 @@ export default function People() {
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 32 }}>
         <View style={{ paddingHorizontal: 16 }}><Problem>{problem}</Problem></View>
         {owner && (!sh || sh.state === "owner") ? (
-          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
             {!sh ? <Text variant="bodyMedium">{t("Everyone you invite or send a link sees the album's photos, end-to-end encrypted.")}</Text> : null}
             {allowed ? (
               <>

@@ -20,6 +20,7 @@ import { useSession } from "../session";
 import { dayText, loadPartnerSettings, parseDay, savePartnerSettings, settingsFor, type LoadedSettings } from "../partnerSettings";
 import { runPartnerCatchUp, usePartnerCatchUp } from "../partnerCatchUp";
 import { ownPartnerShare } from "../shareLists";
+import { placesDescription } from "../ShareAddDialog";
 
 const MAX_PEOPLE = 5;
 
@@ -121,9 +122,9 @@ export default function Partner() {
         <Appbar.Content title={t("Share your library")} titleStyle={text.page} />
       </Appbar.Header>
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 32 }} keyboardShouldPersistTaps="handled">
-        <View style={{ paddingHorizontal: 16, gap: 8 }}>
+        <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
           <Problem>{problem ?? loadErr ?? sharesError ?? undefined}</Problem>
-          <Text variant="bodyMedium">{t("Share your photos with up to five people on this server. They can view them, end-to-end encrypted, and save copies. They can't add, change or delete anything. Your locked folder and archive are never shared.")}</Text>
+          <Text variant="bodyMedium">{t("Up to five people on this server can view your photos, end-to-end encrypted, and save copies; your locked folder and archive are never shared.")}</Text>
         </View>
         {!shares || !loaded && !loadErr ? <Loading inline label={t("Loading…")} /> : !sh ? (
           <>
@@ -262,7 +263,7 @@ function ChoiceForm({ value, onChange, names }: { value: Choice; onChange: (c: C
           );
         })}
       {value.people.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("People are found on this phone. Photos are added once face search has looked at your whole library.")}</Text> : null}
-      <SwitchItem title={t("Include places")} description={t("They see where the photos were taken. Off: places stay private, and photos whose file holds or may hold a place are shared without their original file.")}
+      <SwitchItem title={t("Include places")} description={placesDescription()}
         value={value.places} onValueChange={(places) => onChange({ ...value, places })} />
     </View>
   );

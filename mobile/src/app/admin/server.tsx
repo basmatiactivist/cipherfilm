@@ -49,12 +49,14 @@ export default function AdminServer() {
         <Appbar.Content title={t("Server")} titleStyle={text.page} />
       </Appbar.Header>
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 24 }}>
-        <View style={st.block}>
-          {refused ? <Text variant="bodyMedium">{t("Only administrators of this server can see this.")}</Text> : null}
-          <Problem>{page.error}</Problem>
-        </View>
+        {refused || page.error ? (
+          <View style={st.block}>
+            {refused ? <Text variant="bodyMedium">{t("Only administrators of this server can see this.")}</Text> : null}
+            <Problem>{page.error}</Problem>
+          </View>
+        ) : null}
         {def !== null ? (<>
-          <Divider />
+          {refused || page.error ? <Divider /> : null}
           <List.Item title={t("Default storage limit")} titleNumberOfLines={2} descriptionNumberOfLines={4}
             description={t("New people get {limit} unless the invite says otherwise. People who already joined keep their limit.", { limit: limitText(def) })}
             left={() => <View style={st.icon}><Icon name="cloud" color={th.colors.primary} /></View>}

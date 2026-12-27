@@ -7,8 +7,6 @@ export const dePartner: Record<string, string> = {
   "Your library is shared already. The list below shows with whom.": "Ihre Bibliothek ist schon geteilt. Die Liste unten zeigt, mit wem.",
   "Saved. Your shared library follows in a moment.": "Gespeichert. Ihre geteilte Bibliothek folgt gleich.",
   "Share your library": "Bibliothek teilen",
-  "Share your photos with up to five people on this server. They can view them, end-to-end encrypted, and save copies. They can't add, change or delete anything. Your locked folder and archive are never shared.":
-    "Teilen Sie Ihre Fotos mit bis zu fünf Personen auf diesem Server. Sie können sie ansehen, Ende-zu-Ende-verschlüsselt, und Kopien speichern. Sie können nichts hinzufügen, ändern oder löschen. Ihr gesperrter Ordner und Ihr Archiv werden nie geteilt.",
   "What to share": "Was geteilt wird",
   "With whom": "Mit wem",
   "Shared with": "Geteilt mit",
@@ -36,8 +34,6 @@ export const dePartner: Record<string, string> = {
   "Only photos of these people (optional)": "Nur Fotos dieser Personen (optional)",
   "Name people under Search › People to choose them here.": "Benennen Sie Personen unter Suche › Personen, um sie hier zu wählen.",
   "People are found on this phone. Photos are added once face search has looked at your whole library.": "Personen werden auf diesem Telefon erkannt. Fotos kommen dazu, sobald die Gesichtersuche Ihre ganze Bibliothek durchgesehen hat.",
-  "They see where the photos were taken. Off: places stay private, and photos whose file holds or may hold a place are shared without their original file.":
-    "Sie sehen, wo die Fotos aufgenommen wurden. Aus: Orte bleiben privat, und Fotos, in deren Datei ein Ort stehen kann, werden ohne ihre Originaldatei geteilt.",
   "Photos from {day} on": "Fotos ab {day}",
   "Your whole library": "Ihre ganze Bibliothek",
   "only of {people}": "nur von {people}",

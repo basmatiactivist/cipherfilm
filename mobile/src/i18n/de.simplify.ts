@@ -1,7 +1,7 @@
 // German for the simplified screens (one Share, one Add to album, one passkey page, shorter texts; see ../i18n.ts).
 export const deSimplify: Record<string, string> = {
   // Add to album and Share (AlbumAdd.tsx, ShareFromViewer.tsx, Gallery.tsx, the viewer)
-  "They're in “{name}” already.": "Sie sind schon in „{name}“.",
+  "They're in “{name}” already.": "Die Elemente sind schon in „{name}“.",
   "Make a link…": "Link erstellen…",
   "Viewable without an account, end-to-end encrypted.": "Ohne Konto ansehbar, Ende-zu-Ende-verschlüsselt.",
   "Copies that leave the app are not encrypted.": "Kopien, die die App verlassen, sind nicht verschlüsselt.",
@@ -71,4 +71,8 @@ export const deSimplify: Record<string, string> = {
   "Your phone remembers the key it first saw for each person and stops sharing if it changes, but it can't tell whether that first key was really theirs.": "Ihr Handy merkt sich den Schlüssel, den es zuerst für jede Person gesehen hat, und hört auf zu teilen, wenn er sich ändert; ob dieser erste Schlüssel wirklich der Person gehörte, kann es nicht wissen.",
   "The key for {email} hasn't changed since, but only verifying in person shows it was theirs to begin with.": "Der Schlüssel von {email} hat sich seither nicht geändert, aber nur eine persönliche Überprüfung zeigt, dass er von Anfang an dieser Person gehörte.",
   "Photos are encrypted here before they leave the phone; only your devices can open them. Make a recovery key in Cipherfilm in the browser: without it, a forgotten password means lost photos.": "Fotos werden hier verschlüsselt, bevor sie das Handy verlassen; nur Ihre Geräte können sie öffnen. Erstellen Sie in Cipherfilm im Browser einen Wiederherstellungsschlüssel: Ohne ihn bedeutet ein vergessenes Passwort verlorene Fotos.",
+  "Up to five people on this server can view your photos, end-to-end encrypted, and save copies; your locked folder and archive are never shared.":
+    "Bis zu fünf Personen auf diesem Server können Ihre Fotos ansehen, Ende-zu-Ende-verschlüsselt, und Kopien speichern; Ihr gesperrter Ordner und das Archiv werden nie geteilt.",
+  "Allow notifications to learn when your account signs in on another device, even while Cipherfilm is closed; the lock screen never shows which device or when.":
+    "Erlauben Sie Mitteilungen, um zu erfahren, wenn sich Ihr Konto auf einem anderen Gerät anmeldet, auch wenn Cipherfilm geschlossen ist; der Sperrbildschirm zeigt nie, welches Gerät oder wann.",
 };

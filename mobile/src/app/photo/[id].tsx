@@ -393,7 +393,7 @@ function Action({ icon, label, onPress, on, a11y, danger }: { icon: IconName; la
     <Pressable onPress={onPress} accessibilityRole={on === undefined ? "button" : "switch"} accessibilityState={on === undefined ? undefined : { checked: on }} accessibilityLabel={a11y ?? label}
       android_ripple={{ color: stage.stageOn, borderless: true }} style={st.action}>
       <Icon name={icon} size={24} color={danger ? dark.danger : stage.onStage} />
-      <Text variant="labelSmall" style={{ color: danger ? dark.danger : stage.onStage, marginTop: 6 }} numberOfLines={1}>{label}</Text>
+      <Text variant="labelSmall" style={{ color: danger ? dark.danger : stage.onStage, marginTop: 6, textAlign: "center" }} numberOfLines={2}>{label}</Text>
     </Pressable>
   );
 }

@@ -118,14 +118,13 @@ export function LinkRow({ share, link, title, onNote }: { share: Share; link: Li
   };
   return (
     <>
-      <List.Item title={title ?? t("Link")} description={linkLine(link)} descriptionNumberOfLines={3}
-        left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="share" color={th.colors.primary} /></View>}
-        right={() => (
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Button compact onPress={again}>{t("Share")}</Button>
-            <Button compact textColor={th.colors.error} onPress={() => setAsk(true)}>{t("Revoke")}</Button>
-          </View>
-        )} />
+      {/* the actions sit under the text, so a long date or a large font never squeezes it */}
+      <List.Item title={title ?? t("Link")} description={linkLine(link)} descriptionNumberOfLines={4} style={{ paddingBottom: 0 }}
+        left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="share" color={th.colors.primary} /></View>} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", marginLeft: 48, marginBottom: 8 }}>
+        <Button compact onPress={again} contentStyle={{ minHeight: 48 }}>{t("Share")}</Button>
+        <Button compact textColor={th.colors.error} onPress={() => setAsk(true)} contentStyle={{ minHeight: 48 }}>{t("Revoke")}</Button>
+      </View>
       <Dialog visible={ask} onDismiss={() => setAsk(false)}>
         <Dialog.Title>{t("Revoke this link?")}</Dialog.Title>
         <Dialog.Content><Text variant="bodyMedium">{t("It stops working at once. Whoever opened it keeps what they already downloaded.")}</Text></Dialog.Content>

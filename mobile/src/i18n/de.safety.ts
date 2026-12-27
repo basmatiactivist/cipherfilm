@@ -1,18 +1,6 @@
-// German for the safety around sharing: the sharing rules, blocking a person, reports to the administrators
+// German for the safety around sharing: blocking a person, reports to the administrators
 // (safety.ts, SafetyDialogs.tsx, the block and report places in app/shared/*, app/sharing.tsx; see ../i18n.ts).
 export const deSafety: Record<string, string> = {
-  "Before you share": "Bevor Sie teilen",
-  "Share only what you have the right to share. Nothing illegal.": "Teilen Sie nur, was Sie teilen dürfen. Nichts Illegales.",
-  "Never anything that sexualises minors.": "Niemals Inhalte, die Minderjährige sexualisieren.",
-  "No harassment, threats or hate.": "Keine Belästigung, keine Drohungen, kein Hass.",
-  "The administrator of this server can turn sharing off for an account and sees the reports people send. They can't see your photos.":
-    "Die Administration dieses Servers kann das Teilen für ein Konto abschalten und sieht die Meldungen, die Leute senden. Ihre Fotos sieht sie nicht.",
-  "You are responsible for what you share.": "Sie sind verantwortlich für das, was Sie teilen.",
-  "I agree": "Ich stimme zu",
-  "Not now": "Nicht jetzt",
-  "You didn't agree to the sharing rules.": "Sie haben den Regeln fürs Teilen nicht zugestimmt.",
-  "The sharing rules changed. Try again.": "Die Regeln fürs Teilen haben sich geändert. Versuchen Sie es noch einmal.",
-
   "Block": "Blockieren",
   "Block this person?": "Diese Person blockieren?",
   "Block {email}? They won't be told. Their invitations won't reach you, and you won't get notices from them. Albums you're both in stay as they are: you still see what they add.":

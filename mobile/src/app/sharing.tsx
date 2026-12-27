@@ -10,17 +10,20 @@ import { text } from "../tokens";
 import { busyIcon, Loading } from "../Loader";
 import { t } from "../i18n";
 import { loadContacts, ownFingerprint, pinnedPeople, startContactsAgain, useContacts, type Person } from "../contacts";
+import type { ContactsDoc } from "@crypto/contacts";
 import { putKeyBack, sharingAllowed, useSigKeyState } from "../sigkey";
 import { refreshShares, useShares } from "../sharesStore";
 import { LinkRow } from "../LinkDialog";
 import { linksOf } from "../shareLinks";
-import { SafetyCode } from "../SafetyCode";
+import { openVerify } from "../verifyTarget";
+import { lookupPerson, type Share } from "../shares";
+import { verifyStatusOf } from "../contacts";
 import { useSession } from "../session";
 import { SecondStepFields, stepReady, takeStep, useSecondStep, useStepWays } from "../SecondStep";
 import { stepButtons } from "../twoStep";
 import { loadSharing, unblock, type BlockedPerson } from "../safety";
 
-/** Account › Sharing: this account's fingerprint, the people it shares with (pinned keys, compared or not), its links,
+/** Account › Sharing: this account's fingerprint, the people it shares with (pinned keys, each with Verify encryption), its links,
  *  and the warning when the server's copy of its sharing key isn't the one its devices make. */
 export default function Sharing() {
   const th = useAppTheme();
@@ -33,7 +36,7 @@ export default function Sharing() {
   const { shares } = useShares();
   const [fp, setFp] = useState("");
   const [s, setS] = useState<Sodium | null>(null);
-  const [person, setPerson] = useState<Person | null>(null);
+  const [opening, setOpening] = useState("");
   const [note, setNote] = useState<string>();
   const [fixing, setFixing] = useState(false);
   // the people this account blocked (null: loading; the error where they couldn't be loaded)
@@ -87,7 +90,7 @@ export default function Sharing() {
         <View style={{ paddingHorizontal: 16 }}>
           <Text variant="bodyLarge" selectable style={{ fontFamily: "monospace" }}>{fp || "…"}</Text>
           <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 6 }}>
-            {t("Made on your devices from your keys. With each person you share with you get a safety code to compare; open them below.")}
+            {t("Made on your devices from your keys. To be sure who you share with, open a person below and verify encryption together.")}
           </Text>
         </View>
         <Divider style={{ marginTop: 16 }} />
@@ -95,9 +98,11 @@ export default function Sharing() {
         {!people ? <Loading inline label={t("Loading…")} /> : !people.length
           ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("No one yet. People are added here the first time you share with them.")}</Text>
           : people.map((p) => (
-            <List.Item key={p.identity!.userId} title={p.identity!.email} description={p.compared ? t("Safety code compared") : t("Not compared")}
-              left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name={p.compared ? "shield" : "user"} color={th.colors.primary} /></View>}
-              onPress={() => setPerson(p)} />
+            <List.Item key={p.identity!.userId} title={p.identity!.email} description={personLine(doc, p)}
+              left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}>{opening === p.identity!.userId ? <Loading inline /> : <Icon name={p.compared ? "shield" : "user"} color={th.colors.primary} />}</View>}
+              right={() => <View style={{ justifyContent: "center" }}><Icon name="forward" color={th.colors.onSurfaceVariant} size={20} /></View>}
+              accessibilityLabel={t("Verify encryption with {email}", { email: p.identity!.email })}
+              onPress={() => { if (opening) return; setOpening(p.identity!.userId); currentPerson(p, shares).then((cur) => openVerify({ person: cur, email: cur.identity?.email ?? p.identity!.email })).finally(() => setOpening("")); }} />
           ))}
         <Divider style={{ marginTop: 16 }} />
         <List.Subheader>{t("Your links")}</List.Subheader>
@@ -119,25 +124,37 @@ export default function Sharing() {
           <Dialog.Title>{t("Start a new list?")}</Dialog.Title>
           <Dialog.Content>
             <Problem>{restartErr}</Problem>
-            <Text variant="bodyMedium">{t("Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, compare the safety code again with everyone you share with.")}</Text>
+            <Text variant="bodyMedium">{t("Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, verify encryption again with everyone you share with.")}</Text>
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setRestart(false)}>{t("Cancel")}</Button>
             <Button onPress={() => { startContactsAgain().then(() => setRestart(false), (e) => setRestartErr(e instanceof Error ? e.message : t("Couldn't save. Try again."))); }}>{t("Start a new list")}</Button>
           </Dialog.Actions>
         </Dialog>
-        {person ? (
-          <Dialog visible onDismiss={() => setPerson(null)}>
-            <Dialog.Title>{person.identity!.email}</Dialog.Title>
-            <Dialog.Content><SafetyCode person={person} email={person.identity!.email} onChanged={() => setPerson(null)} /></Dialog.Content>
-            <Dialog.Actions><Button onPress={() => setPerson(null)}>{t("Close")}</Button></Dialog.Actions>
-          </Dialog>
-        ) : null}
         {fixing ? <FixKey onClose={(ok) => { setFixing(false); if (ok) setNote(t("Your sharing key is set again.")); }} /> : null}
       </Portal>
       <Snackbar visible={!!note} onDismiss={() => setNote(undefined)} duration={5000}>{note}</Snackbar>
     </View>
   );
+}
+
+/** How a pinned person stands, in a few words. */
+function personLine(doc: ContactsDoc | null, p: Person): string {
+  if (p.identity && doc?.c[p.identity.userId]?.x !== undefined) return t("Key changed, verify again");
+  return verifyStatusOf(doc, p).kind === "verified" ? t("Verified") : t("Not verified");
+}
+
+/** Their key as it stands now: from an album shared with them, else looked up by e-mail, else the pinned one. So a
+ *  changed key shows as changed on the verify screen. */
+async function currentPerson(pinned: Person, shares: Share[] | null): Promise<Person> {
+  const uid = pinned.identity!.userId;
+  for (const sh of shares ?? []) {
+    if (sh.ownerId === uid && sh.owner.identity) return sh.owner;
+    const m = sh.members.find((x) => x.userId === uid && x.person?.identity);
+    if (m?.person) return m.person;
+  }
+  try { const f = await lookupPerson(pinned.identity!.email); if (f.person.identity) return f.person; } catch { /* gone, or sharing off */ }
+  return pinned;
 }
 
 /** The password (and the second step where it is on) to put this account's own sharing key back on the server. */

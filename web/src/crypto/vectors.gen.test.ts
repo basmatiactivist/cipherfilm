@@ -57,11 +57,12 @@ test.skipIf(!process.env.WRITE_VECTORS)("write vectors", async () => {
 }, 60_000);
 
 // Sharing (docs/SHARING.md section 13.2), fixed inputs. The "sign" part: the account's signing key from a master key,
-// an identity statement, a plain signed message and a safety code. ML-DSA signatures in libsodium are hedged, so a new
+// an identity statement, a plain signed message, and the safety number and QR code of a pair. ML-DSA signatures in libsodium are hedged, so a new
 // run changes those bytes (everything else stays). Skipped unless WRITE_SHARING_VECTORS names an output file:
 //   WRITE_SHARING_VECTORS=../tools/decrypt/testdata/sharing.json npx vitest run src/crypto/vectors.gen.test.ts
 test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async () => {
-  const { signingKeys, fingerprint, identityPayload, safetyCode, sign, SIGN_LABEL } = await import("./sign");
+  const { signingKeys, fingerprint, identityPayload, sign, SIGN_LABEL } = await import("./sign");
+  const { safetyNumber, verifyCode } = await import("./verify");
   const { kemKeyPair } = await import("./sealed");
   const { CTX, subkey } = await import("./kdf");
   const seq = (start: number, n: number) => Uint8Array.from({ length: n }, (_, i) => (start + 7 * i) & 0xff);
@@ -158,7 +159,9 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
       fp: hex(fpA),
       identity: { ...identity, pubkey: b64(s, x25519), kem_pubkey: b64(s, kem), payload: b64(s, payload), sig: b64(s, sign(s, keys, SIGN_LABEL.identity, payload)) },
       message: { label: message.label, payload: hex(message.payload), sig: b64(s, sign(s, keys, message.label, message.payload)) },
-      pair: { fp_a: hex(fpA), fp_b: hex(fpB), code: safetyCode(s, fpA, fpB) },
+      // user_b sorts before user_a, so the QR code's canonical order is checked too
+      pair: { fp_a: hex(fpA), fp_b: hex(fpB), user_a: identity.user_id, user_b: "00112233445566778899aabbccddeeff", number: safetyNumber(s, fpA, fpB),
+        qr: verifyCode(s, { userId: identity.user_id, fp: fpA }, { userId: "00112233445566778899aabbccddeeff", fp: fpB }) },
     },
     share, link, contacts,
   };

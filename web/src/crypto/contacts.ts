@@ -9,7 +9,8 @@ import { fingerprint, id16, identityPayload, SIG_PUBKEY_LEN, SIGN_LABEL, verify 
 // Contacts: the people whose signing keys this account pinned (docs/SHARING.md section 2.6). One document per
 // account, under a subkey of the master key, bound to the user id:
 //   wrap(pad(JSON, 1024), KDF(master, "CONTACTS", 0), "blob/contacts", user_id)
-//   {"v": 7, "c": {"<user_id>": {"e": "<e-mail>", "k": "<b64 sig_pubkey>", "at": <unix s>, "ok": <compared>}},
+//   {"v": 7, "c": {"<user_id>": {"e": "<e-mail>", "k": "<b64 sig_pubkey>", "at": <unix s>, "ok": <compared>,
+//                                "oa": <unix s compared, optional>, "x": <unix s another key first seen, optional>}},
 //    "r": {"<share_id>": <highest roster seq seen>}}
 // v goes up by one at every write; a device refuses a document older than the newest it saw (rollback), and keeps its
 // own copy of the pins, so a server withholding the document gets no fresh first use either. "r" (optional) carries
@@ -29,8 +30,13 @@ export interface Contact {
   k: string;
   /** when it was pinned, unix seconds */
   at: number;
-  /** the person said they compared the safety code */
+  /** the person said they compared the safety number or scanned the code (Verify encryption) */
   ok: boolean;
+  /** when they did, unix seconds (absent: not compared, or by an app before 2.17, which keeps "ok" but not this) */
+  oa?: number;
+  /** when this account first saw another key for this person than the pinned one, unix seconds (absent: never, or
+   *  only by an app before 2.17); only shown while the key differs, gone with the pin once the new key is verified */
+  x?: number;
 }
 
 export interface ContactsDoc {
@@ -49,7 +55,16 @@ function validContact(x: unknown): x is Contact {
   const c = x as Record<string, unknown>;
   if (typeof c.e !== "string" || c.e.length === 0 || typeof c.k !== "string" || typeof c.ok !== "boolean") return false;
   if (typeof c.at !== "number" || !Number.isSafeInteger(c.at) || c.at < 0) return false;
+  for (const f of ["oa", "x"] as const) if (c[f] !== undefined && (typeof c[f] !== "number" || !Number.isSafeInteger(c[f]) || (c[f] as number) < 0)) return false;
   return /^[A-Za-z0-9_-]+$/.test(c.k) && Math.floor((c.k.length * 3) / 4) === SIG_PUBKEY_LEN;
+}
+
+/** A contact with only the known fields (the optional dates only when set). */
+function cleanContact(x: Contact): Contact {
+  const out: Contact = { e: x.e, k: x.k, at: x.at, ok: x.ok };
+  if (x.ok && x.oa !== undefined) out.oa = x.oa;
+  if (x.x !== undefined) out.x = x.x;
+  return out;
 }
 
 function checkDoc(d: unknown): ContactsDoc {
@@ -59,7 +74,7 @@ function checkDoc(d: unknown): ContactsDoc {
   const out: ContactsDoc = { v, c: {} };
   for (const [id, x] of Object.entries(c as Record<string, unknown>)) {
     if (!ID_RE.test(id) || !validContact(x)) throw new Error("bad contacts");
-    out.c[id] = { e: x.e, k: x.k, at: x.at, ok: x.ok };
+    out.c[id] = cleanContact(x);
   }
   if (r !== undefined) {
     if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("bad contacts");
@@ -123,13 +138,24 @@ export function mergeContacts(server: ContactsDoc | null, device: ContactsDoc | 
   for (const [id, x] of Object.entries(older.c)) c[id] = { ...x };
   for (const [id, x] of Object.entries(newer.c)) {
     const o = c[id];
-    c[id] = o && o.k === x.k ? { ...x, ok: x.ok || o.ok } : { ...x };
+    c[id] = o && o.k === x.k ? mergeSame(x, o) : { ...x };
   }
   const r = maxMarks(a.r, b.r);
   const changed = !sameDoc(c, a.c) || !sameMarks(r, a.r);
   const doc: ContactsDoc = { v: changed ? Math.max(a.v, b.v) + 1 : a.v, c };
   if (r) doc.r = r;
   return { doc, changed };
+}
+
+/** One person pinned with the same key in both copies: compared if either says so (with the earlier known date),
+ *  another key first seen at the earlier noted time. */
+function mergeSame(n: Contact, o: Contact): Contact {
+  const out: Contact = { ...n, ok: n.ok || o.ok };
+  const oa = [n.ok ? n.oa : undefined, o.ok ? o.oa : undefined].filter((v): v is number => v !== undefined);
+  if (out.ok && oa.length) out.oa = Math.min(...oa); else delete out.oa;
+  const x = [n.x, o.x].filter((v): v is number => v !== undefined);
+  if (x.length) out.x = Math.min(...x); else delete out.x;
+  return out;
 }
 
 /** Each share's higher roster seq of the two (the marks only ever go up). */
@@ -264,7 +290,7 @@ function sameDoc(x: Record<string, Contact>, y: Record<string, Contact>): boolea
   if (kx.length !== Object.keys(y).length) return false;
   return kx.every((id) => {
     const p = x[id], q = y[id];
-    return !!q && p.e === q.e && p.k === q.k && p.at === q.at && p.ok === q.ok;
+    return !!q && p.e === q.e && p.k === q.k && p.at === q.at && p.ok === q.ok && p.oa === q.oa && p.x === q.x;
   });
 }
 
@@ -320,24 +346,48 @@ function sameEmailElsewhere(doc: ContactsDoc, id: Identity): string[] {
 }
 
 /**
- * The document with this identity pinned (v one higher). For a "changed" key only after the person compared the new
- * safety code: pass compared = true, otherwise it throws. Pinning the same key again keeps "compared" and the date.
+ * The document with this identity pinned (v one higher). For a "changed" key only after the person verified the new
+ * one (compared the number or scanned the code): pass compared = true, otherwise it throws. A changed key is a new
+ * entry: nothing of the old one carries over (not "compared", not its dates). Pinning the same key again keeps
+ * "compared" and its date; compared now sets them.
  */
 export function pin(s: Sodium, doc: ContactsDoc, id: Identity, now: number, compared = false): ContactsDoc {
   const state = pinState(s, doc, id);
-  if (state === "changed" && !compared) throw new Error("the key changed: compare the safety code first");
+  if (state === "changed" && !compared) throw new Error("the key changed: compare the safety number first");
   const old = doc.c[id.userId];
-  const entry: Contact = state === "same"
-    ? { ...old, e: id.email, ok: old.ok || compared }
-    : { e: id.email, k: b64(s, id.sigPubkey), at: Math.floor(now), ok: compared };
+  const t = Math.floor(now);
+  let entry: Contact;
+  if (state === "same") {
+    entry = { ...old, e: id.email, ok: old.ok || compared };
+    if (compared && !old.ok) entry.oa = t;
+    delete entry.x; // the pinned key again: no other key stands
+  } else {
+    entry = { e: id.email, k: b64(s, id.sigPubkey), at: t, ok: compared };
+    if (compared) entry.oa = t;
+  }
   const c = { ...doc.c, [id.userId]: entry };
   // compared and confirmed: the e-mail now belongs to this account; an older pin under it goes
   if (state === "changed") for (const uid of sameEmailElsewhere(doc, id)) delete c[uid];
   return { ...doc, v: doc.v + 1, c };
 }
 
-/** "Mark as compared" for a pinned contact whose key is this one. */
-export function markCompared(s: Sodium, doc: ContactsDoc, id: Identity): ContactsDoc {
+/** "They match" (or a matching scan) for a pinned contact whose key is this one. */
+export function markCompared(s: Sodium, doc: ContactsDoc, id: Identity, now = Date.now() / 1000): ContactsDoc {
   if (pinState(s, doc, id) !== "same") throw new Error("not the pinned key");
-  return pin(s, doc, id, 0, true);
+  return pin(s, doc, id, now, true);
+}
+
+/**
+ * Notes when this account first saw another key for this person than pinned (Verify encryption shows "Key changed
+ * on ..."), on the pin under their user id, or under their e-mail when the user id is new. The same document when
+ * the key isn't a changed one or the time is noted already. Nothing else changes: the stop stays until verified.
+ */
+export function noteKeyChanged(s: Sodium, doc: ContactsDoc, id: Identity, now: number): ContactsDoc {
+  if (pinState(s, doc, id) !== "changed") return doc;
+  const uids = doc.c[id.userId] ? [id.userId] : sameEmailElsewhere(doc, id);
+  const todo = uids.filter((uid) => doc.c[uid].x === undefined);
+  if (!todo.length) return doc;
+  const c = { ...doc.c };
+  for (const uid of todo) c[uid] = { ...c[uid], x: Math.floor(now) };
+  return { ...doc, v: doc.v + 1, c };
 }

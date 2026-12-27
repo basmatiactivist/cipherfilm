@@ -20,6 +20,11 @@ import { addToAlbum, type Album } from "../../albums";
 import { api, server } from "../../api";
 import N, { ThumbView, VideoView } from "../../../modules/cf-native/src/CfNativeModule";
 import { AlbumPicker } from "../../Gallery";
+import { LinkDialog } from "../../LinkDialog";
+import { ShareAddDialog } from "../../ShareAddDialog";
+import { SharedAlbumPicker, ShareChoices, type ShareChoice } from "../../ShareFromViewer";
+import { sharingAllowed } from "../../sigkey";
+import type { Share } from "../../shares";
 import { Icon, type IconName } from "../../icons";
 import { leaving, prepareShare, saveItems } from "../../outbox";
 import { refreshShareItems, shareById, shareItemsNow, useShareItems } from "../../sharesStore";
@@ -60,6 +65,7 @@ export default function Viewer() {
   const inset = kept.current;
   // the locked folder: only its items, only while it is open (lockedFolder.ts); never the library's
   const inLocked = within === "locked";
+  const { me } = useSession();
   // opened from an album: swiping stays inside it
   const [list, setList] = useState(() => {
     const all = (inShared ? shareItemsNow(shared!) ?? [] : inLocked ? lockedFolderItems() : libraryItems()).filter((i) => !i.broken);
@@ -159,6 +165,32 @@ export default function Viewer() {
     await run(t("Preparing to share"), async (p) => { ready = await prepareShare([current], p, { original }); });
     if (ready) await ready.send();
   };
+  // Share in the library: a copy to another app, a link, or a shared album (ShareFromViewer.tsx); in a shared album or
+  // the locked folder only the copy, as before (only the owner makes links, and those photos aren't this account's)
+  const [shareMenu, setShareMenu] = useState(false);
+  const [sharePicker, setSharePicker] = useState(false);
+  const [linkFor, setLinkFor] = useState<Item[] | null>(null);
+  const [toShare, setToShare] = useState<{ share: Share; items: Item[] } | null>(null);
+  const sharing = !inShared && !inLocked && !!current && !current.broken && sharingAllowed(me);
+  const pickShare = (c: ShareChoice) => {
+    setShareMenu(false);
+    if (c === "copy") void share();
+    else if (c === "link") setLinkFor([current]);
+    else setSharePicker(true);
+  };
+  const intoShared = (sh: Share) => run(t("Adding to the album"), async () => {
+    setSharePicker(false);
+    // the owner's own album holds it too (as Add to album does for a shared album)
+    if (sh.state === "owner") { await addToAlbum(sh.id, [current.id]); refreshAlbums(); }
+    setToShare({ share: sh, items: [current] });
+  });
+  // one's own album, not shared yet: the photo goes in, then the album's People screen shares it (the existing flow)
+  const shareOwnAlbum = (a: Album) => run(t("Adding to the album"), async () => {
+    setSharePicker(false);
+    if (!a.itemIds.includes(current.id)) await addToAlbum(a.id, [current.id]);
+    refreshAlbums();
+    router.push({ pathname: "/shared/people", params: { id: a.id } });
+  });
   const save = (original?: boolean) => run(t("Saving to this phone"), async (p) => {
     await saveItems([current], p, { original });
     return current.kind === "video" ? t("Saved to Movies › Cipherfilm.") : t("Saved to Pictures › Cipherfilm.");
@@ -286,7 +318,7 @@ export default function Viewer() {
         <Animated.View pointerEvents={chrome ? "auto" : "none"} importantForAccessibility={chrome ? "auto" : "no-hide-descendants"}
           onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)}
           style={[st.actions, { opacity: shown, paddingBottom: inset.bottom + 8, paddingLeft: inset.left, paddingRight: inset.right }]}>
-          <Action icon="share" label={t("Share")} onPress={() => share()} />
+          <Action icon="share" label={t("Share")} onPress={() => (sharing ? setShareMenu(true) : share())} />
           {inShared ? (
             <>
               <Action icon="download" label={t("Save")} onPress={() => save()} />
@@ -317,6 +349,11 @@ export default function Viewer() {
           </Dialog.Content>
         </Dialog>
         <AlbumPicker visible={picker} onDismiss={() => setPicker(false)} onPick={intoAlbum} />
+        <ShareChoices visible={shareMenu} sharing={sharing} onDismiss={() => setShareMenu(false)} onPick={pickShare} />
+        <SharedAlbumPicker visible={sharePicker} onDismiss={() => setSharePicker(false)} onShare={intoShared} onAlbum={shareOwnAlbum} />
+        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => setLinkFor(null)} onNote={(m) => setNote({ text: m })} />
+        <ShareAddDialog visible={!!toShare} share={toShare?.share ?? null} items={toShare?.items ?? []} onDismiss={() => setToShare(null)}
+          onDone={(m) => { setToShare(null); setNote({ text: m }); }} />
         <Dialog visible={askDelete} onDismiss={() => setAskDelete(false)}>
           <Dialog.Title>{t("Delete this item forever?")}</Dialog.Title>
           <Dialog.Content><Text variant="bodyMedium">{t("Items in the locked folder don't go to the trash. It is deleted from the server now and can't be restored, not even from a backup made after today.")}</Text></Dialog.Content>

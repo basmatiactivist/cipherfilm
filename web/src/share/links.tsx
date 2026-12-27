@@ -12,7 +12,6 @@ import {
   createAlbumLink, createSelectionLink, EXPIRY_CHOICES, linkAddress, loadMyLinks, MIN_LINK_PASSWORD, revokeLink, shareable,
   type LinkOptions, type MyLink,
 } from "./linkowner";
-import { RulesDeclined, withRules } from "./safety";
 
 export type LinkTarget =
   | { kind: "album"; album: { id: string; name: string }; items: Item[] }
@@ -121,18 +120,18 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
     const o: LinkOptions = { days, password: withPw ? pw : undefined, includePlaces: places };
     try {
       const target = p.target;
-      const r = await withRules(() => target.kind === "album"
-        ? createAlbumLink(target.album, target.items, o, setBusy)
-        : createSelectionLink(usable, name, o));
+      const r = target.kind === "album"
+        ? await createAlbumLink(target.album, target.items, o, setBusy)
+        : await createSelectionLink(usable, name, o);
       p.onMade(r.url);
-    } catch (x) { if (!(x instanceof RulesDeclined)) setError(msg(x)); } finally { setBusy(""); }
+    } catch (x) { setError(msg(x)); } finally { setBusy(""); }
   };
   return (
     <form class="newlink" onSubmit={submit}>
       {p.target.kind === "selection" && (
         <div class="field">
           <label for="link-name">Name</label>
-          <input id="link-name" value={name} maxLength={100} autocomplete="off" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          <input id="link-name" type="text" value={name} maxLength={100} autocomplete="off" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           <p class="hint">Shown to the people you send the link to.</p>
         </div>
       )}
@@ -195,14 +194,18 @@ export function LinksDialog(p: { target: LinkTarget; onClose: () => void }) {
   }, []);
   const title = p.target.kind === "album" ? `Links to “${p.target.album.name}”` : `Share ${plural(p.target.items.length, "photo", "photos")} by link`;
   return (
-    <dialog ref={dlg} class="helpdlg linksdlg" aria-labelledby="links-title" onCancel={(e) => { e.preventDefault(); p.onClose(); }}
+    <dialog ref={dlg} class={"helpdlg linksdlg sheet" + (p.target.kind === "album" ? " cols" : "")} aria-labelledby="links-title" onCancel={(e) => { e.preventDefault(); p.onClose(); }}
       onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
       <div class="helphead"><h2 id="links-title"><Icon name="link" />{title}</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
       <p class="small">People without an account can view and download what a link shows. Nothing else of your library.</p>
-      {p.target.kind === "album" && <LinkList shareId={p.target.album.id} refresh={refresh} empty="No links to this album yet." />}
-      {made ? <MadeLink url={made} onAnother={p.target.kind === "album" ? () => { setMade(""); setMaking(true); } : undefined} /> :
-        making ? <NewLinkForm target={p.target} onMade={(u) => { setMade(u); setMaking(false); setRefresh((n) => n + 1); }} /> :
-          <div class="row"><button class="btn" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
+      <div class={p.target.kind === "album" ? "sharecols" : undefined}>
+        {p.target.kind === "album" && <section class="colmain" aria-label="Links"><LinkList shareId={p.target.album.id} refresh={refresh} empty="No links to this album yet." /></section>}
+        <section class="colside" aria-label="New link">
+          {made ? <MadeLink url={made} onAnother={p.target.kind === "album" ? () => { setMade(""); setMaking(true); } : undefined} /> :
+            making ? <NewLinkForm target={p.target} onMade={(u) => { setMade(u); setMaking(false); setRefresh((n) => n + 1); }} /> :
+              <div class="row"><button class="btn" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
+        </section>
+      </div>
     </dialog>
   );
 }

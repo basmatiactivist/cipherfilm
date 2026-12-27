@@ -1,6 +1,4 @@
-// The sharing rules screen (shown before the first share, invitation accepted or link: "I agree" or "Not now", which
-// cancels what needed it), and the dialogs to block a person and to report one (or the album) to the administrators
-// of this server. The calls are in safety.ts.
+// The dialogs to block a person and to report one (or the album) to the administrators of this server. The calls are in safety.ts.
 import { useEffect, useRef, useState } from "react";
 import { Modal, ScrollView, View } from "react-native";
 import { Button, RadioButton, Text } from "react-native-paper";
@@ -8,45 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Dialog, Field, Problem, SwitchItem, Title, useAppTheme } from "./ui";
 import { busyIcon } from "./Loader";
 import { t } from "./i18n";
-import { block, cleanReportText, reasonLabel, report, REPORT_REASONS, REPORT_TEXT_MAX, rulesLines, setRulesAsker, type ReportReason } from "./safety";
-
-/** Mounted once at the root (app/_layout.tsx): the rules, when an action asks for them. */
-export function SharingRulesHost() {
-  const th = useAppTheme();
-  const inset = useSafeAreaInsets();
-  const [open, setOpen] = useState(false);
-  const waiting = useRef<((ok: boolean) => void)[]>([]);
-  useEffect(() => {
-    setRulesAsker(() => new Promise<boolean>((resolve) => { waiting.current.push(resolve); setOpen(true); }));
-    return () => setRulesAsker(null);
-  }, []);
-  const answer = (ok: boolean) => {
-    const w = waiting.current; waiting.current = [];
-    setOpen(false);
-    w.forEach((f) => f(ok));
-  };
-  return (
-    <Modal visible={open} animationType="fade" onRequestClose={() => answer(false)} statusBarTranslucent navigationBarTranslucent>
-      <View style={{ flex: 1, backgroundColor: th.colors.background, paddingTop: inset.top, paddingBottom: inset.bottom }}>
-        <ScrollView contentContainerStyle={{ padding: 24, flexGrow: 1, justifyContent: "center" }}>
-          <View style={{ width: "100%", maxWidth: 440, alignSelf: "center" }}>
-            <Title>{t("Before you share")}</Title>
-            {rulesLines().map((l) => (
-              <View key={l} style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
-                <Text variant="bodyLarge" style={{ color: th.colors.onSurfaceVariant }}>{"·"}</Text>
-                <Text variant="bodyLarge" style={{ flex: 1 }}>{l}</Text>
-              </View>
-            ))}
-            <View style={{ flexDirection: "row", gap: 12, marginTop: 32 }}>
-              <Button mode="outlined" onPress={() => answer(false)} style={{ flex: 1 }}>{t("Not now")}</Button>
-              <Button mode="contained" onPress={() => answer(true)} style={{ flex: 1 }}>{t("I agree")}</Button>
-            </View>
-          </View>
-        </ScrollView>
-      </View>
-    </Modal>
-  );
-}
+import { block, cleanReportText, reasonLabel, report, REPORT_REASONS, REPORT_TEXT_MAX, type ReportReason } from "./safety";
 
 /** "Block {email}?" with what it does and doesn't do; onBlocked after the server took it. */
 export function BlockDialog({ person, onDismiss, onBlocked }: { person: { userId: string; email: string } | null; onDismiss: () => void; onBlocked: () => void }) {

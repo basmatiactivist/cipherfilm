@@ -25,7 +25,6 @@ export const SIGN_LABEL = { identity: "cipherfilm/identity/v1", roster: "cipherf
 const POSSESSION_LABEL = "cipherfilm/sigkey-possession/v1";
 const KEM_POSSESSION_LABEL = "cipherfilm/kem-possession/v1";
 const FP_LABEL = "cipherfilm/fp/v1";
-const PAIR_LABEL = "cipherfilm/pair/v1";
 const X25519_PK_LEN = 32;
 
 export interface SigningKeys {
@@ -103,28 +102,6 @@ export function verify(s: Sodium, sigPubkey: Uint8Array, label: string, payload:
 export function fingerprint(s: Sodium, sigPubkey: Uint8Array): Uint8Array {
   if (sigPubkey.length !== SIG_PUBKEY_LEN) throw new Error("bad signing key");
   return s.crypto_generichash(FP_LEN, concat(utf8.encode(FP_LABEL), sigPubkey), null);
-}
-
-function compareBytes(a: Uint8Array, b: Uint8Array): number {
-  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
-  return a.length - b.length;
-}
-
-/**
- * The safety code two people compare (docs/SHARING.md section 2.6): H("cipherfilm/pair/v1" || min(fp) || max(fp));
- * its first 30 bytes as 6 groups of 5 digits, each a big-endian 40-bit number mod 100000. The same for both sides.
- */
-export function safetyCode(s: Sodium, fpA: Uint8Array, fpB: Uint8Array): string[] {
-  if (fpA.length !== FP_LEN || fpB.length !== FP_LEN) throw new Error("bad fingerprint");
-  const [lo, hi] = compareBytes(fpA, fpB) <= 0 ? [fpA, fpB] : [fpB, fpA];
-  const h = s.crypto_generichash(32, concat(utf8.encode(PAIR_LABEL), lo, hi), null);
-  const groups: string[] = [];
-  for (let g = 0; g < 6; g++) {
-    let n = 0;
-    for (let i = 0; i < 5; i++) n = n * 256 + h[g * 5 + i]; // at most 2**40, exact in a double
-    groups.push(String(n % 100000).padStart(5, "0"));
-  }
-  return groups;
 }
 
 /** 16 raw bytes of a server id (32 lowercase hex characters). */

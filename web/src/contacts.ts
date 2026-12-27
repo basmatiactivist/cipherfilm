@@ -7,15 +7,16 @@
 //
 // A pin is made the first time this account sees a person's identity (inviting them, looking at their invitation,
 // seeing them as a member). A different key than the pinned one stops everything with that person until the two
-// compare their safety code again and the person confirms (pin with compared = true).
+// verify again (Verify encryption: the safety number or the QR code) and the person confirms (pin with compared = true).
 import { api, ApiError } from "./api";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
 import {
   ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, encryptContacts, markCompared, mergeContacts,
-  noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
+  noteKeyChanged, noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
   type ContactsDoc, type ContactsProblem, type ContactsSources, type Identity, type PinState, type PublicKeys, type Seen,
 } from "./crypto/contacts";
-import { safetyCode } from "./crypto/sign";
+import { fingerprint } from "./crypto/sign";
+import { checkScan, safetyNumber, verifyCode, verifyStatus, type ScanResult, type VerifyStatus } from "./crypto/verify";
 import { mem } from "./state";
 import { ownSigning } from "./sigkey";
 
@@ -217,7 +218,16 @@ export async function checkIdentity(k: PublicKeys): Promise<Checked | null> {
   if (!id || id.userId !== k.user_id) return null;
   const d = await loadContacts();
   const state = pinState(s, d, id);
+  if (state === "changed") noticeChanged(id);
   return { id, state, compared: state === "same" && !!d.c[id.userId]?.ok };
+}
+
+/** A changed key seen: when, noted once in the document (Verify encryption shows "Key changed on ..."). In the
+ *  background; a failure only means the date is noted at the next sight. */
+function noticeChanged(id: Identity): void {
+  const d0 = docMaster === mem.masterKey && doc ? doc : null;
+  if (d0 && Object.entries(d0.c).some(([uid, c]) => (uid === id.userId || c.e === id.email) && c.x !== undefined)) return;
+  update((s, d) => noteKeyChanged(s, d, id, Date.now() / 1000)).catch(() => {});
 }
 
 /** The same, with the pins already loaded (no request). */
@@ -229,11 +239,12 @@ export function checkIdentityNow(s: Sodium, k: PublicKeys): Checked | null {
   if (!doc || docMaster !== mem.masterKey) throw new Error("Your contacts aren't loaded yet. Try again in a moment.");
   const d = doc;
   const state = pinState(s, d, id);
+  if (state === "changed") noticeChanged(id);
   return { id, state, compared: state === "same" && !!d.c[id.userId]?.ok };
 }
 
 /** Pins a person's key the first time it is seen (state "new"). A changed key only with compared = true: after the
- *  two compared their safety code. The same key again changes nothing (but "compared" if set now). */
+ *  two verified it (the safety number or the QR code). The same key again changes nothing (but "compared" if set now). */
 export function pinContact(id: Identity, compared = false): Promise<void> {
   return update((s, d) => {
     const st = pinState(s, d, id);
@@ -253,13 +264,48 @@ export const noteRosterSeqsInContacts = (seqs: Record<string, number>): Promise<
  *  from then on no document is a stop, never a first use (loadContacts). */
 export const ensureContacts = (): Promise<void> => update((_s, d) => (d.v >= 1 ? d : { ...d, v: 1 }));
 
-/** "Mark as compared" for a pinned key. */
+/** "They match" for a pinned key. */
 export const markContactCompared = (id: Identity): Promise<void> => update((s, d) => markCompared(s, d, id));
 
-/** The safety code this account and the person compare (§2.6): 6 groups of 5 digits, the same on both sides. */
-export async function safetyCodeWith(theirFp: Uint8Array): Promise<string[]> {
+/** Verified (the numbers match, or a scan matched): a key not pinned yet, or a changed one, is pinned as compared; a
+ *  pinned one is marked. Never for a key the person didn't see verified: the caller passes the identity shown. */
+export const verifiedContact = (id: Identity): Promise<void> => pinContact(id, true);
+
+/** The safety number this account and the person compare (§2.6): 12 groups of 5 digits, the same on both sides. */
+export async function safetyNumberWith(theirFp: Uint8Array): Promise<string[]> {
   const s = await getSodium();
-  return safetyCode(s, ownSigning(s).fp, theirFp);
+  return safetyNumber(s, ownSigning(s).fp, theirFp);
+}
+
+/** The QR code's text for this account and the person: the same on both screens. */
+export async function verifyCodeWith(them: Identity): Promise<string> {
+  const s = await getSodium();
+  return verifyCode(s, { userId: mem.me!.user.id, fp: ownSigning(s).fp }, { userId: them.userId, fp: them.fp });
+}
+
+/** What a scanned text says about this account and the person (crypto/verify.ts checkScan). Changes nothing. */
+export async function scanWith(text: string, them: Identity): Promise<ScanResult> {
+  const s = await getSodium();
+  return checkScan(s, text, { userId: mem.me!.user.id, fp: ownSigning(s).fp }, { userId: them.userId, fp: them.fp });
+}
+
+/** The status at the top of Verify encryption, from the pins as loaded (unknown while they aren't). */
+export async function verifyStatusOf(id: Identity | null): Promise<VerifyStatus> {
+  if (!id) return { kind: "unknown" };
+  const s = await getSodium();
+  const d = docMaster === mem.masterKey ? doc : null;
+  return verifyStatus(d, id, d && !blocked ? pinState(s, d, id) : null);
+}
+
+/** A pinned person as an identity (their pinned key; no X-Wing key: for showing and verifying, never for sealing). */
+export async function pinnedIdentity(userId: string): Promise<Identity | null> {
+  const c = docMaster === mem.masterKey ? doc?.c[userId] : undefined;
+  if (!c) return null;
+  const s = await getSodium();
+  try {
+    const sigPubkey = unb64(s, c.k);
+    return { userId, email: c.e, sigPubkey, kemPubkey: new Uint8Array(0), fp: fingerprint(s, sigPubkey) };
+  } catch { return null; }
 }
 
 /** The account's own fingerprint, shown under Account › Sharing, in groups of four hex digits. */
@@ -269,8 +315,8 @@ export async function ownFingerprint(): Promise<string[]> {
 }
 
 /** The pinned people, for Account › Sharing. */
-export function contactList(): { userId: string; email: string; at: number; compared: boolean; key: string }[] {
-  return Object.entries(doc?.c ?? {}).map(([userId, c]) => ({ userId, email: c.e, at: c.at, compared: c.ok, key: c.k })).sort((a, b) => a.email.localeCompare(b.email));
+export function contactList(): { userId: string; email: string; at: number; compared: boolean; comparedAt?: number; changedAt?: number; key: string }[] {
+  return Object.entries(doc?.c ?? {}).map(([userId, c]) => ({ userId, email: c.e, at: c.at, compared: c.ok, comparedAt: c.oa, changedAt: c.x, key: c.k })).sort((a, b) => a.email.localeCompare(b.email));
 }
 
 /** At lock and sign-out: the document leaves memory (this browser's sealed copy stays until sign-out). */

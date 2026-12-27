@@ -117,3 +117,12 @@ func TestLinkPageIsTheAppWithTheSameHeaders(t *testing.T) {
 		t.Fatalf("headers: %v", w.Header())
 	}
 }
+
+// The camera is allowed for this origin only (Verify encryption scans a QR code in the browser); microphone,
+// location and every other origin stay off, also for frames, which frame-ancestors 'none' forbids anyway.
+func TestPermissionsPolicyCameraSelfOnly(t *testing.T) {
+	w := get(securityHeaders(staticFixture()), "/", nil)
+	if got := w.Header().Get("Permissions-Policy"); got != "camera=(self), microphone=(), geolocation=(), interest-cohort=()" {
+		t.Fatalf("Permissions-Policy: %q", got)
+	}
+}

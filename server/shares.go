@@ -219,7 +219,7 @@ func migrateSharing(db *sql.DB) error {
 			return err
 		}
 	}
-	if err := migrateSafety(db); err != nil { // blocks, reports, the accepted sharing rules (safety.go)
+	if err := migrateSafety(db); err != nil { // blocks, reports, the unused sharing rules columns (safety.go)
 		return err
 	}
 	tx, err := db.Begin()
@@ -700,9 +700,6 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 		sharingOff(w)
 		return
 	}
-	if a.needRules(w, a.db, u.ID) {
-		return
-	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		fail(w, 500, "server error")
@@ -881,9 +878,6 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		sharingOff(w)
 		return
 	}
-	if a.needRules(w, tx, u.ID) {
-		return
-	}
 	if sh.NeedsRot || a.expiredLinkIn(tx, sh) {
 		writeJSON(w, 409, map[string]string{"error": "make the new key first", "code": "needs_rotation"})
 		return
@@ -977,9 +971,6 @@ func (a *App) acceptShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	if !a.shareOpen(sh) || !a.sharingFor(u.ID) {
 		sharingOff(w)
-		return
-	}
-	if a.needRules(w, a.db, u.ID) {
 		return
 	}
 	// open invitations don't count toward maxMemberships (inviteMember), so the cap is kept here

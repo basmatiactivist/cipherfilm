@@ -15,6 +15,22 @@ version into the GitHub release notes, so a release cannot be published without 
   and a MAC from a secret only in the code stops the server from putting in its own key (docs/CRYPTO.md, "Connecting
   a phone with a QR code"; docs/THREAT_MODEL.md). The activity log shows "connected a phone". The Android app now
   asks for the camera, only on this screen; the code is read on the phone, without Google Play services.
+- Verify encryption, on the web and Android, replaces the safety code: per person, a status that says what your device
+  can tell (verified in person, key unchanged since, key changed, can't be checked), a QR code to scan from the other
+  person's screen (Android, and browsers with a camera that read QR codes), and a 60-digit number to compare. Opens
+  from an album's People, an invitation and Account › Sharing, which now lists the people you share with.
+- Share straight from a photo, on the web and Android: Share in the viewer offers Share by link… for that photo and
+  Add to shared album… (a shared album you may add to, or one of your albums, which is then shared). On Android the
+  same menu still sends a copy to another app.
+
+### Changed
+- A share link to a single photo or video opens it straight in the full viewer instead of a grid with one tile.
+- Web on phones: the bottom bar shows Timeline, Albums, Map and Favorites with larger touch targets and a clear
+  current state; More opens a sheet with the rest (People, Archive, Locked folder, Trash) and the storage meter. The
+  admin area works the same way. The desktop sidebar is unchanged.
+- Web: the share, people and link dialogs are wider; with room, the people (or links) and the invite form (or new
+  link) sit side by side. On phones these dialogs, and the block and report forms in them, open as full-width
+  bottom sheets.
 
 ### Fixed
 - Android: photos and videos without a date of their own (saved from social and messaging apps, screenshots, edited
@@ -22,6 +38,11 @@ version into the GitHub release notes, so a release cannot be published without 
   Those already uploaded from the phone move to that date by themselves (docs/EDITING.md).
 - Web and Android: a photo's date also comes from the EXIF CreateDate or DateTime when DateTimeOriginal is missing,
   with its time offset; on the web, videos get the date they were filmed instead of the file's date.
+- Web: the Name field of a new link to selected photos had no field styling.
+
+### Removed
+- The sharing rules screen, on the web and Android: sharing, inviting, accepting and links no longer ask you to agree
+  to rules first. Blocking and reporting a person stay as they are.
 
 ## [2.16.0] - 2026-12-26
 

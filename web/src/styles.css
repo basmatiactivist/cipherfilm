@@ -182,6 +182,12 @@ button.link { padding: var(--space-2) 0; font: inherit; color: var(--teal); back
 .navitem:hover { background: var(--paper-deep); color: var(--ink); }
 .navitem[aria-current="page"] { color: var(--teal-ink); background: var(--teal-tint); }
 .navsep { height: 1px; margin: var(--space-2) 10px; background: var(--rule); }
+.navicon { display: inline-flex; flex: none; }
+/* the phone's More (library.tsx Places): only with the bottom bar */
+.navmore { display: none; }
+.sheetnav { display: grid; gap: 2px; margin: var(--space-2) 0 var(--space-4); padding: 0; list-style: none; }
+.sheetnav .navitem { min-height: 52px; }
+.navbadge { margin-left: auto; font-size: var(--text-small); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
 .storecard { margin-top: auto; padding: var(--space-3); border: 1px solid var(--rule); border-radius: var(--radius-card); background: var(--card); font-size: var(--text-caption); color: var(--muted); }
 .storecard .lockline { display: flex; align-items: center; gap: 6px; margin-bottom: var(--space-2); color: var(--teal-ink); font-weight: 600; }
 .storecard .meterbar { margin: 6px 0; }
@@ -422,6 +428,13 @@ form.inline { max-width: 420px; }
 .lbtitle { display: flex; flex-direction: column; flex: 1; min-width: 0; margin: 0 var(--space-2); line-height: 1.25; }
 .lbtitle .lbname { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .lbtitle .lbcount { font-size: var(--text-small); color: var(--stage-muted); }
+/* a phone has no room for the name beside seven actions: the name takes its own line under them */
+@media (max-width: 480px) {
+  .lbtop:has(> button:nth-of-type(6)) { flex-wrap: wrap; row-gap: 0; }
+  .lbtop:has(> button:nth-of-type(6)) > .lbtitle { order: 1; flex: 1 0 100%; margin: 0 var(--space-2) var(--space-1); }
+  .lbtop:has(> button:nth-of-type(6)) > .lbtitle + * { margin-left: auto; }
+}
+.lbmark { display: inline-grid; place-items: center; flex: none; width: var(--touch); height: var(--touch); }
 .lbbtn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); width: var(--touch); height: var(--touch); padding: 0; font: inherit; font-weight: 600; color: var(--on-stage); background: transparent; border: 0; border-radius: var(--radius-control); cursor: pointer; }
 .lbbtn:hover:not(:disabled) { background: var(--stage-hover); }
 .lbbtn:disabled { opacity: 0.55; cursor: progress; }
@@ -509,6 +522,10 @@ form.inline { max-width: 420px; }
 .infopanel dd { margin: 2px 0 0; overflow-wrap: anywhere; }
 .infopanel .lbfull { font-weight: 600; }
 
+@media (prefers-reduced-motion: no-preference) and (max-width: 600px) {
+  dialog.sheet[open] { animation: sheet-up var(--medium) var(--ease-out); }
+}
+@keyframes sheet-up { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: no-preference) {
   .upchev { transition: transform var(--fast) var(--ease-standard); }
   .fill, .meterbar > div { transition: width var(--medium) var(--ease-out); }
@@ -524,14 +541,25 @@ form.inline { max-width: 420px; }
   .topactions .btn .lbl { display: none; }
   .topactions .btn { padding: 0 var(--space-3); }
   .body { display: block; }
-  .side { position: fixed; inset: auto 0 0 0; z-index: 20; flex-direction: row; justify-content: space-around; gap: 0; height: calc(62px + env(safe-area-inset-bottom)); padding: 4px 4px env(safe-area-inset-bottom); border-right: 0; border-top: 1px solid var(--rule); }
-  .sidehead, .storecard, .navsep { display: none; }
-  .navitem { flex-direction: column; justify-content: center; gap: 2px; width: auto; flex: 1; min-width: 0; padding: 0 2px; font-size: var(--text-micro); text-align: center; }
+  /* the bottom bar: four destinations and More (library.tsx Places), each a full-height target with the icon in a
+     teal-wash indicator when current; the rest are in the More sheet */
+  :root { --tabbar: 64px; }
+  .side { position: fixed; inset: auto 0 0 0; z-index: 20; flex-direction: row; gap: 0; height: calc(var(--tabbar) + env(safe-area-inset-bottom)); padding: 0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left)); border-right: 0; border-top: 1px solid var(--rule); }
+  .sidehead, .side > .storecard, .side > .navsep, .side > .navx { display: none; }
+  .side > .navmore { display: flex; }
+  .side > .navitem { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 4px; width: auto; min-width: 0; height: var(--tabbar); min-height: 0; padding: 0 2px; font-size: var(--text-micro); line-height: 1.2; text-align: center; background: none; border-radius: 0; }
+  .side > .navitem .navicon { display: grid; place-items: center; width: 56px; height: 30px; border-radius: var(--radius-control); }
+  .side > .navitem .navlabel { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side > .navitem:hover { background: none; color: var(--ink); }
+  .side > .navitem:hover .navicon { background: var(--paper-deep); }
+  .side > .navitem[aria-current="page"], .side > .navmore.here { color: var(--teal-ink); background: none; }
+  .side > .navitem[aria-current="page"] .navicon, .side > .navmore.here .navicon { background: var(--teal-tint); }
+  .side > .navitem:focus-visible { outline-offset: -3px; }
   .content { padding: 16px 16px calc(96px + env(safe-area-inset-bottom)); }
   .pagetitle { font-size: var(--text-page-compact); }
-  .selbar { left: 0; bottom: calc(62px + env(safe-area-inset-bottom)); padding: var(--space-2) var(--space-3); gap: 6px var(--space-2); }
-  .uploadpanel { left: 8px; right: 8px; width: auto; bottom: calc(70px + env(safe-area-inset-bottom)); max-height: 55vh; }
-  .uploadpanel.lifted { bottom: calc(132px + env(safe-area-inset-bottom)); }
+  .selbar { left: 0; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); padding: var(--space-2) var(--space-3); gap: 6px var(--space-2); }
+  .uploadpanel { left: 8px; right: 8px; width: auto; bottom: calc(var(--tabbar) + 8px + env(safe-area-inset-bottom)); max-height: 55vh; }
+  .uploadpanel.lifted { bottom: calc(var(--tabbar) + 70px + env(safe-area-inset-bottom)); }
   .toasts { top: calc(var(--topbar) + 8px); left: 50%; width: calc(100vw - 16px); }
   .selbar .btn.small { padding: 0 10px; }
   .droptray, .scrubber, .desktoponly { display: none; }
@@ -541,6 +569,12 @@ form.inline { max-width: 420px; }
   .infopanel { position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(340px, 100vw); }
 }
 @media (max-width: 600px) {
+  /* sharing dialogs and the More sheet: a sheet from the bottom, full width, its head staying in view */
+  dialog.sheet { width: 100vw; max-width: 100vw; max-height: calc(100dvh - var(--space-4)); margin: auto 0 0; padding: 0 var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
+  dialog.sheet .helphead { position: sticky; top: 0; z-index: 1; margin: 0 calc(-1 * var(--space-4)) var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); min-height: 56px; background: var(--paper); border-bottom: 1px solid var(--rule); }
+  dialog.sheet .helphead h2 { font-size: var(--text-heading); }
+  dialog.sheet .row > .btn:not(.small) { flex: 1 1 auto; }
+  .navsheet .storecard { margin-top: 0; }
   .actions .lbl { display: none; }
   .selbar .lbl { display: none; }
   .selbar .lbls { display: inline; }
@@ -567,7 +601,7 @@ form.inline { max-width: 420px; }
 /* context menu and shortcut help */
 .ctxmenu { position: fixed; z-index: 70; min-width: 224px; max-width: 300px; padding: 6px; background: var(--card); border: 1px solid var(--rule-strong); border-radius: var(--radius-card); box-shadow: var(--shadow-menu); }
 .menuitem.danger, .menuitem.danger .icon { color: var(--danger); }
-.helpdlg { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 48px); padding: var(--space-2) var(--space-6) var(--space-6); color: var(--ink); background: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius-card); }
+.helpdlg { width: min(560px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); padding: var(--space-2) var(--space-6) var(--space-6); color: var(--ink); background: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius-card); }
 .helpdlg::backdrop { background: var(--backdrop); }
 .helphead { display: flex; align-items: center; justify-content: space-between; }
 .helphead h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-family: var(--serif); font-weight: 400; font-size: var(--text-dialog); }
@@ -712,11 +746,34 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .phototext { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* sharing (share/ui.tsx) */
-.sharedlg.wide { width: min(960px, calc(100vw - 24px)); }
+.sharedlg { width: min(640px, calc(100vw - 48px)); }
+.sharedlg.wide { width: min(960px, calc(100vw - 48px)); }
+/* the owner's People and an album's links: what is there on the left, inviting and a new link on the right */
+.sharedlg.cols, .linksdlg.cols { width: min(940px, calc(100vw - 48px)); }
+.sharecols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr); align-items: start; gap: 0 var(--space-6); }
+.sharecols > .colside { padding-left: var(--space-6); border-left: 1px solid var(--rule); }
+.colside > h3:first-child, .colside > .linkspanel:first-child, .colside > .newlink:first-child, .colside > .linkbox:first-child { margin-top: var(--space-3); }
+.colside .newlink, .colside form { max-width: none; }
+.sharedlg .colside h3, .linksdlg .colside h3, .colside .linkspanel h3 { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-6) 0 var(--space-2); font-size: var(--text-body); font-weight: 700; color: var(--ink); }
+.colside h3 svg { color: var(--teal); }
+.sharedlg .colside > h3:first-child, .colside > .linkspanel:first-child h3 { margin-top: var(--space-2); }
+.sharedlg .colside select { width: 100%; min-height: var(--touch); }
+.colside .linkspanel { margin-top: var(--space-6); }
+.sharecols .people { margin-bottom: 0; }
+.linksdlg .sharecols .linklist ul { margin: 0; }
+/* Add to shared album, from the viewer */
+.targets h3 { margin: var(--space-4) 0 var(--space-2); }
+.targets section:first-child h3 { margin-top: var(--space-2); }
+.targetlist { display: grid; gap: 2px; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.target { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 56px; padding: var(--space-2) var(--space-3); font: inherit; color: var(--ink); text-align: left; background: none; border: 0; border-radius: var(--radius-control); cursor: pointer; }
+.target > svg { flex: none; color: var(--teal); }
+.target:hover { background: var(--paper-deep); }
+.tmain { display: flex; flex-direction: column; min-width: 0; }
+.tmain strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tmain .small { color: var(--muted); }
 .sharedlg .people { margin-bottom: var(--space-4); }
 .sharedlg h3 { margin-top: var(--space-5); }
 .pickgrid { max-height: 60dvh; overflow: auto; margin: var(--space-3) 0; }
-.safetycode { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: var(--space-2) var(--space-5); margin: var(--space-4) 0; font-family: ui-monospace, monospace; font-size: var(--text-title); letter-spacing: 0.06em; }
 .fingerprint { font-family: ui-monospace, monospace; word-spacing: 0.3em; overflow-wrap: anywhere; }
 .choice { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-control); }
 .choice legend { padding: 0 var(--space-1); font-weight: 600; }
@@ -738,7 +795,15 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .linkfoot { margin: var(--space-8) 0 0; text-align: center; }
 .lbnote { margin: 0; color: var(--stage-muted); }
 @media (max-width: 600px) { .linkgrid { grid-template-columns: repeat(3, 1fr); gap: 2px; } }
-.linksdlg { width: min(640px, calc(100vw - 24px)); }
+.linksdlg { width: min(640px, calc(100vw - 48px)); }
+/* after the widths above, so a phone still gets one column and the full-width sheet */
+@media (max-width: 860px) {
+  .sharecols { grid-template-columns: minmax(0, 1fr); }
+  .sharecols > .colside { margin-top: var(--space-5); padding: var(--space-2) 0 0; border-left: 0; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 600px) {
+  dialog.sheet.sheet { width: 100vw; max-width: 100vw; }
+}
 .linklist ul { margin: 0 0 var(--space-3); padding: 0; list-style: none; }
 .linklist li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--rule); }
 .linklist li .row { margin: 0; }
@@ -748,13 +813,64 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .linkspanel { margin-top: var(--space-6); }
 .linkspanel h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); }
 
-/* sharing safety (share/safetyui.tsx, docs/SHARING.md §17): the rules, the block and report forms, reports */
-.rules { margin: var(--space-3) 0 var(--space-4); padding-left: 1.25em; display: grid; gap: var(--space-2); max-width: var(--measure, 60ch); }
-.rulesdlg .helphead { margin-bottom: 0; }
+/* sharing safety (share/safetyui.tsx, docs/SHARING.md §17): the block and report forms, reports */
 .safetybox { grid-column: 1 / -1; }
 .safetybox p:first-child { margin-top: 0; }
 .safetybox textarea { width: 100%; }
 .safetybox fieldset { margin: var(--space-2) 0; }
-.rulessum { margin: var(--space-3) 0; }
-.rulessum summary { cursor: pointer; color: var(--teal-ink); }
+/* an open Block or Report form gets the row's whole width: the actions move under it, the form reaches under the avatar */
+.people .person:has(.pmain > .safetybox) { grid-template-columns: auto minmax(0, 1fr); }
+.people .person:has(.pmain > .safetybox) > .pactions { grid-column: 2 / -1; justify-content: flex-start; }
+.people .person .pmain > .safetybox { margin: var(--space-2) 0 0 calc(-40px - 14px); }
+@media (min-width: 601px) {
+  /* the reasons side by side where the dialog has the room */
+  .sharedlg .safetybox fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-4); }
+}
 .reporttext { margin: var(--space-1) 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: var(--space-3); border-left: 2px solid var(--rule-strong); }
+
+/* Verify encryption (share/verify.tsx, docs/SHARING.md §2.6): the status, the QR code, the 60-digit number */
+.verify { display: grid; gap: 0; container: verify / inline-size; }
+.verifystatus { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2) var(--space-5); margin: var(--space-2) 0 var(--space-1); padding: var(--space-4) 0 var(--space-5); }
+.verifystatus h3.verifytitle { margin: 0 0 var(--space-1); font-size: var(--text-title); font-weight: 700; color: var(--ink); text-wrap: balance; }
+.verifystatus p { margin: 0; color: var(--muted); max-width: 52ch; }
+.verifystatus.changed h3.verifytitle { color: var(--danger-ink); }
+.verifyart { display: block; padding: var(--space-2); color: var(--teal); background: var(--teal-tint); border-radius: var(--radius-card); }
+.verifyart .seal { fill: var(--card); }
+.verifyart .sheets rect { fill: var(--card); }
+.verifyart.changed { color: var(--danger); background: var(--danger-tint); }
+.verifyart.unknown { color: var(--faint); background: var(--paper-deep); }
+.verifyart.unknown .sheets { stroke-dasharray: 3 4; }
+.verifypart { padding: var(--space-4) 0 var(--space-2); border-top: 1px solid var(--rule); }
+.sharedlg .verifypart h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); font-size: var(--text-body); font-weight: 700; color: var(--ink); }
+.verifypart h3 svg { color: var(--teal); }
+.verifypart > p { margin: 0 0 var(--space-2); }
+.verifyqr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--space-3) var(--space-5); }
+.verifyqr figure { margin: 0; }
+.verifyqr .qr { width: 176px; height: 176px; margin: 0; }
+.verifyqr figcaption { margin-top: var(--space-1); font-size: var(--text-caption); color: var(--muted); text-align: center; }
+.verifyqrtext p { margin: 0 0 var(--space-3); }
+.verifyqrtext .warning, .verifyqrtext .note { margin: var(--space-3) 0 0; }
+.qrcamera { display: grid; gap: var(--space-2); justify-items: start; width: 240px; }
+.qrcamera video { display: block; width: 240px; height: 240px; object-fit: cover; background: var(--ink); border-radius: var(--radius-control); }
+.qrcamera .error { margin: 0; }
+.safetynumber { display: grid; grid-template-columns: repeat(4, max-content); justify-content: center; gap: var(--space-2) var(--space-6); margin: var(--space-3) 0 var(--space-4); padding: var(--space-4) var(--space-5); font-size: var(--text-page); font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums lining-nums; letter-spacing: 0.04em; color: var(--ink); background: var(--paper-deep); border-radius: var(--radius-card); }
+.safetynumber span::selection { background: var(--teal-tint); color: var(--teal-ink); }
+.verifypart .row { align-items: center; }
+.verifypart .row .note { margin: 0; min-height: var(--touch); }
+.verifypart .small { color: var(--muted); }
+.verifyhow { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--rule); }
+.verifyhow summary { display: flex; align-items: center; min-height: var(--touch); font-weight: 600; color: var(--teal-ink); cursor: pointer; }
+.verifyhow summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.verifyhow dl > div { grid-template-columns: 10rem 1fr; }
+.verifyhow dt { font-weight: 600; }
+.verifyhow dd { margin: 0; color: var(--muted); }
+/* narrow: a phone's sheet, or the invite column of People */
+@container verify (max-width: 520px) {
+  .verifystatus { grid-template-columns: 1fr; justify-items: start; padding-top: var(--space-2); }
+  .verifyqr { grid-template-columns: 1fr; justify-items: center; }
+  .verifyqrtext { justify-self: stretch; }
+  .verifyqr .qr { width: 208px; height: 208px; }
+  .safetynumber { justify-content: center; gap: var(--space-2) var(--space-4); padding: var(--space-4) var(--space-2); font-size: var(--text-dialog); }
+  .verifyhow dl > div { grid-template-columns: 1fr; gap: 2px; }
+}
+@container verify (max-width: 340px) { .safetynumber { grid-template-columns: repeat(3, max-content); } }

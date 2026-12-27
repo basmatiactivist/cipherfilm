@@ -621,6 +621,10 @@ The same web app, route `/s` (served like `/passkey`: the static handler already
 - the page shows the share's name, the photos, a viewer and Download (one or all, as a zip with client-zip, as the
   library does). No map, no search. A short line at the bottom: "Shared privately with Cipherfilm. The server can't see
   these photos."
+- a link that holds exactly one photo or video (after the ones that fail their check are left out) opens it straight in
+  the full viewer, as the page itself: no grid, no back, previous or next; the link's name, until when it works, and
+  Download stay in its top row. A link with more items keeps the grid. The Android app has no link page: links open
+  in the browser.
 
 ### 4.6 What the server learns from links
 

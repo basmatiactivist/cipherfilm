@@ -422,6 +422,7 @@ form.inline { max-width: 420px; }
 .lbtitle { display: flex; flex-direction: column; flex: 1; min-width: 0; margin: 0 var(--space-2); line-height: 1.25; }
 .lbtitle .lbname { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .lbtitle .lbcount { font-size: var(--text-small); color: var(--stage-muted); }
+.lbmark { display: inline-grid; place-items: center; flex: none; width: var(--touch); height: var(--touch); }
 .lbbtn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); width: var(--touch); height: var(--touch); padding: 0; font: inherit; font-weight: 600; color: var(--on-stage); background: transparent; border: 0; border-radius: var(--radius-control); cursor: pointer; }
 .lbbtn:hover:not(:disabled) { background: var(--stage-hover); }
 .lbbtn:disabled { opacity: 0.55; cursor: progress; }

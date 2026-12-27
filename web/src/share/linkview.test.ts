@@ -195,3 +195,13 @@ describe("opening and showing a link", () => {
     await expect(new LinkPageModel(new URL(url).hash, s).begin()).rejects.toMatchObject({ problem: "broken" });
   });
 });
+
+describe("a link to one photo", () => {
+  test("opens it in the full viewer; two or more keep the grid", async () => {
+    const { singleView } = await import("./linkview");
+    const it = (id: string) => ({ id } as any);
+    expect(singleView([it("a")])).toBe(true);
+    expect(singleView([it("a"), it("b")])).toBe(false);
+    expect(singleView([])).toBe(false);
+  });
+});

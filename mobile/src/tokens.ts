@@ -99,6 +99,7 @@ export const stage = {
   stageNav: "rgba(255, 255, 255, 0.12)",
   stageNavHover: "rgba(255, 255, 255, 0.26)",
   stageBar: "rgba(0, 0, 0, 0.35)",
+  scrim: "rgba(0, 0, 0, 0.62)",
   badge: "rgba(31, 42, 51, 0.72)",
   onBadge: "#ffffff",
 } as const;

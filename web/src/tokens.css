@@ -36,6 +36,7 @@
   --stage-nav: rgba(255, 255, 255, 0.12);
   --stage-nav-hover: rgba(255, 255, 255, 0.26);
   --stage-bar: rgba(0, 0, 0, 0.35);
+  --scrim: rgba(0, 0, 0, 0.62);
   --badge: rgba(31, 42, 51, 0.72);
   --on-badge: #ffffff;
   --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;

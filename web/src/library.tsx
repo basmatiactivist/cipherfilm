@@ -25,7 +25,6 @@ import { DRAG_TYPE, Mods, Timeline, Tile } from "./grid";
 import { ContextMenu, MenuItem, MoreActions } from "./ctxmenu";
 import { ShortcutsHelp } from "./shortcuts";
 import { ReportDialog } from "./reportdialog";
-import type { LinkTarget } from "./share/links";
 import { Field, KeepButton, Submit, fmtGB, useAction } from "./components";
 import { Icon, IconName, Logo } from "./icons";
 import { checkSession, loadUsage } from "./auth";
@@ -43,7 +42,7 @@ import { loadReviews, useReviews, watched } from "./memories/reviews";
 import { ReviewsDialog } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
-import { AddDialog, addTargets, addToShared, Invitations, ShareAlbumButton, shareAlbumNow, SharedAlbum, SharedWithMe, ShareTargetDialog, SigKeyWarning, sharingOn, useShares } from "./share/ui";
+import { AddDialog, addTargets, addToShared, Invitations, shareAlbumNow, SharedAlbum, SharedWithMe, SigKeyWarning, sharingOn, useShares } from "./share/ui";
 import { KeyRenewing, loadShareItems, upkeep, type Share } from "./shares";
 import { catchUpPartner, hookPartner, onPartnerSaved, ownPartnerShare, partnerSharesWithMe } from "./partner";
 import { onPartnerTimeline, partnerInTimeline } from "./share/partnertimeline";
@@ -66,7 +65,9 @@ const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.Re
 const Duplicates = lazy(() => import("./cleanup/ui").then((m) => m.Duplicates));
 const Creator = lazy(() => import("./edit/creator").then((m) => m.Creator), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 // share links (docs/SHARING.md section 4): the owner's dialog, for an album or the selection
-const LinksDialog = lazy(() => import("./share/links").then((m) => m.LinksDialog), () => null);
+// the one Share dialog: an album not shared yet (invite people, or links), or photos (a shared album, or a link)
+const ShareAlbumDialog = lazy(() => import("./share/sharedlg").then((m) => m.ShareAlbumDialog), () => null);
+const SharePhotosDialog = lazy(() => import("./share/sharedlg").then((m) => m.SharePhotosDialog), () => null);
 
 /** after: what happens once the file is in the library (an upload into a shared album adds it there; share/ui.tsx) */
 interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void>;
@@ -466,7 +467,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     { label: "Make a collage…", icon: "collage", run: () => startCreate("collage") },
     { label: "Make an animation…", icon: "video", run: () => startCreate("animation") },
   ];
-  const [linksFor, setLinksFor] = useState<LinkTarget | null>(null);
   const move = (ids: string[], to: Folder, undo = true) => guard(async () => {
     const list = ids.map((id) => allById.get(id)).filter((i): i is Item => !!i);
     if (!list.length) return;
@@ -520,24 +520,47 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     try { await addToAlbum(a.id, ids); await refreshAlbums(); endSelect(); setNote({ text: `Added ${ids.length} to “${a.name}”.` }); } catch (e) { setError(msg(e)); }
   };
   const addSelected = (a: Album) => addIdsToAlbum(a, [...selected]);
-  // Share from the viewer: one photo into a shared album (or an own album shared then), or by link
-  const [shareTarget, setShareTarget] = useState<Item | null>(null);
+  // Share from the viewer or the selection: the photos into a shared album (or an own album shared then), or by link
+  const [sharePhotos, setSharePhotos] = useState<Item[] | null>(null);
+  // Share on an own album not shared yet (a shared one has its Share dialog on its page): invite people, or links
+  const [shareAlbumFor, setShareAlbumFor] = useState<Album | null>(null);
   // An album just shared: its people panel opens at once for the first invitation.
   const [inviteNext, setInviteNext] = useState<string | null>(null);
   // let go of once the person goes elsewhere (else the panel closing lets go of it, share/ui.tsx)
   // (the album's own page counts as staying: it turns into the shared one once the shares list has it)
   useEffect(() => { if (inviteNext && !((view.n === "shared" || view.n === "album") && view.id === inviteNext)) setInviteNext(null); }, [view]);
   const [shareOwn, setShareOwn] = useState<{ album: { id: string; name: string }; items: Item[] } | null>(null);
-  const shareOwnAlbum = async (a: { id: string; name: string }, it: Item) => {
-    setShareTarget(null);
+  const shareOwnAlbum = async (a: { id: string; name: string }, add: string[]) => {
+    setSharePhotos(null);
     try {
       const al = albums.find((x) => x.id === a.id);
-      if (!al?.itemIds.includes(it.id)) await addToAlbum(a.id, [it.id]);
+      const missing = add.filter((id) => !al?.itemIds.includes(id));
+      if (missing.length) await addToAlbum(a.id, missing);
       await refreshAlbums();
-      const ids = new Set([...(al?.itemIds ?? []), it.id]);
+      const ids = new Set([...(al?.itemIds ?? []), ...add]);
       setShareOwn({ album: a, items: (items ?? []).filter((i) => ids.has(i.id)) });
     } catch (e) { setError(msg(e)); }
   };
+  /** Share on an own album: a shared one opens its page with its Share dialog (people and links), one not shared yet
+   *  the Share dialog that invites people or makes a link. */
+  const shareAlbum = (al: Album) => {
+    if (ownShare(al.id)) { setInviteNext(al.id); go({ n: "shared", id: al.id }); return; }
+    // not before the library is loaded: sharing it (inviting, or its first link) adds the album's photos
+    if (!items) { setNote({ text: "Your library is still loading. Try again in a moment." }); return; }
+    setShareAlbumFor(al);
+  };
+  /** Invite people from the Share dialog of an album not shared yet: the album is shared first (the question about
+   *  places when it holds photos, as always), then its Share dialog opens on its page with the invitation form. */
+  const inviteToAlbum = (al: Album) => guard(async () => {
+    setShareAlbumFor(null);
+    if (!items) return;
+    const ids = new Set(al.itemIds);
+    const inAlbum = (items ?? []).filter((i) => ids.has(i.id));
+    if (inAlbum.length) { setShareOwn({ album: al, items: inAlbum }); return; }
+    const sh = await shareAlbumNow(al);
+    await refreshAlbums();
+    setInviteNext(sh.id); go({ n: "shared", id: sh.id });
+  });
   /** A suggested trip becomes an ordinary encrypted album, named like the trip. */
   const saveTrip = async () => {
     if (!trip) return;
@@ -850,7 +873,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       return [
         { label: "Open album", icon: "albums", run: () => go({ n: "album", id: al.id }) },
         ...(inAlbum.length ? [{ label: "Download as ZIP", icon: "download", run: () => zip(inAlbum, al.name) } as MenuItem] : []),
-        { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "album", album: { id: al.id, name: al.name }, items: inAlbum }) },
+        { label: "Share…", icon: "share", run: () => shareAlbum(al) },
       ];
     }
     const ids = selected.has(ctx.id) ? [...selected] : [ctx.id];
@@ -1180,8 +1203,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {view.n === "album" && !album && albumsLoaded && <p>This album no longer exists. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>}
           {view.n === "album" && album && (
             <>
-              <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)} onLinks={() => setLinksFor({ kind: "album", album: { id: album.id, name: album.name }, items: shown })}
-                share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setInviteNext(sh.id); go({ n: "shared", id: sh.id }); }} />}
+              <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)} onShare={() => shareAlbum(album)}
                 onRename={(n) => setAlbums((x) => x.map((a) => (a.id === album.id ? { ...a, name: n } : a)))}
                 onDeleted={() => { setAlbums((x) => x.filter((a) => a.id !== album.id)); go({ n: "albums" }); }} setError={setError} />
               {!items ? <Loading label="Opening the album…" /> : shown.length === 0 ? (
@@ -1259,7 +1281,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
         { label: "Slideshow", icon: "slideshow", run: () => startShow(listed().filter((i) => selected.has(i.id))) },
         // on a phone the bar has no room for Download as well: it is here then
         ...(narrow ? [{ label: "Download as ZIP", icon: "download", run: () => zip(pickedItems(), "Cipherfilm") } as MenuItem] : []),
-        { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "selection", items: pickedItems() }) },
+        { label: "Share…", icon: "share", run: () => setSharePhotos(pickedItems()) },
         ...createItems,
       ]} />}
       {createMenu && selectMode && view.n === "locked" && <ContextMenu x={createMenu.x} y={createMenu.y} title="Make" onClose={() => setCreateMenu(null)} items={createItems} />}
@@ -1270,7 +1292,10 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           const what = creating.kind === "collage" ? "Collage" : "Animation";
           setNote({ text: locked ? `${what} added to the locked folder.` : `${what} added to your library.` });
         }} />}
-      {linksFor && <LinksDialog target={linksFor} onClose={() => setLinksFor(null)} />}
+      {shareAlbumFor && (
+        <ShareAlbumDialog album={{ id: shareAlbumFor.id, name: shareAlbumFor.name }} items={(items ?? []).filter((i) => shareAlbumFor.itemIds.includes(i.id))}
+          onInvite={() => inviteToAlbum(shareAlbumFor)} onClose={() => setShareAlbumFor(null)} />
+      )}
       {ctx && libraryView && <ContextMenu x={ctx.x} y={ctx.y} title={ctx.kind === "album" ? "Album actions" : "Photo actions"} items={ctxItems()} onClose={() => setCtx(null)} />}
       {addShared && (
         <AddDialog share={addShared.share} items={addShared.items} onClose={() => setAddShared(null)}
@@ -1282,10 +1307,13 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             }
             await refreshAlbums(); endSelect(); setAddShared(null); setNote({ text: n ? `Added ${n} to “${addShared.share.name}”.` : "Nothing was added." }); }} />
       )}
-      {shareTarget && (
-        <ShareTargetDialog shares={shares} albums={albums} onClose={() => setShareTarget(null)}
-          onShared={(sh) => { const it = shareTarget; setShareTarget(null); toShared(sh, [it.id]); }}
-          onAlbum={(a) => void shareOwnAlbum(a, shareTarget)} />
+      {sharePhotos && (
+        <SharePhotosDialog items={sharePhotos} shares={shares}
+          // only where there is somewhere to add them: a shared album that takes them, or an own album to share
+          albums={sharingOn() && (addTargets(shares).length || albums.some((a) => !ownShare(a.id))) ? albums : false}
+          onClose={() => setSharePhotos(null)}
+          onShared={(sh) => { const list = sharePhotos; setSharePhotos(null); toShared(sh, list.map((i) => i.id)); }}
+          onAlbum={(a) => void shareOwnAlbum(a, sharePhotos.map((i) => i.id))} />
       )}
       {shareOwn && (
         <AddDialog share={{ id: shareOwn.album.id, name: shareOwn.album.name } as Share} items={shareOwn.items} sharing onClose={() => setShareOwn(null)}
@@ -1318,11 +1346,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onMap={view.n === "locked" ? undefined : () => { closeLb(); go({ n: "map" }); }}
           people={view.n === "locked" ? undefined : people}
           onSlideshow={view.n === "trash" ? undefined : (i) => startShow(lbList, lbList[i]?.id, true)}
-          share={view.n === "trash" || view.n === "locked" || !sharingOn() ? undefined : {
-            link: (it) => setLinksFor({ kind: "selection", items: [it] }),
-            // only where there is somewhere to add it: a shared album that takes it, or an own album to share
-            album: addTargets(shares).length || albums.some((a) => !ownShare(a.id)) ? (it) => setShareTarget(it) : undefined,
-          }}
+          onShare={view.n === "trash" || view.n === "locked" || !sharingOn() ? undefined : (it) => setSharePhotos([it])}
           action={view.n === "locked"
             ? { label: "Move out of locked folder", icon: "lock", run: async (it) => { await move([it.id], "library"); closeLb(); } }
             : view.n === "trash"
@@ -1497,7 +1521,7 @@ function AlbumPicker(p: { albums: Album[]; others: Share[]; onOther: (s: Share) 
   );
 }
 
-function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onLinks: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void; share?: any }) {
+function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onShare: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(p.album.name);
   const [confirm, setConfirm] = useState(false);
@@ -1513,8 +1537,7 @@ function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onLink
       ) : (
         <>
           <div class="row">
-            {p.share}
-            <button class="btn secondary small" onClick={p.onLinks}><Icon name="link" size={18} />Share by link…</button>
+            <button class="btn secondary small" onClick={p.onShare}><Icon name="share" size={18} />Share…</button>
             {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
             <MoreActions label="More album actions" items={[
               { label: "Rename", icon: "edit", run: () => setEditing(true) },

@@ -54,13 +54,13 @@ async function upload(page: Page, names: string[]) {
   await expect(page.locator("button.tile")).toHaveCount(names.length, { timeout: 30_000 });
 }
 
-/** Select every photo of the timeline, then More › Share by link…, and make a link. */
+/** Select every photo of the timeline, then More › Share…, and make a link in its "Share by link" part. */
 async function makeLink(page: Page, opts: { days?: string; password?: string; name?: string } = {}): Promise<string> {
   await page.locator(".pagehead").getByRole("button", { name: "Select", exact: true }).click();
   await page.locator(".selbar").getByRole("button", { name: "Select all" }).click();
   await page.locator(".selbar").getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menu", { name: "More actions" }).getByRole("menuitem", { name: "Share by link…" }).click();
-  const dlg = page.getByRole("dialog");
+  await page.getByRole("menu", { name: "More actions" }).getByRole("menuitem", { name: "Share…" }).click();
+  const dlg = page.getByRole("dialog", { name: /^Share (this photo|this video|\d+ photos)$/ });
   if (opts.name) await dlg.getByLabel("Name").fill(opts.name);
   if (opts.days) await dlg.getByLabel(opts.days).check();
   if (opts.password) {
@@ -68,7 +68,7 @@ async function makeLink(page: Page, opts: { days?: string; password?: string; na
     await dlg.getByLabel("Password", { exact: true }).fill(opts.password);
   }
   await dlg.getByRole("button", { name: "Make link" }).click();
-  // exact: the dialog's "New link" section is named with the word too
+  // exact: the dialog's "Share by link" part is named with the word too
   await expect(dlg.getByLabel("Link", { exact: true })).toHaveValue(/\/s#/, { timeout: 30_000 });
   const url = await dlg.getByLabel("Link", { exact: true }).inputValue();
   expect(url).toMatch(/\/s#[A-Za-z0-9_-]{43}$/);

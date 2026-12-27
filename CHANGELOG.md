@@ -51,6 +51,11 @@ version into the GitHub release notes, so a release cannot be published without 
   server as the way back in ([docs/SSO.md](docs/SSO.md)).
 
 ### Changed
+- Web: one Share… per album, in the viewer and for a selection, with both ways in one dialog: invite people or add to a
+  shared album, or make a link. A shared album's people and links are in the same dialog.
+- Web: one Passkeys page under Account instead of Sign in with passkey and the passkeys under Two-step sign-in. Each
+  passkey says whether it signs you in, is your second step, or both; adding one asks what it is for. Admin shows the
+  disk's free space under Storage only.
 - Memories are one row of large cards at the top of the library (web and Android): On this day ("1 year ago"), your
   reviews, the newest trips and year recaps ("2025 in review"), scrolled sideways; the timeline starts right under it.
   Custom reviews are managed in Account › Memories.

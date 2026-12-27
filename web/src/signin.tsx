@@ -155,7 +155,7 @@ export function CodeForm({ step, onDone, onRestart }: { step: auth.CodeStep; onD
 }
 
 /** Signing in with a passkey alone (docs/CRYPTO.md, sign-in passkeys): no e-mail, no password. Works only with a passkey
- *  added under Sign in with passkey; one of two-step sign-in gets a plain answer. */
+ *  added under Account › Passkeys for signing in; one only of two-step sign-in gets a plain answer. */
 function PasskeySignIn({ busy, run, onDone }: { busy: boolean; run: (f: () => Promise<void>) => void; onDone: () => void }) {
   const ready = useRef<ReturnType<typeof auth.preparePasskeySignIn> | null>(null);
   const prepare = () => { if (!ready.current) { ready.current = auth.preparePasskeySignIn(); ready.current.catch(() => { ready.current = null; }); } };

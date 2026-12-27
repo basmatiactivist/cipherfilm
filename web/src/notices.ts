@@ -62,7 +62,7 @@ export function noticeText(n: Notice): string {
 }
 
 /** Where the notice's link goes: the part of Account it opens, and what it says. */
-export function noticeAction(n: Notice): { open: "devices" | "2fa" | "signin" | "password" | "recovery" | "albums"; label: string } {
+export function noticeAction(n: Notice): { open: "devices" | "2fa" | "passkeys" | "password" | "recovery" | "albums"; label: string } {
   // a sharing notice opens Albums, where the invitations and shared albums are (not Account)
   if (n.kind === "share_invited" || n.kind === "partner_invited") return { open: "albums", label: "Open invitation" };
   if (isSharingNotice(n)) return { open: "albums", label: "Open albums" };
@@ -70,7 +70,8 @@ export function noticeAction(n: Notice): { open: "devices" | "2fa" | "signin" | 
   if (n.kind === "password_used") return { open: "password", label: "Change your password" };
   if (n.kind === "2fa_reset") return { open: "2fa", label: "Open Account" };
   if (n.kind === "recovery_key") return { open: "recovery", label: "Open recovery key" };
-  if (n.kind === "passkey_unlock") return { open: "signin", label: "Review sign-in passkeys" };
+  // every passkey is under Account › Passkeys, what it signs in or is a second step for
+  if (n.kind === "passkey_unlock" || n.kind === "passkey_added" || n.kind === "passkey_removed") return { open: "passkeys", label: "Review passkeys" };
   return { open: "2fa", label: "Review two-step sign-in" };
 }
 

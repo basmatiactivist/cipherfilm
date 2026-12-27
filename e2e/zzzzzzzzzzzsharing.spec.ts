@@ -133,11 +133,13 @@ test.describe.serial("shared albums", () => {
     await signIn(sam.page, SAM);
     await sam.page.getByRole("button", { name: "Albums", exact: true }).click();
     await sam.page.getByRole("button", { name: new RegExp(ALBUM) }).click();
+    // one Share for the album: invite people or make a link; inviting shares the album first, after the places question
     await sam.page.getByRole("button", { name: "Share…" }).click();
+    await sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByRole("button", { name: "Invite people…" }).click();
     await sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByRole("button", { name: "Share", exact: true }).click(); // the album's photos, places off
-    // Sharing goes straight on to inviting: the people panel opens by itself with the e-mail field ready.
-    await expect(sam.page.getByRole("dialog", { name: "People" })).toBeVisible({ timeout: 30_000 });
-    await expect(sam.page.getByLabel("Their e-mail")).toBeFocused();
+    // Sharing goes straight on to inviting: the album's Share dialog (people and links) opens with the e-mail field ready.
+    await expect(sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByLabel("Their e-mail")).toBeFocused({ timeout: 30_000 });
+    await expect(sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByRole("heading", { name: "Links" })).toBeVisible();
     for (const [who, role] of [[TESS, "View and add photos"], [UMA, "View"]] as const) {
       await sam.page.getByLabel("Their e-mail").fill(who);
       await sam.page.getByLabel("They can").selectOption({ label: role });
@@ -248,7 +250,7 @@ test.describe.serial("shared albums", () => {
       return (r.shares as { epoch: number }[]).map((s) => s.epoch);
     });
     const before = await epoch();
-    await sam.page.getByRole("button", { name: "People" }).click();
+    await sam.page.getByRole("button", { name: "Share…" }).click(); // the owner's Share dialog: people and links
     await sam.page.getByRole("button", { name: `More for ${TESS}` }).click();
     await sam.page.getByRole("menuitem", { name: "Remove…" }).click();
     await expect(sam.page.getByText(/photo.* will leave the album/)).toBeVisible();
@@ -289,7 +291,7 @@ test.describe.serial("shared albums", () => {
     });
     await signIn(sam.page, SAM);
     await openShared(sam.page);
-    await sam.page.getByRole("button", { name: "People" }).click();
+    await sam.page.getByRole("button", { name: "Share…" }).click(); // the owner's Share dialog: people and links
     await expect(sam.page.locator(".person", { hasText: UMA }).getByText(/Key not verified|Key changed/)).toBeVisible();
     await sam.page.unrouteAll({ behavior: "ignoreErrors" }); // the app keeps polling /api/shares: a changed answer still in flight would fail at close
     await sam.ctx.close();

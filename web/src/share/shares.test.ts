@@ -10,7 +10,7 @@ import {
   accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById,
   forgetShareDevice, forgetShares, noteSeq, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
 } from "../shares";
-import { openGrant } from "../crypto/share";
+import { decryptSharedMeta, openGrant } from "../crypto/share";
 import { kemKeyPair } from "../crypto/sealed";
 import { FakeServer, hexId, makeAccount, type Account } from "./fakeserver";
 
@@ -596,5 +596,45 @@ describe("a new key without the server's word (§3.8)", () => {
     const r = await upkeep([]);
     expect(r.rotations.map((x) => x.share.id)).toEqual([ALBUM]);
     expect(srv.shares.get(ALBUM)!.epoch).toBe(1);
+  });
+});
+
+describe("an edit while a share isn't verified (§3.6)", () => {
+  it("a place removed still leaves the shared copy, and the original goes; nothing new reaches it", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(member);
+    await loadShares();
+    const p = photo(1, { gps: { lat: 3, lon: 4 } });
+    await addPlanned(shareById(ALBUM)!, planAdd([p], true), true);
+    expect(srv.shares.get(ALBUM)!.rows.get(p.id)!.orig).toBe(true);
+    // the server hands out another key for the owner: the member's device refuses the share until they compare
+    srv.published.set(owner.id, makeAccount(s, 1, "owner@example.org", 99).pub);
+    srv.as(member);
+    await loadShares();
+    expect(shareById(ALBUM)!.problem).toBe("changed_key");
+    await updateSharedCopies(p, { ...p.meta!, gps: undefined, name: "new-name.jpg", orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as ItemMeta);
+    const row = srv.shares.get(ALBUM)!.rows.get(p.id)!;
+    expect(row.orig).toBe(false);
+    const copy = decryptSharedMeta(s, unb64(s, row.meta_enc), p.itemKey!, ALBUM, p.id) as unknown as Record<string, unknown>;
+    expect(copy.gps).toBeUndefined();
+    expect(copy.name).toBe(p.meta!.name); // the new name waits until the share checks out again
+    // the catch-up at unlock has nothing more to take away
+    const puts = srv.metaPuts.length;
+    await upkeep([{ ...p, meta: { ...p.meta!, gps: undefined, orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as ItemMeta }]);
+    expect(srv.metaPuts.length).toBe(puts);
+  });
+
+  it("a row whose copy doesn't open under the photo's own key gets nothing", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.as(member);
+    await loadShares();
+    const p = photo(2, { gps: { lat: 3, lon: 4 } });
+    await addPlanned(shareById(ALBUM)!, planAdd([p], true), true);
+    srv.published.set(owner.id, makeAccount(s, 1, "owner@example.org", 99).pub);
+    srv.as(member);
+    await loadShares();
+    const other = { ...p, itemKey: s.randombytes_buf(32) };
+    await updateSharedCopies(other, { ...p.meta!, gps: undefined, orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as ItemMeta);
+    expect(srv.metaPuts).toEqual([]);
   });
 });

@@ -12,7 +12,7 @@ import { api, ApiError } from "./api";
 import { b64, getSodium, unb64, type Sodium } from "./crypto/sodium";
 import {
   checkRoster, decryptShareName, decryptSharedMeta, encodeRoster, encryptShareName, encryptSharedMeta, hash32,
-  MAX_EPOCH, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, sharedRewrite, unwrapShareItemKey,
+  MAX_EPOCH, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, sharedNarrowed, sharedRewrite, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type Role, type Roster, type RosterLink, type RosterMember, type ShareKind,
 } from "./crypto/share";
 import { FP_LEN, sign, SIGN_LABEL } from "./crypto/sign";
@@ -815,6 +815,40 @@ async function rewriteShared(s: Sodium, share: Share, shared: Item, own: Item, p
 
 /** The shares whose photos this account can see. */
 const open = () => (list ?? []).filter((x) => !x.problem && (x.state === "owner" || x.state === "joined"));
+/** The account's own and joined shares that didn't pass their checks: no key here, but members there may still fetch
+ *  the copies of this account's photos. */
+const refusedOpen = () => (list ?? []).filter((x) => !!x.problem && (x.state === "owner" || x.state === "joined"));
+
+/**
+ * For a share that didn't pass its checks: the shared copies of own photos get only what takes something away
+ * (crypto/share.ts sharedNarrowed: a place removed or moved leaves, a changed place or date takes the original away),
+ * so an edit made while the share waits for a safety code comparison doesn't leave the old place or original with its
+ * members. Without the share's key, a row counts as this photo's own only when its shared copy opens under the
+ * photo's own item key (as on Android). `pick`: the own photo, its details before and now, for a row id.
+ */
+async function narrowRefused(s: Sodium, sh: Share, pick: (id: string) => { own: Item; prev: ItemMeta | undefined; meta: ItemMeta } | null): Promise<void> {
+  const self = need().self;
+  let after = "";
+  for (let pages = 0; pages < 1000; pages++) {
+    const r = await api<{ items?: RawRow[]; next?: string }>("GET", `/api/shares/${sh.id}/items${after ? `?after=${encodeURIComponent(after)}` : ""}`);
+    for (const x of r.items ?? []) {
+      if (x.added_by !== self || !isItemId(x.id)) continue;
+      const p = pick(x.id);
+      if (!p?.own.itemKey || p.own.src) continue;
+      try {
+        const cur = decryptSharedMeta(s, unb64(s, x.meta_enc), p.own.itemKey, sh.id, x.id) as unknown as Record<string, unknown>;
+        const n = sharedNarrowed(p.meta as unknown as Record<string, unknown>, p.prev, cur, !!x.orig, kindOfMeta(p.meta));
+        if (!n) continue;
+        await api("PUT", `/api/shares/${sh.id}/items/${x.id}/meta`, {
+          meta_enc: b64(s, encryptSharedMeta(s, n.meta, p.own.itemKey, sh.id, x.id)), base: metaDigest(x.meta_enc), ...(n.lowerOrig ? { orig: 0 } : {}),
+        });
+      } catch { /* not this photo's own copy, or changed meanwhile: the next unlock */ }
+    }
+    if (!r.next || r.next === after) return;
+    after = r.next;
+  }
+}
+
 /** After an own photo's metadata was written here: every share holding it gets the new shared copy. */
 export async function updateSharedCopies(it: Item, meta: ItemMeta): Promise<void> {
   if (it.src || !mem.me) return;
@@ -826,6 +860,9 @@ export async function updateSharedCopies(it: Item, meta: ItemMeta): Promise<void
       const shared = (await loadShareItems(sh)).find((x) => x.id === it.id && x.addedBy === self && !x.broken);
       if (shared) await rewriteShared(s, sh, shared, it, prev, meta);
     } catch (e) { console.warn("Cipherfilm: a shared album's copy of a photo's details couldn't be updated:", e); }
+  }
+  for (const sh of refusedOpen()) {
+    try { await narrowRefused(s, sh, (id) => (id === it.id ? { own: it, prev, meta } : null)); } catch (e) { console.warn("Cipherfilm: a shared album's copy of a photo's details couldn't be updated:", e); }
   }
 }
 let hooked = false;
@@ -851,6 +888,11 @@ export async function upkeep(library: Item[], _albums: { id: string; itemIds: st
         const own = x.addedBy === self ? lib.get(x.id) : undefined;
         if (own && writable(own) && !x.broken && metaVersion(own.meta) > metaVersion(x.meta)) await rewriteShared(s, sh, x, own, own.meta, own.meta!);
       }
+    } catch (e) { console.warn("Cipherfilm: a shared album's upkeep didn't finish:", e); }
+  }
+  for (const sh of refusedOpen()) {
+    try {
+      await narrowRefused(s, sh, (id) => { const own = lib.get(id); return own && writable(own) ? { own, prev: own.meta, meta: own.meta! } : null; });
     } catch (e) { console.warn("Cipherfilm: a shared album's upkeep didn't finish:", e); }
   }
   return { rotations };

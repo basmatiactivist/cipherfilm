@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Share straight from a photo, on the web and Android: Share in the viewer offers Share by link… for that photo and
+  Add to shared album… (a shared album you may add to, or one of your albums, which is then shared). On Android the
+  same menu still sends a copy to another app.
+
 ### Removed
 - The sharing rules screen, on the web and Android: sharing, inviting, accepting and links no longer ask you to agree
   to rules first. Blocking and reporting a person stay as they are.

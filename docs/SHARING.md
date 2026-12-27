@@ -375,6 +375,14 @@ Any member (owner included) adds **their own** finished photos: from the album (
 upload new ones, which go into the person's library first as any upload does, then into the share) or from the
 library's selection ("Add to album" lists shared albums too).
 
+**From the photo viewer** (web and Android, own library only, not the trash or the locked folder): Share offers
+"Share by link…" (a selection link for that one photo, §4) and "Add to shared album…". The latter lists the own shared
+albums and those joined with the right to add (never a view-only one, an open invitation, a share that didn't check
+out, or a frozen one), and the own albums not shared yet: picking one puts the photo in it and starts sharing the whole
+album (web: the add dialog, then the album's people; Android: the album's People screen). Android's Share keeps "Send a
+copy…" to another app. In a shared album's viewer Share stays as it was: only the owner makes links, and a photo of
+someone else's can't be re-shared.
+
 For each item: unwrap the item key, make the item key wrap under the current `K_S`, the shared metadata (§3.6), and
 decide `orig` (§3.6); `PUT /api/shares/{id}/items {epoch, items: [...]}`, at most 500 per request. The server accepts
 only the caller's own items that are finished and not in the trash, only from an owner or joined member, and only while

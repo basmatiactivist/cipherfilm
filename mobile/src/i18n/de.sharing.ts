@@ -1,5 +1,5 @@
 // German for shared albums, invitations, safety codes and share links (app/shared/*, app/sharing.tsx, shares.ts,
-// shareAdd.ts, shareLinks.ts, ShareAddDialog.tsx, LinkDialog.tsx, SafetyCode.tsx; see ../i18n.ts).
+// shareAdd.ts, shareLinks.ts, ShareAddDialog.tsx, LinkDialog.tsx, SafetyCode.tsx, ShareFromViewer.tsx; see ../i18n.ts).
 export const deSharing: Record<string, string> = {
   "This shared album couldn't be verified.": "Dieses geteilte Album konnte nicht überprüft werden.",
   "You can only view this album.": "Sie können dieses Album nur ansehen.",
@@ -202,4 +202,16 @@ export const deSharing: Record<string, string> = {
   "Start a new list": "Neue Liste anfangen",
   "Start a new list?": "Neue Liste anfangen?",
   "Only start a new list if you know why the old one is gone. What this device can still read of it is kept. Afterwards, compare the safety code again with everyone you share with.": "Fangen Sie nur dann eine neue Liste an, wenn Sie wissen, warum die alte fehlt. Was dieses Gerät davon noch lesen kann, bleibt erhalten. Vergleichen Sie danach den Sicherheitscode noch einmal mit allen, mit denen Sie teilen.",
+  // Share from the photo viewer (ShareFromViewer.tsx)
+  "Share by link…": "Per Link teilen…",
+  "Anyone with the link can view this photo, without an account. End-to-end encrypted.": "Wer den Link hat, kann dieses Foto ohne Konto ansehen. Ende-zu-Ende-verschlüsselt.",
+  "Add to shared album…": "Zu geteiltem Album hinzufügen…",
+  "Everyone in the album sees it.": "Alle im Album sehen es.",
+  "Send a copy…": "Kopie senden…",
+  "To another app. The copy is not encrypted.": "An eine andere App. Die Kopie ist nicht verschlüsselt.",
+  "Add to shared album": "Zu geteiltem Album hinzufügen",
+  "Yours": "Ihres",
+  "No shared albums you can add to yet.": "Noch keine geteilten Alben, zu denen Sie hinzufügen können.",
+  "Share one of your albums": "Eines Ihrer Alben teilen",
+  "The album and everything in it is shared. You invite people next.": "Das Album wird mit allem darin geteilt. Danach laden Sie Leute ein.",
 };

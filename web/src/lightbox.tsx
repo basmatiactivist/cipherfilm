@@ -13,6 +13,7 @@ import { dayOf, fmtDay } from "./grid";
 import type { Group } from "./people/people";
 import { PhotoPeople } from "./people/ui";
 import { Loading } from "./loader";
+import { ContextMenu, type MenuItem } from "./ctxmenu";
 
 const fmtBytes = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 
@@ -55,7 +56,9 @@ const Editor = lazy(() => import("./edit/editor").then((m) => m.Editor), () => n
 
 export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number) => void; onClose: () => void; action?: { label: string; icon?: IconName; run: (it: Item) => Promise<void> }; people?: { all: Group[]; ready: boolean }; onPerson?: (key: string) => void; onFavorite?: (it: Item) => void; onMap?: () => void; onEdited?: (id: string) => void; found?: Map<string, string>;
   /** a shared album's photos (shares.ts): who added each, shown in the details; an action only for some photos */
-  addedBy?: (it: Item) => string; canAct?: (it: Item) => boolean }) {
+  addedBy?: (it: Item) => string; canAct?: (it: Item) => boolean;
+  /** Share from the viewer (library.tsx): by link, and into a shared album; each only where it is allowed */
+  share?: { link?: (it: Item) => void; album?: (it: Item) => void } }) {
   const dlg = useRef<HTMLDialogElement>(null);
   const startX = useRef<number | null>(null);
   const it = p.items[p.index];
@@ -64,6 +67,11 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [shareMenu, setShareMenu] = useState<{ x: number; y: number } | null>(null);
+  const shareItems: MenuItem[] = it.broken ? [] : [
+    ...(p.share?.link ? [{ label: "Share by link…", icon: "link", run: () => p.share!.link!(it) } as MenuItem] : []),
+    ...(p.share?.album ? [{ label: "Add to shared album…", icon: "users", run: () => p.share!.album!(it) } as MenuItem] : []),
+  ];
   const editable = !!p.onEdited && !it.src && canEdit(it);
   const act = p.action && (p.canAct?.(it) ?? true) ? p.action : undefined;
   const turned = !!normEdit(it.meta?.edit);
@@ -127,6 +135,12 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
           </button>
         )}
         <button class="lbbtn" aria-label="Show info" aria-pressed={info} onClick={() => setInfo((v) => !v)}><Icon name="info" /></button>
+        {shareItems.length > 0 && (
+          <button class="lbbtn" aria-label="Share" aria-haspopup="menu" aria-expanded={!!shareMenu}
+            onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setShareMenu({ x: r.right - 240, y: r.bottom + 4 }); }}>
+            <Icon name="share" />
+          </button>
+        )}
         {editable && (
           <button class="lbbtn" aria-label="Edit" title="Edit (E)" onClick={() => setEditing(true)}><Icon name="edit" /></button>
         )}
@@ -193,6 +207,7 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
           <p class="small">Decrypted in your browser. The server never sees these details.</p>
         </aside>
       )}
+      {shareMenu && shareItems.length > 0 && <ContextMenu x={shareMenu.x} y={shareMenu.y} title="Share" items={shareItems} onClose={() => setShareMenu(null)} />}
       {editing && <Editor key={it.id} item={it} onSaved={() => p.onEdited?.(it.id)}
         onClose={() => { setEditing(false); setTimeout(() => dlg.current?.querySelector<HTMLElement>('[aria-label="Edit"]')?.focus()); }} />}
     </dialog>

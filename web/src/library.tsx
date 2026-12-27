@@ -39,7 +39,7 @@ import { loadReviews, useReviews, watched } from "./memories/reviews";
 import { ReviewsDialog, ReviewsRow } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, RecapRow, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
-import { AddDialog, addToShared, Invitations, ShareAlbumButton, SharedAlbum, SharedWithMe, SigKeyWarning, useShares } from "./share/ui";
+import { AddDialog, addTargets, addToShared, Invitations, ShareAlbumButton, shareAlbumNow, SharedAlbum, SharedWithMe, ShareTargetDialog, SigKeyWarning, sharingOn, useShares } from "./share/ui";
 import { KeyRenewing, upkeep, type Share } from "./shares";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
@@ -370,6 +370,19 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     try { await addToAlbum(a.id, ids); await refreshAlbums(); endSelect(); setNote({ text: `Added ${ids.length} to “${a.name}”.` }); } catch (e) { setError(msg(e)); }
   };
   const addSelected = (a: Album) => addIdsToAlbum(a, [...selected]);
+  // Share from the viewer: one photo into a shared album (or an own album shared then), or by link
+  const [shareTarget, setShareTarget] = useState<Item | null>(null);
+  const [shareOwn, setShareOwn] = useState<{ album: { id: string; name: string }; items: Item[] } | null>(null);
+  const shareOwnAlbum = async (a: { id: string; name: string }, it: Item) => {
+    setShareTarget(null);
+    try {
+      const al = albums.find((x) => x.id === a.id);
+      if (!al?.itemIds.includes(it.id)) await addToAlbum(a.id, [it.id]);
+      await refreshAlbums();
+      const ids = new Set([...(al?.itemIds ?? []), it.id]);
+      setShareOwn({ album: a, items: (items ?? []).filter((i) => ids.has(i.id)) });
+    } catch (e) { setError(msg(e)); }
+  };
   /** A suggested trip becomes an ordinary encrypted album, named like the trip. */
   const saveTrip = async () => {
     if (!trip) return;
@@ -1099,6 +1112,19 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             }
             await refreshAlbums(); endSelect(); setAddShared(null); setNote({ text: n ? `Added ${n} to “${addShared.share.name}”.` : "Nothing was added." }); }} />
       )}
+      {shareTarget && (
+        <ShareTargetDialog shares={shares} albums={albums} onClose={() => setShareTarget(null)}
+          onShared={(sh) => { const it = shareTarget; setShareTarget(null); toShared(sh, [it.id]); }}
+          onAlbum={(a) => void shareOwnAlbum(a, shareTarget)} />
+      )}
+      {shareOwn && (
+        <AddDialog share={{ id: shareOwn.album.id, name: shareOwn.album.name } as Share} items={shareOwn.items} onClose={() => setShareOwn(null)}
+          onDone={async ({ plan, places }) => {
+            const sh = await shareAlbumNow(shareOwn.album, plan, places);
+            setShareOwn(null); closeLb(); await refreshAlbums();
+            setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id });
+          }} />
+      )}
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
       {report && <ReportDialog serverVersion={mem.me?.server_version} onClose={() => setReport(false)} />}
 
@@ -1121,6 +1147,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onFavorite={view.n === "trash" || view.n === "locked" ? undefined : (it) => favorite([it.id], !it.favorite)}
           onMap={view.n === "locked" ? undefined : () => { closeLb(); go({ n: "map" }); }}
           people={view.n === "locked" ? undefined : people}
+          share={view.n === "trash" || view.n === "locked" || !sharingOn() ? undefined : {
+            link: (it) => setLinksFor({ kind: "selection", items: [it] }),
+            // only where there is somewhere to add it: a shared album that takes it, or an own album to share
+            album: addTargets(shares).length || albums.some((a) => !ownShare(a.id)) ? (it) => setShareTarget(it) : undefined,
+          }}
           action={view.n === "locked"
             ? { label: "Move out of locked folder", icon: "lock", run: async (it) => { await move([it.id], "library"); closeLb(); } }
             : view.n === "trash"

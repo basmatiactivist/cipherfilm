@@ -213,6 +213,53 @@ export async function addToShared(share: Share, plan: AddPlan, places: boolean):
   return n;
 }
 
+/** The shared albums a photo can go into from the viewer: own shared albums and those this account joined with the
+ *  right to add (view-only ones are left out), not one that failed its checks. */
+export const addTargets = (shares: Share[] | null): Share[] =>
+  (shares ?? []).filter((s) => s.kind === "album" && !s.problem && s.canAdd && (s.state === "owner" || s.state === "joined"))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+/** "Add to shared album…" from the viewer: a shared album to add to, or one of the own albums that isn't shared yet
+ *  (then the whole album is shared, and people are invited next). */
+export function ShareTargetDialog(p: { shares: Share[] | null; albums: { id: string; name: string }[]; onShared: (s: Share) => void; onAlbum: (a: { id: string; name: string }) => void; onClose: () => void }) {
+  const targets = addTargets(p.shares);
+  const shared = new Set((p.shares ?? []).map((s) => s.id));
+  const own = p.albums.filter((a) => !shared.has(a.id)).sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <Dialog title="Add to shared album" onClose={p.onClose}>
+      <div class="targets">
+        <section aria-labelledby="tg-shared">
+          <h3 id="tg-shared">Shared albums</h3>
+          {targets.length === 0 ? <p class="small">No shared albums you can add to yet.</p> : (
+            <ul class="targetlist">
+              {targets.map((s) => (
+                <li key={s.id}><button class="target" onClick={() => p.onShared(s)}>
+                  <Icon name="users" size={20} />
+                  <span class="tmain"><strong dir="auto">{s.name}</strong><span class="small">{s.state === "owner" ? `Yours · ${plural(s.members.filter((m) => m.state === "joined").length, "person", "people")}` : <>Shared by <span class="email">{s.owner.email}</span></>}</span></span>
+                </button></li>
+              ))}
+            </ul>
+          )}
+        </section>
+        {own.length > 0 && (
+          <section aria-labelledby="tg-own">
+            <h3 id="tg-own">Share one of your albums</h3>
+            <p class="small">The album and everything in it is shared. You invite people next.</p>
+            <ul class="targetlist">
+              {own.map((a) => (
+                <li key={a.id}><button class="target" onClick={() => p.onAlbum(a)}>
+                  <Icon name="albums" size={20} />
+                  <span class="tmain"><strong dir="auto">{a.name}</strong></span>
+                </button></li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
 /** Picks own photos from the library for a shared album. */
 function LibraryPicker(p: { library: Item[]; exclude: Set<string>; onPick: (items: Item[]) => void; onClose: () => void }) {
   const list = useMemo(() => mainGrid(p.library).filter((i) => !i.broken && !p.exclude.has(i.id)), [p.library, p.exclude]);
@@ -565,6 +612,15 @@ export function SharedAlbum(p: SharedAlbumProps) {
 
 /** "Share…" on an own album that isn't shared yet: makes the share and adds what the album holds (places off by
  *  default, as asked), then opens the people panel. */
+/** Makes the share of an own album and adds what the album holds as planned (AddDialog); a video left out leaves the
+ *  album, since the album and the share are one list. */
+export async function shareAlbumNow(album: { id: string; name: string }, plan?: AddPlan, places = false): Promise<Share> {
+  const sh = await createShare(album);
+  if (plan?.add.length) await addPlanned(sh, plan, places);
+  for (const v of plan?.leftOut ?? []) await removeFromAlbum(album.id, v.id).catch(() => {});
+  return sh;
+}
+
 export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds: string[] }; library: Item[]; onShared: (s: Share) => void; setError: (t: string) => void }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -572,11 +628,7 @@ export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds
   const start = async (plan?: AddPlan, places = false) => {
     setBusy(true);
     try {
-      const sh = await createShare(p.album);
-      if (plan?.add.length) await addPlanned(sh, plan, places);
-      // a video left out leaves the album: the album and the share are one list
-      for (const v of plan?.leftOut ?? []) await removeFromAlbum(p.album.id, v.id).catch(() => {});
-      p.onShared(sh);
+      p.onShared(await shareAlbumNow(p.album, plan, places));
     } catch (e) { p.setError(msg(e)); } finally { setBusy(false); setAsking(false); }
   };
   const draft = useMemo<Share>(() => ({ id: p.album.id, name: p.album.name } as Share), [p.album]);

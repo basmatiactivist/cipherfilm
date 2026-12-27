@@ -570,6 +570,7 @@ func (a *App) proofPasskeyBegin(w http.ResponseWriter, r *http.Request, u *user,
 
 type passkeyView struct {
 	ID       string `json:"id"`
+	CredID   string `json:"cred_id"` // the credential id (base64url): a passkey also in the sign-in list has the same one
 	Name     string `json:"name"`
 	RPID     string `json:"rp_id"`
 	Here     bool   `json:"here"` // made for the name this request reached the server by
@@ -586,7 +587,7 @@ func (a *App) passkeyList(w http.ResponseWriter, r *http.Request, u *user, s *se
 	name, _, rpErr := a.rpName(r)
 	out := []passkeyView{}
 	for _, p := range l {
-		out = append(out, passkeyView{p.ID, p.Name, p.RPID, p.RPID == name, p.Created, p.LastUsed})
+		out = append(out, passkeyView{p.ID, p.CredID, p.Name, p.RPID, p.RPID == name, p.Created, p.LastUsed})
 	}
 	writeJSON(w, 200, map[string]any{"passkeys": out, "available": rpErr == nil, "max": passkeyMax})
 }
@@ -754,7 +755,7 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 		a.audit(u.Email, "added a passkey", u.Email, "")
 	}
 	a.factorNotice(u, s, r, noticePasskeyAdded)
-	out := map[string]any{"passkey": passkeyView{id, name, ch.rpID, true, now, 0}}
+	out := map[string]any{"passkey": passkeyView{id, credID, name, ch.rpID, true, now, 0}}
 	if first {
 		out["recovery_codes"] = codes
 	}

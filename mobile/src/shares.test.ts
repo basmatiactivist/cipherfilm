@@ -231,7 +231,7 @@ const item = (id: number, kind: Item["kind"], m: Record<string, unknown>, more: 
 describe("adding photos (sections 3.4 and 3.6)", () => {
   it("places off: an image with a place goes without its original, a video with one asks, the rest as they are", () => {
     const gps = { gps: { lat: 47.1, lon: 8.5 } };
-    const list = [item(1, "image", meta(gps)), item(2, "image", meta()), item(3, "video", meta(gps)), item(4, "video", meta({ gps_read: true }))];
+    const list = [item(1, "image", meta(gps)), item(2, "image", meta({ gps_read: true })), item(3, "video", meta(gps)), item(4, "video", meta({ gps_read: true }))];
     const p = planAdd(list, false, () => true);
     expect(p.rows.map((r) => [r.item.id, r.orig])).toEqual([[hexId(1), 0], [hexId(2), 1], [hexId(4), 1]]);
     expect(p.ask.map((i) => i.id)).toEqual([hexId(3)]);
@@ -313,7 +313,7 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     const dated = meta({ mv: 3, orig: { capture_ts: 5 } }) as never;
     expect(nextSharedMeta(dated, { mv: 2 }, meta({ mv: 2 }) as never, true)?.lowerOrig).toBe(true);
     // nothing in the file changed: the original stays
-    expect(nextSharedMeta(meta({ mv: 3 }) as never, { mv: 2 }, meta({ mv: 2 }) as never, true)?.lowerOrig).toBe(false);
+    expect(nextSharedMeta(meta({ mv: 3, gps_read: true }) as never, { mv: 2 }, meta({ mv: 2, gps_read: true }) as never, true)?.lowerOrig).toBe(false);
   });
 });
 

@@ -32,4 +32,7 @@ export const deSimplify: Record<string, string> = {
   "Block or report…": "Blockieren oder melden…",
   "Everyone you invite or send a link sees the album's photos, end-to-end encrypted.": "Alle, die Sie einladen oder denen Sie einen Link senden, sehen die Fotos des Albums, Ende-zu-Ende-verschlüsselt.",
   "No links yet. Anyone with a link can view the album without an account.": "Noch keine Links. Wer einen Link hat, kann das Album ohne Konto ansehen.",
+  // Administration (app/admin/index.tsx): the disk's free space only under Storage
+  "Backup, version, and the default storage limit ({limit})": "Sicherung, Version und das Standard-Speicherlimit ({limit})",
+  "Free disk space, what each account takes, and when each phone last uploaded": "Freier Speicherplatz, was jedes Konto belegt und wann jedes Handy zuletzt hochgeladen hat",
 };

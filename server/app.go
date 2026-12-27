@@ -91,6 +91,11 @@ type App struct {
 	linkReqs   *limiter                 // requests of a share-link session, per minute
 	linkBusy   inFlight                 // requests of a share-link session at once
 	linkSess   *linkHub                 // the share-link sessions (links.go)
+	pairs      *pairStore               // phones being connected with a QR code (pair.go)
+	pairStarts *limiter                 // QR codes shown, per session
+	pairJoins  *limiter                 // phones joining, per source
+	pairPolls  *limiter                 // phones asking whether they were allowed, per source
+	pairClaims *limiter                 // phones claiming their session, per source
 	now        func() time.Time
 }
 
@@ -198,6 +203,11 @@ func newApp(dataDir string) (*App, error) {
 		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),
 		linkReqs:   newLimiter(time.Minute, linkReqsPerMinute),
 		linkSess:   newLinkHub(),
+		pairs:      newPairStore(),
+		pairStarts: newLimiter(pairWindow, pairStartsPerSession),
+		pairJoins:  newSourceLimiter(pairWindow, pairJoinsPerSource),
+		pairPolls:  newSourceLimiter(pairWindow, pairPollsPerSource),
+		pairClaims: newSourceLimiter(pairWindow, pairClaimsPerSource),
 	}
 	// Without PUBLIC_HOSTS a page on any name that resolves to the app (DNS rebinding) is served as its own origin,
 	// and could pick its own X-Forwarded-For; the header is then not trusted at all.

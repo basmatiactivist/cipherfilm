@@ -1,9 +1,10 @@
-// Administration › Server: the server's own state (disk, data, signed-in devices, version, uptime, the off-site
-// backup as the operator's backup tool reported it) and the storage limit new people get (the web's Server and Defaults).
+// Administration › Server: the server's own state (data, signed-in devices, version, uptime, the off-site backup as the
+// operator's backup tool reported it) and the storage limit new people get (the web's Server and Defaults). The disk's
+// free space is shown once, under Storage and backup (admin/storage.tsx).
 import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
-import { Appbar, Button, Divider, List, Portal, ProgressBar, Text } from "react-native-paper";
+import { Appbar, Button, Divider, List, Portal, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Field, Problem, useAppTheme, Dialog } from "../../ui";
 import { Icon } from "../../icons";
@@ -37,7 +38,6 @@ export default function AdminServer() {
   const save = () => act.run(async () => { await setDefaultLimit(limitToSave(gb, gbField(def ?? 0), def ?? 0)); setEditing(false); await load(); });
 
   const backup = status ? backupState(status) : null;
-  const used = status && status.disk_total_bytes > 0 ? (status.disk_total_bytes - status.disk_free_bytes) / status.disk_total_bytes : null;
   const fact = (title: string, value: string, bad = false) => (
     <List.Item title={title} description={value} descriptionNumberOfLines={5} style={st.item}
       descriptionStyle={bad ? { color: th.colors.error, fontWeight: "600" } : undefined} />
@@ -49,16 +49,14 @@ export default function AdminServer() {
         <Appbar.Content title={t("Server")} titleStyle={text.page} />
       </Appbar.Header>
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 24 }}>
-        <View style={st.block}>
-          {refused ? <Text variant="bodyMedium">{t("Only administrators of this server can see this.")}</Text> : null}
-          <Problem>{page.error}</Problem>
-          {used !== null && status ? (<>
-            <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("Disk: {used} of {total} used", { used: size(status.disk_total_bytes - status.disk_free_bytes), total: size(status.disk_total_bytes) })}</Text>
-            <ProgressBar progress={Math.min(1, used)} color={used > 0.9 ? th.colors.error : th.colors.primary} style={{ height: 5, borderRadius: 3, backgroundColor: th.colors.outlineVariant }} />
-          </>) : null}
-        </View>
+        {refused || page.error ? (
+          <View style={st.block}>
+            {refused ? <Text variant="bodyMedium">{t("Only administrators of this server can see this.")}</Text> : null}
+            <Problem>{page.error}</Problem>
+          </View>
+        ) : null}
         {def !== null ? (<>
-          <Divider />
+          {refused || page.error ? <Divider /> : null}
           <List.Item title={t("Default storage limit")} titleNumberOfLines={2} descriptionNumberOfLines={4}
             description={t("New people get {limit} unless the invite says otherwise. People who already joined keep their limit.", { limit: limitText(def) })}
             left={() => <View style={st.icon}><Icon name="cloud" color={th.colors.primary} /></View>}
@@ -66,7 +64,6 @@ export default function AdminServer() {
         </>) : null}
         {status ? (<>
           <Divider />
-          {fact(t("Disk free"), t("{free} of {total}", { free: size(status.disk_free_bytes), total: size(status.disk_total_bytes) }))}
           {fact(t("Cipherfilm data"), size(status.data_bytes))}
           {fact(t("Signed-in devices"), String(status.active_sessions))}
           {fact(t("Version"), status.version ?? t("Unknown"))}

@@ -3,8 +3,6 @@
 export const deSafety: Record<string, string> = {
   "Block": "Blockieren",
   "Block this person?": "Diese Person blockieren?",
-  "Block {email}? They won't be told. Their invitations won't reach you, and you won't get notices from them. Albums you're both in stay as they are: you still see what they add.":
-    "{email} blockieren? Die Person erfährt es nicht. Einladungen von ihr erreichen Sie nicht mehr, und Sie bekommen keine Mitteilungen von ihr. Alben, in denen Sie beide sind, bleiben, wie sie sind: Sie sehen weiterhin, was sie hinzufügt.",
   "Blocked {email}": "{email} blockiert",
   "Blocking doesn't take {email} out of this album. Leave it to stop seeing what they add.":
     "Durch das Blockieren ist {email} nicht aus diesem Album entfernt. Verlassen Sie es, um nicht mehr zu sehen, was die Person hinzufügt.",

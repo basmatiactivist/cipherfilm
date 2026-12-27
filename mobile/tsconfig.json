@@ -26,6 +26,9 @@
       ],
       "@websearch/*": [
         "../web/src/search/*"
+      ],
+      "@motion/*": [
+        "../web/src/motion/*"
       ]
     }
   },
@@ -43,12 +46,17 @@
     "../web/src/cleanup/duplicates.ts",
     "../web/src/edit/edit.ts",
     "../web/src/edit/exif.ts",
+    "../web/src/edit/create.ts",
     "../web/src/search/explicit.ts",
     "../web/src/search/rank.ts",
     "../web/src/search/parse.ts",
     "../web/src/search/matches.ts",
     "../web/src/search/matches.json",
     "../web/src/search/glossary-de.json",
+    "../web/src/motion/motion.ts",
+    "../web/src/motion/pair.ts",
+    "../web/src/motion/link.ts",
+    "../web/src/motion/fixtures.ts",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ],

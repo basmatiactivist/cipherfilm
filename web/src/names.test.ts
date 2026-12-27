@@ -14,6 +14,8 @@ describe("names", () => {
     expect(safeName("photo\u202Egpj.exe")).toBe("photogpj.exe");
     expect(safeName("CON.txt")).toBe("_CON.txt");
     expect(safeName("nul")).toBe("_nul");
+    for (const n of ["NUL .jpg", "com1 . .mp4", "Lpt9  .txt", "con.txt", "COM¹.jpg"]) expect(safeName(n), n).toBe("_" + n);
+    for (const n of ["nullish.jpg", "CON x.jpg", "console.log"]) expect(safeName(n), n).toBe(n);
     expect(safeName("report. . ")).toBe("report");
     expect(safeName("a\u200bb\u200d\ufeffc\u061c.jpg")).toBe("abc.jpg");
     expect(safeName("x".repeat(199) + " .jpg")).toBe("x".repeat(199)); // no trailing space after the cut

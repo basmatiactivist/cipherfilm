@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { startSlideshow } from "../slideshowStart";
 import { Keyboard, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { Appbar, Button, Text } from "react-native-paper";
@@ -53,6 +54,7 @@ export default function Locked() {
             <Appbar.Header style={{ backgroundColor: th.colors.background }}>
               <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
               <Appbar.Content title={t("Locked folder")} titleStyle={text.page} />
+              {items?.length ? <Appbar.Action icon="slideshow" accessibilityLabel={t("Slideshow")} onPress={() => startSlideshow(items, { within: "locked" })} /> : null}
             </Appbar.Header>
             {items?.length ? (
               <Text variant="bodyMedium" style={[st.note, { color: th.colors.onSurfaceVariant }]}>
@@ -66,7 +68,7 @@ export default function Locked() {
             <View style={[st.disc, { backgroundColor: th.colors.primaryContainer }]}><Icon name="lock" size={30} color={th.colors.primary} /></View>
             <Text variant="headlineSmall" style={{ textAlign: "center", marginBottom: 8 }}>{t("The locked folder is empty")}</Text>
             <Text variant="bodyMedium" style={{ textAlign: "center", color: th.colors.onSurfaceVariant, maxWidth: 320 }}>
-              {t("Select photos, then More › Move to locked folder. They are then shown only here, after your fingerprint or screen lock, and not in the photos grid, albums, search, people or the map.")}
+              {t("Select photos, then More › Move to locked folder: they show only here, nowhere else.")}
             </Text>
           </View>
         }

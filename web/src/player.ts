@@ -47,8 +47,12 @@ export async function prepareStream(it: Item): Promise<string> {
 
 export function forgetStream(id: string) { params.delete(id); }
 
+/** Told at every clear (a lock, the locked folder closing): what else holds decrypted video lets go of it. */
+export const onClear = new Set<() => void>();
+
 export function clearPlayer() {
   params.clear();
+  for (const f of onClear) { try { f(); } catch { /* the others still clear */ } }
   if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
   navigator.serviceWorker.controller?.postMessage({ type: "clear" });
   // a page the worker doesn't control (a hard reload) still reaches it for the other tabs it holds keys for

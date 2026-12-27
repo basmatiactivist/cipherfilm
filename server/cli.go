@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,6 +50,8 @@ func init() {
 		{"sign-out", "EMAIL [--wipe]", "sign out all the account's devices; --wipe also deletes their local copy of the library", cliSignOut},
 		{"invite", "EMAIL [--quota GB] [--url URL]", "make an invite link (valid 7 days); URL is your Cipherfilm address", cliInvite},
 		{"reset-password", "EMAIL", "why this isn't possible, and what to do instead", cliResetPassword},
+		{"sso-unlink", "EMAIL", "remove the account's single sign-on link: it signs in with its password again", cliSSOUnlink},
+		{"sso-off", "", "turn single sign-on off (as set in Admin; SSO_ENABLED in the environment wins)", cliSSOOff},
 	}
 }
 
@@ -308,7 +311,7 @@ func cliDeleteUser(a *App, out io.Writer, args []string) error {
 	if rowsAffected(res, err) != 1 {
 		return errors.New("couldn't delete the account (it may be the only active administrator)")
 	}
-	a.revokeLater(all)
+	a.revokeLater(all, "")
 	for _, id := range ids {
 		a.removeBlobs(id)
 	}
@@ -485,5 +488,44 @@ func cliResetTwoFactor(a *App, out io.Writer, args []string) error {
 	a.notify(u.ID, noticeTwoFactorReset, "", "")
 	a.audit(consoleActor, "two-step sign-in turned off", u.Email, "")
 	fmt.Fprintf(out, "two-step sign-in is off for %s: the password alone signs in now\n", u.Email)
+	return nil
+}
+
+// cliSSOUnlink removes an account's single sign-on link (docs/SSO.md, "Break glass"): with SSO required, the account
+// can sign in with its password again; its password still unlocks it, as always.
+func cliSSOUnlink(a *App, out io.Writer, args []string) error {
+	u, err := cliUser(a, args)
+	if err != nil {
+		return err
+	}
+	res, err := a.db.Exec(`DELETE FROM sso_links WHERE user_id=?`, u.ID)
+	if err != nil {
+		return err
+	}
+	if rowsAffected(res, nil) != 1 {
+		return fmt.Errorf("%s has no single sign-on link", u.Email)
+	}
+	a.audit(consoleActor, "single sign-on link removed", u.Email, "")
+	fmt.Fprintf(out, "%s now signs in with the password (single sign-on link removed)\n", u.Email)
+	return nil
+}
+
+// cliSSOOff turns single sign-on off as Admin set it: every account signs in with its password again.
+func cliSSOOff(a *App, out io.Writer, args []string) error {
+	if _, ok := a.ssoEnv.vals["enabled"]; ok {
+		return errors.New("SSO_ENABLED is set in the server's environment (.env / compose.yaml): set it to 0 there and restart")
+	}
+	c := a.ssoStored()
+	if !c.Enabled {
+		fmt.Fprintln(out, "single sign-on is already off")
+		return nil
+	}
+	c.Enabled = false
+	b, _ := json.Marshal(c)
+	if _, err := a.db.Exec(`INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, settingSSO, string(b)); err != nil {
+		return err
+	}
+	a.audit(consoleActor, "single sign-on settings changed", "", "off")
+	fmt.Fprintln(out, "single sign-on is off: everyone signs in with their password (the running server sees it at once)")
 	return nil
 }

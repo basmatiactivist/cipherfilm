@@ -34,7 +34,8 @@ export const MAX_ROSTER_BYTES = 64 * 1024;
 
 export const ROLE = { view: 1, add: 2 } as const;
 export type Role = (typeof ROLE)[keyof typeof ROLE];
-export const KIND = { album: 1, selection: 2 } as const;
+/** 3: a partner share, the owner's whole library (or the part chosen), view only and without links (section 19). */
+export const KIND = { album: 1, selection: 2, partner: 3 } as const;
 export type ShareKind = keyof typeof KIND;
 
 const utf8 = new TextEncoder();
@@ -169,7 +170,12 @@ export interface SharedMeta {
   edit?: unknown;
   mv?: number;
   gps?: { lat: number; lon: number };
+  /** a motion photo's video, and the photo a video moves (docs/MOTION.md): checked forms only */
+  motion?: { id: string; from: "file" | "pair" };
+  motion_of?: string;
 }
+
+const MOTION_ID = /^[0-9a-f]{32}$/;
 
 /** The shared copy of an item's (decrypted) metadata. */
 export function sharedMetaOf(meta: Record<string, unknown>, includePlaces: boolean): SharedMeta {
@@ -177,6 +183,11 @@ export function sharedMetaOf(meta: Record<string, unknown>, includePlaces: boole
   for (const f of SHARED_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
   const gps = meta.gps as { lat?: unknown; lon?: unknown } | undefined;
   if (includePlaces && gps && typeof gps.lat === "number" && typeof gps.lon === "number") out.gps = { lat: gps.lat, lon: gps.lon };
+  // the link between a motion photo and its video (docs/MOTION.md): only ids, in the form checked here; members link
+  // the two only when both are in the share
+  const mo = meta.motion as { id?: unknown; from?: unknown } | undefined;
+  if (mo && typeof mo === "object" && typeof mo.id === "string" && MOTION_ID.test(mo.id)) out.motion = { id: mo.id, from: mo.from === "pair" ? "pair" : "file" };
+  if (typeof meta.motion_of === "string" && MOTION_ID.test(meta.motion_of)) out.motion_of = meta.motion_of;
   return out as unknown as SharedMeta;
 }
 
@@ -280,7 +291,7 @@ export function decryptSharedMeta(s: Sodium, blob: Uint8Array, itemKey: Uint8Arr
 }
 
 // ---- the roster (section 2.7, with the member's role of section 16) ----
-//   P = id16(share_id) || id16(owner_id) || u8(kind: 1 album, 2 selection) || u64(seq) || u32(epoch) || H(name blob)
+//   P = id16(share_id) || id16(owner_id) || u8(kind: 1 album, 2 selection, 3 partner) || u64(seq) || u32(epoch) || H(name blob)
 //       || u16(n) || n x [ id16(user_id) || fp(32) || H(grant)(32) || u8(role: 1 view, 2 view and add) ]  by user id
 //       || u16(m) || m x [ id16(link_id) || H(wrapped key)(32) || u64(expires_at, 0 never) || u8(has_password) ]  by link id
 
@@ -449,6 +460,8 @@ export function checkRoster(s: Sodium, c: RosterCheckInput): RosterView {
   if (r.shareId !== c.shareId || r.ownerId !== c.ownerId || r.kind !== c.kind || r.epoch !== c.epoch) throw new RosterError("mismatch");
   if (r.seq < c.seenSeq) throw new RosterError("rollback");
   if (!s.memcmp(r.nameHash, hash32(s, c.nameEnc))) throw new RosterError("name");
+  // a partner share is view only and has no links (section 19): a roster that says otherwise isn't one
+  if (r.kind === "partner" && (r.links.length > 0 || r.members.some((m) => m.role !== ROLE.view))) throw new RosterError("format");
   let role: RosterView["role"];
   if (c.self.userId === r.ownerId) {
     role = "owner";

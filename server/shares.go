@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -26,8 +27,9 @@ import (
 // it, so a 2.15.0 app sees its album as before (§9).
 
 const (
-	maxSharesOwned    = 200    // per account, albums and selections together
+	maxSharesOwned    = 200    // per account, albums, selections and the partner share together
 	maxShareMembers   = 50     // per share
+	maxPartnerMembers = 5      // per partner share (the whole library, view only, §19)
 	maxMemberships    = 200    // joined, per account
 	maxPendingInvites = 100    // open invitations to one account, from everyone
 	maxPendingPair    = 20     // open invitations from one owner to one account
@@ -47,7 +49,7 @@ const sharingSchema = `
 CREATE TABLE IF NOT EXISTS shares (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('album','selection')),
+  kind TEXT NOT NULL CHECK (kind IN ('album','selection','partner')),
   epoch INTEGER NOT NULL,
   next_epoch INTEGER,
   needs_rotation INTEGER NOT NULL DEFAULT 0,
@@ -219,7 +221,13 @@ func migrateSharing(db *sql.DB) error {
 			return err
 		}
 	}
+	if err := migratePartnerKind(db); err != nil { // shares.kind takes 'partner' (§19)
+		return err
+	}
 	if err := migrateSafety(db); err != nil { // blocks, reports, the unused sharing rules columns (safety.go)
+		return err
+	}
+	if err := migrateComments(db); err != nil { // comments and hearts in shared albums (comments.go)
 		return err
 	}
 	tx, err := db.Begin()
@@ -231,6 +239,82 @@ func migrateSharing(db *sql.DB) error {
 		if _, err := tx.Exec(q); err != nil {
 			return err
 		}
+	}
+	return tx.Commit()
+}
+
+// migratePartnerKind lets shares.kind take 'partner' in a database made before partner sharing (§19). SQLite can't
+// change a CHECK in place, so the table is made anew and its rows copied. The other sharing tables refer to it by
+// name with ON DELETE CASCADE: dropping the old table with foreign keys on would delete every member, row and link,
+// so this runs on a connection of its own with foreign keys off (a pragma that can't change inside a transaction),
+// and checks the keys before it commits. The sharing and comment triggers are dropped first (they name the table; they are
+// made anew right after).
+func migratePartnerKind(db *sql.DB) error {
+	var def string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='shares'`).Scan(&def); err != nil {
+		return err
+	}
+	if strings.Contains(def, "'partner'") {
+		return nil
+	}
+	old, err := tableCols(db, "shares")
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return err
+	}
+	defer conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`)
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// the comments' triggers name the table too (comments.go); migrateComments makes them anew right after
+	for _, q := range append(append([]string{}, sharingTriggers...), commentTriggers...) {
+		if strings.HasPrefix(q, "DROP ") {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+	}
+	// the table as sharingSchema makes it (rotation_id included), under another name
+	start := strings.Index(sharingSchema, "CREATE TABLE IF NOT EXISTS shares (")
+	end := strings.Index(sharingSchema[start:], ");")
+	create := strings.Replace(sharingSchema[start:start+end+2], "CREATE TABLE IF NOT EXISTS shares (", "CREATE TABLE shares_new (", 1)
+	cols := `id,owner_id,kind,epoch,next_epoch,needs_rotation,rotation_id,name_enc,owner_wrap,roster,roster_sig,seq,rev,tomb_floor,created_at`
+	steps := []string{`DROP TABLE IF EXISTS shares_new`, create}
+	// a database that has the comments' columns already (migrateComments adds them) keeps their numbers
+	for _, col := range []string{"crev", "ctomb_floor"} {
+		if old[col] {
+			steps = append(steps, `ALTER TABLE shares_new ADD COLUMN `+col+` INTEGER NOT NULL DEFAULT 0`)
+			cols += "," + col
+		}
+	}
+	for _, q := range append(steps,
+		`INSERT INTO shares_new(` + cols + `) SELECT ` + cols + ` FROM shares`,
+		`DROP TABLE shares`,
+		`ALTER TABLE shares_new RENAME TO shares`,
+		`CREATE INDEX IF NOT EXISTS shares_owner ON shares(owner_id)`,
+	) {
+		if _, err := tx.Exec(q); err != nil {
+			return fmt.Errorf("partner kind: %w", err)
+		}
+	}
+	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	bad := rows.Next()
+	rows.Close()
+	if bad {
+		return errors.New("partner kind: foreign keys don't hold after the copy")
 	}
 	return tx.Commit()
 }
@@ -258,6 +342,7 @@ func (a *App) shareRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/shares/{id}/links", a.auth(false, a.createLink))
 	m.HandleFunc("DELETE /api/shares/{id}/links/{lid}", a.auth(false, a.revokeLink))
 	a.safetyRoutes(m)
+	a.commentRoutes(m)
 }
 
 // readJSONMax is readJSON with a larger body cap, for the share requests that carry many rows or a roster.
@@ -341,8 +426,11 @@ func seesItems(state string) bool { return state == asOwner || state == asJoined
 func (a *App) shareOpen(sh *shareRow) bool { return a.sharingFor(sh.Owner) }
 
 func kindByte(kind string) byte {
-	if kind == "selection" {
+	switch kind {
+	case "selection":
 		return rosterSelection
+	case "partner":
+		return rosterPartner
 	}
 	return rosterAlbum
 }
@@ -421,6 +509,17 @@ func (a *App) checkRoster(q queryRower, want rosterWant, rosterB64, sigB64 strin
 				return nil, errRoster
 			}
 		} else if fp, ok := prevFP[m.userID]; !ok || fp != e.FP {
+			return nil, errRoster
+		}
+	}
+	// a partner share is view only and has no links (§19): every member's role in it is "can view"
+	if want.kind == "partner" {
+		for _, e := range r.Members {
+			if e.Role != roleView {
+				return nil, errRoster
+			}
+		}
+		if len(r.Links) != 0 {
 			return nil, errRoster
 		}
 	}
@@ -692,7 +791,7 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	if !readJSONMax(w, r, &req, 256<<10) {
 		return
 	}
-	if !idRe.MatchString(req.ID) || (req.Kind != "album" && req.Kind != "selection") || !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil {
+	if !idRe.MatchString(req.ID) || (req.Kind != "album" && req.Kind != "selection" && req.Kind != "partner") || !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -721,6 +820,13 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	if n != 0 {
 		fail(w, 409, "already shared")
 		return
+	}
+	// one partner share per account: the library is shared once, with everyone it is shared with (§19)
+	if req.Kind == "partner" {
+		if tx.QueryRow(`SELECT COUNT(*) FROM shares WHERE owner_id=? AND kind='partner'`, u.ID).Scan(&n); n != 0 {
+			writeJSON(w, 409, map[string]string{"error": "your library is already shared", "code": "partner_exists"})
+			return
+		}
 	}
 	tx.QueryRow(`SELECT COUNT(*) FROM shares WHERE owner_id=?`, u.ID).Scan(&n)
 	if n >= maxSharesOwned {
@@ -827,7 +933,11 @@ func (a *App) stopSharing(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	a.linkSess.dropShare(sh.ID)
-	a.audit(u.Email, "stopped sharing an album", "", "")
+	if sh.Kind == "partner" {
+		a.audit(u.Email, "stopped sharing their library", "", "")
+	} else {
+		a.audit(u.Email, "stopped sharing an album", "", "")
+	}
 	a.pingPeople(people)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -870,7 +980,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if !ok {
 		return
 	}
-	if state != asOwner || sh.Kind != "album" {
+	if state != asOwner || (sh.Kind != "album" && sh.Kind != "partner") {
 		fail(w, 404, "not found")
 		return
 	}
@@ -899,7 +1009,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 409, "already a member")
 		return
 	}
-	if tx.QueryRow(`SELECT COUNT(*) FROM share_members WHERE share_id=?`, sh.ID).Scan(&n); n >= maxShareMembers {
+	if tx.QueryRow(`SELECT COUNT(*) FROM share_members WHERE share_id=?`, sh.ID).Scan(&n); n >= maxShareMembers || (sh.Kind == "partner" && n >= maxPartnerMembers) {
 		fail(w, 400, "too many members")
 		return
 	}
@@ -960,8 +1070,13 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		return
 	}
 	sent = true // counts every invitation sent, not only refused ones
-	a.notifyActor(req.UserID, noticeShareInvited, u.Email)
-	a.audit(u.Email, "shared an album with", email, "")
+	if sh.Kind == "partner" {
+		a.notifyActor(req.UserID, noticePartnerInvited, u.Email)
+		a.audit(u.Email, "shared their library with", email, "")
+	} else {
+		a.notifyActor(req.UserID, noticeShareInvited, u.Email)
+		a.audit(u.Email, "shared an album with", email, "")
+	}
 	a.pingPeople(people)
 	writeJSON(w, 201, map[string]bool{"ok": true})
 }
@@ -1344,7 +1459,8 @@ func (a *App) addShareItems(w http.ResponseWriter, r *http.Request, u *user, s *
 			fresh++
 		}
 	}
-	if inShare+fresh > maxShareItems || mine+fresh > maxShareRowsOwned {
+	// a partner share holds the whole library: only the account's cap on share rows bounds it (§19)
+	if (cur.Kind != "partner" && inShare+fresh > maxShareItems) || mine+fresh > maxShareRowsOwned {
 		fail(w, 400, "too many photos in shared albums")
 		return
 	}
@@ -1749,6 +1865,8 @@ type commitReq struct {
 	Links     map[string]string `json:"links"`
 	Roster    string            `json:"roster"`
 	RosterSig string            `json:"roster_sig"`
+	// the old epoch's comment key wrapped under the new one (comments.go); absent from apps before comments
+	PrevWrap *string `json:"prev_wrap"`
 }
 
 // rotateCommit swaps everything to the new epoch in one transaction: every row's wrap, every remaining member's grant,
@@ -1759,7 +1877,8 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if !readJSONMax(w, r, &req, 1<<20) {
 		return
 	}
-	if !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil || !idRe.MatchString(req.Rotation) {
+	if !nameOK(req.NameEnc) || checkLen(req.OwnerWrap, wrappedLen) != nil || !idRe.MatchString(req.Rotation) ||
+		(req.PrevWrap != nil && checkLen(*req.PrevWrap, wrappedLen) != nil) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -1864,6 +1983,13 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if err := saveRoster(tx, sh, ro, req.Roster, req.RosterSig); err != nil {
 		failRoster(w, err)
 		return
+	}
+	// the chain to the old epoch's comments: its comment key under the new epoch's (comments.go)
+	if req.PrevWrap != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO share_ckeys(share_id,epoch,wrap) VALUES (?,?,?)`, sh.ID, sh.Epoch, *req.PrevWrap); err != nil {
+			fail(w, 500, "server error")
+			return
+		}
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if err := tx.Commit(); err != nil {

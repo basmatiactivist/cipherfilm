@@ -76,9 +76,12 @@ test.describe.serial("passkeys", () => {
     await page.getByRole("button", { name: "Continue" }).click();
     await library(page);
 
+    // Account › Passkeys: one list; a new one is asked what it is for (the second step is the first choice)
     await openMenuItem(page, "Account");
-    await page.getByText("Two-step sign-in", { exact: true }).click();
-    await page.getByRole("button", { name: "Use a passkey…" }).click();
+    await page.locator("details.acc > summary").filter({ hasText: /^Passkeys/ }).click();
+    await page.getByRole("button", { name: "Add a passkey…" }).click();
+    await expect(page.getByLabel(/^Second step/)).toBeChecked();
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Name").fill("Test key");
     await page.getByLabel("Your password").fill(HEIDI_PW);
     // the browser's dialog opens right away (the virtual authenticator answers it), no second button
@@ -92,6 +95,8 @@ test.describe.serial("passkeys", () => {
     await page.getByRole("button", { name: "Done" }).click();
     await expect(page.locator(".passkeys li")).toHaveCount(1);
     await expect(page.locator(".passkeys li")).toContainText("Test key");
+    await expect(page.locator(".passkeys li")).toContainText("Second step after the password");
+    await expect(page.locator("details.acc > summary").filter({ hasText: /^Two-step sign-in/ })).toContainText("On", { timeout: 15_000 });
 
     const { credentials: made } = await auth.cdp.send("WebAuthn.getCredentials", { authenticatorId: auth.id });
     expect(made.length).toBe(1);
@@ -123,14 +128,15 @@ test.describe.serial("passkeys", () => {
     await library(page);
 
     await openMenuItem(page, "Account");
-    await page.getByText("Two-step sign-in", { exact: true }).click();
+    await page.locator("details.acc > summary").filter({ hasText: /^Passkeys/ }).click();
     await page.locator(".passkeys li").getByRole("button", { name: "Remove…" }).click();
     await expect(page.getByText(/your only second step/)).toBeVisible();
     await page.getByLabel("Your password").fill(HEIDI_PW);
     // this form's field: Change password (closed) asks for the second step with the same label
     await page.locator("#tf-code").fill(codes[1]);
     await page.getByRole("button", { name: "Remove", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Use a passkey…" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(".passkeys li")).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator("details.acc > summary").filter({ hasText: /^Two-step sign-in/ })).toContainText("Off", { timeout: 15_000 });
     await ctx.close();
 
     const again = await newPage(browser);

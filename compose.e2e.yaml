@@ -16,6 +16,9 @@ services:
       LISTEN_ADDR: ":8080"
       # the whole run signs in from one address (the proxy's), far more often than people behind one address do
       AUTH_PARAMS_PER_SOURCE: "5000"
+      # single sign-on against the test provider in the Playwright container, http://playwright:9400 (zzzzzzzzzzzzsso.spec.ts);
+      # SSO stays off until that spec turns it on in Admin
+      SSO_ALLOW_HTTP: "1"
   proxy:
     image: caddy:2.11.9-alpine
     command: caddy reverse-proxy --from cipherfilm.test --to app:8080 --internal-certs

@@ -23,11 +23,26 @@ export function dropRequests(): void {
   session = new AbortController();
 }
 
+/** Why another device signed this one out, as the server says (X-CF-Session-Reason, server/sessions.go). */
+export type RevokeReason = "" | "password" | "password_recovery_key" | "recovered";
+export const revokeReason = (h: string | null): RevokeReason =>
+  h === "password" || h === "password_recovery_key" || h === "recovered" ? h : "";
+
+/** What the sign-in screen says after another device signed this browser out, by the reason the server gave. */
+export function revokedText(why: RevokeReason): string {
+  const gone = "This browser was signed out and its copy of your library was deleted.";
+  if (why === "password_recovery_key") return `Your password was changed on another device, and a new recovery key replaced the old one. ${gone} If that wasn't you, tell your administrator right away.`;
+  if (why === "password") return `Your password was changed on another device. ${gone} If that wasn't you, tell your administrator right away.`;
+  if (why === "recovered") return `Your account was recovered with its recovery key on another device: it has a new password and a new recovery key. ${gone}`;
+  return "This browser was signed out from another device. Its copy of your library was deleted.";
+}
+
 /** A 401 on anything but sign-in means the session ended: the app returns to the sign-in screen. */
 const sessionEnded = (res: Response, path: string) => {
-  // signed out from another device (Account › Devices): this browser deletes what it keeps, as at sign-out
+  // signed out from another device (Account › Devices, a password change, a recovery): this browser deletes what it
+  // keeps, as at sign-out, and says why (detail: RevokeReason)
   if (res.status === 401 && res.headers.get("X-CF-Session") === "revoked" && !path.startsWith("/api/auth/")) {
-    window.dispatchEvent(new Event("cf-session-revoked"));
+    window.dispatchEvent(new CustomEvent<RevokeReason>("cf-session-revoked", { detail: revokeReason(res.headers.get("X-CF-Session-Reason")) }));
     return;
   }
   if (res.status === 401 && path.startsWith("/api/") && !path.startsWith("/api/auth/") && !path.startsWith("/api/setup") && path !== "/api/me" && !path.startsWith("/api/invites/")) {

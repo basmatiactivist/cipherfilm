@@ -31,7 +31,7 @@ export function startShake() {
     const p = session().phase;
     if (p !== "unlocked" && p !== "locked") return;
     clearImages();
-    clearOutbox();
+    clearOutbox(true);
     lock(true); // the unlock screen then waits for a tap: the phone may be in someone else's hand
     N.haptic();
     N.closeApp();

@@ -1,8 +1,8 @@
 // Safety around sharing on screen (docs/SHARING.md §17): Block and Report for the people one shares with, and the blocked list of Account › Sharing. The logic is safety.ts.
 import type { VNode } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { Icon } from "../icons";
 import { ErrorLine, KeepButton, useAction } from "../components";
+import type { MenuItem } from "../ctxmenu";
 import { block, isBlocked, loadStanding, MAX_REPORT_TEXT, onStanding, report, REPORT_REASONS, standingNow, unblock, type ReportReason } from "./safety";
 
 /** The account's blocked people, kept current. */
@@ -21,24 +21,23 @@ export interface AfterBlock { label: string; text: string; run: () => Promise<vo
 
 /** Report… and Block… for one person: the buttons (for the row's actions) and the confirmation or form that opens
  *  (for under the person's name). */
-export function usePersonSafety(p: { userId: string; email: string; shareId?: string; after?: AfterBlock; onBlocked?: () => void; setNote: (t: string) => void }): { buttons: VNode | null; panel: VNode | null } {
+export function usePersonSafety(p: { userId: string; email: string; shareId?: string; after?: AfterBlock; onBlocked?: () => void; setNote: (t: string) => void }): { items: MenuItem[]; blocked: boolean; panel: VNode | null } {
   useBlocked();
   const [open, setOpen] = useState<"block" | "report" | "after" | null>(null);
   const blocked = isBlocked(p.userId);
   const done = () => { setOpen(p.after ? "after" : null); p.onBlocked?.(); };
-  const buttons = open !== null ? null : (
-    <>
-      <button class="btn secondary small" onClick={() => setOpen("report")}><Icon name="flag" size={18} />Report…<span class="sr"> {p.email}</span></button>
-      {blocked ? <span class="pill disabled">Blocked</span> : <button class="btn secondary small" onClick={() => setOpen("block")}><Icon name="slash" size={18} />Block…<span class="sr"> {p.email}</span></button>}
-    </>
-  );
+  // Report and Block as menu entries: the rows keep them under "More" (the "Blocked" pill shows in the row)
+  const items: MenuItem[] = open !== null ? [] : [
+    { label: "Report…", icon: "flag", run: () => setOpen("report") },
+    ...(blocked ? [] : [{ label: "Block…", icon: "slash" as const, run: () => setOpen("block") }]),
+  ];
   const panel = open === "block" ? <BlockConfirm userId={p.userId} email={p.email} onDone={() => { p.setNote(`${p.email} is blocked.`); done(); }} onCancel={() => setOpen(null)} />
     : open === "report" ? <ReportForm userId={p.userId} email={p.email} shareId={p.shareId} blocked={blocked}
         onDone={(alsoBlocked) => { p.setNote(alsoBlocked ? `Sent to the administrators of this server. ${p.email} is blocked.` : "Sent to the administrators of this server."); if (alsoBlocked) done(); else setOpen(null); }}
         onCancel={() => setOpen(null)} />
     : open === "after" && p.after ? <AfterBlockOffer after={p.after} onClose={() => setOpen(null)} />
     : null;
-  return { buttons, panel };
+  return { items, blocked, panel };
 }
 
 const blockText = (email: string) =>
@@ -74,20 +73,22 @@ function AfterBlockOffer(p: { after: AfterBlock; onClose: () => void }) {
 
 /** The report: a reason, an optional note, and "also block". Only these, the two accounts and the album's id go to the
  *  server's administrators. */
-export function ReportForm(p: { userId: string; email: string; shareId?: string; blocked?: boolean; onDone: (alsoBlocked: boolean) => void; onCancel: () => void }) {
+export function ReportForm(p: { userId: string; email: string; shareId?: string; commentId?: string; blocked?: boolean; onDone: (alsoBlocked: boolean) => void; onCancel: () => void }) {
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [text, setText] = useState("");
   const [alsoBlock, setAlsoBlock] = useState(false);
   const { busy, error, run } = useAction();
-  const id = `report-${p.userId}`;
+  const id = `report-${p.commentId ?? p.userId}`;
   return (
     <form class="choice safetybox" aria-label={`Report ${p.email}`} onSubmit={(e) => { e.preventDefault(); if (!reason) return; run(async () => {
-      await report({ userId: p.userId, shareId: p.shareId, reason, text });
+      await report({ userId: p.userId, shareId: p.shareId, commentId: p.commentId, reason, text });
       if (alsoBlock) await block(p.userId);
       p.onDone(alsoBlock);
     }); }}>
-      <p><strong>Report {p.email}{p.shareId ? " and this album" : ""}</strong></p>
-      <p class="small">Your report goes to the administrators of this server: your e-mail, theirs, {p.shareId ? "this album, " : ""}the reason and your note. Photos stay encrypted; the administrators can't see them.</p>
+      <p><strong>Report {p.email}{p.commentId ? "'s comment" : p.shareId ? " and this album" : ""}</strong></p>
+      <p class="small">{p.commentId
+        ? "Your report goes to the administrators of this server: your e-mail, theirs, this album, which comment it is, the reason and your note. The comment stays encrypted; the administrators can't read it, so say in your note what it was about."
+        : `Your report goes to the administrators of this server: your e-mail, theirs, ${p.shareId ? "this album, " : ""}the reason and your note. Photos stay encrypted; the administrators can't see them.`}</p>
       <fieldset class="idle">
         <legend>Reason</legend>
         {REPORT_REASONS.map((r) => (

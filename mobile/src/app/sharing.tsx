@@ -8,7 +8,8 @@ import { Dialog, Field, Problem, useAppTheme } from "../ui";
 import { Icon } from "../icons";
 import { text } from "../tokens";
 import { busyIcon, Loading } from "../Loader";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
+import { ownPartnerShare } from "../shareLists";
 import { loadContacts, ownFingerprint, pinnedPeople, startContactsAgain, useContacts, type Person } from "../contacts";
 import type { ContactsDoc } from "@crypto/contacts";
 import { putKeyBack, sharingAllowed, useSigKeyState } from "../sigkey";
@@ -94,6 +95,18 @@ export default function Sharing() {
           </Text>
         </View>
         <Divider style={{ marginTop: 16 }} />
+        {/* the whole library, view only, with a few people of this server (app/partner.tsx) */}
+        {(() => {
+          const lib = ownPartnerShare(shares);
+          const n = lib ? lib.members.filter((m) => m.state !== "left").length : 0;
+          return (sharingAllowed(me) || lib) ? (
+            <List.Item title={t("Share your library")} description={lib ? tn(n, "Shared with {n} person", "Shared with {n} people") : t("Let someone on this server see your photos")}
+              left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="photos" color={th.colors.primary} /></View>}
+              right={() => <View style={{ justifyContent: "center" }}><Icon name="forward" color={th.colors.onSurfaceVariant} size={20} /></View>}
+              onPress={() => router.push("/partner")} />
+          ) : null;
+        })()}
+        <Divider />
         <List.Subheader>{t("People you share with")}</List.Subheader>
         {!people ? <Loading inline label={t("Loading…")} /> : !people.length
           ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("No one yet. People are added here the first time you share with them.")}</Text>

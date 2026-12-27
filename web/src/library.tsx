@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Fragment, type ComponentChildren } from "preact";
 import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
-import { Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile } from "./items";
-import { archived, mainGrid, splitLocked, type Folder } from "./edit/folders";
+import { byCapture, Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile, type UploadLink } from "./items";
+import { archived, holdsLocked, mainGrid, splitLocked, type Folder } from "./edit/folders";
+import { LIMITS, refusal, type CreateKind } from "./edit/create";
 import { LockedGate } from "./lockedgate";
 import { clearPlayer } from "./player";
 import { ApiError } from "./api";
 import { mem } from "./state";
 import { uploadQueue } from "./upqueue";
+import { livePairs } from "./motion/web";
 import { parse, removeChip, localDay } from "./search/parse";
 import { chipLabel, textHits } from "./search/combined";
 import { buildFacts, buildHay, findIn } from "./search/find";
@@ -20,10 +22,9 @@ import { downloadItems, downloadOriginal } from "./downloads";
 import { dropStored, forgetLocked, prefetchThumbs } from "./cache";
 import { Album, addToAlbum, createAlbum, deleteAlbum, loadAlbums, removeFromAlbum, renameAlbum } from "./albums";
 import { DRAG_TYPE, Mods, Timeline, Tile } from "./grid";
-import { ContextMenu, MenuItem } from "./ctxmenu";
+import { ContextMenu, MenuItem, MoreActions } from "./ctxmenu";
 import { ShortcutsHelp } from "./shortcuts";
 import { ReportDialog } from "./reportdialog";
-import type { LinkTarget } from "./share/links";
 import { Field, KeepButton, Submit, fmtGB, useAction } from "./components";
 import { Icon, IconName, Logo } from "./icons";
 import { checkSession, loadUsage } from "./auth";
@@ -36,15 +37,19 @@ import { lazy } from "./lazy";
 import { Loading } from "./loader";
 import { findMemories, todayKey, type Memory } from "./memories/memories";
 import { useMemoriesOn } from "./memories/setting";
-import { MemoriesRow } from "./memories/ui";
+import { MemoryRow } from "./memories/ui";
 import { loadReviews, useReviews, watched } from "./memories/reviews";
-import { ReviewsDialog, ReviewsRow } from "./memories/reviewsui";
+import { ReviewsDialog } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
-import { RecapPage, RecapRow, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
-import { AddDialog, addTargets, addToShared, Invitations, ShareAlbumButton, shareAlbumNow, SharedAlbum, SharedWithMe, ShareTargetDialog, SigKeyWarning, sharingOn, useShares } from "./share/ui";
-import { KeyRenewing, upkeep, type Share } from "./shares";
+import { RecapPage, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
+import { AddDialog, addTargets, addToShared, Invitations, shareAlbumNow, SharedAlbum, SharedWithMe, SigKeyWarning, sharingOn, useShares } from "./share/ui";
+import { KeyRenewing, loadShareItems, upkeep, type Share } from "./shares";
+import { catchUpPartner, hookPartner, onPartnerSaved, ownPartnerShare, partnerSharesWithMe } from "./partner";
+import { onPartnerTimeline, partnerInTimeline } from "./share/partnertimeline";
+import { keepable, saveToLibrary } from "./share/keep";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
+import { reloadComments } from "./comments";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
 const Lightbox = lazy(() => import("./lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -55,13 +60,20 @@ const MapPage = lazy(() => import("./map/ui").then((m) => m.MapPage));
 const Account = lazy(() => import("./screens").then((m) => m.Account));
 const Admin = lazy(() => import("./screens").then((m) => m.Admin));
 const Story = lazy(() => import("./memories/storyplayer").then((m) => m.Story), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
+const Slideshow = lazy(() => import("./slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
 const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.ReviewStory), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const Duplicates = lazy(() => import("./cleanup/ui").then((m) => m.Duplicates));
+const Creator = lazy(() => import("./edit/creator").then((m) => m.Creator), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 // share links (docs/SHARING.md section 4): the owner's dialog, for an album or the selection
-const LinksDialog = lazy(() => import("./share/links").then((m) => m.LinksDialog), () => null);
+// the one Share dialog: an album not shared yet (invite people, or links), or photos (a shared album, or a link)
+const ShareAlbumDialog = lazy(() => import("./share/sharedlg").then((m) => m.ShareAlbumDialog), () => null);
+const SharePhotosDialog = lazy(() => import("./share/sharedlg").then((m) => m.SharePhotosDialog), () => null);
 
 /** after: what happens once the file is in the library (an upload into a shared album adds it there; share/ui.tsx) */
-interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void> }
+interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void>;
+  /** a Live Photo (docs/MOTION.md): the photo's job uploads the MOV of the job `pair` with it; that job waits and is
+   *  marked done with it, or uploads on its own if that failed */
+  pair?: Job; pairedTo?: number }
 type View = { n: "timeline" } | { n: "favorites" } | { n: "archive" } | { n: "locked" } | { n: "albums" } | { n: "album"; id: string } | { n: "people" } | { n: "person"; key: string; cover?: string } | { n: "map" } | { n: "trash" } | { n: "trip"; key: string } | { n: "recap"; year: number } | { n: "shared"; id: string };
 type Page = View | { n: "account"; open?: string } | { n: "admin" } | { n: "duplicates" };
 
@@ -180,7 +192,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [announce, setAnnounce] = useState("");
   const avatarBtn = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [adminSection, setAdminSection] = useState<"users" | "reports" | "storage" | "defaults" | "server" | "activity">("users");
+  const [adminSection, setAdminSection] = useState<"users" | "reports" | "storage" | "defaults" | "server" | "activity" | "sso">("users");
   const [ctx, setCtx] = useState<{ x: number; y: number; kind: "item" | "album"; id: string } | null>(null);
   const [help, setHelp] = useState(false);
   const [report, setReport] = useState(false);
@@ -243,7 +255,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       if (what.has("contacts")) jobs.push(loadContacts(true).catch(() => {}).then(() => reloadShares()));
       else if (what.has("shares")) jobs.push(reloadShares());
       // blocks, changed on another device (safety.ts)
-      if (what.has("shares") && standingNow()) jobs.push(loadStanding().catch(() => {}));
+      if ((what.has("shares") || what.has("comments")) && standingNow()) jobs.push(loadStanding().catch(() => {}));
+      // comments and hearts in shared albums (comments.ts), also after a block (the server sends "comments" then)
+      if (what.has("comments") || what.has("shares") || what.has("contacts")) jobs.push(Promise.all(jobs).then(() => reloadComments()).catch(() => {}));
       await Promise.all(jobs);
     });
     const stop = startLive({ onChange: (what) => sync.ping(what), probe: checkSession }); // the same account and session, or back to sign-in
@@ -254,11 +268,15 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
   // browser back closes the lightbox
   useEffect(() => {
-    const onPop = () => setLb(null);
+    // back from a slideshow started in the viewer lands on the viewer's entry: the viewer stays
+    const onPop = () => { setShow(null); if (!history.state?.cfLb) setLb(null); };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const openLb = (i: number) => { history.pushState({ cfLb: true }, ""); setLb(i); };
+  // the slideshow (slideshow.tsx) over the page or the viewer; browser back ends it like Escape
+  const [show, setShow] = useState<{ list: Item[]; start?: string; locked: boolean; fromLb: boolean } | null>(null);
+  const startShow = (list: Item[], start?: string, fromLb = false) => { history.pushState({ cfShow: true }, ""); setShow({ list, start, locked: view.n === "locked", fromLb }); };
   const closeLb = () => { if (history.state?.cfLb) history.back(); else setLb(null); };
 
   const album = view.n === "album" ? albums.find((a) => a.id === view.id) : undefined;
@@ -277,6 +295,28 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const live = useMemo(() => new Set((items ?? []).filter((i) => !i.broken).map((i) => i.id)), [items]);
   const byId = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
   const people = usePeople(live);
+  // partner sharing (partner.ts, docs/SHARING.md §19): this account's shared library is kept in step by the unlocked
+  // session: after the upkeep, again when the library, the shares, the face groups or the settings change (debounced)
+  const [partnerRev, setPartnerRev] = useState(0);
+  useEffect(() => { hookPartner(); return onPartnerSaved(() => setPartnerRev((n) => n + 1)); }, []);
+  useEffect(() => {
+    if (!allItems || !shares || !ownPartnerShare(shares) || !albumsLoaded) return;
+    const t = setTimeout(() => { void catchUpPartner(allItems, { all: people.all, ready: people.ready }); }, 2000);
+    return () => clearTimeout(t);
+  }, [allItems, shares, people.all, people.ready, partnerRev, albumsLoaded]);
+  // the libraries others share with this account, in the timeline when chosen (share/partnertimeline.ts)
+  const [partnerOn, setPartnerOn] = useState(partnerInTimeline);
+  useEffect(() => onPartnerTimeline(() => setPartnerOn(partnerInTimeline())), []);
+  const [theirs, setTheirs] = useState<Item[]>([]);
+  const theirIds = useMemo(() => new Set(theirs.map((i) => i.id)), [theirs]);
+  useEffect(() => {
+    const list = partnerOn ? partnerSharesWithMe(shares).filter((x) => x.state === "joined" && !x.problem) : [];
+    if (!list.length) { setTheirs([]); return; }
+    let alive = true;
+    Promise.all(list.map((sh) => loadShareItems(sh).then((xs) => xs.filter((x) => !x.broken).map((x) => ({ ...x, theirs: sh.owner.email })), () => [] as Item[])))
+      .then((parts) => { if (alive) setTheirs(parts.flat()); });
+    return () => { alive = false; };
+  }, [partnerOn, shares]);
   // an unnamed group's key can change when the faces are grouped again: then it is found by its cover face
   const person = view.n === "person" ? people.all.find((g) => g.key === view.key) ?? people.all.find((g) => !!view.cover && g.faces.includes(view.cover)) : undefined;
   // trips and year recaps (memories/auto.tsx), with "On this day" under the Memories setting: worked out in this
@@ -287,6 +327,13 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [story, setStory] = useState<number | null>(null);
   useEffect(() => setStory(null), [page]);
   useEffect(() => { if (view.n === "albums" || view.n === "trip" || view.n === "recap" || story !== null) setTripsWanted(true); }, [view.n, story]);
+  // the newest trips are cards in the memories row too: the place file is read a moment after the timeline is shown
+  const hasItems = !!items?.length;
+  useEffect(() => {
+    if (tripsWanted || !memOn || view.n !== "timeline" || !hasItems) return;
+    const t = setTimeout(() => setTripsWanted(true), 1500);
+    return () => clearTimeout(t);
+  }, [tripsWanted, memOn, view.n, hasItems]);
   const trips = useTrips(items, memOn && tripsWanted);
   const trip = view.n === "trip" ? trips?.find((t) => t.key === view.key) : undefined;
   const recapPeople = useMemo<RecapPerson[]>(() => people.all.filter((g) => g.person?.name && !g.person.hidden).map((g) => ({ key: g.key, name: g.person!.name, items: g.items, cover: g.cover })), [people.all]);
@@ -313,7 +360,20 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     try {
       // progress at most 4 times a second: each update renders the upload list
       let shown = 0;
-      const id = await uploadFile(j.file, (done, total) => { const now = Date.now(); if (now - shown >= 250 || done >= total) { shown = now; patch(j.key, { done, total }); } }, j.stop);
+      const pair = j.pair && !j.pair.stop.cancelled ? j.pair : undefined;
+      const link: UploadLink = { pair: pair?.file };
+      if (pair) patch(pair.key, { state: "working" });
+      let id: string;
+      try {
+        id = await uploadFile(j.file, (done, total) => { const now = Date.now(); if (now - shown >= 250 || done >= total) { shown = now; patch(j.key, { done, total }); } }, j.stop, link);
+      } catch (e) {
+        // the photo didn't go up: its MOV waits for it (Try again takes both), unless the photo was cancelled
+        if (pair) { patch(pair.key, { state: "queued" }); if (e instanceof Cancelled) pump([{ ...pair, pairedTo: undefined }]); }
+        throw e;
+      }
+      // the MOV went up with its photo, or goes up on its own now, as an ordinary video
+      if (pair && link.pairDone) patch(pair.key, { state: "done", done: pair.file.size, total: pair.file.size });
+      else if (pair) { patch(pair.key, { state: "queued" }); pump([{ ...pair, pairedTo: undefined }]); }
       patch(j.key, { state: "done", done: j.file.size, total: j.file.size });
       if (j.after) await j.after(id).catch((e) => setError(msg(e))); // in the library either way
       // reloading the whole list after every file would grow quadratically on a big import: at most every 5 seconds
@@ -334,19 +394,31 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   /** Stops a file (at its next part), throws away what it sent, and drops it from the list. */
   const cancel = (keys: number[]) => {
     const drop = new Set(keys);
-    for (const j of jobsRef.current) if (drop.has(j.key)) { j.stop.cancelled = true; if (j.state === "error") discardUpload(j.file, j.owner); }
+    for (const j of jobsRef.current) if (drop.has(j.key)) {
+      j.stop.cancelled = true;
+      if (j.state === "error") discardUpload(j.file, j.owner);
+      // a photo's waiting Live Photo MOV goes up on its own then
+      if (j.state !== "working" && j.pair && !drop.has(j.pair.key)) pump([{ ...j.pair, pairedTo: undefined }]);
+    }
     setJobs((js) => js.filter((j) => !drop.has(j.key)));
   };
   const add = (files: FileList | File[], after?: (id: string) => Promise<void>) => {
     const fresh: Job[] = Array.from(files).map((file) => ({ key: nextKey.current++, owner: mem.me!.user.id, name: file.name, file, done: 0, total: file.size || 1, state: "queued", stop: { cancelled: false }, after }));
     setJobs((js) => [...js, ...fresh]);
-    pump(fresh);
+    // Live Photos chosen together go up as one (docs/MOTION.md): each MOV with its photo; reading what pairs them takes
+    // a moment, only for batches with both HEIC/JPEG photos and MOVs
+    livePairs(fresh.map((j) => j.file)).then((pairs) => {
+      for (const [p, v] of pairs) { fresh[p].pair = fresh[v]; fresh[v].pairedTo = fresh[p].key; }
+      if (pairs.length) setJobs((js) => js.map((j) => fresh.find((x) => x.key === j.key) ?? j));
+      pump(fresh.filter((j) => j.pairedTo === undefined));
+    }, () => pump(fresh));
   };
 
   const toggleOne = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   // click toggles in select mode; shift-click selects a range; ctrl/cmd-click adds one and starts select mode
   const pick = (id: string, m?: Mods) => {
-    const list = listed().map((i) => i.id);
+    if (theirIds.has(id)) return; // a partner's photo in the timeline: only opened, never selected (partner.ts)
+    const list = listed().filter((i) => !i.theirs).map((i) => i.id);
     setSelectMode(true);
     if (m?.range && lastSel.current && list.includes(lastSel.current) && list.includes(id)) {
       const a = list.indexOf(lastSel.current), b = list.indexOf(id);
@@ -360,8 +432,12 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
   const pickedItems = () => shown.filter((i) => selected.has(i.id));
   // the locked folder closes when it is left, and when this tab is hidden: its pictures (and a video's decrypted parts)
-  // leave memory, and the next visit asks for the password again
-  const closeLocked = () => { setLockedOpen(false); forgetLocked(); clearPlayer(); setLb(null); };
+  // leave memory, and the next visit asks for the password again; a collage or animation being made from its photos
+  // closes with it
+  const closeLocked = () => {
+    setLockedOpen(false); forgetLocked(); clearPlayer(); setLb(null); setShow(null);
+    setCreating((c) => (c && holdsLocked(c.items) ? null : c)); setCreateMenu(null);
+  };
   useEffect(() => { if (page.n !== "locked" && lockedOpen) closeLocked(); }, [page.n]);
   useEffect(() => {
     if (!lockedOpen) return;
@@ -380,7 +456,21 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [moving, setMoving] = useState("");
   // the selection bar's further actions (archive, locked folder): a menu, so the bar stays one row on a phone
   const [selMore, setSelMore] = useState<{ x: number; y: number } | null>(null);
-  const [linksFor, setLinksFor] = useState<LinkTarget | null>(null);
+  // a collage or animation from the selection (edit/creator.tsx): only photos that qualify, never from the trash
+  const [creating, setCreating] = useState<{ kind: CreateKind; items: Item[] } | null>(null);
+  const [createMenu, setCreateMenu] = useState<{ x: number; y: number } | null>(null);
+  const startCreate = (kind: CreateKind) => {
+    const list = pickedItems();
+    const why = refusal(list, kind);
+    const { min, max } = LIMITS[kind];
+    if (why === "unusable") setNote({ text: `Only photos can go into ${kind === "collage" ? "a collage" : "an animation"}. Videos, and items that couldn't be verified, can't.` });
+    else if (why) setNote({ text: `Choose ${min} to ${max} photos for ${kind === "collage" ? "a collage" : "an animation"}.` });
+    else setCreating({ kind, items: list });
+  };
+  const createItems: MenuItem[] = [
+    { label: "Make a collage…", icon: "collage", run: () => startCreate("collage") },
+    { label: "Make an animation…", icon: "video", run: () => startCreate("animation") },
+  ];
   const move = (ids: string[], to: Folder, undo = true) => guard(async () => {
     const list = ids.map((id) => allById.get(id)).filter((i): i is Item => !!i);
     if (!list.length) return;
@@ -434,19 +524,47 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     try { await addToAlbum(a.id, ids); await refreshAlbums(); endSelect(); setNote({ text: `Added ${ids.length} to “${a.name}”.` }); } catch (e) { setError(msg(e)); }
   };
   const addSelected = (a: Album) => addIdsToAlbum(a, [...selected]);
-  // Share from the viewer: one photo into a shared album (or an own album shared then), or by link
-  const [shareTarget, setShareTarget] = useState<Item | null>(null);
+  // Share from the viewer or the selection: the photos into a shared album (or an own album shared then), or by link
+  const [sharePhotos, setSharePhotos] = useState<Item[] | null>(null);
+  // Share on an own album not shared yet (a shared one has its Share dialog on its page): invite people, or links
+  const [shareAlbumFor, setShareAlbumFor] = useState<Album | null>(null);
+  // An album just shared: its people panel opens at once for the first invitation.
+  const [inviteNext, setInviteNext] = useState<string | null>(null);
+  // let go of once the person goes elsewhere (else the panel closing lets go of it, share/ui.tsx)
+  // (the album's own page counts as staying: it turns into the shared one once the shares list has it)
+  useEffect(() => { if (inviteNext && !((view.n === "shared" || view.n === "album") && view.id === inviteNext)) setInviteNext(null); }, [view]);
   const [shareOwn, setShareOwn] = useState<{ album: { id: string; name: string }; items: Item[] } | null>(null);
-  const shareOwnAlbum = async (a: { id: string; name: string }, it: Item) => {
-    setShareTarget(null);
+  const shareOwnAlbum = async (a: { id: string; name: string }, add: string[]) => {
+    setSharePhotos(null);
     try {
       const al = albums.find((x) => x.id === a.id);
-      if (!al?.itemIds.includes(it.id)) await addToAlbum(a.id, [it.id]);
+      const missing = add.filter((id) => !al?.itemIds.includes(id));
+      if (missing.length) await addToAlbum(a.id, missing);
       await refreshAlbums();
-      const ids = new Set([...(al?.itemIds ?? []), it.id]);
+      const ids = new Set([...(al?.itemIds ?? []), ...add]);
       setShareOwn({ album: a, items: (items ?? []).filter((i) => ids.has(i.id)) });
     } catch (e) { setError(msg(e)); }
   };
+  /** Share on an own album: a shared one opens its page with its Share dialog (people and links), one not shared yet
+   *  the Share dialog that invites people or makes a link. */
+  const shareAlbum = (al: Album) => {
+    if (ownShare(al.id)) { setInviteNext(al.id); go({ n: "shared", id: al.id }); return; }
+    // not before the library is loaded: sharing it (inviting, or its first link) adds the album's photos
+    if (!items) { setNote({ text: "Your library is still loading. Try again in a moment." }); return; }
+    setShareAlbumFor(al);
+  };
+  /** Invite people from the Share dialog of an album not shared yet: the album is shared first (the question about
+   *  places when it holds photos, as always), then its Share dialog opens on its page with the invitation form. */
+  const inviteToAlbum = (al: Album) => guard(async () => {
+    setShareAlbumFor(null);
+    if (!items) return;
+    const ids = new Set(al.itemIds);
+    const inAlbum = (items ?? []).filter((i) => ids.has(i.id));
+    if (inAlbum.length) { setShareOwn({ album: al, items: inAlbum }); return; }
+    const sh = await shareAlbumNow(al);
+    await refreshAlbums();
+    setInviteNext(sh.id); go({ n: "shared", id: sh.id });
+  });
   /** A suggested trip becomes an ordinary encrypted album, named like the trip. */
   const saveTrip = async () => {
     if (!trip) return;
@@ -544,7 +662,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   useEffect(() => { if (!uploading) setUnfinished(unfinishedUploads().filter((n) => !active.some((j) => j.name === n))); }, [uploading]);
   const empty = items && items.length === 0 && active.length === 0;
   const libraryView = page.n === "timeline" || page.n === "favorites" || page.n === "archive" || page.n === "locked" || page.n === "albums" || page.n === "album" || page.n === "people" || page.n === "person" || page.n === "map" || page.n === "trash" || page.n === "trip";
-  const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", reports: "Reports", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
+  const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", reports: "Reports", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity", sso: "Sign-in with SSO" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
   const pct = usage && !usage.unlimited && usage.quota_bytes ? Math.min(100, Math.round((usage.used_bytes / usage.quota_bytes) * 100)) : 0;
   const storeCard = usage && (
     <div class="storecard" role="img" aria-label={usage.unlimited ? `${fmtGB(usage.used_bytes)} used` : `${fmtGB(usage.used_bytes)} of ${fmtGB(usage.quota_bytes)} used`}>
@@ -629,7 +747,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     setTextFound(textHits(items ?? [], parsed.text, textOf));
   }, [parsed.text, items, people.all]);
   // the timeline leaves archived items out; a search finds them (edit/folders.ts)
-  const timelineAll = useMemo(() => match(q ? items ?? [] : mainGrid(items ?? [])), [items, q, showBroken, hay, ranked, parsed, facts]);
+  const timelineAll = useMemo(() => match(q ? items ?? [] : theirs.length ? [...mainGrid(items ?? []), ...theirs].sort(byCapture) : mainGrid(items ?? [])), [items, q, showBroken, hay, ranked, parsed, facts, theirs]);
   // the locked folder isn't searched (its items have no place in the search words): typing a search leaves it
   const shownAll = useMemo(() => (view.n === "locked" ? { items: shown, close: shown.length } : match(shown)), [shown, q, showBroken, hay, ranked, view.n, parsed, facts]);
   // the similar photos show when opened, or at once when nothing is a close match; the results and the similar photos
@@ -644,7 +762,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   /** A view's grid in a search: its results, then the photos the image model ranks below its close matches, behind a
    *  button, or at once with "No close matches" when nothing else is found. */
   const results = (list: Item[]) => {
-    const grid = (part: Item[]) => part.length > 0 && <Timeline items={part} flat={!!ranked} selectMode={selectMode} selected={selected} onToggle={pick} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "item", id })} dragIds={dragIds} onOpen={(id) => openLb(list.findIndex((i) => i.id === id))} />;
+    const grid = (part: Item[]) => part.length > 0 && <Timeline items={part} flat={!!ranked} selectMode={selectMode} selected={selected} onToggle={pick} onContext={(id, e) => { if (!theirIds.has(id)) setCtx({ x: e.clientX, y: e.clientY, kind: "item", id }); }} dragIds={dragIds} onOpen={(id) => openLb(list.findIndex((i) => i.id === id))} />;
     if (!ranked) return grid(list);
     const close = Math.min(cutAll.close, list.length), more = cutAll.items.length - cutAll.close;
     return (
@@ -708,7 +826,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   }, [lbList]);
   /** The photos on screen, in order: what select all, a range and the selection work on. */
   function listed() { return view.n === "trash" ? trashItemsShown : view.n === "album" || view.n === "person" || view.n === "favorites" || view.n === "trip" || view.n === "archive" || view.n === "locked" ? shownItems : view.n === "timeline" ? timelineItems : []; }
-  const selectAll = () => { setSelectMode(true); setSelected(new Set(listed().map((i) => i.id))); };
+  const selectAll = () => { setSelectMode(true); setSelected(new Set(listed().filter((i) => !i.theirs).map((i) => i.id))); };
 
   // what is selected must be what is on screen: narrowing the search or changing the view drops the rest
   const visibleIds = listed().map((i) => i.id).join(",");
@@ -759,7 +877,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       return [
         { label: "Open album", icon: "albums", run: () => go({ n: "album", id: al.id }) },
         ...(inAlbum.length ? [{ label: "Download as ZIP", icon: "download", run: () => zip(inAlbum, al.name) } as MenuItem] : []),
-        { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "album", album: { id: al.id, name: al.name }, items: inAlbum }) },
+        { label: "Share…", icon: "share", run: () => shareAlbum(al) },
       ];
     }
     const ids = selected.has(ctx.id) ? [...selected] : [ctx.id];
@@ -802,7 +920,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   keyRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-    if (lb !== null || help || ctx) return; // dialogs and menus handle their own keys
+    if (lb !== null || help || ctx || show) return; // dialogs (the slideshow too) and menus handle their own keys
     const k = e.key;
     if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "a" && libraryView && view.n !== "albums" && view.n !== "people") {
       e.preventDefault();
@@ -839,6 +957,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     <div class="actions">
       {(page.n === "timeline" ? items && items.length > 0 : page.n === "trash" ? trash && trash.length > 0 : (page.n === "album" || page.n === "person" || page.n === "favorites" || page.n === "trip" || page.n === "archive" || page.n === "locked") && shown.length > 0) && !selectMode && (
         <button class="btn secondary" aria-label="Select" onClick={() => setSelectMode(true)}><Icon name="select" /><span class="lbl">Select</span></button>
+      )}
+      {(page.n === "album" || page.n === "person" || page.n === "favorites" || page.n === "trip" || page.n === "archive" || page.n === "locked") && shownItems.length > 0 && !selectMode && (
+        <button class="btn secondary" aria-label="Slideshow" onClick={() => startShow(shownItems)}><Icon name="slideshow" /><span class="lbl">Slideshow</span></button>
       )}
       {(page.n === "album" || page.n === "person" || page.n === "favorites" || page.n === "archive" || page.n === "locked") && shownItems.length > 1 && !selectMode && (
         <button class="btn secondary" aria-label="Select all" onClick={selectAll}><Icon name="check" /><span class="lbl">Select all</span></button>
@@ -891,7 +1012,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             { key: "defaults", rank: 6, icon: "cloud", label: "Defaults", current: adminSection === "defaults", go: () => setAdminSection("defaults") },
             { key: "server", rank: 4, icon: "home", label: "Server", current: adminSection === "server", go: () => setAdminSection("server") },
             { key: "activity", rank: 3, icon: "restore", label: "Activity", current: adminSection === "activity", go: () => setAdminSection("activity") },
-            { key: "back", rank: 7, icon: "back", label: "Back to library", current: false, go: () => go({ n: "timeline" }), sep: true },
+            { key: "sso", rank: 7, icon: "key", label: "Sign-in with SSO", current: adminSection === "sso", go: () => setAdminSection("sso") },
+            { key: "back", rank: 8, icon: "back", label: "Back to library", current: false, go: () => go({ n: "timeline" }), sep: true },
           ] : ([
             { key: "timeline", rank: 1, icon: "photos", label: "Timeline", current: page.n === "timeline" || page.n === "recap", go: () => go({ n: "timeline" }) },
             { key: "favorites", rank: 4, icon: "heart", label: "Favorites", current: page.n === "favorites", go: () => go({ n: "favorites" }) },
@@ -973,9 +1095,10 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
                 <ModelConsent family={content.need} onYes={() => agreeModels(content.need!)} onLater={() => askLater(content.need!)} />
               )}
               {q && items && items.length > 0 && timelineItems.length === 0 && !content.status && <p class="small">Nothing matches “{searched.trim()}”. Search covers file names, dates (2023, March, 2019–2021), places, cameras, albums, people and text in photos{searchable ? ", and what's in them" : ""}.{!searchable && " To search by what's in photos (dog, beach), turn on search in the Android app."}</p>}
-              {!q && <MemoriesRow memories={memories} onOpen={openMemory} />}
-              {!q && memOn && items && reviews.doc && <ReviewsRow doc={reviews.doc} byId={byId} onOpen={playReview} onManage={() => setReviewMenu("list")} />}
-              {!q && memOn && items && <RecapRow items={items} onOpen={setStory} />}
+              {!q && memOn && items && (
+                <MemoryRow memories={memories} reviews={reviews.doc ? { doc: reviews.doc, byId } : null} trips={trips} items={items}
+                  onMemory={openMemory} onReview={playReview} onTrip={(key) => go({ n: "trip", key })} onYear={setStory} />
+              )}
               {items && items.length > 0 && albums.length > 0 && !selectMode && !q && <p class="small hint desktoponly">Tip: drag photos onto an album to file them.</p>}
               {results(timelineItems)}
             </>
@@ -1073,18 +1196,18 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
           {view.n === "shared" && !sharedNow && (shares === null ? <Loading label="Opening the album…" /> : <p>You're no longer in this album. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>)}
           {view.n === "shared" && sharedNow?.problem && (
-            <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Compare your safety code with them under Albums before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
+            <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Verify encryption with them under Account › Sharing before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
           )}
           {view.n === "shared" && sharedNow && !sharedNow.problem && sharedNow.state !== "invited" && (
             <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} locked={folders?.locked} album={albums.find((a) => a.id === sharedNow.id)} upload={(files, after) => add(files, after)}
+              invite={inviteNext === sharedNow.id} onInviteShown={() => setInviteNext(null)}
               onLeft={() => go({ n: "albums" })} onAlbumChanged={() => { refreshAlbums(); }} setNote={(text) => setNote({ text })} setError={setError} />
           )}
           {view.n === "album" && !album && !albumsLoaded && <Loading label="Opening the album…" />}
           {view.n === "album" && !album && albumsLoaded && <p>This album no longer exists. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>}
           {view.n === "album" && album && (
             <>
-              <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)} onLinks={() => setLinksFor({ kind: "album", album: { id: album.id, name: album.name }, items: shown })}
-                share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id }); }} />}
+              <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)} onShare={() => shareAlbum(album)}
                 onRename={(n) => setAlbums((x) => x.map((a) => (a.id === album.id ? { ...a, name: n } : a)))}
                 onDeleted={() => { setAlbums((x) => x.filter((a) => a.id !== album.id)); go({ n: "albums" }); }} setError={setError} />
               {!items ? <Loading label="Opening the album…" /> : shown.length === 0 ? (
@@ -1119,8 +1242,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           <button class="btn secondary small" aria-label="Done" onClick={endSelect}><Icon name="x" size={18} /><span class="lbl">Done</span><span class="lbls">Done</span></button>
           <span class="selcount" aria-live="polite">{selected.size}<span class="selword"> selected</span></span>
           {listed().length > 1 && !narrow && (selected.size < listed().length
-            ? <button class="btn secondary small selall" aria-label="Select all" onClick={selectAll}><Icon name="check" size={18} /><span class="lbl">Select all</span></button>
-            : <button class="btn secondary small selall" aria-label="Select none" onClick={() => setSelected(new Set())}><Icon name="x" size={18} /><span class="lbl">Select none</span></button>)}
+            ? <button class="btn secondary small selall" aria-label="Select all" onClick={selectAll}><Icon name="check" size={18} /><span class="lbl">Select all</span><span class="lbls">All</span></button>
+            : <button class="btn secondary small selall" aria-label="Select none" onClick={() => setSelected(new Set())}><Icon name="x" size={18} /><span class="lbl">Select none</span><span class="lbls">None</span></button>)}
           {view.n !== "trash" && view.n !== "locked" && (() => {
             const picked = pickedItems();
             const allFav = picked.length > 0 && picked.every((i) => i.favorite);
@@ -1133,7 +1256,10 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {view.n !== "trash" && view.n !== "locked" && <button class="btn secondary small" aria-label="More" aria-haspopup="menu" disabled={selected.size === 0 || !!moving}
             onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setSelMore({ x: r.left, y: r.top - 8 }); }}><Icon name="more" size={18} /><span class="lbl">More</span><span class="lbls">More</span></button>}
           {view.n === "locked" && <button class="btn small" aria-label="Move out of locked folder" disabled={selected.size === 0 || !!moving} onClick={() => move([...selected], "library")}><Icon name="lock" size={18} /><span class="lbl">Move out of locked folder</span><span class="lbls">Move out</span></button>}
+          {view.n === "locked" && <button class="btn secondary small" aria-label="Slideshow" disabled={selected.size === 0} onClick={() => startShow(listed().filter((i) => selected.has(i.id)))}><Icon name="slideshow" size={18} /><span class="lbl">Slideshow</span><span class="lbls">Show</span></button>}
           {view.n === "locked" && <button class="btn secondary small" aria-label="Download as ZIP" disabled={selected.size === 0} onClick={() => zip(pickedItems(), "Cipherfilm")}><Icon name="download" size={18} /><span class="lbl">Download</span><span class="lbls">ZIP</span></button>}
+          {view.n === "locked" && <button class="btn secondary small" aria-label="Make a collage or animation" aria-haspopup="menu" disabled={selected.size < 2}
+            onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setCreateMenu({ x: r.left, y: r.top - 8 }); }}><Icon name="collage" size={18} /><span class="lbl">Make…</span><span class="lbls">Make</span></button>}
           {view.n === "locked" && (confirmPurge === "selected" && selected.size > 0 ? (
             <span class="moremenu"><span class="small">Delete {selected.size} forever?</span><button class="btn danger small" onClick={() => deleteLocked([...selected])}>Delete forever</button><KeepButton label="Keep" onClick={() => setConfirmPurge(null)} /></span>
           ) : (
@@ -1156,11 +1282,24 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       {selMore && selectMode && libraryView && <ContextMenu x={selMore.x} y={selMore.y} title="More actions" onClose={() => setSelMore(null)} items={[
         view.n === "archive" ? { label: "Unarchive", icon: "archive", run: () => move([...selected], "library") } : { label: "Archive", icon: "archive", run: () => move([...selected], "archive") },
         { label: "Move to locked folder", icon: "lock", run: () => move([...selected], "locked") },
+        { label: "Slideshow", icon: "slideshow", run: () => startShow(listed().filter((i) => selected.has(i.id))) },
         // on a phone the bar has no room for Download as well: it is here then
         ...(narrow ? [{ label: "Download as ZIP", icon: "download", run: () => zip(pickedItems(), "Cipherfilm") } as MenuItem] : []),
-        { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "selection", items: pickedItems() }) },
+        { label: "Share…", icon: "share", run: () => setSharePhotos(pickedItems()) },
+        ...createItems,
       ]} />}
-      {linksFor && <LinksDialog target={linksFor} onClose={() => setLinksFor(null)} />}
+      {createMenu && selectMode && view.n === "locked" && <ContextMenu x={createMenu.x} y={createMenu.y} title="Make" onClose={() => setCreateMenu(null)} items={createItems} />}
+      {creating && <Creator kind={creating.kind} items={creating.items} onClose={() => setCreating(null)}
+        onCreated={async (_id, locked) => {
+          endSelect();
+          await refreshItems(); refreshUsage();
+          const what = creating.kind === "collage" ? "Collage" : "Animation";
+          setNote({ text: locked ? `${what} added to the locked folder.` : `${what} added to your library.` });
+        }} />}
+      {shareAlbumFor && (
+        <ShareAlbumDialog album={{ id: shareAlbumFor.id, name: shareAlbumFor.name }} items={(items ?? []).filter((i) => shareAlbumFor.itemIds.includes(i.id))}
+          onInvite={() => inviteToAlbum(shareAlbumFor)} onClose={() => setShareAlbumFor(null)} />
+      )}
       {ctx && libraryView && <ContextMenu x={ctx.x} y={ctx.y} title={ctx.kind === "album" ? "Album actions" : "Photo actions"} items={ctxItems()} onClose={() => setCtx(null)} />}
       {addShared && (
         <AddDialog share={addShared.share} items={addShared.items} onClose={() => setAddShared(null)}
@@ -1172,17 +1311,20 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             }
             await refreshAlbums(); endSelect(); setAddShared(null); setNote({ text: n ? `Added ${n} to “${addShared.share.name}”.` : "Nothing was added." }); }} />
       )}
-      {shareTarget && (
-        <ShareTargetDialog shares={shares} albums={albums} onClose={() => setShareTarget(null)}
-          onShared={(sh) => { const it = shareTarget; setShareTarget(null); toShared(sh, [it.id]); }}
-          onAlbum={(a) => void shareOwnAlbum(a, shareTarget)} />
+      {sharePhotos && (
+        <SharePhotosDialog items={sharePhotos} shares={shares}
+          // only where there is somewhere to add them: a shared album that takes them, or an own album to share
+          albums={sharingOn() && (addTargets(shares).length || albums.some((a) => !ownShare(a.id))) ? albums : false}
+          onClose={() => setSharePhotos(null)}
+          onShared={(sh) => { const list = sharePhotos; setSharePhotos(null); toShared(sh, list.map((i) => i.id)); }}
+          onAlbum={(a) => void shareOwnAlbum(a, sharePhotos.map((i) => i.id))} />
       )}
       {shareOwn && (
         <AddDialog share={{ id: shareOwn.album.id, name: shareOwn.album.name } as Share} items={shareOwn.items} sharing onClose={() => setShareOwn(null)}
           onDone={async ({ plan, places }) => {
             const sh = await shareAlbumNow(shareOwn.album, plan, places);
             setShareOwn(null); closeLb(); await refreshAlbums();
-            setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id });
+            setInviteNext(sh.id); go({ n: "shared", id: sh.id });
           }} />
       )}
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
@@ -1207,16 +1349,22 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onFavorite={view.n === "trash" || view.n === "locked" ? undefined : (it) => favorite([it.id], !it.favorite)}
           onMap={view.n === "locked" ? undefined : () => { closeLb(); go({ n: "map" }); }}
           people={view.n === "locked" ? undefined : people}
-          share={view.n === "trash" || view.n === "locked" || !sharingOn() ? undefined : {
-            link: (it) => setLinksFor({ kind: "selection", items: [it] }),
-            // only where there is somewhere to add it: a shared album that takes it, or an own album to share
-            album: addTargets(shares).length || albums.some((a) => !ownShare(a.id)) ? (it) => setShareTarget(it) : undefined,
-          }}
+          onSlideshow={view.n === "trash" ? undefined : (i) => startShow(lbList, lbList[i]?.id, true)}
+          onShare={view.n === "trash" || view.n === "locked" || !sharingOn() ? undefined : (it) => setSharePhotos([it])}
           action={view.n === "locked"
             ? { label: "Move out of locked folder", icon: "lock", run: async (it) => { await move([it.id], "library"); closeLb(); } }
             : view.n === "trash"
             ? { label: "Restore", run: async (it) => { await restore([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }
-            : { label: "Move to trash", run: async (it) => { await moveToTrash([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }} />
+            : { label: "Move to trash", run: async (it) => { await moveToTrash([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }}
+          canAct={(it) => !it.theirs}
+          keep={theirs.length ? { can: (it) => !!it.theirs && !!mem.me && keepable(it, mem.me.user.id), run: async (it) => { await saveToLibrary(it); setNote({ text: "Saved to your library." }); await refreshItems(); } } : undefined} />
+      )}
+      {show && libraryView && (
+        <Slideshow items={show.list} start={show.start} locked={show.locked} onClose={(last) => {
+          // started in the viewer: it comes back on the photo the show ended on
+          if (show.fromLb && last && lb !== null) { const i = lbList.findIndex((x) => x.id === last); if (i >= 0) setLb(i); }
+          if (history.state?.cfShow) history.back(); else setShow(null);
+        }} />
       )}
     </div>
   );
@@ -1339,7 +1487,7 @@ function AlbumList(p: { shared: (id: string) => boolean; onContext: (id: string,
   return (
     <div>
       {p.albums.length === 0 ? (
-        <section class="panel empty"><span class="emptyicon"><Icon name="albums" size={32} /></span><h2>No albums yet</h2><p>Album names are encrypted too. A photo can be in many albums.</p></section>
+        <section class="panel empty fit"><span class="emptyicon"><Icon name="albums" size={32} /></span><h2>No albums yet</h2><p>Album names are encrypted too. A photo can be in many albums.</p></section>
       ) : (
         <ul class="albums" aria-label="Albums">
           {p.albums.map((a) => {
@@ -1377,7 +1525,7 @@ function AlbumPicker(p: { albums: Album[]; others: Share[]; onOther: (s: Share) 
   );
 }
 
-function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onLinks: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void; share?: any }) {
+function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onShare: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(p.album.name);
   const [confirm, setConfirm] = useState(false);
@@ -1393,11 +1541,12 @@ function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onLink
       ) : (
         <>
           <div class="row">
-            <button class="btn secondary small" onClick={() => setEditing(true)}><Icon name="edit" size={18} />Rename</button>
-            {p.share}
+            <button class="btn secondary small" onClick={p.onShare}><Icon name="share" size={18} />Share…</button>
             {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
-            <button class="btn secondary small" onClick={p.onLinks}><Icon name="link" size={18} />Share by link…</button>
-            <button class="btn secondary small" onClick={() => setConfirm(true)}><Icon name="trash" size={18} />Delete album…</button>
+            <MoreActions label="More album actions" items={[
+              { label: "Rename", icon: "edit", run: () => setEditing(true) },
+              { label: "Delete album…", icon: "trash", danger: true, run: () => setConfirm(true) },
+            ]} />
           </div>
         </>
       )}

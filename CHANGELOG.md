@@ -7,6 +7,114 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-27
+
+**Update the phones with the server:** comments, partner sharing, single sign-on, motion photos, the one Passkeys page
+and Save to my library need the server and the Android app at 2.18.0. Older apps keep working for photos and sharing;
+they don't show the new features. The stronger password hash is applied at the next sign-in with the password.
+
+### Added
+- Android: change your password under Account › Change password. Like on the web, it gives you a new recovery key,
+  shown first with Copy and Share; once you save, the old recovery key stops working (docs/CRYPTO.md).
+- Devices signed out by a password change or an account recovery elsewhere now say so ("Your password was changed on
+  another device, and a new recovery key replaced the old one") instead of only "signed out from another device".
+- Make a collage or an animation from selected photos, on the web and Android: a collage of 2 to 9 photos (grid or
+  one big photo, move, zoom and swap them, thin gaps or none), or a short looping video of 2 to 30 photos. It is made on
+  the device and added as a new photo or video with the date of the newest one; the photos stay as they are.
+- Slideshow on the web and Android: from the viewer, an album, a trip, a memory and a selection; full screen, a
+  crossfade (a cut with reduced motion), 3, 5 or 10 seconds a photo, shuffle, videos played to their end with a sound
+  switch. Android keeps the screen on while it plays. On the web, a "Show on a TV" note explains the browser's own Cast
+  or Present menu.
+- Motion photos and Live Photos: Android motion photos and iPhone Live Photos (photo and MOV uploaded together on the
+  web, from Android or with `cipherfilm import`) show "Live" and play once when opened (Account settings can turn
+  that off; nothing plays with reduced motion); hover or Live on the web, press and hold on Android plays them again.
+  The moving part is its own encrypted item, hidden next to its photo and trashed, restored, deleted and shared with
+  it, never with a place you didn't include. Older Android apps show it as a separate short video (docs/MOTION.md).
+- Comments and hearts in shared albums, on the web and Android: everyone in the album can give a photo or video a
+  heart and comment on it or on the album, with a count of new comments. Comments are end-to-end encrypted and signed
+  by their author; one that doesn't check out shows as "couldn't be verified". Authors delete their own, the owner any;
+  blocked people's comments are hidden, and a comment can be reported. Needs the server and the apps of this version.
+- Share your library with a partner, on the web and Android: Account › Sharing › Share your library shares your whole
+  library, or photos from a date on, or only photos of people you named (from the faces found on your devices), with
+  or without places, with up to five people on the same server. Inviting works like a shared album (look up, Verify
+  encryption, invite); they can view and download, never add, change or share further, and it doesn't count toward
+  their storage. Your unlocked devices keep it in step in small, resumable passes: new photos are added, photos you
+  delete, move to the archive or the locked folder leave (archived photos are never shared), and turning places off
+  removes them from what is shared. Photos from the phone's background backup are added the next time you open
+  Cipherfilm with your password, on the web or the phone. Removing someone gives the share a new key; stopping ends
+  it for everyone. Members see it under Shared with me as "<e-mail>'s library", or on the web merged into their
+  timeline (Show in my timeline, marked as theirs). The server learns that a share is a library share and how its
+  size changes (docs/SHARING.md §19, docs/THREAT_MODEL.md).
+- Save to my library: a member of a shared album or library can save a copy of a photo or video, or all of them, into
+  their own library (a real copy under their own keys, with the shared capture date, and the place only if it was
+  shared). Downloading the originals of a shared album, one or as a ZIP, works as before.
+- `cipherfilm export --shared` exports the albums and libraries others share with you, read-only, into a folder per
+  album under `Shared/`, checked like the apps check them (docs/TOOLS.md).
+- **Single sign-on (OpenID Connect).** Sign in with your identity provider on the web and Android; its groups decide
+  who may use the server, who may create an account without an invite and, optionally, who is an administrator. The
+  password still unlocks the library: neither the identity provider nor the server can open it. Optional or required,
+  set up under Admin › Sign-in with SSO or with `SSO_*` settings in `.env`; `cipherfilm sso-unlink` and `sso-off` on the
+  server as the way back in ([docs/SSO.md](docs/SSO.md)).
+
+### Changed
+- Stronger password protection: new passwords, password changes, recoveries and new share link passwords now use
+  Argon2id with 128 MiB (was 64 MiB), and existing accounts are raised to it at their next sign-in with the password.
+  Signing in takes a little longer on a phone. A device short of memory says so plainly and signs in
+  without the raise (docs/CRYPTO.md §2).
+- Android: simpler and the same everywhere. Add to album also adds to shared albums (asked first: Cancel leaves
+  everything as it was), Share is a copy or a link in the viewer and the selection, an owner's shared album has one
+  screen, and its Share goes straight to inviting or making a link. One Passkeys page in Account (each passkey for
+  signing in, as a second step, or both). Uploads no longer end in the delete prompt (Remove from phone is a button),
+  Free up space confirms once, rarer actions are under More, shorter texts. Admin shows free disk space under Storage.
+- Web: one Share… per album, in the viewer and for a selection, with both ways in one dialog: invite people or add to a
+  shared album, or make a link. A shared album's people and links are in the same dialog.
+- Web: one Passkeys page under Account instead of Sign in with passkey and the passkeys under Two-step sign-in. Each
+  passkey says whether it signs you in, is your second step, or both; adding one asks what it is for. Admin shows the
+  disk's free space under Storage only.
+- Memories are one row of large cards at the top of the library (web and Android): On this day ("1 year ago"), your
+  reviews, the newest trips and year recaps ("2025 in review"), scrolled sideways; the timeline starts right under it.
+  Custom reviews are managed in Account › Memories.
+- Web: simpler sharing. Sharing an album goes straight on to inviting, and Verify encryption opens in its own dialog.
+  In People every person's buttons sit under their name: Verify, the role menu (the role is no longer shown twice)
+  and More with Remove, Report and Block; an invitation keeps Report and Block under More too.
+- Web: an album's rarer actions are under More in its head: Rename and Delete album; for a shared album also Stop
+  sharing, or Leave and Report for a member.
+- Web: shorter explanations for places and original files (adding to a shared album, making a link), links, memories,
+  custom reviews, duplicates and the sharing fingerprint.
+
+### Fixed
+- Web layout: buttons no longer sit on the text above them (share dialogs, Make link, Account, Reset your password);
+  links inside a sentence no longer spread its lines apart; a long album name no longer pushes "Add to shared album"
+  sideways on phones; the selection bar stays one row on tablets, with readable album buttons on phones; long dialogs
+  keep their title in view; Report a problem and Custom reviews open as sheets on phones; the server facts stack on
+  phones; "Show on the map" lines up with the details; a long file name no longer wraps in the editor's title.
+- A "password used" notice that appears a while after a newer notice was read now counts as unread on the bell, on
+  the web and Android.
+- Android: a photo whose name starts with spaces and dots is shared and saved under a proper file name.
+
+### Security
+- Cipherfilm's post-quantum encryption (X-Wing) is now checked against the official test vectors of the
+  X-Wing specification (draft-connolly-cfrg-xwing-kem-11) on the web, Android and the command-line tools; it matches.
+- Single sign-on: many addresses, or one account of the identity provider from many addresses, can no longer fill
+  the server's store of sign-ins under way and keep other people from signing in with single sign-on.
+- Single sign-on: changing the allowed or admin groups (or other SSO settings) in Admin, or removing an account's
+  link, now also ends the single sign-ons under way, so none of them can still sign in or make an administrator.
+- Single sign-on: when "SSO counts as the second step" is on, such a sign-in no longer strengthens the password hash
+  of an account with two-step sign-in, which would store a new password proof without the account's own second step.
+- Restoring a backup (after-restore) now keeps single sign-on links and settings as they were before it, and each
+  account's pinned keys and shared-library settings, so a restore can't bring back a removed link or older sharing
+  choices.
+- Web upload: a photo's place is read from the whole file (it was missed when the EXIF came after a large first
+  part), and on the web and Android a photo with more than one EXIF block counts as one that may hold a place, so a
+  share without places gives only its preview.
+- Motion photos: a photo and its video of which only one is in the locked folder are no longer linked, so adding the
+  photo to a shared album never takes the locked video along.
+- Web: a collage or animation being made from photos in the locked folder closes when the folder closes.
+- `cipherfilm export --shared` checks each owner against your account's own pinned keys, as the apps do, instead of
+  trusting a new export folder's first sight.
+- The command-line tools and web downloads treat names like "NUL .jpg" as the Windows device names they are.
+- Updates of the single sign-on libraries (go-oidc, go-jose, x/oauth2) no longer merge by themselves.
+
 ## [2.17.0] - 2026-12-27
 
 **Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at

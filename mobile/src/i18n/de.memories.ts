@@ -85,4 +85,14 @@ export const deMemories: Record<string, string> = {
   "A review is ready": "Ein Rückblick ist bereit",
   "{n} reviews are ready": "{n} Rückblicke sind bereit",
   "Tap to watch.": "Zum Ansehen tippen.",
+  // the slideshow (app/slideshow.tsx, slideshowStart.ts)
+  "Slideshow": "Diashow",
+  "Close slideshow": "Diashow beenden",
+  "Nothing to show here: a slideshow shows photos and videos.": "Hier gibt es nichts zu zeigen: Eine Diashow zeigt Fotos und Videos.",
+  "Paused": "Angehalten",
+  "Seconds per photo": "Sekunden pro Foto",
+  "{n} seconds": "{n} Sekunden",
+  "{n} s": "{n} s",
+  "Shuffle": "Zufällige Reihenfolge",
+  "Video sound": "Ton der Videos",
 };

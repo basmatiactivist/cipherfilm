@@ -55,33 +55,92 @@ function holdsMark(b: Uint8Array): boolean {
   return false;
 }
 
-/** Looks for an XMP packet in a file fed to it in order, in pieces of any size (a marker across two pieces is found). */
+// Both readers read one EXIF block: exifr the first it comes across (a JPEG's first APP1 "Exif" segment, a HEIF's
+// first "Exif" item), Android's reader the main image's. A file can hold more: a second APP1 segment some tools write,
+// or the EXIF of a further image after the first (a multi-picture file's, a depth map's), and a place in one of those
+// isn't read. So a file is noted as read only with at most one EXIF block anywhere in it. Counted by their headers,
+// wherever they are (exifr too finds a segment by its marker, not by walking the file's structure):
+// JPEG: FF E1, two length bytes, "Exif\0\0". HEIF: an item info entry (infe) of version 2 (16-bit item id) or 3
+// (32-bit), then the protection index (2 bytes), then the item type "Exif".
+const EXIF = Uint8Array.from("Exif\0\0", (c) => c.charCodeAt(0));
+const INFE = Uint8Array.from("infe", (c) => c.charCodeAt(0));
+const EXIF_TYPE = EXIF.subarray(0, 4);
+const EXIF_OVERLAP = 18; // the longest header above (infe version 3: 4 + 4 + 4 + 2 + 4) less one
+
+const at = (b: Uint8Array, p: number, m: Uint8Array) => {
+  if (p < 0 || p + m.length > b.length) return false;
+  for (let k = 0; k < m.length; k++) if (b[p + k] !== m[k]) return false;
+  return true;
+};
+
+/** The EXIF block headers that start at p in b (0 or 1), and the bytes the header there needs. */
+function exifHeaderAt(b: Uint8Array, p: number): { n: number; len: number } {
+  if (b[p] === 0xff && b[p + 1] === 0xe1 && at(b, p + 4, EXIF)) return { n: 1, len: 10 };
+  if (b[p] === 0x69 && at(b, p, INFE)) {
+    if (b[p + 4] === 2 && at(b, p + 12, EXIF_TYPE)) return { n: 1, len: 16 };
+    if (b[p + 4] === 3 && at(b, p + 14, EXIF_TYPE)) return { n: 1, len: 18 };
+  }
+  return { n: 0, len: 0 };
+}
+
+/** Looks through a file fed to it in order, in pieces of any size (a marker across two pieces is found): for an XMP
+ *  packet (`found`), and how many EXIF blocks it holds (`exifBlocks`). */
 export class XmpScan {
   private tail = new Uint8Array(0);
   found = false;
+  exifBlocks = 0;
   push(chunk: Uint8Array): void {
     if (this.found || chunk.length === 0) return;
     const b = new Uint8Array(this.tail.length + chunk.length);
     b.set(this.tail);
     b.set(chunk, this.tail.length);
     if (holdsMark(b)) { this.found = true; this.tail = new Uint8Array(0); return; }
-    this.tail = b.slice(Math.max(0, b.length - XMP_OVERLAP));
+    // a header wholly inside the tail was counted with the piece before; one that reaches into this piece wasn't
+    for (const first of [0xff, 0x69]) {
+      for (let p = b.indexOf(first); p !== -1; p = b.indexOf(first, p + 1)) {
+        const h = exifHeaderAt(b, p);
+        if (h.n && p + h.len > this.tail.length) this.exifBlocks += h.n;
+      }
+    }
+    this.tail = b.slice(Math.max(0, b.length - Math.max(XMP_OVERLAP, EXIF_OVERLAP)));
   }
 }
 
 /** Files up to this size are looked through for XMP at upload on the web; a larger one counts as holding some. */
 export const XMP_SCAN_MAX = 256 * 1024 * 1024;
 
-/** Whether the file may hold an XMP packet: one is found anywhere in it, or it is too large to look through. */
-export async function mayHoldXmp(size: number, read: (offset: number, length: number) => Promise<Uint8Array>, piece = 4 << 20): Promise<boolean> {
-  if (size > XMP_SCAN_MAX) return true;
+/** Looks through the whole file (scanFile): whether it may hold an XMP packet (one is found anywhere in it, or it is
+ *  too large or short to look through), and how many EXIF blocks it holds. */
+export async function scanFile(size: number, read: (offset: number, length: number) => Promise<Uint8Array>, piece = 4 << 20): Promise<{ xmp: boolean; exifBlocks: number }> {
+  if (size > XMP_SCAN_MAX) return { xmp: true, exifBlocks: 0 };
   const scan = new XmpScan();
-  for (let at = 0; at < size && !scan.found; at += piece) {
-    const b = await read(at, Math.min(piece, size - at));
-    if (b.length === 0) return true; // shorter than it said: not known
+  for (let p = 0; p < size && !scan.found; p += piece) {
+    const b = await read(p, Math.min(piece, size - p));
+    if (b.length === 0) return { xmp: true, exifBlocks: scan.exifBlocks }; // shorter than it said: not known
     scan.push(b);
   }
-  return scan.found;
+  return { xmp: scan.found, exifBlocks: scan.exifBlocks };
+}
+
+/** Whether the file may hold an XMP packet: one is found anywhere in it, or it is too large to look through. */
+export async function mayHoldXmp(size: number, read: (offset: number, length: number) => Promise<Uint8Array>, piece = 4 << 20): Promise<boolean> {
+  return (await scanFile(size, read, piece)).xmp;
+}
+
+/** The place in an EXIF reader's GPS tags (degrees, minutes, seconds, or a single value; S and W count negative), or
+ *  undefined when they don't give one. */
+export function gpsFromTags(x: { GPSLatitude?: unknown; GPSLatitudeRef?: unknown; GPSLongitude?: unknown; GPSLongitudeRef?: unknown } | null | undefined): { lat: number; lon: number } | undefined {
+  const deg = (v: unknown): number | undefined => {
+    const a = Array.isArray(v) || ArrayBuffer.isView(v) ? Array.from(v as ArrayLike<number>) : [v];
+    if (a.length < 1 || a.length > 3 || !a.every((n) => typeof n === "number" && Number.isFinite(n))) return undefined;
+    const [d, m = 0, s = 0] = a as number[];
+    return d + m / 60 + s / 3600;
+  };
+  const lat = deg(x?.GPSLatitude), lon = deg(x?.GPSLongitude);
+  if (lat === undefined || lon === undefined) return undefined;
+  const ref = (r: unknown) => (typeof r === "string" ? r.trim().toUpperCase() : "");
+  const out = { lat: ref(x?.GPSLatitudeRef) === "S" ? -lat : lat, lon: ref(x?.GPSLongitudeRef) === "W" ? -lon : lon };
+  return Math.abs(out.lat) <= 90 && Math.abs(out.lon) <= 180 ? out : undefined;
 }
 
 /**

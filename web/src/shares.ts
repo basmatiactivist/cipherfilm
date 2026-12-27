@@ -16,6 +16,7 @@ import {
   wrapOwnShareKey, wrapShareItemKey, type Role, type Roster, type RosterLink, type RosterMember, type ShareKind,
 } from "./crypto/share";
 import { FP_LEN, sign, SIGN_LABEL } from "./crypto/sign";
+import { commentKey, wrapPrevCommentKey } from "./crypto/comment";
 import { kemKeyPair } from "./crypto/sealed";
 import { segmentCount } from "./crypto/file";
 import { metaDigest, metaVersion } from "./crypto/metaVersion";
@@ -24,7 +25,9 @@ import { expired, keyDue, markedDue, parseDueMarks, type DueMarks } from "./cryp
 import type { Identity, PublicKeys } from "./crypto/contacts";
 import { checkIdentityNow, deviceName, ensureContacts, forgetDeviceContacts, loadContacts, noteRosterSeqsInContacts, notedRosterSeq, pinContact } from "./contacts";
 import { ownSigning } from "./sigkey";
-import { byCapture, inBatches, isItemId, metaWritten, wellFormed, writable, type Item } from "./items";
+import { byCapture, inBatches, isItemId, linkParts, metaWritten, motionPart, wellFormed, writable, type Item } from "./items";
+import { linkMotion, motionGoesAlong } from "./motion/link";
+import { editedInFile } from "./crypto/share";
 import { kindOfMeta, type ItemMeta } from "./media";
 import { mem } from "./state";
 import { ListSync, type Page } from "./sync";
@@ -190,7 +193,7 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
   const pins: Identity[] = [];
   let ownerSig: Uint8Array;
   let ownerId: Identity | null = null, ownerCompared = false;
-  if (raw.kind !== "album" && raw.kind !== "selection") throw new RosterError("format");
+  if (raw.kind !== "album" && raw.kind !== "selection" && raw.kind !== "partner") throw new RosterError("format");
   if (raw.state === "owner") {
     if (raw.owner.user_id !== ctx.self) throw new RosterError("mismatch");
     ownerSig = own.keys.pk; // never the server's copy of it
@@ -238,7 +241,7 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
     due = d.due;
   }
   const share: Share = {
-    id: raw.id, kind: raw.kind, state: raw.state, role: roleName(view.role), canAdd: !!raw.can_add && view.role !== ROLE.view,
+    id: raw.id, kind: raw.kind, state: raw.state, role: roleName(view.role), canAdd: !!raw.can_add && view.role !== ROLE.view && raw.kind !== "partner" /* a shared library is filled by the owner's devices (partner.ts) */,
     frozen: !!raw.frozen, epoch: raw.epoch, nextEpoch: raw.next_epoch ?? null, needsRotation: !!raw.needs_rotation, keyDue: due, seq: raw.seq,
     itemCount: raw.item_count, createdAt: raw.created_at, name, members, links: raw.links ?? [], unsigned: view.unsigned, raw, roster: view.roster,
     owner: { userId: raw.owner.user_id, email: raw.state === "owner" ? ctx.selfEmail : ownerId?.email ?? raw.owner.email, id: ownerId, compared: ownerCompared },
@@ -352,8 +355,14 @@ function decryptRows(s: Sodium, share: Share, key: Uint8Array, known: Map<string
   });
 }
 
-/** The share's photos (owner and joined members), newest capture first; only what changed is fetched after the first. */
+/** The share's photos as shown (owner and joined members), newest capture first: a motion photo's linked video is
+ *  left out and kept for its photo (docs/MOTION.md). */
 export async function loadShareItems(share: Share): Promise<Item[]> {
+  return linkParts(await loadShareRows(share)).shown;
+}
+
+/** Every row of the share, linked videos too; only what changed is fetched after the first load. */
+async function loadShareRows(share: Share): Promise<Item[]> {
   if (share.state === "invited" || share.problem) return [];
   const s = await getSodium();
   keyOf(share);
@@ -675,9 +684,13 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
       return { ...entry, keyHash: hash32(s, w) };
     });
     const roster = nextRoster(share, { epoch: next, nameEnc, members, links: rlinks }, s);
+    // the comments written so far stay readable: the old epoch's comment key goes along under the new one (§18)
+    const oldCk = commentKey(s, old, share.epoch), newCk = commentKey(s, k2, next);
+    let prevWrap: string;
+    try { prevWrap = b64(s, wrapPrevCommentKey(s, oldCk, newCk, share.id, share.epoch)); } finally { s.memzero(oldCk); s.memzero(newCk); }
     const body = {
       epoch: next, rotation, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, k2, master, share.id, next)), grants, links,
-      ...signedRoster(s, roster),
+      prev_wrap: prevWrap, ...signedRoster(s, roster),
     };
     let total = rows.length;
     for (let tries = 0; ; tries++) {
@@ -719,12 +732,18 @@ export async function runRotations(onProgress?: (share: Share, done: number, tot
  *  original; a video whose file holds a place, without places, is the person's choice ("share" anyway or "leave" it
  *  out; "preview" shares only its still, for the repair that can't ask). Locked, stale, unreadable and other people's
  *  photos are skipped. */
-export interface AddPlan { add: { it: Item; orig: 0 | 1 }[]; withoutOriginal: number; videosWithPlace: number; leftOut: Item[]; skipped: number }
+export interface AddPlan { add: { it: Item; orig: 0 | 1 }[]; withoutOriginal: number; videosWithPlace: number; leftOut: Item[]; skipped: number;
+  /** the linked videos of motion photos among `add` that go along (docs/MOTION.md, motion/link.ts motionGoesAlong):
+   *  always with their original; one that would need asking or holds a place not included stays out, unasked */
+  parts: { it: Item; orig: 1 }[] }
 
 export function planAdd(list: Item[], places: boolean, videos: "share" | "leave" | "preview" = "leave"): AddPlan {
-  const plan: AddPlan = { add: [], withoutOriginal: 0, videosWithPlace: 0, leftOut: [], skipped: 0 };
+  const plan: AddPlan = { add: [], withoutOriginal: 0, videosWithPlace: 0, leftOut: [], skipped: 0, parts: [] };
   for (const it of list) {
     if (it.src || !writable(it) || it.trashed_at || it.meta!.locked === true) { plan.skipped++; continue; }
+    const part = it.kind === "image" ? motionPart(it) : undefined;
+    // never a video in the locked folder (linkMotion doesn't link one to an open photo; checked here once more)
+    if (part && writable(part) && !part.src && !part.trashed_at && part.meta!.locked !== true && motionGoesAlong(it.meta, part.meta, places)) plan.parts.push({ it: part, orig: 1 });
     const o = origFor(it.meta!, places, it.kind);
     if (o === "ask") {
       plan.videosWithPlace++;
@@ -763,7 +782,7 @@ export async function addPlanned(share: Share, plan: AddPlan, places: boolean): 
   }
   for (let tries = 0; ; tries++) {
     const key = keyOf(sh);
-    const rows = plan.add.map(({ it, orig }) => ({
+    const rows = [...plan.add, ...(plan.parts ?? [])].map(({ it, orig }) => ({
       id: it.id, orig,
       key_wrap: b64(s, wrapShareItemKey(s, it.itemKey!, key, sh.id, sh.epoch, it.id)),
       meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(it.meta as unknown as Record<string, unknown>, places), it.itemKey!, sh.id, it.id)),
@@ -794,9 +813,13 @@ export class KeyRenewing extends ShareError {
   constructor() { super("The album's key is being renewed after someone left. Try adding these photos again in a moment."); }
 }
 
-/** Takes a photo out of the share (never deletes it): the owner any, a member only their own. */
+/** Takes a photo out of the share (never deletes it): the owner any, a member only their own. A motion photo's
+ *  linked video in the share goes with it (docs/MOTION.md). */
 export async function removeFromShare(share: Share, itemId: string): Promise<void> {
+  const rows = shareItemsNow(share.id);
+  const part = rows ? linkMotion(rows).parts.get(itemId) : undefined;
   await api("DELETE", `/api/shares/${share.id}/items/${itemId}`);
+  if (part) await api("DELETE", `/api/shares/${share.id}/items/${part.id}`).catch(() => {});
 }
 
 // ---- keeping the shared copies of the metadata in step (§3.6, §9) ----
@@ -857,12 +880,19 @@ export async function updateSharedCopies(it: Item, meta: ItemMeta): Promise<void
   const self = mem.me.user.id;
   for (const sh of open()) {
     try {
-      const shared = (await loadShareItems(sh)).find((x) => x.id === it.id && x.addedBy === self && !x.broken);
+      const rows = await loadShareRows(sh);
+      const shared = rows.find((x) => x.id === it.id && x.addedBy === self && !x.broken);
       if (shared) await rewriteShared(s, sh, shared, it, prev, meta);
+      // a changed date or place: the photo's video (its file still holds the old values) leaves the share
+      const part = shared ? linkMotion(rows).parts.get(it.id) : undefined;
+      if (part && part.addedBy === self && editedInFile(meta)) await api("DELETE", `/api/shares/${sh.id}/items/${part.id}`);
     } catch (e) { console.warn("Cipherfilm: a shared album's copy of a photo's details couldn't be updated:", e); }
   }
   for (const sh of refusedOpen()) {
     try { await narrowRefused(s, sh, (id) => (id === it.id ? { own: it, prev, meta } : null)); } catch (e) { console.warn("Cipherfilm: a shared album's copy of a photo's details couldn't be updated:", e); }
+    // without the share's key, the photo's video is taken out by its id (a row that isn't there: nothing happens)
+    const part = editedInFile(meta) ? motionPart(it) : undefined;
+    if (part) await api("DELETE", `/api/shares/${sh.id}/items/${part.id}`).catch(() => {});
   }
 }
 let hooked = false;
@@ -883,7 +913,7 @@ export async function upkeep(library: Item[], _albums: { id: string; itemIds: st
   const lib = new Map(library.map((i) => [i.id, i]));
   for (const sh of open()) {
     try {
-      const shared = await loadShareItems(sh);
+      const shared = await loadShareRows(sh);
       for (const x of shared) {
         const own = x.addedBy === self ? lib.get(x.id) : undefined;
         if (own && writable(own) && !x.broken && metaVersion(own.meta) > metaVersion(x.meta)) await rewriteShared(s, sh, x, own, own.meta, own.meta!);

@@ -114,7 +114,7 @@ export const deApp: Record<string, string> = {
   "Removes your account from this phone": "Entfernt Ihr Konto von diesem Handy",
   "Delete account": "Konto löschen",
   "Deletes your account and all your photos": "Löscht Ihr Konto und alle Ihre Fotos",
-  "Photos are encrypted on this phone before upload. The server only stores encrypted data. Change your password and make a new recovery key in Cipherfilm in the browser.": "Fotos werden vor dem Hochladen auf diesem Handy verschlüsselt. Der Server speichert nur verschlüsselte Daten. Passwort ändern und einen neuen Wiederherstellungsschlüssel erstellen können Sie in Cipherfilm im Browser.",
+  "Photos are encrypted on this phone before upload. The server only stores encrypted data. To make a new recovery key without changing your password, use Cipherfilm in the browser.": "Fotos werden vor dem Hochladen auf diesem Handy verschlüsselt. Der Server speichert nur verschlüsselte Daten. Einen neuen Wiederherstellungsschlüssel ohne Passwortänderung erstellen Sie in Cipherfilm im Browser.",
   // Account's groups
   "Security": "Sicherheit",
   "Help and about": "Hilfe und Info",
@@ -254,4 +254,10 @@ export const deApp: Record<string, string> = {
   "1 year ago": "Vor einem Jahr",
   "{n} years ago": "Vor {n} Jahren",
   "Memories": "Erinnerungen",
+  // motion photos (docs/MOTION.md)
+  "Play motion photos once when they open": "Bewegte Fotos beim Öffnen einmal abspielen",
+  "Photos taken with a moment of video move briefly, without sound. Touch and hold a photo to play it again.": "Fotos, die mit einem kurzen Video aufgenommen wurden, bewegen sich kurz, ohne Ton. Halten Sie ein Foto gedrückt, um es noch einmal abzuspielen.",
+  "Live": "Live",
+  "Motion photo, {date}": "Bewegtes Foto, {date}",
+  "Play motion": "Bewegung abspielen",
 };

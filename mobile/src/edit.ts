@@ -13,6 +13,7 @@ import N from "../modules/cf-native/src/CfNativeModule";
 import { ApiError, putBytes } from "./api";
 import { forgetPictures, NOT_OWNED, ownedHere, writable, writeMeta, type Item, type ItemMeta } from "./library";
 import { decryptTo, OUT, safeName, sweepLater } from "./outbox";
+import { holdOutbox } from "./outboxLease";
 import { currentUnlock, type Unlock } from "./unlock";
 import { t } from "./i18n";
 import { PREVIEW_PX, THUMB_PX } from "./upload";
@@ -78,7 +79,7 @@ export function parseDateTime(date: string, time: string, keep = 0): number | nu
 const editDir = () => new Directory(OUT(), "edit");
 
 /** The original, decrypted into a folder of its own in the outbox (closeOriginal removes it). */
-export interface Opened { dir: Directory; orig: File; n: number }
+export interface Opened { dir: Directory; orig: File; n: number; release?: () => void }
 /** A picture file the manipulator can read: the original upright, in the same folder. */
 export interface Upright { uri: string; width: number; height: number }
 
@@ -86,16 +87,20 @@ export async function openOriginal(it: Item, onBytes: (n: number) => void = () =
   const s = await getSodium();
   const dir = new Directory(editDir(), s.to_hex(s.randombytes_buf(8)));
   dir.create({ intermediates: true, idempotent: true });
+  // the clean-ups while the app is open (outbox.ts) leave it until closeOriginal
+  const release = holdOutbox(dir);
   sweepLater();
   try {
-    return { dir, orig: await decryptTo(dir, it, new Set(), onBytes), n: 0 };
+    return { dir, orig: await decryptTo(dir, it, new Set(), onBytes), n: 0, release };
   } catch (e) {
+    release();
     try { dir.delete(); } catch { /* the outbox is cleared anyway */ }
     throw e;
   }
 }
 
 export function closeOriginal(o: Opened | null | undefined) {
+  o?.release?.();
   try { if (o?.dir.exists) o.dir.delete(); } catch { /* the outbox is cleared anyway */ }
 }
 

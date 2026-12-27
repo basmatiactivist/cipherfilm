@@ -11,6 +11,11 @@ func weakKDF() map[string]any {
 }
 
 func defaultKDF() map[string]any {
+	return map[string]any{"alg": "argon2id13", "v": 1, "ops": 3, "mem": 128 << 20, "salt": rb(16)}
+}
+
+// the default of 2.17 and before (3, 64 MiB): below today's, so raised too
+func oldDefaultKDF() map[string]any {
 	return map[string]any{"alg": "argon2id13", "v": 1, "ops": 3, "mem": 64 << 20, "salt": rb(16)}
 }
 
@@ -71,7 +76,7 @@ func TestSignInRaisesWeakPasswordHash(t *testing.T) {
 		t.Fatalf("finish: %d %v", code, out)
 	}
 	u := mustUser(t, e)
-	if !verifySecret(u.AuthHash, na) || verifySecret(u.AuthHash, ab["auth"].(string)) || u.WrappedMasterPW != nw || kdfOf(t, u).Ops != 3 || kdfOf(t, u).Mem != 64<<20 {
+	if !verifySecret(u.AuthHash, na) || verifySecret(u.AuthHash, ab["auth"].(string)) || u.WrappedMasterPW != nw || kdfOf(t, u).Ops != 3 || kdfOf(t, u).Mem != 128<<20 {
 		t.Fatal("not raised")
 	}
 	if u.RecoveryHash != before.RecoveryHash || u.WrappedMasterRecovery != before.WrappedMasterRecovery || u.WrappedPrivkey != before.WrappedPrivkey {
@@ -116,8 +121,9 @@ func TestPasswordHashRaiseNeedsTheSignInsProof(t *testing.T) {
 	for name, nk := range map[string]map[string]any{
 		"same":         k(2, 32<<20),
 		"beyond":       k(10, 1<<30),
-		"more time":    k(4, 64<<20),
-		"more memory":  k(3, 128<<20),
+		"more time":    k(4, 128<<20),
+		"more memory":  k(3, 256<<20),
+		"old default":  k(3, 64<<20),
 		"memory only":  k(2, 64<<20),
 		"less memory":  k(4, 16<<20),
 		"less time":    k(1, 128<<20),
@@ -290,4 +296,65 @@ func TestPasswordHashRaiseStopsWhenTwoStepWasTurnedOn(t *testing.T) {
 		t.Fatalf("finished after two-step was turned on: %d", code)
 	}
 	unchanged(t, e, before, "two-step turned on")
+}
+
+// An account at the default of 2.17 and before (3, 64 MiB) is raised at its next password sign-in to today's (3,
+// 128 MiB), and only to exactly that; unknown addresses are answered with today's default, as accounts made now are.
+func TestSignInRaisesTheOldDefault(t *testing.T) {
+	e := newEnv(t)
+	c := e.client()
+	b := with(bundle(), "kdf", oldDefaultKDF(), "setup_token", e.knownSetupToken(), "email", "admin@x.org")
+	if code, out := c.do("POST", "/api/setup", b, false); code != 201 {
+		t.Fatalf("setup: %d %v", code, out)
+	}
+	if code, out := e.client().do("POST", "/api/auth/login", raiseLogin(b["auth"], oldDefaultKDF(), rb(32)), false); code != 200 || out["kdf_upgrade"] != nil {
+		t.Fatalf("raise to the old default: %d %v", code, out)
+	}
+	nk, na, nw := defaultKDF(), rb(32), rb(wrappedLen)
+	c = e.client()
+	if code, out := c.do("POST", "/api/auth/login", raiseLogin(b["auth"], nk, na), false); code != 200 || out["kdf_upgrade"] != true {
+		t.Fatalf("sign-in: %d %v", code, out)
+	}
+	if code, out := c.do("POST", "/api/auth/kdf-upgrade", map[string]any{"new_auth": na, "new_wrapped_master_pw": nw}, true); code != 200 {
+		t.Fatalf("finish: %d %v", code, out)
+	}
+	if k := kdfOf(t, mustUser(t, e)); k.Ops != 3 || k.Mem != 128<<20 {
+		t.Fatalf("raised to %d, %d", k.Ops, k.Mem)
+	}
+	_, p := e.client().do("GET", "/api/auth/params?email=nobody@x.org", nil, false)
+	if p["ops"].(float64) != 3 || p["mem"].(float64) != 128<<20 {
+		t.Fatalf("unknown address: %v", p)
+	}
+}
+
+// With "SSO counts as the second step", a sign-in of an account with two-step sign-in on gave no step of the
+// account's own: it raises no password hash (a raise stores a new proof, which is what a password change needs that
+// step for).
+func TestSSOSecondStepSignInRaisesNoPasswordHash(t *testing.T) {
+	e := newEnv(t)
+	clk := e.pinClock()
+	admin, ab := e.weakAdmin()
+	e.enable2FA(admin, ab)
+	clk.tick(30 * time.Second)
+	p := newFakeIdP(t, e.app.now)
+	p.claims["email"] = "admin@x.org"
+	e.useIdP(p, func(c *ssoConfig) { c.SecondStep = true })
+	if err := e.app.ssoLink(ssoUser(e, "admin@x.org").ID, p.issuer, "u-1"); err != nil {
+		t.Fatal(err)
+	}
+	before := mustUser(t, e)
+	c := e.client()
+	e.ssoRound(c, p, "/api/auth/sso/start")
+	tok, _ := e.ssoClaimWeb(c)
+	na := rb(32)
+	login := raiseLogin(ab["auth"], defaultKDF(), na)
+	login["sso"] = tok
+	code, out := c.do("POST", "/api/auth/login", login, false)
+	if code != 200 || out["kdf_upgrade"] != nil {
+		t.Fatalf("sign-in: %d %v", code, out)
+	}
+	if code, _ := c.do("POST", "/api/auth/kdf-upgrade", map[string]any{"new_auth": na, "new_wrapped_master_pw": rb(wrappedLen)}, true); code != 409 {
+		t.Fatalf("finished a raise: %d", code)
+	}
+	unchanged(t, e, before, "an SSO sign-in that counted as the second step")
 }

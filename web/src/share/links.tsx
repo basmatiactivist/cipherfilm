@@ -1,7 +1,7 @@
 // The owner's link management (docs/SHARING.md section 4): a dialog to make a link for an album or for photos picked in
 // the library, with an optional expiry and password; the album's links with Copy and Revoke; and the list of all of
-// the account's links for Account › Shared links. The library opens <LinksDialog> for an album that isn't shared yet or
-// for a selection; a shared album's owner finds AlbumLinksPanel in its people panel (share/ui.tsx loads it lazily).
+// the account's links for Account › Shared links. The one Share dialog (share/sharedlg.tsx, and a shared album's in
+// share/ui.tsx) shows AlbumLinksPanel for an album and SelectionLinkPanel for photos.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { Loader, Loading } from "../loader";
@@ -78,7 +78,7 @@ export function LinkList(p: { shareId?: string; refresh?: number; empty?: string
               </div>
               {asking === l.id ? (
                 <div class="row">
-                  <span class="small">Revoke? It stops working for everyone at once.</span>
+                  <span class="small">Revoke? It stops working at once; what people downloaded stays with them.</span>
                   <button class="btn danger small" disabled={busy === l.id} aria-busy={busy === l.id} onClick={() => revoke(l)}>{busy === l.id ? <><Loader />Revoking…</> : "Revoke"}</button>
                   <button class="btn secondary small" onClick={() => setAsking("")}>Keep</button>
                 </div>
@@ -92,7 +92,6 @@ export function LinkList(p: { shareId?: string; refresh?: number; empty?: string
           ))}
         </ul>
       )}
-      <p class="small">People keep anything they already downloaded.</p>
     </div>
   );
 }
@@ -155,7 +154,7 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
       {withPlace > 0 && (
         <>
           <label class="check"><input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />Include places</label>
-          {!places && <p class="hint">{plural(withPlace, "photo has", "photos have")} a place. Without places, those are shared as previews, without the original file{usable.some((i) => i.kind === "video" && placeMatters(i)) ? ", and videos that may hold a place only as a still" : ""}.</p>}
+          {!places && <p class="hint">{plural(withPlace, "photo has", "photos have")} a place, so {withPlace === 1 ? "it goes" : "they go"} without the original file{usable.some((i) => i.kind === "video" && placeMatters(i)) ? " (a video only as a still)" : ""}.</p>}
         </>
       )}
       {p.target.kind === "selection" && left > 0 && <p class="hint">{plural(left, "item", "items")} can't be shared and will be left out.</p>}
@@ -176,41 +175,27 @@ function MadeLink({ url, onAnother }: { url: string; onAnother?: () => void }) {
         <CopyButton get={async () => url} />
         {onAnother && <button class="btn secondary small" onClick={onAnother}>Make another</button>}
       </div>
-      <p class="small">Anyone with this link can see these photos and download them. The key is in the link itself, so the server can't open them.</p>
+      <p class="small">Anyone with this link can see and download these photos. The key is in the link, so the server can't open them.</p>
     </div>
   );
 }
 
-/** The dialog: for an album, its links and a new one; for a selection, a new link. */
-export function LinksDialog(p: { target: LinkTarget; onClose: () => void }) {
-  const dlg = useRef<HTMLDialogElement>(null);
+/** A link for photos picked in the library or the one in the viewer (share/sharedlg.tsx's Share dialog): the form,
+ *  then the link made. */
+export function SelectionLinkPanel(p: { items: Item[] }) {
   const [made, setMade] = useState("");
-  const [making, setMaking] = useState(p.target.kind === "selection");
-  const [refresh, setRefresh] = useState(0);
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    dlg.current!.showModal();
-    return () => setTimeout(() => opener?.isConnected && opener.focus());
-  }, []);
-  const title = p.target.kind === "album" ? `Links to “${p.target.album.name}”` : `Share ${plural(p.target.items.length, "photo", "photos")} by link`;
+  const target: LinkTarget = { kind: "selection", items: p.items };
   return (
-    <dialog ref={dlg} class={"helpdlg linksdlg sheet" + (p.target.kind === "album" ? " cols" : "")} aria-labelledby="links-title" onCancel={(e) => { e.preventDefault(); p.onClose(); }}
-      onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
-      <div class="helphead"><h2 id="links-title"><Icon name="link" />{title}</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
-      <p class="small">People without an account can view and download what a link shows. Nothing else of your library.</p>
-      <div class={p.target.kind === "album" ? "sharecols" : undefined}>
-        {p.target.kind === "album" && <section class="colmain" aria-label="Links"><LinkList shareId={p.target.album.id} refresh={refresh} empty="No links to this album yet." /></section>}
-        <section class="colside" aria-label="New link">
-          {made ? <MadeLink url={made} onAnother={p.target.kind === "album" ? () => { setMade(""); setMaking(true); } : undefined} /> :
-            making ? <NewLinkForm target={p.target} onMade={(u) => { setMade(u); setMaking(false); setRefresh((n) => n + 1); }} /> :
-              <div class="row"><button class="btn" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
-        </section>
-      </div>
-    </dialog>
+    <section class="linkspanel" aria-labelledby="links-sel">
+      <h3 id="links-sel"><Icon name="link" size={18} />Share by link</h3>
+      <p class="small">Anyone with the link can view and download what it shows, nothing else.</p>
+      {made ? <MadeLink url={made} /> : <NewLinkForm target={target} onMade={setMade} />}
+    </section>
   );
 }
 
-/** An album's links inline, for the owner's people panel of a shared album: the list, and a new link. */
+/** An album's links inline, in the album's Share dialog: the list, and a new link. `items`: the album's photos, for an
+ *  album not shared yet (making its first link shares it, with nobody in it). */
 export function AlbumLinksPanel(p: { album: { id: string; name: string }; items?: Item[]; onChanged?: () => void }) {
   const [made, setMade] = useState("");
   const [making, setMaking] = useState(false);
@@ -219,11 +204,10 @@ export function AlbumLinksPanel(p: { album: { id: string; name: string }; items?
   return (
     <section class="linkspanel" aria-labelledby={`links-${p.album.id}`}>
       <h3 id={`links-${p.album.id}`}><Icon name="link" size={18} />Links</h3>
-      <p class="small">People without an account can view and download what a link shows.</p>
       <LinkList shareId={p.album.id} refresh={refresh} empty="No links to this album yet." onChanged={p.onChanged} />
       {made ? <MadeLink url={made} onAnother={() => { setMade(""); setMaking(true); }} /> :
         making ? <NewLinkForm target={target} onMade={(u) => { setMade(u); setMaking(false); setRefresh((n) => n + 1); p.onChanged?.(); }} /> :
-          <div class="row"><button class="btn" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
+          <div class="row"><button class="btn secondary" onClick={() => setMaking(true)}><Icon name="plus" size={18} />New link</button></div>}
     </section>
   );
 }

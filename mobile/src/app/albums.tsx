@@ -24,6 +24,7 @@ import { refreshShares, useShares } from "../sharesStore";
 import type { Share } from "../shares";
 import { useSession } from "../session";
 import { serverShares } from "../sigkey";
+import { invitationsOf, withMeOf } from "../shareLists";
 
 const GAP = 12;
 // Favorites sits first in the grid, like an album
@@ -45,8 +46,9 @@ export default function Albums() {
   const { shares } = useShares();
   const sharing = serverShares(me);
   useEffect(() => { refreshAlbums(); if (!items) refreshLibrary(); if (sharing) refreshShares().catch(() => {}); }, []);
-  const invitations = (shares ?? []).filter((x) => x.state === "invited" && x.kind === "album");
-  const withMe = (shares ?? []).filter((x) => x.state === "joined" && x.kind === "album");
+  // albums and libraries shared with this account (a partner share: someone's whole library, view only)
+  const invitations = invitationsOf(shares);
+  const withMe = withMeOf(shares);
   const ownShares = useMemo(() => new Map((shares ?? []).filter((x) => x.state === "owner").map((x) => [x.id, x])), [shares]);
   const byId = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
   // suggested albums: trips found on this phone (trips.ts), under the person's own albums
@@ -118,7 +120,8 @@ function Invitations({ list }: { list: Share[] }) {
     <View style={{ marginTop: 8, borderRadius: radius.card, backgroundColor: th.colors.primaryContainer }}>
       <List.Subheader style={{ color: th.colors.onPrimaryContainer }}>{t("Invitations")}</List.Subheader>
       {list.map((x) => (
-        <List.Item key={x.id} title={x.problem ? t("An invitation that couldn't be verified") : x.name} description={t("From {email}", { email: x.ownerEmail })}
+        <List.Item key={x.id} title={x.problem ? t("An invitation that couldn't be verified") : x.kind === "partner" ? t("{email} wants to share their library with you", { email: x.ownerEmail }) : x.name}
+          titleNumberOfLines={2} description={x.kind === "partner" ? t("Their photos, view only") : t("From {email}", { email: x.ownerEmail })}
           onPress={() => router.push({ pathname: "/shared/[id]", params: { id: x.id } })}
           left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="users" color={th.colors.primary} /></View>} />
       ))}
@@ -131,17 +134,28 @@ function SharedCover({ share, size }: { share: Share; size: number }) {
   const th = useAppTheme();
   return (
     <Pressable onPress={() => router.push({ pathname: "/shared/[id]", params: { id: share.id } })} accessibilityRole="button"
-      accessibilityLabel={t("{name}, shared by {email}", { name: share.name || t("Shared album"), email: share.ownerEmail })} style={{ width: size }}>
+      accessibilityLabel={share.kind === "partner" ? t("{email}'s library", { email: share.ownerEmail }) : t("{name}, shared by {email}", { name: share.name || t("Shared album"), email: share.ownerEmail })} style={{ width: size }}>
       {({ pressed }) => (
         <>
           <View style={[st.cover, { width: size, height: size, backgroundColor: th.colors.surfaceVariant, opacity: pressed ? 0.85 : 1 }]}>
-            <Icon name="albums" size={32} color={th.colors.onSurfaceVariant} />
+            <Icon name={share.kind === "partner" ? "photos" : "albums"} size={32} color={th.colors.onSurfaceVariant} />
             <View style={[st.badge, { backgroundColor: th.colors.background }]}><Icon name="users" size={18} color={th.colors.primary} /></View>
           </View>
-          <Text numberOfLines={1} style={[text.name, { marginTop: 8 }]}>{share.problem ? t("Shared album") : share.name}</Text>
-          <Text variant="bodySmall" numberOfLines={1} style={{ color: share.problem ? th.colors.error : th.colors.onSurfaceVariant }}>
-            {share.problem ? t("Couldn't be verified") : t("From {email}", { email: share.ownerEmail })}
-          </Text>
+          {share.kind === "partner" ? (
+            <>
+              <Text numberOfLines={1} style={[text.name, { marginTop: 8 }]}>{t("{email}'s library", { email: share.ownerEmail })}</Text>
+              <Text variant="bodySmall" numberOfLines={1} style={{ color: share.problem ? th.colors.error : th.colors.onSurfaceVariant }}>
+                {share.problem ? t("Couldn't be verified") : tn(share.itemCount, "{n} item", "{n} items")}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text numberOfLines={1} style={[text.name, { marginTop: 8 }]}>{share.problem ? t("Shared album") : share.name}</Text>
+              <Text variant="bodySmall" numberOfLines={1} style={{ color: share.problem ? th.colors.error : th.colors.onSurfaceVariant }}>
+                {share.problem ? t("Couldn't be verified") : t("From {email}", { email: share.ownerEmail })}
+              </Text>
+            </>
+          )}
         </>
       )}
     </Pressable>
@@ -152,7 +166,7 @@ function Cover({ album, cover, count, size, share }: { album: Album; cover?: Ite
   const th = useAppTheme();
   const thumb = cover?.has_thumb && !cover.broken ? cover.id : undefined;
   return (
-    <Pressable onPress={() => router.push({ pathname: "/album/[id]", params: { id: album.id } })} accessibilityRole="button" accessibilityLabel={tn(count, "{name}, {n} item", "{name}, {n} items", { name: album.name })} style={{ width: size }}>
+    <Pressable onPress={() => router.push({ pathname: share ? "/shared/[id]" : "/album/[id]", params: { id: album.id } })} accessibilityRole="button" accessibilityLabel={tn(count, "{name}, {n} item", "{name}, {n} items", { name: album.name })} style={{ width: size }}>
       {({ pressed }) => (
         <>
           <View style={[st.cover, { width: size, height: size, backgroundColor: th.colors.surfaceVariant, opacity: pressed ? 0.85 : 1 }]}>

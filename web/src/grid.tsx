@@ -1,7 +1,7 @@
 import { Loading } from "./loader";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { memo } from "preact/compat";
-import type { Item } from "./items";
+import { motionPart, type Item } from "./items";
 import { cachedThumb, dropImage, thumbUrl, wantImage } from "./cache";
 import { editedSize, pictureKey } from "./edit/edit";
 import { Icon } from "./icons";
@@ -56,7 +56,7 @@ export function Tile(p: { item: Item; selectMode: boolean; selected: boolean; on
   return (
     <button class={"tile" + (p.selected ? " on" : "")} data-id={it.id} style={p.w ? { width: p.w + "px" } : undefined} onClick={(e) => { const m = { range: e.shiftKey, multi: e.metaKey || e.ctrlKey }; (p.selectMode || m.range || m.multi ? p.onToggle : p.onOpen)(m); }}
       onContextMenu={(e) => { if (p.onContext) { e.preventDefault(); p.onContext(e); } }}
-      draggable={!!p.dragIds && !it.broken}
+      draggable={!!p.dragIds && !it.broken && !it.theirs}
       onDragStart={(e) => {
         if (!p.dragIds || !e.dataTransfer) return;
         const ids = p.dragIds();
@@ -69,7 +69,7 @@ export function Tile(p: { item: Item; selectMode: boolean; selected: boolean; on
         e.dataTransfer.setDragImage(g, 12, 12);
         setTimeout(() => g.remove(), 0);
       }}
-      aria-label={(p.selectMode ? name : `Open ${name}`) + (it.broken || failed ? ": couldn't be verified" : !url && !it.has_thumb ? (it.kind === "video" ? ", video" : ", no preview") : "") + (it.favorite ? ", favorite" : "")} aria-pressed={p.selectMode ? p.selected : undefined}>
+      aria-label={(p.selectMode ? name : `Open ${name}`) + (it.broken || failed ? ": couldn't be verified" : !url && !it.has_thumb ? (it.kind === "video" ? ", video" : ", no preview") : "") + (it.kind === "image" && motionPart(it) ? ", motion photo" : "") + (it.favorite ? ", favorite" : "") + (it.theirs ? `, shared by ${it.theirs}` : "")} aria-pressed={p.selectMode ? p.selected : undefined}>
       {it.broken || failed ? (
         <span class="ph bad"><span>Couldn't be verified</span></span>
       ) : url ? (
@@ -82,6 +82,8 @@ export function Tile(p: { item: Item; selectMode: boolean; selected: boolean; on
       )}
       {it.kind === "video" && url && <span class="badge" aria-hidden="true"><Icon name="video" size={14} /></span>}
       {it.favorite && <span class="badge fav" aria-hidden="true"><Icon name="heart" size={14} filled /></span>}
+      {it.kind === "image" && url && motionPart(it) && <span class="badge live" aria-hidden="true"><Icon name="live" size={14} />Live</span>}
+      {it.theirs && <span class="badge theirs" aria-hidden="true" title={`Shared by ${it.theirs}`}><Icon name="users" size={14} /></span>}
       {p.selectMode && <span class="check-dot" aria-hidden="true">{p.selected && <Icon name="check" size={16} />}</span>}
     </button>
   );
@@ -97,7 +99,7 @@ type Acts = { open: (id: string, m: Mods) => void; toggle: (id: string, m: Mods)
  *  selection elsewhere. Its handlers go through `acts`, which always calls the Timeline's latest ones. */
 const RowTile = memo((q: { it: Item; w: number; selectMode: boolean; selected: boolean; acts: Acts; ctx: boolean; drag: boolean }) => (
   <Tile w={q.w} item={q.it} selectMode={q.selectMode} selected={q.selected} onOpen={(m) => q.acts.open(q.it.id, m)} onToggle={(m) => q.acts.toggle(q.it.id, m)}
-    onContext={q.ctx ? (e) => q.acts.context(q.it.id, e) : undefined} dragIds={q.drag ? () => q.acts.drag(q.it.id) : undefined} onShown={q.acts.shown} />
+    onContext={q.ctx && !q.it.theirs ? (e) => q.acts.context(q.it.id, e) : undefined} dragIds={q.drag ? () => q.acts.drag(q.it.id) : undefined} onShown={q.acts.shown} />
 ));
 
 export function Timeline(p: { items: Item[]; flat?: boolean; selectMode: boolean; selected: Set<string>; onOpen: (id: string, m: Mods) => void; onToggle: (id: string, m: Mods) => void; dragIds?: (id: string) => string[]; onContext?: (id: string, e: MouseEvent) => void }) {

@@ -120,6 +120,15 @@ type itemMeta struct {
 	GPS          *gpsMeta `json:"gps,omitempty"`
 	// SHA256 is the original file's SHA-256 in lowercase hex (docs/CRYPTO.md): the same file found again.
 	SHA256 string `json:"sha256,omitempty"`
+	// Motion links a photo to the video item of its motion photo or Live Photo, MotionOf that video back to the photo
+	// (docs/MOTION.md)
+	Motion   *motionRef `json:"motion,omitempty"`
+	MotionOf string     `json:"motion_of,omitempty"`
+}
+
+type motionRef struct {
+	ID   string `json:"id"`
+	From string `json:"from"` // "file": taken out of the photo's own file; "pair": a separate file uploaded with it
 }
 
 type gpsMeta struct {

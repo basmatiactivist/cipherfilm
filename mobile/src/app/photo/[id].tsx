@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, Easing, FlatList, PanResponder, Pressable, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { AccessibilityInfo, Animated, AppState, Easing, FlatList, PanResponder, Pressable, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Image } from "expo-image";
 import { Button, Dialog, IconButton, Menu, Modal, Portal, ProgressBar, Snackbar, Text } from "react-native-paper";
@@ -12,31 +12,35 @@ import { asLocked, folderOf, mainGrid, type Folder } from "@edit/folders";
 import { movable, moveTo } from "../../moveFolder";
 import { deleteForever, lockedFolderItems, lockedThumbUri, mustLeaveFolder, useLockedFolder } from "../../lockedFolder";
 import { viewerList } from "../../viewerList";
+import { playable, prepareVideo } from "../../videoPlay";
+import { startSlideshow } from "../../slideshowStart";
+import { motionPart, withMotion } from "../../motionParts";
+import { motionAutoplay, playsOnOpen } from "../../motionSetting";
 import { faceUri, facesIn, nameFace, type FaceInPhoto } from "../../search/people";
 import { NameDialog } from "../albums";
 import { photoText, searchReady } from "../../search/engine";
 import { refreshAlbums, useAlbums } from "../../albumsStore";
-import { addToAlbum, type Album } from "../../albums";
-import { api, server } from "../../api";
+import { api } from "../../api";
 import N, { ThumbView, VideoView } from "../../../modules/cf-native/src/CfNativeModule";
-import { AlbumPicker } from "../../Gallery";
+import { loops } from "@edit/create";
+import { useAddToAlbum } from "../../AlbumAdd";
 import { LinkDialog } from "../../LinkDialog";
-import { ShareAddDialog } from "../../ShareAddDialog";
-import { SharedAlbumPicker, ShareChoices, type ShareChoice } from "../../ShareFromViewer";
-import { holdsAlready } from "../../shareTargets";
+import { ShareChoices, type ShareChoice } from "../../ShareFromViewer";
 import { sharingAllowed } from "../../sigkey";
-import type { Share } from "../../shares";
 import { Icon, type IconName } from "../../icons";
 import { leaving, prepareShare, saveItems } from "../../outbox";
+import { keepable, keepShared, keptNote } from "../../keepShared";
 import { refreshShareItems, shareById, shareItemsNow, useShareItems } from "../../sharesStore";
 import { sharedThumbUri } from "../../shareItems";
 import { takeOut } from "../../shares";
+import { heartsOf, refreshComments, setHeart, useCommentsStore } from "../../comments";
+import { CommentsSheet } from "../../CommentsSheet";
 import { useAppTheme } from "../../ui";
-import { motion, stage } from "../../tokens";
+import { dark, motion, stage } from "../../tokens";
 import { Loading, useReducedMotion } from "../../Loader";
 import { hideSystemBars, largestInsets, type Insets } from "../../immersive";
 import { taps } from "../../taps";
-import { locale, t } from "../../i18n";
+import { locale, t, tn } from "../../i18n";
 import { Camera, Map as MapView, ViewAnnotation } from "@maplibre/maplibre-react-native";
 import { coords, placeName } from "../../places";
 import { useSession } from "../../session";
@@ -50,6 +54,7 @@ const fmtSize = (n: number) => (n >= 1e9 ? `${one(n / 1e9)} GB` : n >= 1e6 ? `${
  *  bottom the same actions as for a selection: Share, Add to album, Save to phone, Trash. A tap on the photo hides the
  *  bars, Android's too, for only the photo (as in the gallery app); another brings them back. */
 export default function Viewer() {
+  const th = useAppTheme();
   // shared: a shared album's id; swiping stays inside its photos (sharesStore.ts), the actions are those members have
   const { id, album, within, shared } = useLocalSearchParams<{ id: string; album?: string; within?: string; shared?: string }>();
   const inShared = !!shared;
@@ -113,8 +118,7 @@ export default function Viewer() {
     requestAnimationFrame(() => pager.current?.scrollToIndex({ index: indexRef.current, animated: false }));
   }, [width]);
   const [info, setInfo] = useState(false);
-  const [picker, setPicker] = useState(false);
-  const [busy, setBusy] = useState<{ label: string; progress: number } | null>(null);
+  const [busy, setBusy] = useState<{ label: string; progress: number; copies?: boolean } | null>(null);
   const [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null);
   const pager = useRef<FlatList<Item>>(null);
   const [zoomed, setZoomed] = useState(false);
@@ -152,10 +156,11 @@ export default function Viewer() {
     return () => sub.remove();
   }, []);
 
-  const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>) => {
-    setBusy({ label, progress: 0 });
+  // copies: the task makes copies that leave the app (Share, Save), so the wait says once that those aren't encrypted
+  const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>, copies?: boolean) => {
+    setBusy({ label, progress: 0, copies });
     try {
-      const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0 }));
+      const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0, copies }));
       if (msg) setNote({ text: msg });
     } catch (e) {
       setNote({ text: e instanceof Error ? e.message : t("That didn't work.") });
@@ -166,48 +171,27 @@ export default function Viewer() {
   // an edited photo leaves the app as edited; its original from the details (Info)
   const share = async (original?: boolean) => {
     let ready: { send: () => Promise<boolean> } | undefined;
-    await run(t("Preparing to share"), async (p) => { ready = await prepareShare([current], p, { original }); });
+    await run(t("Preparing to share"), async (p) => { ready = await prepareShare([current], p, { original }); }, true);
     if (ready) await ready.send();
   };
-  // Share in the library: a copy to another app, a link, or a shared album (ShareFromViewer.tsx); in a shared album or
-  // the locked folder only the copy, as before (only the owner makes links, and those photos aren't this account's)
+  // Share in the library: a copy to another app or a link (ShareFromViewer.tsx), as in the grid; in a shared album or
+  // the locked folder only the copy (only the owner makes links, and those photos aren't this account's)
   const [shareMenu, setShareMenu] = useState(false);
-  const [sharePicker, setSharePicker] = useState(false);
   const [linkFor, setLinkFor] = useState<Item[] | null>(null);
-  const [toShare, setToShare] = useState<{ share: Share; items: Item[]; inShare?: Set<string> } | null>(null);
   const sharing = !inShared && !inLocked && !!current && !current.broken && sharingAllowed(me);
   const pickShare = (c: ShareChoice) => {
     setShareMenu(false);
-    if (c === "copy") void share();
-    else if (c === "link") setLinkFor([current]);
-    else setSharePicker(true);
+    if (c === "copy") void share(); else setLinkFor([current]);
   };
-  const intoShared = (sh: Share) => run(t("Adding to the album"), async () => {
-    setSharePicker(false);
-    // the owner's own album holds it too (as Add to album does for a shared album)
-    if (sh.state === "owner") { await addToAlbum(sh.id, [current.id]); refreshAlbums(); }
-    // already in the shared album: nothing to add (it was sent again and reported as added)
-    const inside = shareItemsNow(sh.id) ?? await refreshShareItems(sh.id).catch(() => null);
-    if (holdsAlready(inside, current.id)) return t("It's in “{name}” already.", { name: sh.name });
-    setToShare({ share: sh, items: [current], inShare: new Set((inside ?? []).map((i) => i.id)) });
-  });
-  // one's own album, not shared yet: the photo goes in, then the album's People screen shares it (the existing flow)
-  const shareOwnAlbum = (a: Album) => run(t("Adding to the album"), async () => {
-    setSharePicker(false);
-    if (!a.itemIds.includes(current.id)) await addToAlbum(a.id, [current.id]);
-    refreshAlbums();
-    router.push({ pathname: "/shared/people", params: { id: a.id } });
-  });
   const save = (original?: boolean) => run(t("Saving to this phone"), async (p) => {
+    setMenu(false);
     await saveItems([current], p, { original });
     return current.kind === "video" ? t("Saved to Movies › Cipherfilm.") : t("Saved to Pictures › Cipherfilm.");
-  });
-  const intoAlbum = (a: Album) => run(t("Adding to the album"), async () => {
-    setPicker(false);
-    await addToAlbum(a.id, [current.id]);
-    refreshAlbums();
-    return t("Added to {album}.", { album: a.name });
-  });
+  }, true);
+  // someone else's photo in a shared album or library: a copy of one's own (keepShared.ts)
+  const keep = () => run(t("Saving to your library"), async () => { setMenu(false); return keptNote(await keepShared([current])); });
+  // Add to album, as in the grid (AlbumAdd.tsx): a shared album asks first and takes the photo into its share
+  const albumAdd = useAddToAlbum({ onNote: (m) => setNote({ text: m }) });
   const [fav, setFav] = useState<Record<string, boolean>>({});
   const isFav = current ? fav[current.id] ?? !!current.favorite : false;
   const toggleFav = async () => {
@@ -257,9 +241,26 @@ export default function Viewer() {
     return it.share?.own ? t("Taken out of the album. Still in your library.") : t("Taken out of the album. It stays in its owner's library.");
   });
 
+  // a shared album's photo: hearts and comments (comments.ts); none on a server without them
+  const { entries: commentEntries, blocked: blockedPeople } = useCommentsStore();
+  const talkEntry = inShared ? commentEntries.get(shared!) ?? null : null;
+  // only albums have them (a shared library, docs/SHARING.md §19, has none: the server refuses)
+  const talks = inShared && shareNow?.kind === "album" && !!shareNow.key && !shareNow.problem;
+  const social = talks && !!talkEntry && !talkEntry.unsupported;
+  useEffect(() => { if (talks) refreshComments(shared!).catch(() => {}); }, [shared, talks]);
+  const hearts = social && current ? heartsOf(talkEntry, current.id, me?.user.id ?? "", blockedPeople) : { count: 0, mine: false, who: [] as string[] };
+  const talkCount = social && current ? (talkEntry!.views ?? []).filter((v) => v.itemId === current.id).length : 0;
+  const [talk, setTalk] = useState(false);
+  const toggleHeart = async () => {
+    const it = current;
+    N.haptic();
+    try { await setHeart(shared!, it.id, !hearts.mine); } catch (e) { setNote({ text: e instanceof Error ? e.message : t("That didn't work.") }); }
+  };
+
   const trash = () => run(t("Moving to the trash"), async () => {
     const it = current, at = list.indexOf(it);
-    await api("POST", "/api/items/trash", { item_ids: [it.id] });
+    const ids = withMotion([it.id], "library"); // a motion photo's video with it (motionParts.ts)
+    await api("POST", "/api/items/trash", { item_ids: ids });
     const rest = list.filter((i) => i !== it);
     if (!rest.length) { refreshLibrary(); refreshAlbums(); router.back(); return; }
     setList(rest);
@@ -268,7 +269,7 @@ export default function Viewer() {
     setNote({
       text: t("Moved to the trash."),
       undo: () => run(t("Restoring"), async () => {
-        await api("POST", "/api/items/restore", { item_ids: [it.id] });
+        await api("POST", "/api/items/restore", { item_ids: ids });
         setList((l) => [...l.slice(0, at), it, ...l.slice(at)]);
         setIndex(at);
         requestAnimationFrame(() => pager.current?.scrollToIndex({ index: at, animated: false }));
@@ -310,14 +311,19 @@ export default function Viewer() {
         <IconButton icon="back" iconColor={stage.onStage} size={24} accessibilityLabel={t("Back")} onPress={() => router.back()} />
         <Text variant="titleSmall" numberOfLines={1} style={st.name}>{current?.meta?.name}</Text>
         <Text variant="labelMedium" style={st.count}>{t("{n} of {total}", { n: (Math.min(index, list.length - 1) + 1).toLocaleString(locale()), total: list.length.toLocaleString(locale()) })}</Text>
+        {list.length ? <IconButton icon="slideshow" iconColor={stage.onStage} size={24} accessibilityLabel={t("Slideshow")}
+          onPress={() => startSlideshow(list, { start: current?.id, within: inLocked ? "locked" : undefined, shared: shared || undefined })} /> : null}
         <IconButton icon="info" iconColor={stage.onStage} size={24} accessibilityLabel={t("Details")} onPress={() => setInfo(true)} />
-        {current && movable(current) && !inLocked && !inShared ? (
+        {current && !inLocked ? (
+          // the rarer actions: saving to the phone, a shared photo into the own library, the folders
           <Menu visible={menu} onDismiss={() => setMenu(false)}
             anchor={<IconButton icon="more" iconColor={stage.onStage} size={24} accessibilityLabel={t("More")} onPress={() => setMenu(true)} />}>
-            {folderOf(current.meta) === "archive"
+            <Menu.Item leadingIcon="download" title={t("Save to phone")} onPress={() => save()} />
+            {inShared && keepable(current) ? <Menu.Item leadingIcon="cloud" title={t("Save to my library")} onPress={keep} /> : null}
+            {movable(current) && !inShared ? (folderOf(current.meta) === "archive"
               ? <Menu.Item leadingIcon="unarchive" title={t("Unarchive")} onPress={() => move("library")} />
-              : <Menu.Item leadingIcon="archive" title={t("Archive")} onPress={() => move("archive")} />}
-            <Menu.Item leadingIcon="lock" title={t("Move to locked folder")} onPress={() => move("locked")} />
+              : <Menu.Item leadingIcon="archive" title={t("Archive")} onPress={() => move("archive")} />) : null}
+            {movable(current) && !inShared ? <Menu.Item leadingIcon="lock" title={t("Move to locked folder")} onPress={() => move("locked")} /> : null}
           </Menu>
         ) : null}
       </Animated.View>
@@ -328,45 +334,49 @@ export default function Viewer() {
           <Action icon="share" label={t("Share")} onPress={() => (sharing ? setShareMenu(true) : share())} />
           {inShared ? (
             <>
-              <Action icon="download" label={t("Save")} onPress={() => save()} />
-              {shareNow?.state === "owner" || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
+              {social ? (
+                <>
+                  <Action icon={hearts.mine ? "heartOn" : "heart"} label={hearts.count ? hearts.count.toLocaleString(locale()) : t("Heart")} on={hearts.mine} onPress={toggleHeart}
+                    a11y={hearts.count ? tn(hearts.count, "Heart, {n} heart", "Heart, {n} hearts") : t("Heart")} />
+                  <Action icon="comment" label={talkCount ? talkCount.toLocaleString(locale()) : t("Comments")} onPress={() => setTalk(true)}
+                    a11y={talkCount ? tn(talkCount, "Comments, {n} comment", "Comments, {n} comments") : t("Comments")} />
+                </>
+              ) : null}
+              {(shareNow?.state === "owner" && shareNow.kind !== "partner") || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
             </>
           ) : inLocked ? (
             <>
               <Action icon="download" label={t("Save")} onPress={() => save()} />
               {movable(current) ? <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} /> : null}
-              <Action icon="trash" label={t("Delete forever")} onPress={() => setAskDelete(true)} />
+              <Action icon="trash" label={t("Delete forever")} danger onPress={() => setAskDelete(true)} />
             </>
           ) : <>
           <Action icon={isFav ? "heartOn" : "heart"} label={t("Favorite")} onPress={toggleFav} on={isFav} />
           {canEdit(current) ? <Action icon="edit" label={t("Edit")} onPress={() => router.push({ pathname: "/edit/[id]", params: { id: current.id } })} /> : null}
-          <Action icon="folderPlus" label={t("Add to album")} onPress={() => setPicker(true)} />
-          <Action icon="download" label={t("Save")} onPress={() => save()} />
+          <Action icon="folderPlus" label={t("Add to album")} onPress={() => albumAdd.open([current])} />
           <Action icon="trash" label={t("action|Trash")} onPress={trash} />
           </>}
         </Animated.View>
       ) : null}
+      {social && current && shareNow ? <CommentsSheet share={shareNow} itemId={current.id} visible={talk} onClose={() => setTalk(false)} /> : null}
       {current ? <Info item={current} visible={info} onClose={() => setInfo(false)} onOriginal={(how) => { setInfo(false); if (how === "share") share(true); else save(true); }} /> : null}
       <Portal>
         <Dialog visible={!!busy} dismissable={false}>
           <Dialog.Content>
             <Text variant="bodyLarge" style={{ marginBottom: 12 }}>{busy?.label}…</Text>
             <ProgressBar progress={busy?.progress ?? 0} indeterminate={!busy?.progress} style={{ height: 5, borderRadius: 3 }} />
-            <Text variant="bodySmall" style={{ marginTop: 12, opacity: 0.75 }}>{t("Photos are decrypted on this phone. Shared and saved copies are not encrypted.")}</Text>
+            {busy?.copies ? <Text variant="bodySmall" style={{ marginTop: 12, opacity: 0.75 }}>{t("Copies that leave the app are not encrypted.")}</Text> : null}
           </Dialog.Content>
         </Dialog>
-        <AlbumPicker visible={picker} onDismiss={() => setPicker(false)} onPick={intoAlbum} />
+        {albumAdd.element}
         <ShareChoices visible={shareMenu} sharing={sharing} onDismiss={() => setShareMenu(false)} onPick={pickShare} />
-        <SharedAlbumPicker visible={sharePicker} onDismiss={() => setSharePicker(false)} onShare={intoShared} onAlbum={shareOwnAlbum} />
         <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => setLinkFor(null)} onNote={(m) => setNote({ text: m })} />
-        <ShareAddDialog visible={!!toShare} share={toShare?.share ?? null} items={toShare?.items ?? []} inShare={toShare?.inShare} onDismiss={() => setToShare(null)}
-          onDone={(m) => { setToShare(null); setNote({ text: m }); }} />
         <Dialog visible={askDelete} onDismiss={() => setAskDelete(false)}>
           <Dialog.Title>{t("Delete this item forever?")}</Dialog.Title>
-          <Dialog.Content><Text variant="bodyMedium">{t("Items in the locked folder don't go to the trash. It is deleted from the server now and can't be restored, not even from a backup made after today.")}</Text></Dialog.Content>
+          <Dialog.Content><Text variant="bodyMedium">{t("It skips the trash and is deleted from the server now, for good.")}</Text></Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setAskDelete(false)}>{t("Cancel")}</Button>
-            <Button onPress={removeForever}>{t("Delete forever")}</Button>
+            <Button textColor={th.colors.error} onPress={removeForever}>{t("Delete forever")}</Button>
           </Dialog.Actions>
         </Dialog>
       </Portal>
@@ -378,12 +388,12 @@ export default function Viewer() {
   );
 }
 
-function Action({ icon, label, onPress, on }: { icon: IconName; label: string; onPress: () => void; on?: boolean }) {
+function Action({ icon, label, onPress, on, a11y, danger }: { icon: IconName; label: string; onPress: () => void; on?: boolean; a11y?: string; danger?: boolean }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole={on === undefined ? "button" : "switch"} accessibilityState={on === undefined ? undefined : { checked: on }} accessibilityLabel={label}
+    <Pressable onPress={onPress} accessibilityRole={on === undefined ? "button" : "switch"} accessibilityState={on === undefined ? undefined : { checked: on }} accessibilityLabel={a11y ?? label}
       android_ripple={{ color: stage.stageOn, borderless: true }} style={st.action}>
-      <Icon name={icon} size={24} color={stage.onStage} />
-      <Text variant="labelSmall" style={{ color: stage.onStage, marginTop: 6 }} numberOfLines={1}>{label}</Text>
+      <Icon name={icon} size={24} color={danger ? dark.danger : stage.onStage} />
+      <Text variant="labelSmall" style={{ color: danger ? dark.danger : stage.onStage, marginTop: 6 }} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{label}</Text>
     </Pressable>
   );
 }
@@ -399,14 +409,13 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
   const [uri, setUri] = useState<string>();
   // a video plays when its page is the one on screen; the player gets the item's key only for that
   // a shared video without its original (it has a place the person adding kept private): only its still
-  const play = active && item.kind === "video" && !!item.itemKey && item.segment_count > 0 && (!item.share || item.share.orig || item.share.own) && (!item.share || !!N.videoSourceShared);
+  const play = active && playable(item);
   const [ready, setReady] = useState(false);
   // until the player says it has the first part of the video
   const [buffering, setBuffering] = useState(true);
   useEffect(() => {
     if (!play) { setReady(false); return; }
-    if (item.share) N.videoSourceShared!(server(), item.share.id, item.id, item.itemKey!, item.size, item.segment_count);
-    else N.videoSource(server(), item.id, item.itemKey!, item.size, item.segment_count);
+    prepareVideo(item);
     setBuffering(true);
     setReady(true);
   }, [play, item.id]);
@@ -420,19 +429,40 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
   const loading = ready ? buffering : !sharp && !failed && !!item.has_preview;
   useEffect(() => { onLoading(item.id, loading); }, [loading]);
   useEffect(() => () => onLoading(item.id, false), [item.id]);
+
+  // a motion photo (docs/MOTION.md): its linked video plays once, muted, over the photo when the page opens (not with
+  // the setting off or the system's reduced motion), and again on touch and hold or the Live badge; never while zoomed
+  const part = item.kind === "image" ? motionPart(item) : undefined;
+  const canMove = !!part && playable(part); // the linked video is a video item like any other (videoPlay.ts)
+  const [moving, setMoving] = useState(0); // > 0 while it plays; a new number starts it again from the beginning
+  const zoomed = useRef(false);
+  const playMotion = useCallback(() => {
+    if (!canMove || !part || zoomed.current) return;
+    prepareVideo(part);
+    setMoving((n) => n + 1);
+  }, [canMove, part]);
+  useEffect(() => {
+    if (!active) { setMoving(0); return; }
+    if (!canMove) return;
+    let live = true;
+    // asked each time: the system setting can change while the app runs
+    AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then((reduced) => { if (live && playsOnOpen(motionAutoplay(), reduced)) playMotion(); });
+    return () => { live = false; };
+  }, [active, canMove]);
+  const zoom = useCallback((z: boolean) => { zoomed.current = z; if (z) setMoving(0); onZoom(z); }, [onZoom]);
   return (
     <View style={{ width, height, alignItems: "center", justifyContent: "center" }}>
       {/* a tap before the sharp photo is there shows or hides the bars too; on the photo Zoomable takes it, as one tap
           may still become two. Neither holds the video: a tap on it is the player's (it would count twice) */}
       {!uri ? (
-        <Pressable onPress={onTap} accessible={false} style={{ width, height }}>
+        <Pressable onPress={onTap} onLongPress={canMove ? playMotion : undefined} delayLongPress={400} accessible={false} style={{ width, height }}>
           {item.has_thumb ? (asLocked(item) || item.share
             ? <MemoryStill item={item} width={width} height={height} />
             : <ThumbView item={item.id} fit="contain" style={{ width, height }} accessibilityLabel={item.meta?.name} />) : null}
         </Pressable>
       ) : null}
       {uri ? (
-        <Zoomable width={width} height={height} active={active && !ready} onZoom={onZoom} onTap={onTap}>
+        <Zoomable width={width} height={height} active={active && !ready} onZoom={zoom} onTap={onTap} onHold={canMove ? playMotion : undefined}>
           {asLocked(item) || item.share
             ? <Image source={{ uri }} style={{ width, height }} contentFit="contain" cachePolicy="none" accessibilityLabel={item.meta?.name} />
             : <Image source={{ uri }} style={{ width, height }} contentFit="contain" cachePolicy="memory" accessibilityLabel={item.meta?.name} />}
@@ -441,9 +471,22 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
       {ready ? (
         // the whole page, like the still under it (same fit, so it lines up); the controls keep clear of the bars and
         // come and go with them: a tap on the video shows or hides both
-        <VideoView item={item.id} controlsInset={[inset.top + 56, inset.bottom + 80]} controls={chrome}
+        <VideoView item={item.id} loop={loops(item.meta)} controlsInset={[inset.top + 56, inset.bottom + 80]} controls={chrome}
           onControls={(e) => onChrome(e.nativeEvent.visible)} onBuffering={(e) => setBuffering(e.nativeEvent.buffering)}
           style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
+      ) : null}
+      {moving > 0 && part ? (
+        // over the photo with the same fit; every touch goes through to the photo (swipe, zoom, tap, hold)
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <VideoView key={moving} item={part.id} bare onEnded={() => setMoving(0)} onError={() => setMoving(0)} style={StyleSheet.absoluteFill} />
+        </View>
+      ) : null}
+      {canMove && chrome ? (
+        <Pressable onPress={playMotion} accessibilityRole="button" accessibilityLabel={t("Play motion")}
+          hitSlop={8} style={[st.live, { top: inset.top + 64, left: inset.left + 12 }]}>
+          <Icon name="live" size={16} color={stage.onBadge} />
+          <Text variant="labelMedium" style={{ color: stage.onBadge }}>{t("Live")}</Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -461,7 +504,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 /** A photo that zooms like in the gallery app: double-tap for 2.5× there (again for all of it), or pinch up to 5×.
  *  While zoomed one finger moves it and the pager holds still; another page resets it. One tap is onTap (the bars). */
-function Zoomable({ width, height, active, onZoom, onTap, children }: { width: number; height: number; active: boolean; onZoom: (zoomed: boolean) => void; onTap: () => void; children: React.ReactNode }) {
+function Zoomable({ width, height, active, onZoom, onTap, onHold, children }: { width: number; height: number; active: boolean; onZoom: (zoomed: boolean) => void; onTap: () => void; onHold?: () => void; children: React.ReactNode }) {
   const scale = useRef(new Animated.Value(1)).current;
   const tx = useRef(new Animated.Value(0)).current;
   const ty = useRef(new Animated.Value(0)).current;
@@ -511,7 +554,7 @@ function Zoomable({ width, height, active, onZoom, onTap, children }: { width: n
   const tap = (e: GestureResponderEvent) => tapper.tap({ x: e.nativeEvent.locationX, y: e.nativeEvent.locationY });
   return (
     <Animated.View {...pan.panHandlers} style={{ width, height, transform: [{ translateX: tx }, { translateY: ty }, { scale }] }}>
-      <Pressable onPress={tap} accessible={false} style={{ width, height }}>{children}</Pressable>
+      <Pressable onPress={tap} onLongPress={onHold} delayLongPress={400} accessible={false} style={{ width, height }}>{children}</Pressable>
     </Animated.View>
   );
 }
@@ -631,6 +674,7 @@ const st = StyleSheet.create({
   name: { flex: 1, color: stage.onStage },
   count: { color: stage.stageMuted, marginRight: 4, fontVariant: ["tabular-nums"] },
   loading: { position: "absolute" },
+  live: { position: "absolute", flexDirection: "row", alignItems: "center", gap: 4, height: 26, paddingLeft: 6, paddingRight: 9, borderRadius: 13, backgroundColor: stage.badge },
   actions: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", justifyContent: "space-around", paddingTop: 8, backgroundColor: stage.stageBar },
   action: { flex: 1, maxWidth: 110, alignItems: "center", paddingVertical: 8, borderRadius: 12 },
   sheet: { marginTop: "auto", borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 24 },

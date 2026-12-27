@@ -1,6 +1,6 @@
 // Trips and year recaps on the web (trips.ts, recap.ts): worked out in this browser from the decrypted dates and
 // coordinates, kept in memory only. Trips are suggested albums in Albums; a trip is saved as an ordinary encrypted
-// album only when the person chooses to. Year recaps are a row of cards under "On this day".
+// album only when the person chooses to. Year recaps (and the newest trips) are cards in the memories row on the timeline (ui.tsx).
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { Item } from "../items";
 import type { Album } from "../albums";
@@ -103,33 +103,6 @@ export function TripHeader(p: { trip: Trip<Item>; albums: Album[]; onSave: () =>
       </div>
       {!saved && <p class="small hint">Only this browser knows about this trip until you save it. An album is encrypted like the rest.</p>}
     </header>
-  );
-}
-
-/** Year cards under "On this day": every earlier year, and this one from December. */
-export function RecapRow(p: { items: Item[]; onOpen: (year: number) => void }) {
-  const cards = useMemo(() => recapYears(p.items).map((year) => {
-    const list = p.items.filter((i) => !i.broken && !i.trashed_at && new Date(i.meta?.capture_ts ?? i.created_at * 1000).getFullYear() === year);
-    const favs = list.filter((i) => i.favorite);
-    return { year, cover: highlights(favs.length ? favs : list, 1)[0] ?? list[0], count: list.length };
-  }).filter((c) => c.cover), [p.items]);
-  if (!cards.length) return null;
-  return (
-    <section class="memories" aria-labelledby="recaphead">
-      <h2 class="memhead" id="recaphead">Your years</h2>
-      <ul class="memrow">
-        {cards.map((c) => (
-          <li key={c.year}>
-            <button class="memcard" onClick={() => p.onOpen(c.year)}>
-              <span class="cover"><Tile plain item={c.cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /></span>
-              <span class="memago">{c.year}</span>
-              {/* the name read out is the text shown, plus the count (WCAG 2.5.3: a spoken command uses what is seen) */}
-              <span class="small"><span class="sr"> </span>In review<span class="sr">, {n(c.count, "item", "items")}</span></span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

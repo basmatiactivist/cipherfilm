@@ -29,6 +29,7 @@ const (
 	roleAdd      = 2
 	kindAlbum    = 1
 	kindSel      = 2
+	kindPartner  = 3 // the owner's library, view only, no links (docs/SHARING.md section 19)
 )
 
 var shareIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -115,7 +116,8 @@ func decryptShareName(blob, shareKey []byte, shareID string, epoch uint32) (stri
 
 // sharedMetaFields is the allow-list of section 3.6 (and gps, written only when the person adding included places).
 var sharedMetaFields = map[string]bool{"name": true, "mime": true, "size": true, "lastModified": true, "capture_ts": true,
-	"width": true, "height": true, "duration": true, "edit": true, "mv": true, "gps": true}
+	"width": true, "height": true, "duration": true, "edit": true, "mv": true, "gps": true,
+	"motion": true, "motion_of": true} // a motion photo's links (docs/MOTION.md), checked where they are read
 
 // decryptSharedMeta opens the shared copy of an item's metadata (under KDF(itemKey, "SHAREMET", 0)) and keeps only
 // the allowed fields, as the apps do.
@@ -270,8 +272,19 @@ func parseShareRoster(p []byte) (*shareRoster, error) {
 		l.HasPassword = hp == 1
 		s.Links = append(s.Links, l)
 	}
-	if r.bad || len(r.b) != 0 || (s.Kind != kindAlbum && s.Kind != kindSel) || s.Seq == 0 || s.Epoch == 0 {
+	if r.bad || len(r.b) != 0 || (s.Kind != kindAlbum && s.Kind != kindSel && s.Kind != kindPartner) || s.Seq == 0 || s.Epoch == 0 {
 		return nil, bad
+	}
+	// a partner share is view only and has no links: a roster that says otherwise isn't one
+	if s.Kind == kindPartner {
+		for _, m := range s.Members {
+			if m.Role != roleView {
+				return nil, bad
+			}
+		}
+		if len(s.Links) != 0 {
+			return nil, bad
+		}
 	}
 	return s, nil
 }
@@ -320,6 +333,9 @@ type contact struct {
 type contactsDoc struct {
 	V int64              `json:"v"`
 	C map[string]contact `json:"c"`
+	// the highest roster seq seen per share id, and the removed pins (user id -> key -> when), both optional
+	R map[string]uint64           `json:"r,omitempty"`
+	D map[string]map[string]int64 `json:"d,omitempty"`
 }
 
 // decryptContacts opens the account's contacts document; one older than seenV is refused (rollback).

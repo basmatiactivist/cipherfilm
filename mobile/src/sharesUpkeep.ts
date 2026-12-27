@@ -4,13 +4,14 @@
 // photos' metadata kept in step with the photos' own (an edit here, or on a 2.15.0 app).
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
-  decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedNarrowed, sharedRewrite, unwrapShareItemKey,
+  decryptSharedMeta, editedInFile, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedNarrowed, sharedRewrite, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type RosterLink, type RosterMember,
 } from "@crypto/share";
 import { expired } from "@crypto/rotationDue";
 import { linkKeyFrom, wrapLinkKey } from "@crypto/link";
 import { openOwnerCopy } from "./linkOwnerCopy";
 import { metaDigest, metaVersion } from "@crypto/metaVersion";
+import { commentKey, wrapPrevCommentKey } from "@crypto/comment";
 import { api, ApiError } from "./api";
 import { currentUnlock, type Unlock } from "./unlock";
 import { baseOf, checkedId, freshShare, nextSeq, noteSigned, signRoster, ShareNeedsCheck, type Share } from "./shares";
@@ -19,6 +20,7 @@ import type { ItemMeta } from "./library";
 import { kindOf } from "./kind";
 import { refreshShares, sharesNow } from "./sharesStore";
 import { t } from "./i18n";
+import { libraryParts } from "./motionParts";
 
 const ROTATE_BATCH = 2000;
 
@@ -172,9 +174,14 @@ export async function rotate(shareId: string): Promise<boolean> {
       const parts = nextEpochParts(s, u, sh, key, epoch);
       const nameEnc = encryptShareName(s, sh.name, key, sh.id, epoch);
       const seq = nextSeq(sh);
+      // the old epoch's comment key under the new one's (section 18): comments written before stay readable
+      const prevWrap = (() => {
+        const a = commentKey(s, old, sh.epoch), b = commentKey(s, key, epoch);
+        try { return b64(s, wrapPrevCommentKey(s, a, b, sh.id, sh.epoch)); } finally { s.memzero(a); s.memzero(b); }
+      })();
       const body = () => ({
         epoch, rotation, name_enc: b64(s, nameEnc), owner_wrap: b64(s, wrapOwnShareKey(s, key, u.masterKey, sh.id, epoch)), grants: parts.grants, links: parts.links,
-        ...signRoster(s, u, sh, { seq, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
+        prev_wrap: prevWrap, ...signRoster(s, u, sh, { seq, epoch, nameEnc, members: parts.members, links: parts.rlinks }),
       });
       for (let i = 0; i < 5; i++) {
         try {
@@ -257,17 +264,26 @@ export async function ownMetaChanged(id: string, meta: ItemMeta, key: Uint8Array
   const u = currentUnlock();
   const s = await getSodium();
   const list = await refreshShares();
+  // a changed date or place: the photo's motion video (its file still holds the old values) leaves the shares holding
+  // it (docs/MOTION.md); the video is the one this photo's metadata names (the library links the two)
+  const ref = editedInFile(meta) ? meta.motion?.id : undefined;
+  const part = ref ? libraryParts().find((v) => v.id === ref && v.meta?.motion_of === id) : undefined;
   for (const sh of list) {
     if ((!sh.key && !sh.problem) || sh.state === "invited") continue;
-    const rows = (await allRows(sh.id)).filter((r) => r.id === id);
+    const all = await allRows(sh.id);
+    const rows = all.filter((r) => r.id === id);
     if (rows.length) await syncRows(s, u, sh, rows, () => ({ meta, key, prev }));
+    if (part && all.some((r) => r.id === part.id && r.added_by === u.me.user.id)) {
+      await api("DELETE", `/api/shares/${sh.id}/items/${part.id}`).catch(() => { /* the next change tries again */ });
+    }
   }
 }
 
 /** At unlock: the shared copies behind their item's metadata version are written again. */
 export async function repairSharedMeta(): Promise<void> {
   const { libraryItems } = await import("./libraryStore");
-  const mine = new Map(libraryItems().filter((i) => i.meta && i.itemKey && !i.stale).map((i) => [i.id, i]));
+  // with the motion photos' linked videos (left out of the list the screens show: motionParts.ts)
+  const mine = new Map([...libraryItems(), ...libraryParts()].filter((i) => i.meta && i.itemKey && !i.stale).map((i) => [i.id, i]));
   if (!mine.size) return;
   const u = currentUnlock();
   const s = await getSodium();
@@ -283,4 +299,6 @@ export async function afterUnlockShares(): Promise<void> {
   await refreshShares();
   await rotatePending();
   await repairSharedMeta().catch(() => {});
+  // the partner share follows the library (partnerCatchUp.ts waits for the library's list if it isn't there yet)
+  if (sharesNow()?.some((x) => x.state === "owner" && x.kind === "partner")) void import("./partnerCatchUp").then((m) => m.runPartnerCatchUp()).catch(() => {});
 }

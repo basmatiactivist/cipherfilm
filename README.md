@@ -67,9 +67,16 @@ too.
   open them. Places stay private unless you include them (a photo with a place then goes without its original). Keys
   go to members sealed with X-Wing, every change is signed by the album's owner with Ed25519 and ML-DSA-44 together,
   and each person's key is pinned at first contact, with Verify encryption to check it in person (a QR code to scan or a 60-digit number to compare). Removing someone or revoking an
-  album link gives the album a new key. Block a person, or report a person or an album to your server's
-  administrators, who can turn sharing off for the server or for one account. On the web and Android
+  album link gives the album a new key. Everyone in a shared album can give photos a heart and comment on a photo or
+  the album: comments are end-to-end encrypted and signed by their author, so the server can't read, change or forge
+  them. Block a person, or report a person, an album or a comment to your server's administrators, who can turn sharing off for the server or for one account. On the web and Android
   ([docs/SHARING.md](docs/SHARING.md)).
+- **Share your library with a partner.** Let one to five people on your server see your whole library as you take
+  photos, or only from a date, only photos of people you chose, with or without places: view only, kept in step by
+  your own devices (new phone backups are added the next time you unlock), never the archive or the locked folder,
+  and not counted toward their storage. They see it on its own or in their timeline, marked as yours. Anyone can
+  save a copy of a photo or video shared with them into their own library, and `cipherfilm export --shared` exports
+  what others share with you, read-only, a folder per album.
 - **Search and people, on your device.** Find photos by content, by the text in them and with filters in the same
   query ("dog beach May 2025 Anna Rome"), and group faces into people, with one open CLIP model (LAION's ViT-B/32,
   MIT), open face models and a small open text model (PP-OCR, Apache 2.0) that run locally. A search by content lists
@@ -81,13 +88,22 @@ too.
   naming a place sends nothing anywhere; the map is off until you turn it on, and what its tile server sees is in
   [docs/MAP.md](docs/MAP.md).
 - **On this day.** Photos from around today's date in earlier years at the top of your library, picked on the device
-  from the encrypted capture dates.
+  from the encrypted capture dates; with trips, reviews and year recaps in one row of large cards you swipe through.
+- **Slideshow.** Play photos and videos full screen from the viewer, an album, a trip, a memory or a selection: a
+  crossfade, 3, 5 or 10 seconds a photo, shuffle, videos to their end. On the web, the browser's own Cast or Present
+  menu shows it on a TV ([docs/MEMORIES.md](docs/MEMORIES.md)).
 - **Trips and year recaps.** Photos taken far from home on consecutive days are suggested as trips under Albums
   ("Rome, May 2026"), and one tap saves a trip as an ordinary encrypted album. Each past year has a recap: how many
   photos and videos, the places and people seen most, its trips and a few photos of every month. All worked out on
   the device from the decrypted dates and places ([docs/MEMORIES.md](docs/MEMORIES.md)).
+- **Motion photos and Live Photos.** Android motion photos and iPhone Live Photos (photo and video uploaded together)
+  show "Live" and move for a moment when opened, on the web and Android; the moving part is found on the device and
+  stored as one more encrypted item, and goes into shares only without places you didn't include
+  ([docs/MOTION.md](docs/MOTION.md)).
 - **Simple editing.** Turn and crop photos, fix when and where a photo or video was taken, on the web and Android;
   the original is never changed and "Revert to original" brings it back ([docs/EDITING.md](docs/EDITING.md)).
+- **Collages and animations.** Make a collage (2–9 photos) or a short looping video (2–30 photos) from a selection,
+  on the web and Android, on the device; it is added as a new encrypted photo or video ([docs/EDITING.md](docs/EDITING.md)).
 - **Archive and locked folder.** Archive screenshots and receipts out of the timeline (search, albums and the map
   still find them), or move photos and videos into a locked folder that shows them nowhere else and asks for your
   fingerprint or password each time it opens. Which folder a photo is in is encrypted with its other details, so the
@@ -99,10 +115,14 @@ too.
 - **Locks itself.** Fingerprint unlock, automatic lock after a time you choose or when the screen turns off, and
   shake to lock and close. On Android, screenshots and the recent-apps preview are blocked unless you allow them. On
   the web, a reload asks for the password again unless you switch on "Stay unlocked when this tab reloads".
-- **Sign in with passkey.** Optional: a passkey you add under Account signs you in and
+- **Sign in with passkey.** Optional: a passkey you add under Account › Passkeys (web and Android; each passkey
+  says whether it signs in, is the second step of two-step sign-in, or both) signs you in and
   unlocks your photos without the password, on the web and Android. Whoever can use the passkey can open
   the library, so a synced passkey is as safe as the account it syncs with
   ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
+- **Single sign-on.** Optional: sign in with your own identity provider (OpenID Connect, e.g. Keycloak, Authentik,
+  Entra ID), which decides by its groups who may use the server and sign up; the password still unlocks the photos, so
+  neither the identity provider nor the server can open them ([docs/SSO.md](docs/SSO.md)).
 - **Connect a phone with a code.** Signed in on the web, show a QR code under Account and scan it with the Android
   app: after Allow in the browser (with the password) the phone is signed in and unlocked, without typing the
   password; the key travels sealed to the phone, and the server can't swap in its own.
@@ -112,6 +132,9 @@ too.
   so that they delete what they keep; a notice on your other devices when a new one signs in or two-step
   sign-in changes, collected under a bell with a count of unread ones, also as a notification on Android
   while the app is closed (no push service).
+- **New password, new recovery key.** Changing your password (web and Android) always gives you a new recovery key,
+  shown before anything is saved; once you save, the old recovery key stops working, and your other devices are
+  signed out and told why.
 - **Storage and backup overview.** How much your library takes on the server, split into photos, videos, other files,
   thumbnails and search data; under Devices, when each of your devices last uploaded, with a warning when a phone in use
   seems to have stopped backing up. Administrators see it for every account, with the server's free disk space (when another
@@ -186,7 +209,8 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
 - Sharing has limits ([docs/SHARING.md](docs/SHARING.md) §3.9, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)):
   removing someone or revoking a link can't take back what they already saw or downloaded. The server learns who
   shares with whom (every administrator sees it in the activity log), how many photos and when, and that an e-mail
-  has an account here; not names, photos or places. A key the server swaps at the very first contact is caught only
+  has an account here, and who hearted or commented on which photo, when and roughly how long (never the text); not
+  names, photos or places. A key the server swaps at the very first contact is caught only
   if the two of you verify encryption in person (QR code or safety number); a member working together with the server can read the full details and
   originals of what is shared with them. A link page is the app's JavaScript from your server, like everything else.
   Sharing works only between people on the same server, both with this version's apps.
@@ -225,8 +249,8 @@ Don't rely on it where losing or leaking the data would be catastrophic, and kee
 | [CRYPTO.md](docs/CRYPTO.md) · [THREAT_MODEL.md](docs/THREAT_MODEL.md) | the encryption and what it does and doesn't protect |
 | [SEARCH.md](docs/SEARCH.md) · [MODELS.md](docs/MODELS.md) | on-device search and the models it uses |
 | [MAP.md](docs/MAP.md) | the map, place names, and using your own map server |
-| [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, the archive and the locked folder |
-| [MEMORIES.md](docs/MEMORIES.md) | On this day, trips and year recaps |
+| [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, collages and animations, the archive and the locked folder |
+| [MEMORIES.md](docs/MEMORIES.md) | On this day, trips, year recaps, the memories row and the slideshow |
 | [SHARING.md](docs/SHARING.md) | shared albums and share links: how they work, keys and signatures, limits |
 | [RELEASING.md](docs/RELEASING.md) | how releases are built and signed |
 

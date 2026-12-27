@@ -30,6 +30,7 @@ import { anyLost, dropPassed, lostAccess, markedDue, parseDueMarks, type DueMark
 import { ensureContacts, loadContacts, notedRosterSeq, noteRosterSeqsInContacts, personOf, pinNew, type Identity, type Person, type PublicKeys } from "./contacts";
 import type { ContactsDoc } from "@crypto/contacts";
 import { t } from "./i18n";
+import { sharePart } from "./motionParts";
 
 // ---- what the server lists ----
 
@@ -163,7 +164,7 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
     // a new key due, decided here: the notes, and the roster this account signed against what the server lists (the
     // server's flag only adds to it); what is found is noted by the caller (loadShares), so the next roster at this
     // epoch can't erase it
-    const lost = mine && raw.kind === "album" && anyLost(lostAccess(view.roster, { members: raw.members.map((m) => m.user_id), links: (raw.links ?? []).map((l) => l.id) }, Math.floor(Date.now() / 1000)));
+    const lost = mine && (raw.kind === "album" || raw.kind === "partner") && anyLost(lostAccess(view.roster, { members: raw.members.map((m) => m.user_id), links: (raw.links ?? []).map((l) => l.id) }, Math.floor(Date.now() / 1000)));
     return { share: { ...base, keyDue: base.keyDue || lost, role, canAdd, name, members, key, roster: view.roster }, pins, lost };
   } catch (e) {
     if (!(e instanceof RosterError)) console.warn(`Cipherfilm: shared album ${raw.id} couldn't be opened`);
@@ -181,7 +182,8 @@ const linkView = (l: RawLink): LinkView => ({
 const SEEN_DIR = () => new Directory(Paths.document, "cf-shares");
 let seen: { owner: string; seqs: Record<string, number> } | null = null;
 
-function storeId(s: Sodium, u: Unlock): string {
+/** This account's name for what the phone keeps of it (computed from its keys here, never the server's word). */
+export function storeId(s: Sodium, u: Unlock): string {
   const pair = accountKeyPair(s, unb64(s, u.me.wrapped_privkey), u.masterKey, normEmail(u.me.user.email));
   s.memzero(pair.sk);
   return versionStoreId(pair.pk);
@@ -472,8 +474,13 @@ export const leave = (sh: Pick<Share, "id">, myId: string) => api("DELETE", `/ap
 
 // ---- photos ----
 
-/** Takes a photo out of the share: the owner any, a member only their own (the server checks). Never deletes it. */
-export const takeOut = (shareId: string, itemId: string) => api("DELETE", `/api/shares/${checkedId(shareId)}/items/${checkedId(itemId)}`);
+/** Takes a photo out of the share: the owner any, a member only their own (the server checks). Never deletes it. A
+ *  motion photo's linked video in the share goes with it (docs/MOTION.md). */
+export async function takeOut(shareId: string, itemId: string): Promise<void> {
+  const part = sharePart(shareId, itemId);
+  await api("DELETE", `/api/shares/${checkedId(shareId)}/items/${checkedId(itemId)}`);
+  if (part) await api("DELETE", `/api/shares/${checkedId(shareId)}/items/${checkedId(part.id)}`).catch(() => {});
+}
 
 export function checkedId(id: string): string {
   if (!/^[0-9a-f]{32}$/.test(id)) throw new Error(t("This shared album couldn't be found."));

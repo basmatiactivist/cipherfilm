@@ -127,7 +127,8 @@ test.describe.serial("gallery", () => {
 
     // rename, remove one, then delete the album: photos stay
     await page.getByRole("button", { name: new RegExp(MARKER_ALBUM) }).click();
-    await page.getByRole("button", { name: "Rename" }).click();
+    await page.getByRole("button", { name: "More album actions" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
     await page.getByLabel("Album name").fill("Holidays");
     await page.getByRole("button", { name: "Save name" }).click();
     await expect(page.getByRole("heading", { name: "Holidays" })).toBeVisible();
@@ -141,7 +142,8 @@ test.describe.serial("gallery", () => {
     await tile(page, 0).click();
     await page.getByRole("button", { name: "Remove from album" }).click();
     await expect(page.locator("button.tile")).toHaveCount(1);
-    await page.getByRole("button", { name: "Delete album…" }).click();
+    await page.getByRole("button", { name: "More album actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete album…" }).click();
     await page.getByRole("button", { name: "Delete album", exact: true }).click();
     await expect(page.getByRole("button", { name: "Holidays" })).toHaveCount(0);
 

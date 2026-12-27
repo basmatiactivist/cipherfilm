@@ -12,7 +12,9 @@ import { handoffKeyPair, openPrf } from "@crypto/handoff";
 import type { KemPair } from "@crypto/sealed";
 
 type J = Record<string, unknown>;
-export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+/** cred_id: the credential id (base64url), from a server of 2.18 on; one passkey for both uses has the same one in both
+ *  lists. */
+export interface Passkey { id: string; cred_id?: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
 /** What a change to two-step sign-in sends: the password proof and the second step, a code or a passkey's answer. */
 export interface Proof { current_auth: string; code?: string; passkey?: J }
 
@@ -108,7 +110,7 @@ export async function add(proof: Proof, name: string): Promise<string[] | null> 
 
 // ---- sign-in passkeys (server/signinpasskeys.go, docs/CRYPTO.md §5) ----
 
-export interface SigninPasskey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+export interface SigninPasskey { id: string; cred_id?: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
 
 /** What to say when a passkey's provider gives no secret for the app's salt (no PRF). */
 export const noSecret = () => t("This passkey can't sign in on its own: the password manager or device it's in can't give it the secret it needs. Use another one, like your phone's or computer's own, or a newer password manager.");
@@ -121,7 +123,42 @@ export const signinBegin = async (proof: Proof): Promise<J> => (await api<{ opti
 /** Step 2: the new passkey (no extension results); the options of the challenge it answers next, and its id. */
 export const signinCheck = (credential: J, name: string) => api<{ options: J; cred_id: string; salt_v?: number }>("POST", "/api/me/signin-passkeys/check", { credential, name });
 /** Step 3: its answer (no extension results) and the master key wrapped with its secret; only then is it stored. */
-export const signinAdd = (credential: J, wrapped: string) => api<{ passkey: SigninPasskey }>("PUT", "/api/me/signin-passkeys", { credential, wrapped_master_prf: wrapped });
+export const signinAdd = (credential: J, wrapped: string, secondStep = false) =>
+  api<{ passkey: SigninPasskey; second_step?: Passkey; recovery_codes?: string[] }>("PUT", "/api/me/signin-passkeys", { credential, wrapped_master_prf: wrapped, ...(secondStep ? { second_step: true } : {}) });
+/** One of the sign-in passkeys becomes a second step too (the password and, while two-step sign-in is on, a second
+ *  step): the recovery codes when it is the account's first second step, else null. */
+export async function signinAsSecondStep(id: string, proof: Proof): Promise<string[] | null> {
+  const r = await api<{ recovery_codes?: string[] }>("POST", `/api/me/signin-passkeys/${encodeURIComponent(id)}/second-step`, proof);
+  return r.recovery_codes ?? null;
+}
+export const rename = (id: string, name: string) => api("PATCH", `/api/me/passkeys/${encodeURIComponent(id)}`, { name });
+
+// ---- one list of the account's passkeys (Account › Passkeys, app/signin-passkeys.tsx) ----
+
+/** A passkey as the person sees it: what it is used for, signing in (`signin`), as a second step (`step`) or both. The
+ *  server keeps the two lists apart; one passkey for both is in both, with the same credential id. Without that id (a
+ *  server before 2.18) nothing is matched, so each is shown with its one use. (The web's mergePasskeys.) */
+export interface AccountPasskey { key: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number; signin?: SigninPasskey; step?: Passkey }
+
+export function mergePasskeys(signin: SigninPasskey[], steps: Passkey[]): AccountPasskey[] {
+  const byCred = new Map<string, Passkey>();
+  for (const k of steps) if (k.cred_id) byCred.set(k.cred_id, k);
+  const out: AccountPasskey[] = [];
+  const taken = new Set<string>();
+  for (const k of signin) {
+    const step = k.cred_id ? byCred.get(k.cred_id) : undefined;
+    if (step) taken.add(step.id);
+    out.push({ key: "s:" + k.id, name: k.name, rp_id: k.rp_id, here: k.here, created_at: Math.min(k.created_at, step?.created_at ?? k.created_at),
+      last_used_at: Math.max(k.last_used_at, step?.last_used_at ?? 0), signin: k, step });
+  }
+  for (const k of steps) if (!taken.has(k.id)) out.push({ key: "t:" + k.id, name: k.name, rp_id: k.rp_id, here: k.here, created_at: k.created_at, last_used_at: k.last_used_at, step: k });
+  return out.sort((a, b) => a.created_at - b.created_at || a.key.localeCompare(b.key));
+}
+
+/** What a passkey is used for, in the words of the list. */
+export function passkeyUse(k: Pick<AccountPasskey, "signin" | "step">): string {
+  return k.signin && k.step ? t("Signs in, and is a second step") : k.signin ? t("Signs in without the password") : t("Second step after the password");
+}
 
 /** Whether two credential ids (base64url, padded or not, or plain base64) are the same. */
 export function sameCredId(a: string, b: string): boolean {

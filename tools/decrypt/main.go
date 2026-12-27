@@ -175,6 +175,83 @@ type meta struct {
 	Mime      string `json:"mime"`
 	Size      int64  `json:"size"`
 	CaptureTS int64  `json:"capture_ts"`
+	// the link between a motion photo or Live Photo and its video (docs/MOTION.md), read loosely: a field of the wrong
+	// shape is no link, never a reason to refuse the item
+	Motion   json.RawMessage `json:"motion,omitempty"`
+	MotionOf json.RawMessage `json:"motion_of,omitempty"`
+}
+
+// motionLink is a photo's motion field: the video's item id and "file" or "pair".
+func (m *meta) motionLink() (id, from string) {
+	var v struct {
+		ID   any `json:"id"`
+		From any `json:"from"`
+	}
+	if len(m.Motion) == 0 || json.Unmarshal(m.Motion, &v) != nil {
+		return "", ""
+	}
+	id, _ = v.ID.(string)
+	from, _ = v.From.(string)
+	if !idRe.MatchString(id) || (from != "file" && from != "pair") {
+		return "", ""
+	}
+	return id, from
+}
+
+// motionOf is a video's motion_of field: its photo's item id, "" if none.
+func (m *meta) motionOf() string {
+	var of string
+	if len(m.MotionOf) == 0 || json.Unmarshal(m.MotionOf, &of) != nil || !idRe.MatchString(of) {
+		return ""
+	}
+	return of
+}
+
+// kindOf is web/src/media.ts kindOfMeta: the kind of an item by its (authenticated) metadata.
+func kindOf(mime, name string) string {
+	n := strings.ToLower(name)
+	switch {
+	case strings.HasPrefix(mime, "video/") || strings.HasSuffix(n, ".mp4") || strings.HasSuffix(n, ".mov") || strings.HasSuffix(n, ".m4v"):
+		return "video"
+	case strings.HasPrefix(mime, "image/") || strings.HasSuffix(n, ".heic") || strings.HasSuffix(n, ".heif"):
+		return "image"
+	}
+	return "other"
+}
+
+// livePhotoPairs finds the Live Photos among the items (docs/MOTION.md): the photo's motion names the video with
+// from "pair", the video's motion_of names the photo, both in the library or both in the trash, an image and a video.
+// It returns video id → photo id. (A video taken out of a motion photo's own file is restored like any other item.)
+func livePhotoPairs(items []itemRow, keys *keyRing) map[string]string {
+	type peek struct {
+		kind, motionID, motionFrom, motionOf string
+		trashed                              bool
+	}
+	seen := map[string]peek{}
+	for _, it := range items {
+		if !idRe.MatchString(it.ID) {
+			continue
+		}
+		m, _, _, err := openItem(it, keys)
+		if err != nil {
+			continue
+		}
+		p := peek{kind: kindOf(m.Mime, m.Name), motionOf: m.motionOf(), trashed: it.Trashed.Valid}
+		p.motionID, p.motionFrom = m.motionLink()
+		seen[it.ID] = p
+	}
+	out := map[string]string{}
+	taken := map[string]bool{}
+	for _, it := range items {
+		p, ok := seen[it.ID]
+		if !ok || p.kind != "image" || p.motionFrom != "pair" || p.motionID == it.ID || taken[p.motionID] {
+			continue
+		}
+		if v, ok := seen[p.motionID]; ok && v.kind == "video" && v.motionOf == it.ID && v.trashed == p.trashed {
+			out[p.motionID], taken[p.motionID] = it.ID, true
+		}
+	}
+	return out
 }
 
 var unsafeName = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}/\\:*?"<>|]`)
@@ -183,7 +260,9 @@ var unsafeName = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}/\\:*?"<>|]`)
 // can make "IMG_\u202Egpj.exe" read as "IMG_exe.jpg") and zero-width characters.
 var invisible = regexp.MustCompile(`[\x{061c}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}\x{feff}]`)
 
-var winDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)`)
+// winDevice: a device name on Windows, whatever the extension, also with spaces or dots before it ("NUL .jpg"), which
+// Windows drops
+var winDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])[ .]*(\.|$)`)
 
 // idRe is the id format the server issues for items and albums. Ids come from the (untrusted) database and end up in
 // paths, so anything else is refused before it is used.
@@ -275,6 +354,51 @@ type exported struct {
 	path string // relative to the output folder
 }
 
+// restoreItems restores the items, a Live Photo's MOV after its photo and next to it, under the photo's name with
+// its own extension (as cipherfilm export writes it).
+func restoreItems(b *backupDir, items []itemRow, keys *keyRing, o options) (map[string]exported, []string, int64) {
+	var failures []string
+	used := map[string]bool{}
+	done := map[string]exported{}
+	var bytesOut int64
+	var kept []itemRow
+	for _, it := range items {
+		if !(o.skipTrash && it.Trashed.Valid) {
+			kept = append(kept, it)
+		}
+	}
+	pairs := livePhotoPairs(kept, keys)
+	ordered := make([]itemRow, 0, len(kept))
+	for _, it := range kept {
+		if _, ok := pairs[it.ID]; !ok {
+			ordered = append(ordered, it)
+		}
+	}
+	for _, it := range kept {
+		if _, ok := pairs[it.ID]; ok {
+			ordered = append(ordered, it)
+		}
+	}
+	for n, it := range ordered {
+		nextTo := ""
+		if photo, ok := done[pairs[it.ID]]; ok && pairs[it.ID] != "" {
+			nextTo = strings.TrimSuffix(photo.path, filepath.Ext(photo.path))
+		}
+		path, size, err := restoreItemAs(b, it, keys, o, used, nextTo)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", it.ID, err))
+			fmt.Fprintf(os.Stderr, "  [%d/%d] FAILED %s\n", n+1, len(ordered), clean(fmt.Sprintf("%s: %v", it.ID, err)))
+			continue
+		}
+		done[it.ID] = exported{it, path}
+		bytesOut += size
+		if (n+1)%25 == 0 || n+1 == len(ordered) {
+			fmt.Fprintf(os.Stderr, "  [%d/%d] %s\n", n+1, len(ordered), clean(path))
+		}
+	}
+	return done, failures, bytesOut
+}
+
 func export(b *backupDir, a *account, master []byte, o options) error {
 	keys := newKeyRing(master, a.WrappedPrivkey, a.Email)
 	items, err := b.items(a.ID)
@@ -291,26 +415,7 @@ func export(b *backupDir, a *account, master []byte, o options) error {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "Restoring %d items for %s%s\n", len(items), clean(a.Email), map[bool]string{true: " (verify only)", false: ""}[o.verify])
-	var failures []string
-	used := map[string]bool{}
-	done := map[string]exported{}
-	var bytesOut int64
-	for n, it := range items {
-		if o.skipTrash && it.Trashed.Valid {
-			continue
-		}
-		path, size, err := restoreItem(b, it, keys, o, used)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("%s: %v", it.ID, err))
-			fmt.Fprintf(os.Stderr, "  [%d/%d] FAILED %s\n", n+1, len(items), clean(fmt.Sprintf("%s: %v", it.ID, err)))
-			continue
-		}
-		done[it.ID] = exported{it, path}
-		bytesOut += size
-		if (n+1)%25 == 0 || n+1 == len(items) {
-			fmt.Fprintf(os.Stderr, "  [%d/%d] %s\n", n+1, len(items), clean(path))
-		}
-	}
+	done, failures, bytesOut := restoreItems(b, items, keys, o)
 	if !o.verify && !o.noAlbums {
 		sort.Slice(albums, func(i, j int) bool { return albums[i].ID < albums[j].ID })
 		for _, al := range albums {
@@ -426,33 +531,47 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%d KB", n>>10)
 }
 
-// restoreItem decrypts one item and writes it to Library/YYYY/YYYY-MM/name (or Trash/). It returns the relative path.
-func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[string]bool) (string, int64, error) {
-	if !idRe.MatchString(it.ID) {
-		return "", 0, errors.New("unexpected item id")
-	}
+// openItem opens an item's key and metadata. The metadata's size must be the stored one: the segments are bound to it.
+func openItem(it itemRow, keys *keyRing) (m meta, itemKey []byte, sealed bool, err error) {
 	wrapped, err := unb64(it.WrappedKey)
 	if err != nil || it.WrappedKey == "" {
-		return "", 0, errors.New("missing key data")
+		return m, nil, false, errors.New("missing key data")
 	}
-	itemKey, err := keys.itemKey(wrapped, it.ID)
+	itemKey, err = keys.itemKey(wrapped, it.ID)
 	if err != nil {
-		return "", 0, errors.New("item key could not be verified")
+		return m, nil, false, errors.New("item key could not be verified")
 	}
 	mb, err := unb64(it.MetaEnc)
 	if err != nil {
-		return "", 0, errors.New("missing metadata")
+		return m, nil, false, errors.New("missing metadata")
 	}
 	raw, err := decryptMeta(mb, itemKey, it.ID)
 	if err != nil {
-		return "", 0, errors.New("metadata could not be verified")
+		return m, nil, false, errors.New("metadata could not be verified")
 	}
-	var m meta
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return "", 0, errors.New("metadata unreadable")
+		return m, nil, false, errors.New("metadata unreadable")
 	}
 	if m.Size != it.Size {
-		return "", 0, errors.New("size in metadata does not match the stored size")
+		return m, nil, false, errors.New("size in metadata does not match the stored size")
+	}
+	return m, itemKey, isSealed(wrapped), nil
+}
+
+// restoreItem decrypts one item and writes it to Library/YYYY/YYYY-MM/name (or Trash/). It returns the relative path.
+func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[string]bool) (string, int64, error) {
+	return restoreItemAs(b, it, keys, o, used, "")
+}
+
+// restoreItemAs is restoreItem; with nextTo (a path relative to --out without extension, a Live Photo's still) the
+// item is written there instead, with its own extension.
+func restoreItemAs(b *backupDir, it itemRow, keys *keyRing, o options, used map[string]bool, nextTo string) (string, int64, error) {
+	if !idRe.MatchString(it.ID) {
+		return "", 0, errors.New("unexpected item id")
+	}
+	m, itemKey, sealed, err := openItem(it, keys)
+	if err != nil {
+		return "", 0, err
 	}
 	when := time.UnixMilli(m.CaptureTS)
 	if m.CaptureTS <= 0 {
@@ -463,11 +582,19 @@ func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[st
 		base = "Trash"
 	}
 	name := safeName(m.Name, it.ID)
-	if isSealed(wrapped) { // sealed to a public key: possibly not made by the person's own devices
+	if sealed { // sealed to a public key: possibly not made by the person's own devices
 		name = sealedName(name)
 	}
 	name = notShortName(name, it.ID) // never an 8.3 short name that could stand for another restored file
 	dir := filepath.Join(base, when.Format("2006"), when.Format("2006-01"))
+	if nextTo != "" {
+		ext := filepath.Ext(name)
+		if len(ext) > 16 {
+			ext = ""
+		}
+		dir = filepath.Dir(nextTo)
+		name = notShortName(filepath.Base(nextTo)+ext, it.ID)
+	}
 	var taken func(string) bool
 	if !o.verify {
 		// folder by folder, never through a link; then a name nothing in --out has yet

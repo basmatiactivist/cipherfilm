@@ -51,6 +51,9 @@ type exportFake struct {
 	loopPages    bool
 	logouts      int
 	devices      map[string]bool
+
+	userID string                                            // the account's id (default "u1")
+	extra  func(w http.ResponseWriter, r *http.Request) bool // more routes (export_shared_test.go); true: answered
 }
 
 type fakeExportItem struct {
@@ -84,12 +87,16 @@ type itemOpt struct {
 	metaSize                *int64
 	extraMeta               map[string]any
 	sha                     string
+	id                      string // the item's id (default: a random one)
 }
 
 // add encrypts data as the web app would and stores it; created orders the items like the server's created_at.
 func (f *exportFake) add(name string, data []byte, capture time.Time, o itemOpt) *fakeExportItem {
 	f.t.Helper()
 	id := hex.EncodeToString(randBytes(16))
+	if o.id != "" {
+		id = o.id
+	}
 	ik := randBytes(32)
 	size := int64(len(data))
 	count := segmentCount(size)
@@ -157,7 +164,11 @@ func (f *exportFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.devices[r.Header.Get("X-CF-Device")] = true
 	bundle := func() map[string]any {
 		http.SetCookie(w, &http.Cookie{Name: "__Host-sid", Value: f.cookie, Path: "/", Secure: true, HttpOnly: true})
-		return map[string]any{"user": map[string]string{"id": "u1", "email": f.email}, "csrf": f.csrf, "wrapped_master_pw": f.wmpw, "wrapped_privkey": f.wpriv}
+		uid := f.userID
+		if uid == "" {
+			uid = "u1"
+		}
+		return map[string]any{"user": map[string]string{"id": uid, "email": f.email}, "csrf": f.csrf, "wrapped_master_pw": f.wmpw, "wrapped_privkey": f.wpriv}
 	}
 	p := r.URL.Path
 	switch p {
@@ -197,6 +208,9 @@ func (f *exportFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != "GET" && r.Header.Get("X-CSRF-Token") != f.csrf {
 		fail(403, "bad csrf token")
+		return
+	}
+	if f.extra != nil && f.extra(w, r) {
 		return
 	}
 	parts := strings.Split(strings.Trim(p, "/"), "/")

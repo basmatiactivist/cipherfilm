@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { archived, folderOf, isArchived, isLocked, mainGrid, normFolders, splitLocked, withFolder } from "./folders";
+import { archived, folderOf, holdsLocked, isArchived, isLocked, mainGrid, normFolders, splitLocked, withFolder } from "./folders";
 
 const item = (id: string, meta: Record<string, unknown> | undefined, broken = false) => ({ id, meta, broken });
 
@@ -15,6 +15,13 @@ describe("folders", () => {
       expect(isArchived({ archived: v })).toBe(false);
     }
     expect(isLocked(undefined)).toBe(false);
+  });
+
+  it("holdsLocked: a view with any locked (or stale) item closes with the locked folder", () => {
+    expect(holdsLocked([{ meta: {} }, { meta: { archived: true } }])).toBe(false);
+    expect(holdsLocked([{ meta: {} }, { meta: { locked: true } }])).toBe(true);
+    expect(holdsLocked([{ meta: {}, stale: true }])).toBe(true);
+    expect(holdsLocked([])).toBe(false);
   });
 
   it("normFolders drops values that aren't true", () => {

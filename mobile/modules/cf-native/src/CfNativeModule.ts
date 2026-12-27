@@ -20,7 +20,7 @@ export interface Hit { id: string; score: number }
 export interface FaceGroup { person: string | null; faces: string[]; items: string[]; cover: { key: string; item: string; box: number[] } | null }
 export interface PhoneMedia { id: number; uri: string; name: string; size: number; mime: string; bucket: string; folder: string; taken: number }
 
-declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path: string; done: number; total: number }) => void; onShake: () => void; onLockDue: (e: { why: "timer" | "screen" }) => void }> {
+declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path: string; done: number; total: number }) => void; onShake: () => void; onLockDue: (e: { why: "timer" | "screen" }) => void; onCreateFrame: (e: { done: number; total: number }) => void }> {
   // shake to lock and close (Shake.kt)
   shakeWatch(on: boolean): void;
   closeApp(): void;
@@ -145,6 +145,11 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   ocrRead(jpeg: Bytes): Promise<{ text: string; ms: number }>;
   visionText(ids: number[]): Promise<Bytes>;
   faceCrop(jpeg: Bytes, box: number[], px: number): Promise<Bytes | null>;
+  // collages and animations (Create.kt): the photos' JPEG bytes one after the other with their lengths; src as fractions
+  // [x, y, w, h] of each photo, dst in pixels; the result written to `out` (a file in the outbox)
+  collage(blob: Bytes, lengths: number[], src: number[][], dst: number[][], size: [number, number], paper: number, out: string, quality: number): Promise<{ width: number; height: number; size: number }>;
+  /** H.264 in an MP4, one frame per photo, frameMs each; onCreateFrame after each frame */
+  animation(blob: Bytes, lengths: number[], src: number[][], size: [number, number], frameMs: number, bitRate: number, out: string): Promise<{ width: number; height: number; size: number }>;
   indexPut(item: string, clip: Bytes | null, boxes: number[][], scores: number[], embs: Bytes): Promise<void>;
   indexRemove(item: string): void;
   indexHas(item: string): boolean;
@@ -209,11 +214,21 @@ export default requireNativeModule<CfNativeModule>("CfNative");
 
 /** Android's video player, reading the item registered with videoSource(); `controlsInset` is [top, bottom] in dp.
  *  `controls`: the viewer's bars are shown, so the player's controls are too; `onControls` when a tap shows or hides
- *  them (or they hide on their own while it plays); `onBuffering` while it waits for the video. */
+ *  them (or they hide on their own while it plays); `onBuffering` while it waits for the video. `bare`: a motion
+ *  photo's video (docs/MOTION.md), muted, without controls, touches going to what is under it. `onEnded` once it has
+ *  played to its end, `onError` when it can't play. */
 export const VideoView = requireNativeView<ViewProps & {
   item: string | null; controlsInset?: [number, number]; controls?: boolean;
+  /** plays over and over (an animation made from photos, @edit/create loops) */
+  loop?: boolean;
+  /** the slideshow: no sound, held where it is; onEnded when it has played to its end */
+  muted?: boolean; paused?: boolean;
+  /** a motion photo's video: muted, no controls, no audio focus, touches pass through (docs/MOTION.md) */
+  bare?: boolean;
   onControls?: (e: { nativeEvent: { visible: boolean } }) => void;
   onBuffering?: (e: { nativeEvent: { buffering: boolean } }) => void;
+  onEnded?: (e: { nativeEvent: Record<string, never> }) => void;
+  onError?: (e: { nativeEvent: { code: number } }) => void;
 }>("CfNative");
 
 /** One item's thumbnail, decrypted natively (Thumbs.kt); `onFailed` when there is none or it can't be verified. */

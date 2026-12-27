@@ -33,12 +33,13 @@ const (
 	tReviews  // the custom reviews document
 	tShares   // a shared album the account owns or is in (shares.go)
 	tContacts // the contacts document (sharing keys pinned)
+	tComments // comments or hearts in a shared album the account owns or joined (comments.go)
 )
 
 var topicNames = []struct {
 	t topic
 	n string
-}{{tItems, "items"}, {tTrash, "trash"}, {tAlbums, "albums"}, {tPeople, "people"}, {tIndex, "index"}, {tNotices, "notices"}, {tReviews, "reviews"}, {tShares, "shares"}, {tContacts, "contacts"}}
+}{{tItems, "items"}, {tTrash, "trash"}, {tAlbums, "albums"}, {tPeople, "people"}, {tIndex, "index"}, {tNotices, "notices"}, {tReviews, "reviews"}, {tShares, "shares"}, {tContacts, "contacts"}, {tComments, "comments"}}
 
 func (t topic) names() []string {
 	out := []string{}

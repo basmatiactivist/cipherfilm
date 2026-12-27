@@ -1,0 +1,17 @@
+{
+  "email": "Rotate.User@Example.com",
+  "master_key": "0F2WJxd3hfm6H6gokziaWQirjxTeOhgwO4E_tpNImUY",
+  "old_recovery_words": "witness miss scissors small clever mammal wagon visit canyon child valley kingdom critic pistol tape blouse hood focus under allow foam scheme expand patrol",
+  "old_wrapped_master_recovery": "AZzEsOQwrzuDT1-XjSQkgLGdAXa4uusnu7JGq-KjR7WHuXOvXw_020990s0FabdppwmXyTgJBdB2CjOgI8yAbFE41nPh0KlOxQ",
+  "new_password": "the new password ß",
+  "new_kdf": {
+    "alg": "argon2id13",
+    "v": 1,
+    "ops": 2,
+    "mem": 33554432,
+    "salt": "f9hrVwqxaMbJD9XFx7nH_A"
+  },
+  "new_wrapped_master_pw": "AUqfP5der9RfsNikkjbvUBNaST2uxifmlCn2sQzQofy42Lu6B8gskswUVCTXSdM2OyLYnixHeteJoKZFcos5CLu-pehVC2DbNA",
+  "new_recovery_words": "east scale tortoise eyebrow warfare carry repeat glance chair home stumble choose ocean shy vacant siege brother fantasy verify illness canvas fatal typical decline",
+  "new_wrapped_master_recovery": "AQNM-vdcT39emYJfAC8pFtV2_VoJFs86qTIDVG0BzhTFHSgarFrXvjYuQg9OisXNqQLVuMaEEs1wShirBcc5otK9x3i6HylH6g"
+}

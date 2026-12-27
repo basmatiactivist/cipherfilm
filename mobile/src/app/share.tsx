@@ -8,7 +8,8 @@ import { Appbar, Button, ProgressBar, Snackbar, Text } from "react-native-paper"
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
-import { describe, fmtSize, shareSummary, showUploads, SignedOut, uploadShared, uploadsSummary, type Shared } from "../upload";
+import { describe, fmtSize, shareSummary, showUploads, SignedOut, uploadShared, uploadsSummary, type Shared, type UploadLink } from "../upload";
+import { livePairsOf } from "../livePairs";
 import { anyHolder, keepRunning, letGo } from "../keepAlive";
 import { session, useSession } from "../session";
 import { galleryWhy, noteRemoved, noteSafe, updateOffer } from "../freeSpaceOffer";
@@ -85,7 +86,13 @@ export default function ShareScreen() {
   const patch = (uri: string, p: Partial<Job>) => setJobs((js) => js && js.map((j) => (j.file.uri === uri ? { ...j, ...p } : j)));
 
   async function run(list: Job[]) {
-    const queue = [...list];
+    // Live Photos shared together go up as one (docs/MOTION.md): each MOV with its photo, which names it; reading
+    // what pairs them takes a moment, only for shares with both HEIC/JPEG photos and MOVs
+    const pairs = list.length > 1 ? await livePairsOf(list.map((j) => j.file)).catch(() => [] as [number, number][]) : [];
+    const movOf = new Map<Job, Job>();
+    for (const [p, v] of pairs) movOf.set(list[p], list[v]);
+    const paired = new Set(movOf.values());
+    const queue = list.filter((j) => !paired.has(j));
     const results = new Map<string, boolean>();
     let stoppedByLock = false; // the app locked meanwhile (also after waiting as long as a lock may for the uploads)
     // one notification for all of them, held from the first file to the last (not started again for each file), and
@@ -98,22 +105,42 @@ export default function ShareScreen() {
     const worker = async () => {
       for (let j = queue.shift(); j; j = queue.shift()) {
         const job = j;
+        const mov = movOf.get(job);
+        const link: UploadLink = { pair: mov?.file };
         patch(job.file.uri, { state: "working" });
+        if (mov) patch(mov.file.uri, { state: "working" });
         showUploads(++started, list.length, overall(), true);
+        // the MOV went up with its photo (done with it), else it goes up on its own, as an ordinary video
+        const movDone = () => {
+          if (!mov || !link.pairDone) return false;
+          patch(mov.file.uri, { state: "done", done: mov.file.size });
+          doneBytes.set(mov.file.uri, Math.max(1, mov.file.size));
+          results.set(mov.file.uri, true);
+          started++;
+          return true;
+        };
         try {
           const id = await uploadShared(job.file, (done) => {
             patch(job.file.uri, { done });
             doneBytes.set(job.file.uri, done);
             showUploads(started, list.length, overall());
-          }, signal.current);
+          }, signal.current, link);
           uploaded.current.push(id);
           patch(job.file.uri, { state: "done", done: job.file.size });
           doneBytes.set(job.file.uri, Math.max(1, job.file.size));
           results.set(job.file.uri, true);
+          if (mov && !movDone()) { patch(mov.file.uri, { state: "queued" }); queue.push(mov); }
         } catch (e) {
-          patch(job.file.uri, { state: "error", error: e instanceof Error ? e.message : t("Upload failed."), stopped: e instanceof SignedOut });
+          const msg = e instanceof Error ? e.message : t("Upload failed.");
+          patch(job.file.uri, { state: "error", error: msg, stopped: e instanceof SignedOut });
           doneBytes.set(job.file.uri, Math.max(1, job.file.size));
           results.set(job.file.uri, false);
+          // the photo didn't go up: its MOV waits for it (Try again takes both), unless it went up already
+          if (mov && !movDone()) {
+            patch(mov.file.uri, { state: "error", error: msg, stopped: e instanceof SignedOut });
+            doneBytes.set(mov.file.uri, Math.max(1, mov.file.size));
+            results.set(mov.file.uri, false);
+          }
           if (e instanceof SignedOut) { if (e.locked) stoppedByLock = true; return; }
         }
       }
@@ -136,10 +163,8 @@ export default function ShareScreen() {
     refreshLibrary();
     if (toShare && uploaded.current.length) setPendingAdd(toShare, uploaded.current);
     setFinished(true);
-    // picked here: straight to Android's own confirmation (one for all, with previews), only for files that are safely
-    // on the server and that Android lets us remove; failed ones always stay. A share waits for Remove from phone.
-    const removable = list.filter((j) => results.get(j.file.uri) && j.file.deletable).map((j) => j.file.uri);
-    if (from === "picker" && removable.length) await removeFromPhone(removable);
+    // the originals stay on the phone unless the person asks: Remove from phone (below) opens Android's own
+    // confirmation, only for files that are safely on the server; failed ones always stay
   }
 
   const upload = async () => {

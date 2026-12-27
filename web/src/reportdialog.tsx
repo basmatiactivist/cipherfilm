@@ -15,7 +15,7 @@ export function ReportDialog({ serverVersion, onClose }: { serverVersion?: strin
   // a new tab, so the library stays open (and unlocked) here; noopener: github.com gets no handle on this page
   const go = (withDetails: boolean) => { window.open(reportUrl(withDetails ? details : undefined), "_blank", "noopener,noreferrer"); onClose(); };
   return (
-    <dialog ref={dlg} class="helpdlg reportdlg" aria-labelledby="report-title" onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === dlg.current) onClose(); }}>
+    <dialog ref={dlg} class="helpdlg reportdlg sheet" aria-labelledby="report-title" onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === dlg.current) onClose(); }}>
       <div class="helphead"><h2 id="report-title"><Icon name="info" />Report a problem</h2><button class="iconbtn" aria-label="Close" onClick={onClose}><Icon name="x" /></button></div>
       <p>You'll continue in the browser, on the project's issue tracker (posting needs a free account there). We'll fill in this device's details:</p>
       <p class="reportline"><strong>{summary(details)}</strong></p>

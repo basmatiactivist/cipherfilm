@@ -10,7 +10,7 @@ import { busyIcon } from "./Loader";
 import { locale, t, tn } from "./i18n";
 import { linkUrlOf, makeLink, makeSelectionLink, revokeLink, shareLink, type Expiry } from "./shareLinks";
 import { includePlacesPref, planAdd, setIncludePlacesPref } from "./shareAdd";
-import { planLines } from "./ShareAddDialog";
+import { placesDescription, planLines, VideoPlaceSwitch } from "./ShareAddDialog";
 import { refreshShares } from "./sharesStore";
 import type { LinkView, Share } from "./shares";
 import type { Item } from "./library";
@@ -59,32 +59,26 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
           {url ? (
             <Text variant="bodyMedium" style={{ marginVertical: 8 }}>
               {albumShare
-                ? withPw
-                  ? t("Send it with the share sheet. Anyone who has it and the password can view this album. The key is in the link, after the #: the server never sees it.")
-                  : t("Send it with the share sheet. Anyone who has it can view this album. The key is in the link, after the #: the server never sees it.")
-                : withPw
-                  ? tn(count, "Send it with the share sheet. Anyone who has it and the password can view this item. The key is in the link, after the #: the server never sees it.", "Send it with the share sheet. Anyone who has it and the password can view these {n} items. The key is in the link, after the #: the server never sees it.")
-                  : tn(count, "Send it with the share sheet. Anyone who has it can view this item. The key is in the link, after the #: the server never sees it.", "Send it with the share sheet. Anyone who has it can view these {n} items. The key is in the link, after the #: the server never sees it.")}
+                ? withPw ? t("Anyone with this link and its password can view the album; the server never sees its key.") : t("Anyone with this link can view the album; the server never sees its key.")
+                : withPw ? tn(count, "Anyone with this link and its password can view this item; the server never sees its key.", "Anyone with this link and its password can view these {n} items; the server never sees its key.")
+                : tn(count, "Anyone with this link can view this item; the server never sees its key.", "Anyone with this link can view these {n} items; the server never sees its key.")}
             </Text>
           ) : (
             <>
-              <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 8 }}>{albumShare ? t("The link shows the album as it is now, photos added later too.") : tn(count, "The link shows only this item. It isn't added to anyone's albums.", "The link shows only these {n} items. It isn't added to anyone's albums.")}</Text>
+              <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 8 }}>{albumShare ? t("Photos added later show too.") : tn(count, "The link shows only this item.", "The link shows only these {n} items.")}</Text>
               {selection ? <Field label={t("Name (optional)")} value={name} onChangeText={setName} maxLength={100} style={{ marginTop: 8 }} /> : null}
               <Text variant="labelLarge" style={{ marginTop: 16 }}>{t("Expires after")}</Text>
               <RadioButton.Group onValueChange={(v) => setExpiry(v as Expiry)} value={expiry}>
                 {EXPIRIES.map((e) => <RadioButton.Item key={e.v} label={e.label()} value={e.v} position="leading" labelStyle={{ textAlign: "left" }} style={{ paddingVertical: 2 }} />)}
               </RadioButton.Group>
-              <SwitchItem title={t("Password")} description={t("Asked for when the link is opened. Share it some other way than the link.")} value={withPw} onValueChange={setWithPw} style={{ paddingHorizontal: 0 }} />
+              <SwitchItem title={t("Password")} description={t("Send it some other way than the link.")} value={withPw} onValueChange={setWithPw} style={{ paddingHorizontal: 0 }} />
               {withPw ? <Field label={t("Password for the link")} value={pw} onChangeText={setPw} password autoComplete="off" /> : null}
               {selection ? (
                 <>
-                  <SwitchItem title={t("Include places")} description={t("Off: places stay private, and photos whose file holds or may hold a place are shared without their original file.")}
+                  <SwitchItem title={t("Include places")} description={placesDescription()}
                     value={places} onValueChange={(v) => { setPlaces(v); setIncludePlacesPref(v); }} style={{ paddingHorizontal: 0 }} />
                   {plan ? planLines(plan).map((l) => <Text key={l} variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{l}</Text>) : null}
-                  {plan?.ask.length ? (
-                    <SwitchItem title={tn(plan.ask.length, "Share the video that may hold a place anyway", "Share the {n} videos that may hold a place anyway")}
-                      description={t("A video's file contains where it was filmed. Off: such videos are left out.")} value={videos} onValueChange={setVideos} style={{ paddingHorizontal: 0 }} />
-                  ) : null}
+                  {plan?.ask.length ? <VideoPlaceSwitch count={plan.ask.length} value={videos} onValueChange={setVideos} /> : null}
                 </>
               ) : null}
             </>
@@ -124,14 +118,13 @@ export function LinkRow({ share, link, title, onNote }: { share: Share; link: Li
   };
   return (
     <>
-      <List.Item title={title ?? t("Link")} description={linkLine(link)} descriptionNumberOfLines={3}
-        left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="share" color={th.colors.primary} /></View>}
-        right={() => (
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Button compact onPress={again}>{t("Share")}</Button>
-            <Button compact textColor={th.colors.error} onPress={() => setAsk(true)}>{t("Revoke")}</Button>
-          </View>
-        )} />
+      {/* the actions sit under the text, so a long date or a large font never squeezes it */}
+      <List.Item title={title ?? t("Link")} description={linkLine(link)} descriptionNumberOfLines={4} style={{ paddingBottom: 0 }}
+        left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="share" color={th.colors.primary} /></View>} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", marginLeft: 48, marginBottom: 8 }}>
+        <Button compact onPress={again} contentStyle={{ minHeight: 48 }}>{t("Share")}</Button>
+        <Button compact textColor={th.colors.error} onPress={() => setAsk(true)} contentStyle={{ minHeight: 48 }}>{t("Revoke")}</Button>
+      </View>
       <Dialog visible={ask} onDismiss={() => setAsk(false)}>
         <Dialog.Title>{t("Revoke this link?")}</Dialog.Title>
         <Dialog.Content><Text variant="bodyMedium">{t("It stops working at once. Whoever opened it keeps what they already downloaded.")}</Text></Dialog.Content>

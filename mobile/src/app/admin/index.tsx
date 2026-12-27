@@ -93,9 +93,9 @@ export default function Admin() {
               onPress={() => router.push({ pathname: "/admin/user", params: { id: u.id } })} style={st.item} />
           ))}
           <Divider />
-          <List.Item title={t("Server")} description={t("Disk, backup, version, and the default storage limit ({limit})", { limit: data ? limitText(data.default_quota_bytes) : "…" })}
+          <List.Item title={t("Server")} description={t("Backup, version, and the default storage limit ({limit})", { limit: data ? limitText(data.default_quota_bytes) : "…" })}
             descriptionNumberOfLines={3} left={icon("cloud")} onPress={() => router.push("/admin/server")} style={st.item} />
-          <List.Item title={t("Storage and backup")} description={t("What each account takes, and when each phone last uploaded")}
+          <List.Item title={t("Storage and backup")} description={t("Free disk space, what each account takes, and when each phone last uploaded")}
             descriptionNumberOfLines={3} left={icon("upload")} onPress={() => router.push("/admin/storage")} style={st.item} />
           <List.Item title={t("Activity")} description={t("Invites, role and limit changes, and removals")}
             descriptionNumberOfLines={3} left={icon("restore")} onPress={() => router.push("/admin/activity")} style={st.item} />

@@ -17,7 +17,8 @@ import (
 // itself (new_kdf, new_auth on POST /api/auth/login). So the raise is authorised by exactly what the sign-in is: the
 // right password and, with two-step sign-in on, the second step (it waits with the pending sign-in and goes on only
 // when POST /api/auth/login/2fa accepts the code or passkey). The password step alone, or a session alone, raises
-// nothing.
+// nothing; nor does a sign-in where the identity provider's sign-in counted as the second step (SSO_SECOND_STEP) of
+// an account with two-step sign-in on, since it gave no step of the account's own.
 //
 // The master key's new wrap can only be made once the client has the master key, which the sign-in's answer brings: so
 // the sign-in leaves the raise open for the session it starts (kdf_upgrade: true in its answer), and the client
@@ -38,9 +39,10 @@ import (
 const (
 	raiseTTL = 5 * time.Minute
 	raiseMax = 10000 // open raises on the server at once
-	// the settings new accounts get (web/src/crypto/kdf.ts DEFAULT_KDF): a raise goes to these and no further, so it
-	// can't be used to set settings so costly that a phone with little memory can no longer sign in
-	defaultOps, defaultMem = 3, 64 << 20
+	// the settings new accounts get (web/src/crypto/kdf.ts DEFAULT_KDF; 128 MiB since 2.18, 64 MiB before): a raise
+	// goes to these and no further, so it can't be used to set settings so costly that a phone with little memory can
+	// no longer sign in. Unknown addresses are answered with them too (fakeParams).
+	defaultOps, defaultMem = 3, 128 << 20
 )
 
 // kdfRaise is a raise the sign-in authorised: the account's proof hash and settings it was checked against, the new

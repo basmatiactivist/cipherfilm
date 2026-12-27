@@ -215,6 +215,7 @@ func (a *App) block(w http.ResponseWriter, r *http.Request, u *user, s *session)
 	a.db.Exec(`DELETE FROM notices WHERE user_id=? AND actor=? AND kind IN (`+shareKinds+`)`, u.ID, email)
 	a.changed(u.ID, tShares)
 	a.changed(u.ID, tNotices)
+	a.changed(u.ID, tComments) // their comments and hearts are no longer listed to the caller: loaded again from the start
 	noContent(w)
 }
 
@@ -230,6 +231,7 @@ func (a *App) unblock(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 		return
 	}
 	a.changed(u.ID, tShares)
+	a.changed(u.ID, tComments) // their comments and hearts are listed again
 	noContent(w)
 }
 
@@ -240,6 +242,8 @@ type reportReq struct {
 	ShareID string `json:"share_id"`
 	Reason  string `json:"reason"`
 	Text    string `json:"text"`
+	// one comment of the share by the reported person (comments.go); needs share_id
+	CommentID string `json:"comment_id"`
 }
 
 // cleanReportText: trimmed, at most maxReportText characters, valid UTF-8, no control characters but line breaks.
@@ -278,7 +282,8 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u *user, s *session
 		return
 	}
 	text, ok := cleanReportText(req.Text)
-	if !ok || !idRe.MatchString(req.UserID) || req.UserID == u.ID || !reportReasons[req.Reason] || (req.ShareID != "" && !idRe.MatchString(req.ShareID)) {
+	if !ok || !idRe.MatchString(req.UserID) || req.UserID == u.ID || !reportReasons[req.Reason] || (req.ShareID != "" && !idRe.MatchString(req.ShareID)) ||
+		(req.CommentID != "" && (!idRe.MatchString(req.CommentID) || req.ShareID == "")) {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -291,6 +296,13 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u *user, s *session
 		if !inShare(a.db, req.ShareID, u.ID) || !actedIn(a.db, req.ShareID, req.UserID) {
 			fail(w, 404, "not found")
 			return
+		}
+		if req.CommentID != "" {
+			var n int
+			if a.db.QueryRow(`SELECT COUNT(*) FROM share_comments WHERE id=? AND share_id=? AND author_id=?`, req.CommentID, req.ShareID, req.UserID).Scan(&n); n != 1 {
+				fail(w, 404, "not found")
+				return
+			}
 		}
 	} else if !related(a.db, u.ID, req.UserID) && !a.blocked(a.db, u.ID, req.UserID) {
 		fail(w, 404, "not found")
@@ -309,11 +321,11 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u *user, s *session
 	now := a.now()
 	a.db.Exec(`DELETE FROM reports WHERE state<>'open' AND handled_at<?`, now.Add(-reportsKeptHandled).Unix())
 	// the same report again while the first is open: kept once (with the newer text)
-	res, err := a.db.Exec(`UPDATE reports SET reason=?, text=?, at=? WHERE reporter_id=? AND reported_id=? AND share_id=? AND state='open'`,
-		req.Reason, text, now.Unix(), u.ID, req.UserID, req.ShareID)
+	res, err := a.db.Exec(`UPDATE reports SET reason=?, text=?, at=? WHERE reporter_id=? AND reported_id=? AND share_id=? AND comment_id=? AND state='open'`,
+		req.Reason, text, now.Unix(), u.ID, req.UserID, req.ShareID, req.CommentID)
 	if rowsAffected(res, err) == 0 {
-		if _, err := a.db.Exec(`INSERT INTO reports(id,reporter_id,reported_id,reporter_email,reported_email,share_id,reason,text,at) VALUES (?,?,?,?,?,?,?,?,?)`,
-			newReportID(), u.ID, req.UserID, u.Email, email, req.ShareID, req.Reason, text, now.Unix()); err != nil {
+		if _, err := a.db.Exec(`INSERT INTO reports(id,reporter_id,reported_id,reporter_email,reported_email,share_id,comment_id,reason,text,at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+			newReportID(), u.ID, req.UserID, u.Email, email, req.ShareID, req.CommentID, req.Reason, text, now.Unix()); err != nil {
 			fail(w, 500, "server error")
 			return
 		}
@@ -330,7 +342,7 @@ type reportPerson struct {
 
 // adminReports lists the reports, open ones first, newest first.
 func (a *App) adminReports(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	rows, err := a.db.Query(`SELECT r.id, r.at, r.reason, r.text, r.share_id, r.state, r.handled_by, r.handled_at,
+	rows, err := a.db.Query(`SELECT r.id, r.at, r.reason, r.text, r.share_id, r.comment_id, r.state, r.handled_by, r.handled_at,
 		r.reporter_id, COALESCE(a.email, r.reporter_email || ' (deleted account)'), COALESCE(a.sharing_off,0),
 		r.reported_id, COALESCE(b.email, r.reported_email || ' (deleted account)'), COALESCE(b.sharing_off,0), COALESCE(o.email,'')
 		FROM reports r LEFT JOIN users a ON a.id=r.reporter_id LEFT JOIN users b ON b.id=r.reported_id
@@ -343,13 +355,13 @@ func (a *App) adminReports(w http.ResponseWriter, r *http.Request, u *user, s *s
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		var id, reason, text, share, state, by, ownerEmail string
+		var id, reason, text, share, comment, state, by, ownerEmail string
 		var at, hat int64
 		var from, about reportPerson
-		if rows.Scan(&id, &at, &reason, &text, &share, &state, &by, &hat, &from.ID, &from.Email, &from.SharingOff, &about.ID, &about.Email, &about.SharingOff, &ownerEmail) != nil {
+		if rows.Scan(&id, &at, &reason, &text, &share, &comment, &state, &by, &hat, &from.ID, &from.Email, &from.SharingOff, &about.ID, &about.Email, &about.SharingOff, &ownerEmail) != nil {
 			continue
 		}
-		out = append(out, map[string]any{"id": id, "at": at, "reason": reason, "text": text, "share_id": share, "share_owner": ownerEmail,
+		out = append(out, map[string]any{"id": id, "at": at, "reason": reason, "text": text, "share_id": share, "comment_id": comment, "share_owner": ownerEmail,
 			"state": state, "handled_by": by, "handled_at": hat, "reporter": from, "reported": about})
 	}
 	open := 0
@@ -420,6 +432,15 @@ func carrySafety(tx *sql.Tx) error {
 			SELECT id,reporter_id,reported_id,reporter_email,reported_email,share_id,reason,text,at,state,handled_by,handled_at FROM prev.reports`,
 	} {
 		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	// the comment a report is about (comments.go), from a replaced database that had the column
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('reports','prev') WHERE name='comment_id'`).Scan(&cols); err != nil {
+		return err
+	}
+	if cols == 1 {
+		if _, err := tx.Exec(`UPDATE main.reports SET comment_id=p.comment_id FROM prev.reports p WHERE p.id=reports.id`); err != nil {
 			return err
 		}
 	}

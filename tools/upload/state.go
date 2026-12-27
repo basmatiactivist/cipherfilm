@@ -20,6 +20,7 @@ type stateEntry struct {
 	ID      string `json:"id,omitempty"`
 	Wrapped string `json:"w,omitempty"`
 	Done    bool   `json:"done,omitempty"`
+	Of      string `json:"of,omitempty"` // the moving part of a motion photo: the photo's item id its metadata names
 	Forget  bool   `json:"forget,omitempty"`
 }
 

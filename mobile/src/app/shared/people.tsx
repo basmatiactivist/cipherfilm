@@ -24,8 +24,9 @@ import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 
 type Who = { userId: string; email: string };
 
-/** Who is in a shared album. The owner invites by e-mail, sets each member's role, removes members, makes and revokes
- *  links, stops sharing; a member sees the people and verifies their keys (Verify encryption). An album not shared yet starts here. */
+/** Share for an album: the two ways, invite people and make a link, on one screen, for an album shared or not yet
+ *  (the first invitation or link shares it, asking first about places). The owner sets each member's role, removes
+ *  members and revokes links; a member sees the people and verifies their keys (Verify encryption). */
 export default function People() {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
@@ -56,8 +57,9 @@ export default function People() {
   const [problem, setProblem] = useState<string>();
   const [member, setMember] = useState<MemberView | null>(null);
   const [starting, setStarting] = useState(false);
-  const [stopping, setStopping] = useState(false);
   const [linking, setLinking] = useState(false);
+  // what comes after sharing an album not shared yet: the invitation asked for, or a link
+  const [then, setThen] = useState<{ found: Found; role: "view" | "add" } | "link" | null>(null);
   const [checkOwner, setCheckOwner] = useState(false);
   const [blocking, setBlocking] = useState<Who | null>(null);
   const [reporting, setReporting] = useState<Who | null>(null);
@@ -77,12 +79,30 @@ export default function People() {
     finally { setBusy(""); }
   };
   const look = () => task("look", async () => { setFound(await lookupPerson(email)); setRoleChoice("view"); });
-  const doInvite = () => task("invite", async () => {
-    await invite(id, found!, role);
-    const who = found!.person.identity!.email;
-    setFound(null); setEmail("");
-    return t("Invited {email}.", { email: who });
-  });
+  const inviteNow = async (f: Found, r: "view" | "add") => {
+    await invite(id, f, r);
+    setEmail("");
+    return t("Invited {email}.", { email: f.person.identity!.email });
+  };
+  // the share of an album not shared yet: its photos go in through the add dialog (places, originals); made once
+  // (tried again after a failure, the share made then is used); an empty album is shared at once
+  const made = () => freshShare(id).catch(async () => { await createShare(id, "album", album!.name); return freshShare(id); });
+  const afterShared = async (next: NonNullable<typeof then>) => {
+    setThen(null);
+    await refreshShares();
+    if (next === "link") { setLinking(true); return; }
+    return inviteNow(next.found, next.role);
+  };
+  const shareFirst = (next: NonNullable<typeof then>) => {
+    if (albumItems.length) { setThen(next); setStarting(true); return; }
+    task("start", async () => { await made(); return afterShared(next); });
+  };
+  const doInvite = () => {
+    const f = found!, r = role;
+    setFound(null);
+    if (!sh) { shareFirst({ found: f, role: r }); return; }
+    task("invite", () => inviteNow(f, r));
+  };
 
   if (!id || (shares && albums && !sh && !album)) {
     return <Shell title={t("People")}><Text variant="bodyMedium" style={{ padding: 16 }}>{t("This shared album isn't there anymore.")}</Text></Shell>;
@@ -94,12 +114,18 @@ export default function People() {
     <Shell title={sh?.name || album?.name || t("People")}>
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 32 }}>
         <View style={{ paddingHorizontal: 16 }}><Problem>{problem}</Problem></View>
-        {!sh && owner ? (
-          <View style={{ padding: 16, gap: 12 }}>
-            <Text variant="bodyMedium">{t("Share this album with people on this server, or by link. Everyone in it sees the album's photos, end-to-end encrypted.")}</Text>
-            {allowed
-              ? <Button mode="contained" onPress={() => task("start", async () => setStarting(true))} disabled={!!busy} icon={busy === "start" ? busyIcon : undefined} style={{ alignSelf: "flex-start" }}>{t("Share album")}</Button>
-              : <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Sharing is turned off on this server.")}</Text>}
+        {owner && (!sh || sh.state === "owner") ? (
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
+            {!sh ? <Text variant="bodyMedium">{t("Everyone you invite or send a link sees the album's photos, end-to-end encrypted.")}</Text> : null}
+            {allowed ? (
+              <>
+                <Field label={t("Invite by e-mail")} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="off" onSubmitEditing={look} />
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <Button mode="contained" onPress={look} disabled={!email.trim() || !!busy} icon={busy === "look" ? busyIcon : undefined}>{t("Next")}</Button>
+                  {sh?.kind !== "partner" ? <Button mode="outlined" icon="link" onPress={() => (sh ? setLinking(true) : shareFirst("link"))} disabled={!!busy || (!sh && !album)}>{t("Make a link")}</Button> : null}
+                </View>
+              </>
+            ) : <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Sharing is turned off on this server.")}</Text>}
           </View>
         ) : null}
         {sh ? (
@@ -114,23 +140,13 @@ export default function People() {
                 left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name={m.status === "ok" ? "user" : "shield"} color={m.status === "ok" ? th.colors.primary : th.colors.error} /></View>}
                 onPress={m.userId === me?.user.id ? undefined : () => setMember(m)} />
             ))}
-            {sh.state === "owner" && allowed ? (
-              <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
-                <Field label={t("Invite by e-mail")} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="off" onSubmitEditing={look} />
-                <Button mode="outlined" onPress={look} disabled={!email.trim() || !!busy} icon={busy === "look" ? busyIcon : undefined} style={{ alignSelf: "flex-start" }}>{t("Invite")}</Button>
-              </View>
-            ) : null}
             {sh.state === "owner" && sh.kind === "album" ? (
               <>
                 <Divider style={{ marginTop: 24 }} />
                 <List.Subheader>{t("Links")}</List.Subheader>
                 {sh.links.map((l) => <LinkRow key={l.id} share={sh} link={l} onNote={setNote} />)}
-                {!sh.links.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("Anyone with a link can view the album's photos, without an account. Only you can make links.")}</Text> : null}
-                {allowed ? <Button mode="text" icon="plus" onPress={() => setLinking(true)} style={{ alignSelf: "flex-start", marginLeft: 8, marginTop: 4 }}>{t("Make a link")}</Button> : null}
+                {!sh.links.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("No links yet. Anyone with a link can view the album without an account.")}</Text> : null}
                 {sh.keyDue ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, marginTop: 8, color: th.colors.onSurfaceVariant }}>{t("The album's key is being renewed for those who still have access.")}</Text> : null}
-                <Divider style={{ marginTop: 24 }} />
-                <List.Item title={t("Stop sharing")} titleStyle={{ color: th.colors.error }} description={t("Members and links lose the album. It stays yours, private.")} descriptionNumberOfLines={3}
-                  left={() => <View style={{ justifyContent: "center", marginLeft: 16 }}><Icon name="slash" color={th.colors.error} /></View>} onPress={() => setStopping(true)} />
               </>
             ) : null}
           </>
@@ -167,14 +183,10 @@ export default function People() {
             <Dialog.Actions><Button onPress={() => setCheckOwner(false)}>{t("Close")}</Button></Dialog.Actions>
           </Dialog>
         ) : null}
-        {/* the share of an album not shared yet: its photos go in through the add dialog (places, originals) */}
-        <ShareAddDialog visible={starting} share={null} items={albumItems} onDismiss={() => setStarting(false)}
-          run={async (rows, places, progress) => {
-            // made once: tried again after a failure, the share made then is used
-            const made = await freshShare(id).catch(async () => { await createShare(id, "album", album!.name); return freshShare(id); });
-            return addRows(made, rows, places, progress);
-          }}
-          onDone={() => { setStarting(false); refreshShares().catch(() => {}); setNote(t("The album is shared. Invite people or make a link.")); }} />
+        {/* the share of an album not shared yet: asked first, then the invitation or the link follows */}
+        <ShareAddDialog visible={starting} share={null} items={albumItems} onDismiss={() => { setStarting(false); setThen(null); }}
+          run={async (rows, places, progress) => addRows(await made(), rows, places, progress)}
+          onDone={() => { setStarting(false); const next = then; if (next) task(next === "link" ? "start" : "invite", () => afterShared(next)); else refreshShares().catch(() => {}); }} />
         {sh ? <LinkDialog visible={linking} onDismiss={() => setLinking(false)} albumShare={sh} onNote={setNote} /> : null}
         <BlockDialog person={blocking} onDismiss={() => setBlocking(null)}
           onBlocked={() => { const who = blocking!; setBlocking(null); setNote(t("Blocked {email}", { email: who.email })); setAfterBlock(who); }} />
@@ -184,15 +196,6 @@ export default function People() {
           <AfterBlock sh={sh} who={afterBlock} myId={me?.user.id ?? ""} onClose={() => setAfterBlock(null)}
             onRemove={() => { const m = sh.members.find((x) => x.userId === afterBlock.userId); setAfterBlock(null); if (m) { setRemoveFirst(true); setMember(m); } }} />
         ) : null}
-        <Dialog visible={stopping} onDismiss={() => setStopping(false)}>
-          <Dialog.Title>{t("Stop sharing this album?")}</Dialog.Title>
-          <Dialog.Content><Text variant="bodyMedium">{t("Members will lose this album. Their photos stay in their libraries. Links stop working.")}</Text></Dialog.Content>
-          <Dialog.Actions>
-            <Button onPress={() => setStopping(false)}>{t("Cancel")}</Button>
-            <Button textColor={th.colors.error} disabled={!!busy} icon={busy === "stop" ? busyIcon : undefined}
-              onPress={() => task("stop", async () => { await stopSharing(id); setStopping(false); router.back(); })}>{t("Stop sharing")}</Button>
-          </Dialog.Actions>
-        </Dialog>
       </Portal>
       <Snackbar visible={!!note} onDismiss={() => setNote(undefined)} duration={5000}>{note}</Snackbar>
     </Shell>

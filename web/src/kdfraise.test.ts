@@ -11,7 +11,29 @@ const server = vi.hoisted(() => ({
   twoStep: false,
   oldServer: false, // 2.15.0: refuses fields it doesn't know
   sentAuth: "",
+  // Argon2 runs short of memory from this many bytes on (a phone or tab with little free memory); 0: never
+  memFrom: 0,
+  // ... or whenever two run at once
+  memBoth: false,
+  running: 0,
 }));
+
+vi.mock("./crypto/kdf-async", async () => {
+  const real = await vi.importActual<typeof import("./crypto/kdf-async")>("./crypto/kdf-async");
+  const { KdfMemoryError } = await vi.importActual<typeof import("./crypto/kdf")>("./crypto/kdf");
+  return {
+    ...real,
+    deriveAsync: async (password: string, p: any) => {
+      server.running++;
+      try {
+        const both = server.running > 1;
+        await new Promise((r) => setTimeout(r, 5));
+        if ((server.memFrom && p.mem >= server.memFrom) || (server.memBoth && (both || server.running > 1))) throw new KdfMemoryError();
+        return await real.deriveAsync(password, p);
+      } finally { server.running--; }
+    },
+  };
+});
 
 vi.mock("./api", async () => {
   const real = await vi.importActual<typeof import("./api")>("./api");
@@ -72,7 +94,7 @@ async function account(ops: number, mem: number) {
 const posted = (path: string) => server.calls.filter((c) => c.path === path && c.method === "POST").map((c) => c.body);
 
 describe("raising weak password settings at sign-in", () => {
-  beforeEach(() => { server.calls = []; server.offer = true; server.failFinish = false; server.twoStep = false; server.oldServer = false; server.sentAuth = ""; vi.resetModules(); });
+  beforeEach(() => { server.calls = []; server.offer = true; server.failFinish = false; server.twoStep = false; server.oldServer = false; server.sentAuth = ""; server.memFrom = 0; server.memBoth = false; server.running = 0; vi.resetModules(); });
 
   it("raises them with the same password and keeps the same master key", async () => {
     const master = await account(2, 32 * MiB);
@@ -81,7 +103,7 @@ describe("raising weak password settings at sign-in", () => {
     const oldSalt = server.account!.kdf.salt;
     expect(await auth.login("a@x.org", "pass phrase")).toBeNull();
     const [login] = posted("/api/auth/login");
-    expect(login.new_kdf).toMatchObject({ alg: "argon2id13", v: 1, ops: 3, mem: 64 * MiB });
+    expect(login.new_kdf).toMatchObject({ alg: "argon2id13", v: 1, ops: 3, mem: 128 * MiB });
     expect(login.new_kdf.salt).not.toBe(oldSalt);
     expect(typeof login.new_auth).toBe("string");
     expect(login.new_auth).not.toBe(login.auth);
@@ -120,11 +142,53 @@ describe("raising weak password settings at sign-in", () => {
     await account(4, 32 * MiB);
     const auth = await import("./auth");
     await auth.login("a@x.org", "pass phrase");
-    expect(posted("/api/auth/login")[0].new_kdf).toMatchObject({ ops: 4, mem: 64 * MiB });
+    expect(posted("/api/auth/login")[0].new_kdf).toMatchObject({ ops: 4, mem: 128 * MiB });
+  }, 30_000);
+
+  it("raises an account at the default of 2.17 and before (3, 64 MiB) to today's (3, 128 MiB)", async () => {
+    const master = await account(3, 64 * MiB);
+    const auth = await import("./auth");
+    const { mem } = await import("./state");
+    expect(await auth.login("a@x.org", "pass phrase")).toBeNull();
+    expect(posted("/api/auth/login")[0].new_kdf).toMatchObject({ ops: 3, mem: 128 * MiB });
+    expect(posted("/api/auth/kdf-upgrade")).toHaveLength(1);
+    expect(mem.me!.kdf).toMatchObject({ ops: 3, mem: 128 * MiB });
+    expect(mem.masterKey).toEqual(master);
+  }, 30_000);
+
+  it("a device short of memory for the stronger settings signs in without the raise, and tries again next time", async () => {
+    const master = await account(3, 64 * MiB);
+    server.memFrom = 128 * MiB;
+    const auth = await import("./auth");
+    const { mem } = await import("./state");
+    expect(await auth.login("a@x.org", "pass phrase")).toBeNull();
+    expect(Object.keys(posted("/api/auth/login")[0]).sort()).toEqual(["auth", "email"]);
+    expect(posted("/api/auth/kdf-upgrade")).toEqual([]);
+    expect(mem.me!.kdf).toMatchObject({ ops: 3, mem: 64 * MiB });
+    expect(mem.masterKey).toEqual(master);
+  }, 30_000);
+
+  it("a device short of memory for both at once signs in with its own settings alone", async () => {
+    const master = await account(2, 32 * MiB);
+    server.memBoth = true;
+    const auth = await import("./auth");
+    const { mem } = await import("./state");
+    expect(await auth.login("a@x.org", "pass phrase")).toBeNull();
+    expect(Object.keys(posted("/api/auth/login")[0]).sort()).toEqual(["auth", "email"]);
+    expect(mem.masterKey).toEqual(master);
+  }, 30_000);
+
+  it("a device short of memory for the account's own settings is told so", async () => {
+    await account(3, 128 * MiB);
+    server.memFrom = 128 * MiB;
+    const auth = await import("./auth");
+    const { KDF_MEMORY_TEXT } = await import("./crypto/kdf");
+    await expect(auth.login("a@x.org", "pass phrase")).rejects.toThrow(KDF_MEMORY_TEXT);
+    expect(posted("/api/auth/login")).toEqual([]);
   }, 30_000);
 
   it("sends nothing more for an account at the default", async () => {
-    await account(3, 64 * MiB);
+    await account(3, 128 * MiB);
     const auth = await import("./auth");
     await auth.login("a@x.org", "pass phrase");
     const [login] = posted("/api/auth/login");

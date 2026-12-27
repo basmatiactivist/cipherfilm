@@ -45,6 +45,8 @@ Options:
   --include-trash       also export what is in the trash, under FOLDER/Trash/
   --skip-locked         leave out the items in the locked folder (default: they are exported with the rest)
   --no-albums           do not create the Albums folder
+  --shared              also export the albums and libraries others share with you (read-only copies), under
+                        FOLDER/Shared/<name>/, after checking each owner's signed list of members
   --parallel N          files downloaded at the same time (default 3, at most 8)
   --ca-file F           also trust this certificate authority (PEM), for a server with its own certificate
 `
@@ -52,6 +54,7 @@ Options:
 type exportOptions struct {
 	server, email, pwFile, caFile, out string
 	includeTrash, skipLocked, noAlbums bool
+	shared                             bool
 	parallel                           int
 }
 
@@ -67,6 +70,7 @@ func mainExport(args []string) int {
 	fs.BoolVar(&o.includeTrash, "include-trash", false, "")
 	fs.BoolVar(&o.skipLocked, "skip-locked", false, "")
 	fs.BoolVar(&o.noAlbums, "no-albums", false, "")
+	fs.BoolVar(&o.shared, "shared", false, "")
 	fs.IntVar(&o.parallel, "parallel", 3, "")
 	err := fs.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -186,6 +190,80 @@ type exportItem struct {
 	sha     string // the original's SHA-256 from the metadata, "" if it has none
 	sealed  bool   // its key is sealed to the account's public key, not wrapped under the master key
 	rel     string // where it goes, relative to --out
+	kind    string // image | video | other, as its metadata says
+
+	motionID, motionFrom string      // a photo's motion: the video's id and "file" or "pair"
+	motionOf             string      // a video's motion_of: its photo's id
+	pairOf               *exportItem // a Live Photo's MOV: its (linked) photo, written next to it under its name
+
+	// a photo of a share the account joined (exportshared.go); zero for the account's own
+	share   string    // the share's id
+	preview bool      // only its preview is given out (orig = 0): that is written, as a JPEG
+	man     *manifest // where it is noted as done, under doneKey (nil: the export's own done.jsonl, under the id)
+	doneKey string
+}
+
+// src is where the item's files are on the server.
+func (e *exportItem) src() string {
+	if e.share != "" {
+		return "/api/shares/" + e.share + "/items/" + e.ID
+	}
+	return "/api/items/" + e.ID
+}
+
+// kindOf is web/src/media.ts kindOfMeta: the kind of an item by its (authenticated) metadata.
+func kindOf(mime, name string) string {
+	n := strings.ToLower(name)
+	switch {
+	case strings.HasPrefix(mime, "video/") || strings.HasSuffix(n, ".mp4") || strings.HasSuffix(n, ".mov") || strings.HasSuffix(n, ".m4v"):
+		return "video"
+	case strings.HasPrefix(mime, "image/") || strings.HasSuffix(n, ".heic") || strings.HasSuffix(n, ".heif"):
+		return "image"
+	}
+	return "other"
+}
+
+// linkMotion finds the linked motion photos among the items (docs/MOTION.md): the photo's motion names the video, the
+// video's motion_of names the photo, both are exported from the same list, the photo is an image and the video a
+// video. A Live Photo's MOV ("pair") is marked to go next to its photo; the video taken out of a motion photo's own
+// file ("file") is returned, to be left out (the photo's file holds it). Anything else is an ordinary item.
+func linkMotion(items []*exportItem) (inside map[string]bool) {
+	inside = map[string]bool{}
+	byID := map[string]*exportItem{}
+	for _, e := range items {
+		byID[e.ID] = e
+	}
+	for _, p := range items {
+		if p.motionID == "" || p.motionID == p.ID || p.kind != "image" {
+			continue
+		}
+		v := byID[p.motionID]
+		if v == nil || v.motionOf != p.ID || v.kind != "video" || v.trashed != p.trashed || v.pairOf != nil || inside[v.ID] {
+			continue
+		}
+		switch p.motionFrom {
+		case "pair":
+			v.pairOf = p
+		case "file":
+			inside[v.ID] = true
+		}
+	}
+	return inside
+}
+
+// pairName is where a Live Photo's MOV goes: next to its photo, under the photo's base name with its own extension.
+func pairName(photoRel string, v *exportItem) string {
+	name := safeName(v.name, v.ID)
+	if v.sealed {
+		name = sealedName(name)
+	}
+	ext := filepath.Ext(name)
+	if len(ext) > 16 {
+		ext = ""
+	}
+	base := filepath.Base(photoRel)
+	base = strings.TrimSuffix(base, filepath.Ext(base))
+	return filepath.Join(filepath.Dir(photoRel), base+ext)
 }
 
 var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -244,6 +322,9 @@ func openRecord(keys *keyRing, it remoteItem, trashed bool) (*exportItem, error)
 		CaptureTS any `json:"capture_ts"`
 		Locked    any `json:"locked"`
 		SHA256    any `json:"sha256"`
+		Mime      any `json:"mime"`
+		Motion    any `json:"motion"`
+		MotionOf  any `json:"motion_of"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, errors.New("its metadata is unreadable")
@@ -261,6 +342,18 @@ func openRecord(keys *keyRing, it remoteItem, trashed bool) (*exportItem, error)
 	e.locked = m.Locked == true
 	if s, _ := m.SHA256.(string); sha256Re.MatchString(s) {
 		e.sha = s
+	}
+	mime, _ := m.Mime.(string)
+	e.kind = kindOf(mime, e.name)
+	if mo, ok := m.Motion.(map[string]any); ok {
+		id, _ := mo["id"].(string)
+		from, _ := mo["from"].(string)
+		if idRe.MatchString(id) && (from == "file" || from == "pair") {
+			e.motionID, e.motionFrom = id, from
+		}
+	}
+	if of, _ := m.MotionOf.(string); idRe.MatchString(of) {
+		e.motionOf = of
 	}
 	return e, nil
 }
@@ -403,6 +496,20 @@ func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 		return items[i].ID < items[j].ID
 	})
 
+	// the video taken out of a motion photo is not written: the photo's own file holds it
+	inside := linkMotion(items)
+	if len(inside) > 0 {
+		kept := items[:0]
+		for _, e := range items {
+			if inside[e.ID] {
+				clear(e.key)
+				continue
+			}
+			kept = append(kept, e)
+		}
+		items = kept
+	}
+
 	x := &exporter{c: c, out: out, priv: priv, man: man, log: log}
 	x.tty = w == io.Writer(os.Stderr) && term.IsTerminal(int(os.Stderr.Fd()))
 
@@ -415,7 +522,19 @@ func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 	done := map[string]string{} // item id → its file, relative to out (from this run or an earlier one)
 	var todo []*exportItem
 	var need int64
+	// photos and everything else first, then the MOVs of Live Photos, named after their photos
+	ordered := make([]*exportItem, 0, len(items))
 	for _, e := range items {
+		if e.pairOf == nil {
+			ordered = append(ordered, e)
+		}
+	}
+	for _, e := range items {
+		if e.pairOf != nil {
+			ordered = append(ordered, e)
+		}
+	}
+	for _, e := range ordered {
 		if d, ok := man.get(e.ID); ok {
 			if fi, err := os.Lstat(filepath.Join(out, d.Path)); err == nil && fi.Mode().IsRegular() && fi.Size() == e.Size {
 				done[e.ID] = d.Path
@@ -427,11 +546,20 @@ func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 			}
 		}
 		if e.rel == "" {
-			e.rel = freeName(placeFor(e), e.ID, used, func(r string) bool { return exists(filepath.Join(out, r)) })
+			want := placeFor(e)
+			if p := e.pairOf; p != nil {
+				if r, ok := done[p.ID]; ok {
+					want = pairName(r, e)
+				} else if p.rel != "" {
+					want = pairName(p.rel, e)
+				}
+			}
+			e.rel = freeName(want, e.ID, used, func(r string) bool { return exists(filepath.Join(out, r)) })
 		}
 		if !within(out, filepath.Join(out, e.rel)) {
 			failItem(e.ID, "unexpected output path")
 			pathFailures++
+			e.rel = ""
 			continue
 		}
 		todo = append(todo, e)
@@ -442,65 +570,20 @@ func runExport(ctx context.Context, o exportOptions, w io.Writer) (int, error) {
 		map[bool]string{true: " and trash", false: ""}[o.includeTrash], already, len(todo), human(float64(need)))
 
 	// downloads, a few at a time
-	stopProgress := make(chan struct{})
-	var pwg sync.WaitGroup
-	pwg.Add(1)
-	var finished atomic.Int64
-	go func() { defer pwg.Done(); x.progress(stopProgress, &finished, int64(len(todo)), need) }()
-	jobs := make(chan *exportItem)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	var fatal error
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	for k := 0; k < o.parallel; k++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for e := range jobs {
-				err := x.exportOne(ctx, e)
-				finished.Add(1)
-				if ctx.Err() != nil {
-					return
-				}
-				mu.Lock()
-				switch {
-				case err == nil:
-					done[e.ID] = e.rel
-				case errors.Is(err, errSignIn):
-					if fatal == nil {
-						fatal = err
-					}
-					cancel()
-				default:
-					failItem(e.ID, fmt.Sprintf("%s: %v", e.rel, err))
-					pathFailures++
-					x.note("failed: %s: %v", e.rel, err)
-				}
-				mu.Unlock()
-			}
-		}()
-	}
-feed:
-	for _, e := range todo {
-		select {
-		case jobs <- e:
-		case <-ctx.Done():
-			break feed
-		}
-	}
-	close(jobs)
-	wg.Wait()
-	close(stopProgress)
-	pwg.Wait()
-	if x.tty {
-		fmt.Fprint(log, "\r\033[K")
-	}
-	interrupted := ctx.Err() != nil && fatal == nil
+	fatal, interrupted := x.downloadAll(ctx, todo, o.parallel, need, func(e *exportItem) { done[e.ID] = e.rel },
+		func(e *exportItem, err error) {
+			failItem(e.ID, fmt.Sprintf("%s: %v", e.rel, err))
+			pathFailures++
+		})
 
 	albums := 0
 	if !o.noAlbums && !interrupted && fatal == nil {
 		albums = x.writeAlbums(ctx, master, done, fail)
+	}
+	var sh *sharedResult
+	if o.shared && !interrupted && fatal == nil {
+		sh = x.exportShared(ctx, o.parallel, master, userID, seen, &listed, fail)
+		fatal, interrupted = sh.fatal, sh.interrupted
 	}
 
 	written := len(done) - already
@@ -512,11 +595,17 @@ feed:
 	if lockedIn > 0 {
 		fmt.Fprintf(log, "%d of them are in your locked folder (--skip-locked leaves those out).\n", lockedIn)
 	}
+	if len(inside) > 0 {
+		fmt.Fprintf(log, "Left out %d motion photo videos: each is inside its photo's file.\n", len(inside))
+	}
 	if lockedSkipped > 0 {
 		fmt.Fprintf(log, "Left out %d items in your locked folder (--skip-locked).\n", lockedSkipped)
 	}
 	if albums > 0 {
 		fmt.Fprintf(log, "%d albums in %s.\n", albums, filepath.Join(out, "Albums"))
+	}
+	if sh != nil {
+		sh.summary(log, out)
 	}
 	if len(failures) > 0 {
 		fmt.Fprintln(log, "Not exported:")
@@ -530,7 +619,7 @@ feed:
 	case interrupted:
 		fmt.Fprintln(log, "Stopped. Run the same command again to continue where it stopped.")
 		return 130, nil
-	case failedItems > 0:
+	case failedItems > 0 || (sh != nil && sh.failedItems > 0):
 		fmt.Fprintln(log, "Run the same command again to retry these. Where it says \"could not be verified\" or \"failed verification\",\n"+
 			"the server sent data that does not authenticate under your keys (altered or damaged); such data is never written.")
 		return 1, nil
@@ -546,7 +635,13 @@ var errChecksum = errors.New("the file does not match the checksum in its metada
 // exportOne downloads, verifies and decrypts one item into a private partial file and moves it into place only when
 // every part authenticated. A partial file from a stopped run is continued at its first incomplete part.
 func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
+	if e.preview {
+		return x.exportPreview(ctx, e)
+	}
 	part := filepath.Join(x.priv, "partial", e.ID)
+	if e.share != "" { // apart from the account's own copy of the same item, if it has one
+		part = filepath.Join(x.priv, "partial", e.share+"-"+e.ID)
+	}
 	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE|noFollow, 0o600)
 	if err != nil {
 		return err
@@ -583,7 +678,7 @@ func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
 	}
 	for i := k; i < e.Count; i++ {
 		b := &capped{max: cipherLen(segLen(e.Size, i))}
-		if err := x.c.do(ctx, "GET", fmt.Sprintf("/api/items/%s/segments/%d", e.ID, i), nil, b); err != nil {
+		if err := x.c.do(ctx, "GET", fmt.Sprintf("%s/segments/%d", e.src(), i), nil, b); err != nil {
 			return fmt.Errorf("part %d: %w", i+1, err)
 		}
 		plain, err := decryptSegment(e.key, e.ID, i, e.Count, e.Size, b.b)
@@ -614,6 +709,16 @@ func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
 		os.Remove(part + ".n")
 		return errChecksum
 	}
+	if err := x.place(e, part, e.Size); err != nil {
+		return err
+	}
+	os.Remove(part + ".n")
+	return nil
+}
+
+// place moves a finished, verified partial file to its place (never over a file that is there), sets its date and
+// notes it as done.
+func (x *exporter) place(e *exportItem, part string, size int64) error {
 	dst := filepath.Join(x.out, e.rel)
 	if !within(x.out, dst) {
 		return errors.New("unexpected output path")
@@ -629,12 +734,74 @@ func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
 	} else if err := os.Rename(part, dst); err != nil {
 		return err
 	}
-	os.Remove(part + ".n")
 	os.Chtimes(dst, e.when, e.when)
-	if err := x.man.put(doneEntry{ID: e.ID, Path: e.rel, Size: e.Size}); err != nil {
+	m, key := x.man, e.ID
+	if e.man != nil {
+		m, key = e.man, e.doneKey
+	}
+	if err := m.put(doneEntry{ID: key, Path: e.rel, Size: size, Preview: e.preview}); err != nil {
 		return fmt.Errorf("could not note it as done: %w", err)
 	}
 	return nil
+}
+
+// downloadAll runs exportOne over todo, parallel at a time, with the progress line; ok and bad run one at a time. It
+// stops at a sign-in that failed (fatal) or when ctx ends (interrupted).
+func (x *exporter) downloadAll(ctx context.Context, todo []*exportItem, parallel int, need int64, ok func(*exportItem),
+	bad func(*exportItem, error)) (fatal error, interrupted bool) {
+	stopProgress := make(chan struct{})
+	var pwg sync.WaitGroup
+	pwg.Add(1)
+	var finished atomic.Int64
+	go func() { defer pwg.Done(); x.progress(stopProgress, &finished, int64(len(todo)), need) }()
+	jobs := make(chan *exportItem)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for k := 0; k < parallel; k++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for e := range jobs {
+				err := x.exportOne(ctx, e)
+				finished.Add(1)
+				if ctx.Err() != nil {
+					return
+				}
+				mu.Lock()
+				switch {
+				case err == nil:
+					ok(e)
+				case errors.Is(err, errSignIn):
+					if fatal == nil {
+						fatal = err
+					}
+					cancel()
+				default:
+					bad(e, err)
+					x.note("failed: %s: %v", e.rel, err)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+feed:
+	for _, e := range todo {
+		select {
+		case jobs <- e:
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	close(stopProgress)
+	pwg.Wait()
+	if x.tty {
+		fmt.Fprint(x.log, "\r\033[K")
+	}
+	return fatal, ctx.Err() != nil && fatal == nil
 }
 
 // readCount reads the number of parts a partial file holds for certain (0 when unknown).

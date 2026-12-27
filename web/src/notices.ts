@@ -11,8 +11,9 @@ import { api } from "./api";
 /** The changes to two-step sign-in that the account's other devices hear about. */
 const TWO_FACTOR = ["totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off"] as const;
 /** Sharing (docs/SHARING.md §6.3): an invitation to this account, and to the owner someone joining or leaving; to a
- *  member, being removed. They name the other person (actor, their e-mail as the server knows it). */
-const SHARING = ["share_invited", "share_joined", "share_left", "share_removed"] as const;
+ *  member, being removed. They name the other person (actor, their e-mail as the server knows it). A new comment in a
+ *  shared album (share_comment, section 18) names nobody and no album: one until it's dismissed. */
+const SHARING = ["share_invited", "share_joined", "share_left", "share_removed", "share_comment", "partner_invited"] as const;
 export type Kind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | (typeof TWO_FACTOR)[number] | (typeof SHARING)[number];
 export interface Notice { id: number; kind: Kind; device: string; at: number; actor?: string }
 
@@ -41,9 +42,11 @@ export function noticeText(n: Notice): string {
   const who = n.actor || "Someone";
   switch (n.kind) {
     case "share_invited": return `${who} invited you to a shared album (${when(n.at)}).`;
+    case "partner_invited": return `${who} wants to share their library with you (${when(n.at)}).`;
     case "share_joined": return `${who} joined your shared album (${when(n.at)}).`;
     case "share_left": return `${who} left your shared album (${when(n.at)}).`;
     case "share_removed": return `${who} removed you from a shared album (${when(n.at)}). The photos you added are still in your library.`;
+    case "share_comment": return `New comment in a shared album (${when(n.at)}).`;
     case "totp_added": return `An authenticator app was added to two-step sign-in ${on}. Not you?`;
     case "totp_removed": return `The authenticator app was removed from two-step sign-in ${on}. Not you?`;
     case "passkey_added": return `A passkey was added to two-step sign-in ${on}. Not you?`;
@@ -59,15 +62,16 @@ export function noticeText(n: Notice): string {
 }
 
 /** Where the notice's link goes: the part of Account it opens, and what it says. */
-export function noticeAction(n: Notice): { open: "devices" | "2fa" | "signin" | "password" | "recovery" | "albums"; label: string } {
+export function noticeAction(n: Notice): { open: "devices" | "2fa" | "passkeys" | "password" | "recovery" | "albums"; label: string } {
   // a sharing notice opens Albums, where the invitations and shared albums are (not Account)
-  if (n.kind === "share_invited") return { open: "albums", label: "Open invitation" };
+  if (n.kind === "share_invited" || n.kind === "partner_invited") return { open: "albums", label: "Open invitation" };
   if (isSharingNotice(n)) return { open: "albums", label: "Open albums" };
   if (n.kind === "sign_in") return { open: "devices", label: "Review devices" };
   if (n.kind === "password_used") return { open: "password", label: "Change your password" };
   if (n.kind === "2fa_reset") return { open: "2fa", label: "Open Account" };
   if (n.kind === "recovery_key") return { open: "recovery", label: "Open recovery key" };
-  if (n.kind === "passkey_unlock") return { open: "signin", label: "Review sign-in passkeys" };
+  // every passkey is under Account › Passkeys, what it signs in or is a second step for
+  if (n.kind === "passkey_unlock" || n.kind === "passkey_added" || n.kind === "passkey_removed") return { open: "passkeys", label: "Review passkeys" };
   return { open: "2fa", label: "Review two-step sign-in" };
 }
 
@@ -81,23 +85,53 @@ export async function loadNotices(dismissed: ReadonlySet<number> = new Set()): P
   return usable(raw, dismissed);
 }
 
-// Unread: the notices newer than the newest this browser showed in the open list, per account. Notice ids only grow
-// (a restore of the server moves them past every one handed out before), so one number per account is enough.
+// Unread: the notices this browser hasn't shown in the open list yet, per account. Notice ids only grow (a restore of
+// the server moves them past every one handed out before), so mostly the newest id shown is enough. But a "password
+// used" notice gets its id at the password step and is listed only a while later (server/notices.go): a newer notice
+// can be shown first. So the ids shown are kept too, and a late kind below the newest shown that wasn't among them
+// counts as unread. A mark from before this (only the number) keeps everything up to it read.
 const READ = "cf-notices-read:";
+const LATE = new Set<string>(["password_used"]);
+const KEEP_IDS = 500;
 
-/** The highest notice id this browser has shown for the account (0: none). */
-export function readUpTo(account: string): number {
-  try { const n = Number(localStorage.getItem(READ + account)); return Number.isSafeInteger(n) && n > 0 ? n : 0; } catch { return 0; }
+export interface ReadMark { upTo: number; ids: ReadonlySet<number>; legacy: boolean }
+const NONE: ReadMark = { upTo: 0, ids: new Set(), legacy: false };
+
+/** The mark as stored (a plain number: an older version's). */
+export function parseMark(v: string | null): ReadMark {
+  if (!v) return NONE;
+  if (/^\d+$/.test(v)) { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? { upTo: n, ids: new Set(), legacy: true } : NONE; }
+  try {
+    const o = JSON.parse(v) as { upTo?: unknown; ids?: unknown };
+    const upTo = typeof o.upTo === "number" && Number.isSafeInteger(o.upTo) && o.upTo > 0 ? o.upTo : 0;
+    const ids = Array.isArray(o.ids) ? o.ids.filter((x): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0) : [];
+    return { upTo, ids: new Set(ids), legacy: false };
+  } catch { return NONE; }
 }
 
-/** Remembers that the list was seen up to id; never goes back to a lower one. */
-export function markRead(account: string, id: number): void {
-  if (!(id > readUpTo(account))) return;
-  try { localStorage.setItem(READ + account, String(id)); } catch { /* storage off: they count as unread again next time */ }
+/** What this browser has shown for the account. */
+export function readMark(account: string): ReadMark {
+  try { return parseMark(localStorage.getItem(READ + account)); } catch { return NONE; }
 }
 
-/** How many of the notices are unread: newer than upTo. */
-export const unreadCount = (list: readonly Notice[], upTo: number): number => list.filter((n) => n.id > upTo).length;
+/** The mark after the list was shown: the newest id never goes back, the ids shown are the list's. */
+export function markedWith(prev: ReadMark, list: readonly Notice[]): ReadMark {
+  return { upTo: Math.max(prev.upTo, newestId(list)), ids: new Set(list.map((n) => n.id).sort((a, b) => b - a).slice(0, KEEP_IDS)), legacy: false };
+}
+
+/** Remembers that the list was shown; returns the new mark. */
+export function markRead(account: string, list: readonly Notice[]): ReadMark {
+  const m = markedWith(readMark(account), list);
+  try { localStorage.setItem(READ + account, JSON.stringify({ upTo: m.upTo, ids: [...m.ids] })); } catch { /* storage off: they count as unread again next time */ }
+  return m;
+}
+
+/** Whether the notice wasn't shown yet. */
+export const isUnread = (n: Notice, m: ReadMark): boolean =>
+  !m.ids.has(n.id) && (n.id > m.upTo || (!m.legacy && LATE.has(n.kind)));
+
+/** How many of the notices are unread. */
+export const unreadCount = (list: readonly Notice[], m: ReadMark): number => list.filter((n) => isUnread(n, m)).length;
 
 /** The newest id in the list (0 for none). */
 export const newestId = (list: readonly Notice[]): number => list.reduce((m, n) => Math.max(m, n.id), 0);

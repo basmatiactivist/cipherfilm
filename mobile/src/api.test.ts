@@ -60,6 +60,18 @@ describe("signed out from elsewhere", () => {
     expect(told).toEqual(["https://photos.example.test", "https://photos.example.test"]);
   });
 
+  it("passes on why: the password changed (with the recovery key or without), the account was recovered", async () => {
+    const m = await import("./api");
+    const told: string[] = [];
+    m.whenRevoked((_o, why) => told.push(why));
+    m.setServer("https://photos.example.test/");
+    for (const why of ["password_recovery_key", "password", "recovered", "", "made up"]) {
+      st.reply = () => new Response(JSON.stringify({ error: "signed out" }), { status: 401, headers: why ? { "X-CF-Session": "revoked", "X-CF-Session-Reason": why } : { "X-CF-Session": "revoked" } });
+      await m.api("GET", "/api/items").catch(() => {});
+    }
+    expect(told).toEqual(["password_recovery_key", "password", "recovered", "", ""]);
+  });
+
   it("an answer to a request made before a new sign-in doesn't end the new one", async () => {
     const m = await import("./api");
     const told: string[] = [];

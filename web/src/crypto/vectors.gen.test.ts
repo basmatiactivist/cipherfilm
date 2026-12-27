@@ -148,6 +148,21 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
     password: { ...linkOut(f2, link2, kl2, wrapped2, 0x0a), password, kdf, pw: hex(pw) },
   };
   const contacts = { user_id: ownerId, doc: contactsDoc, blob: b(ct.encryptContacts(s, contactsDoc, master, ownerId, nonce(0x0b))) };
+  // partner sharing (section 19): the owner's settings document and a roster of kind partner (view only, no links)
+  const pt = await import("./partner");
+  const partnerId = "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
+  const partnerDoc = { v: 2, s: partnerId, since: 1735689600000, people: ["0011223344556677", "8899aabbccddeeff"], places: false };
+  const partnerName = sh.encryptShareName(s, "Library", shareKey, partnerId, 1, nonce(0x0d));
+  const partnerGrant = sh.sealGrant(s, shareKey, memberKem, partnerId, member.user_id, 1, { encSeed: seq(0x13, 64), nonce: nonce(0x0e) });
+  const partnerRoster = sh.encodeRoster({
+    shareId: partnerId, ownerId, kind: "partner", seq: 2, epoch: 1, nameHash: sh.hash32(s, partnerName),
+    members: [{ userId: member.user_id, fp: fingerprint(s, memberKeys.pk), grantHash: sh.hash32(s, partnerGrant), role: sh.ROLE.view }], links: [],
+  });
+  const partner = {
+    user_id: ownerId, doc: partnerDoc, blob: b(pt.encryptPartnerSettings(s, partnerDoc, master, ownerId, nonce(0x0c))),
+    share_id: partnerId, name: { name: "Library", blob: b(partnerName) }, grant: b(partnerGrant),
+    roster: { payload: b(partnerRoster), sig: b(sign(s, keys, SIGN_LABEL.roster, partnerRoster)), seq: 2 },
+  };
 
   const out = {
     comment: "Sharing vectors (docs/SHARING.md section 13.2), written by web/src/crypto/vectors.gen.test.ts with libsodium " + s.sodium_version_string() + ". The ML-DSA half of each signature is randomised (hedged): checkers verify it, they don't compare it. Everything else is fixed (keys, nonces, the X-Wing encapsulation seed) and byte-exact. The owner is sign.identity (master key sign.master_key).",
@@ -163,8 +178,45 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
       pair: { fp_a: hex(fpA), fp_b: hex(fpB), user_a: identity.user_id, user_b: "00112233445566778899aabbccddeeff", number: safetyNumber(s, fpA, fpB),
         qr: verifyCode(s, { userId: identity.user_id, fp: fpA }, { userId: "00112233445566778899aabbccddeeff", fp: fpB }) },
     },
-    share, link, contacts,
+    share, link, contacts, partner,
   };
   writeFileSync(process.env.WRITE_SHARING_VECTORS!, JSON.stringify(out, null, 2) + "\n");
   expect(keys.pk.length).toBe(1345);
+}, 60_000);
+
+// Comments in shared albums (docs/SHARING.md section 18): a comment on an item and one on the album, each encrypted
+// with a fixed nonce and signed by the member of the sharing vectors, and the chain link that carries an older
+// epoch's comment key. The ML-DSA halves are hedged (a new run changes them); everything else is byte-exact.
+// Skipped unless WRITE_COMMENT_VECTORS names an output file:
+//   WRITE_COMMENT_VECTORS=../tools/decrypt/testdata/comments.json npx vitest run src/crypto/vectors.gen.test.ts
+test.skipIf(!process.env.WRITE_COMMENT_VECTORS)("write comment vectors", async () => {
+  const { signingKeys } = await import("./sign");
+  const cm = await import("./comment");
+  const seq = (start: number, n: number) => Uint8Array.from({ length: n }, (_, i) => (start + 7 * i) & 0xff);
+  const hex = (u: Uint8Array) => Buffer.from(u).toString("hex");
+  const b = (u: Uint8Array) => b64(s, u);
+  const authorMaster = seq(0x81, 32); // the member of sharing.json
+  const keys = signingKeys(s, authorMaster);
+  const shareId = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+  const authorId = "1a2b3c4d5e6f708192a3b4c5d6e7f809";
+  const epoch = 3;
+  const shareKey = seq(0xa1, 32); // K_S of epoch 3, as in sharing.json
+  const prevShareKey = seq(0xb1, 32); // K_S of epoch 2
+  const ck = cm.commentKey(s, shareKey, epoch);
+  const prevCk = cm.commentKey(s, prevShareKey, epoch - 1);
+  const one = (text: string, itemId: string | null, commentId: string, ts: number, ep: number, key: Uint8Array, n: number) => {
+    const place = { shareId, epoch: ep, itemId, commentId, authorId, ts };
+    const ct = cm.encryptComment(s, text, key, place, seq(n, 24));
+    return { text, item_id: itemId, comment_id: commentId, ts, epoch: ep, ct: b(ct), payload: b(cm.commentPayload(s, place, ct)), sig: b(cm.signComment(s, keys, place, ct)) };
+  };
+  const out = {
+    comment: "Comment vectors (docs/SHARING.md section 18), written by web/src/crypto/vectors.gen.test.ts with libsodium " + s.sodium_version_string() + ". The ML-DSA half of each signature is randomised (hedged): checkers verify it, they don't compare it. Everything else is byte-exact. The author is share.member of sharing.json.",
+    share_id: shareId, author_id: authorId, author_sig_pubkey: b(keys.pk), epoch, share_key: hex(shareKey), comment_key: hex(ck),
+    prev: { epoch: epoch - 1, share_key: hex(prevShareKey), comment_key: hex(prevCk), wrap: b(cm.wrapPrevCommentKey(s, prevCk, ck, shareId, epoch - 1, seq(0x2c, 24))) },
+    item: one("Schön! 🌅\nWo war das?", "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c", 1767225600, epoch, ck, 0x3c),
+    album: one("Danke fürs Teilen", null, "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d", 1767225660, epoch, ck, 0x4c),
+    old: one("Aus der alten Epoche", "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e", 1767000000, epoch - 1, prevCk, 0x5c),
+  };
+  writeFileSync(process.env.WRITE_COMMENT_VECTORS!, JSON.stringify(out, null, 2) + "\n");
+  expect(out.item.ct.length).toBeGreaterThan(0);
 }, 60_000);

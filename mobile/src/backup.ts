@@ -15,7 +15,8 @@ import { backgroundSealTo, kemToPin, sealItemKeyTo } from "./crypto/sealed3";
 import { normEmail } from "@crypto/account";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { api, ApiError, remote, type Remote } from "./api";
-import { uploadFile, type Shared } from "./upload";
+import { uploadFile, type Shared, type UploadLink } from "./upload";
+import { livePairsOf } from "./livePairs";
 import { keepRunning, letGo } from "./keepAlive";
 import { RunProgress, type LiveProgress } from "./backupProgress";
 import { progressText, waitingText } from "./notifyText";
@@ -373,7 +374,8 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
 
     // Finished files are counted at the next account check, not each after its own: one /api/me for several files,
     // sent after they were finalized. What a check finds in another account's hands is never counted.
-    const unconfirmed: { m: { id: number; uri: string; mime: string }; print: string; id: string; past: (id: number) => Promise<boolean> }[] = [];
+    // part: a Live Photo's MOV that went up with its photo (hidden in the library: not indexed for search on its own)
+    const unconfirmed: { m: { id: number; uri: string; mime: string }; print: string; id: string; past: (id: number) => Promise<boolean>; part?: true }[] = [];
     const toIndex: { print: string; id: string; uri: string; video: boolean }[] = []; // for search, after the uploads
     let checkedAt = Date.now();
     let checking = Promise.resolve();
@@ -406,7 +408,8 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
         // for search: never inside the upload service (a data transfer, Google Play's foreground service rules), then
         // the next background run indexes it; otherwise once the uploads are done (below), not here: the model and
         // a third decode of the photo would hold up the uploads under way
-        if (held) await rememberUploaded(c.userId, u.print, u.id);
+        if (u.part) { /* searched through its photo */ }
+        else if (held) await rememberUploaded(c.userId, u.print, u.id);
         else toIndex.push({ print: u.print, id: u.id, uri: u.m.uri, video: (u.m.mime ?? "").startsWith("video/") });
         known.add(u.print);
         delete status.failures[String(u.m.id)];
@@ -418,7 +421,10 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
       await save();
     }).catch((e) => { stop(e instanceof Error ? e.message : String(e)); }));
 
-    const upload = async (m: { id: number; uri: string; name: string; size: number; mime: string }, print: string, bucket: string, past: (id: number) => Promise<boolean>) => {
+    type Media = { id: number; uri: string; name: string; size: number; mime: string };
+    /** One file; `mov`: a Live Photo's MOV that goes up with this photo (docs/MOTION.md), taken already. If it doesn't,
+     *  it goes up on its own after the photo, as an ordinary video; if the run stops first, the next run takes both. */
+    const upload = async (m: Media, print: string, bucket: string, past: (id: number) => Promise<boolean>, mov?: { m: Media; print: string }): Promise<void> => {
       const key = String(m.id);
       going.set(key, m.name); sync();
       progress.start(key);
@@ -426,18 +432,30 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
       await save();
       let sent = 0; // of this file, for the speed
       const file: Shared = { uri: m.uri, name: m.name, size: m.size, mime: m.mime || "application/octet-stream", deletable: false };
+      // the photo's moving part (the MOV, or an Android motion photo's own video): once finalized it is never uploaded
+      // again by a retry (the photo then goes up without naming it)
+      let movId = "", motionDone = false;
       try {
         let id = "";
         // the server out of reach mid-file: wait and try the file again twice before the run gives up
         for (let attempt = 0; ; attempt++) {
           try {
             if (attempt) await stillMine(); // after each wait
-            let wrapped = "";
-            id = await uploadFile(file, s, (itemKey, id) => { const w = sealItemKeyTo(s, itemKey, sealTo, id); wrapped = b64(s, w); return w; }, () => {
-              if (abandon) throw new Error(OTHER_ACCOUNT);
-              if (Date.now() > deadline + 90_000 || (held && N.keepRunningLost()) || !current()) throw new Error("out of time"); // finish next time
-            }, (d, all) => { progress.sent(key, all ? d / all : 0, d - sent); sent = d; show(); }, to);
-            await noteOwnUpload(c.userId, id, wrapped); // this phone's own upload (ownUploads.ts)
+            const wraps = new Map<string, string>(); // by item id: the photo's, and its moving part's
+            const link: UploadLink = mov && !movId ? { pair: { uri: mov.m.uri, name: mov.m.name, size: mov.m.size, mime: mov.m.mime || "video/quicktime", deletable: false } } : { noMotion: motionDone };
+            try {
+              id = await uploadFile(file, s, (itemKey, id) => { const w = sealItemKeyTo(s, itemKey, sealTo, id); wraps.set(id, b64(s, w)); return w; }, () => {
+                if (abandon) throw new Error(OTHER_ACCOUNT);
+                if (Date.now() > deadline + 90_000 || (held && N.keepRunningLost()) || !current()) throw new Error("out of time"); // finish next time
+              }, (d, all) => { progress.sent(key, all ? d / all : 0, d - sent); sent = d; show(); }, to, link);
+            } finally {
+              // the moving part went up (even if the photo then didn't): this phone's own upload, never sent again
+              if (link.motionId && wraps.has(link.motionId)) {
+                await noteOwnUpload(c.userId, link.motionId, wraps.get(link.motionId)!);
+                if (link.pairDone) movId = link.motionId; else motionDone = true;
+              }
+            }
+            await noteOwnUpload(c.userId, id, wraps.get(id)!); // this phone's own upload (ownUploads.ts)
             break;
           } catch (e) {
             if (attempt >= 2 || !(e instanceof ApiError) || !(e.status === 0 || e.status >= 500) || outOfTime()) throw e;
@@ -485,6 +503,16 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
         }
       }
       await save();
+      if (mov) {
+        if (movId) {
+          // in the library with its photo: counted like any file at the next account check
+          progress.finish();
+          unconfirmed.push({ m: mov.m, print: mov.print, id: movId, past, part: true });
+          status.unconfirmed = [...(status.unconfirmed ?? []), { userId: c.userId, print: mov.print }];
+          await save();
+          settle("due");
+        } else if (!halt) await upload(mov.m, mov.print, bucket, past); // on its own, as an ordinary video
+      }
     };
 
     const inflight = new Set<Promise<void>>();
@@ -497,6 +525,18 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
         for (;;) {
           const batch = await N.folderMedia(bucket, next, 25);
           if (!batch.length) break;
+          // Live Photos in this batch (docs/MOTION.md): the first of a pair met waits (taken, so the folder's place
+          // stays before it) and goes up with the second; a pair split across two batches doesn't pair
+          const partner = new Map<number, { other: number; photo: boolean }>();
+          const waitingPair = new Map<number, { m: Media; print: string }>(); // by the id of the partner it waits for
+          try {
+            const fresh: Media[] = [];
+            for (const m of batch) if (m.size > 0 && !died.has(String(m.id)) && !known.has(await fingerprint(m.name, m.size))) fresh.push(m);
+            for (const [p, v] of await livePairsOf(fresh)) {
+              partner.set(fresh[p].id, { other: fresh[v].id, photo: true });
+              partner.set(fresh[v].id, { other: fresh[p].id, photo: false });
+            }
+          } catch { /* no pairs: each goes up on its own */ }
           for (const m of batch) {
             if (halt || outOfTime()) break outer;
             // turned off, or the folder no longer chosen, while files were under way: no more from here
@@ -535,7 +575,16 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
               await Promise.all(inflight);
               if (halt) break outer;
             }
-            const work: Promise<void> = upload(m, print, bucket, past).finally(() => { inflight.delete(work); });
+            const pr = suspect ? undefined : partner.get(m.id);
+            let mov: { m: Media; print: string } | undefined;
+            let photo = { m, print };
+            if (pr) {
+              const first = waitingPair.get(m.id);
+              if (!first) { waitingPair.set(pr.other, { m, print }); continue; } // waits for its partner, further on
+              waitingPair.delete(m.id);
+              if (pr.photo) mov = first; else { mov = { m, print }; photo = first; }
+            }
+            const work: Promise<void> = upload(photo.m, photo.print, bucket, past, mov).finally(() => { inflight.delete(work); });
             inflight.add(work);
             if (suspect) await work;
             else if (inflight.size >= FILES_IN_FLIGHT) await Promise.race(inflight);

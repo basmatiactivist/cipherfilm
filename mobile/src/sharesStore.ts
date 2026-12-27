@@ -6,11 +6,15 @@ import { onWipe } from "./session";
 import { holdKey, loadShares, type Share } from "./shares";
 import { loadShareItems } from "./shareItems";
 import { sharingAllowed, serverShares } from "./sigkey";
+import { linkParts, setShareParts } from "./motionParts";
 import { session } from "./session";
 
 interface State { shares: Share[] | null; error: string | null; loading: boolean }
 let state: State = { shares: null, error: null, loading: false };
 let items = new Map<string, Item[]>();
+// every row of each opened album, a motion photo's linked video too (left out of `items`, kept for its photo:
+// motionParts.ts); its keys go with the rest at every lock
+let rows = new Map<string, Item[]>();
 let itemErrors = new Map<string, string>();
 let gen = 0;
 const subs = new Set<() => void>();
@@ -22,7 +26,8 @@ const zero = (list: Item[]) => { for (const it of list) it.itemKey?.fill(0); };
 onWipe(() => {
   gen++;
   for (const l of items.values()) zero(l);
-  items = new Map(); itemErrors = new Map();
+  for (const l of rows.values()) zero(l);
+  items = new Map(); rows = new Map(); itemErrors = new Map();
   state = { shares: null, error: null, loading: false };
   inflight = null;
   pending.clear();
@@ -58,7 +63,7 @@ export function refreshShares(): Promise<Share[]> {
         if (items.has(sh.id) && (!b || b.epoch !== sh.epoch || b.raw.rev !== sh.raw.rev || !sh.key)) void refreshShareItems(sh.id);
       }
       // a share that went (left, removed, stopped): its photos go from memory (a screen still showing one keeps its copy)
-      for (const id of [...items.keys()]) if (!list.some((s) => s.id === id)) { items = new Map(items); items.delete(id); }
+      for (const id of [...items.keys()]) if (!list.some((s) => s.id === id)) { items = new Map(items); items.delete(id); rows.delete(id); setShareParts(id, new Map()); }
       emit();
       return list;
     } catch (e) {
@@ -89,8 +94,12 @@ export function refreshShareItems(id: string): Promise<Item[]> {
     try {
       const sh = shareById(id) ?? (await refreshShares()).find((s) => s.id === id);
       if (!sh || !sh.key || sh.state === "invited") return [];
-      const list = await loadShareItems(sh);
-      if (mine !== gen) { zero(list); return []; }
+      const all = await loadShareItems(sh);
+      if (mine !== gen) { zero(all); return []; }
+      // a motion photo's video is linked only when both are in the album (docs/MOTION.md)
+      const { shown: list, parts } = linkParts(all);
+      setShareParts(id, parts);
+      rows.set(id, all);
       items = new Map(items).set(id, list);
       itemErrors = new Map(itemErrors); itemErrors.delete(id);
       emit();

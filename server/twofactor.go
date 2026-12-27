@@ -294,6 +294,7 @@ type pendingSignIn struct {
 	notice           int64        // its password_used notice (notices.go), deleted if it finishes
 	wa               *waChallenge // its passkey challenge (passkeys.go), used up by the next check
 	up               *kdfRaise    // a raise of the password hash's settings sent with the password step (kdfupgrade.go)
+	sso              *ssoResult   // the single sign-on round trip the password step followed (sso.go), or nil
 }
 
 type pendingStore struct {
@@ -493,10 +494,10 @@ func (p *pendingStore) count() int {
 
 // startPending answers the password step of a sign-in to an account with two-step sign-in: a pending token, nothing
 // else. If no right code follows, the account's devices are told (passwordUsedNotice).
-func (a *App) startPending(w http.ResponseWriter, r *http.Request, u *user, up *kdfRaise) {
+func (a *App) startPending(w http.ResponseWriter, r *http.Request, u *user, up *kdfRaise, sso *ssoResult) {
 	tok := randToken()
 	now := a.now()
-	if !a.pending.add(sha256hex(tok), &pendingSignIn{userID: u.ID, authHash: u.AuthHash, created: now, expires: now.Add(pendingTTL), up: up}, now) {
+	if !a.pending.add(sha256hex(tok), &pendingSignIn{userID: u.ID, authHash: u.AuthHash, created: now, expires: now.Add(pendingTTL), up: up, sso: sso}, now) {
 		failBusy(w)
 		return
 	}
@@ -576,6 +577,9 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 	a.pending.done(h, true, false, a.now(), a.dropPasswordUsed) // single use; it finished: nothing to tell
 
 	at.success()
+	if p.sso != nil && !a.ssoBeforeSession(w, u, p.sso) {
+		return
+	}
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
 	if errors.Is(err, errCredentialsChanged) {
 		writeJSON(w, 401, map[string]string{"error": pendingGone, "code": "two_factor_expired"})
@@ -586,6 +590,12 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.noticeSignIn(u, ss, r)
+	if p.sso != nil {
+		a.ssoSignedIn(u, p.sso)
+		if x, err := a.userByID(u.ID); err == nil {
+			u = x // the role may have changed with the admin groups
+		}
+	}
 	// a raise sent with the password step goes on now that the second step was right too (kdfupgrade.go)
 	writeJSON(w, 200, a.openRaise(a.sessionBundle(u, ss), p.up, ss))
 }

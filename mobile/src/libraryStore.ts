@@ -6,6 +6,7 @@ import { libraryChanged, warmSearch } from "./search/engine";
 import { api } from "./api";
 import { t } from "./i18n";
 import { splitLocked } from "@edit/folders";
+import { forgetParts, linkParts, motionPart, setLibraryParts } from "./motionParts";
 
 // One copy of the decrypted list for the library and the viewer; brought up to date after uploads and live updates
 // (only what changed: library.ts). Split right after decrypting (@edit/folders splitLocked): `items`, what every screen
@@ -48,9 +49,12 @@ export const onLockedChange = (f: () => void) => { lockedSubs.add(f); return () 
 const loadedSubs = new Set<(userId: string, list: Item[]) => void>();
 export const onLibraryLoaded = (f: (userId: string, list: Item[]) => void) => { loadedSubs.add(f); };
 
-/** Takes a decrypted list: the open part for every screen, the locked part apart. */
+/** Takes a decrypted list: the open part for every screen, the locked part apart. A motion photo's linked video is
+ *  left out of both and kept for its photo (motionParts.ts, docs/MOTION.md); `whole` keeps it. */
 function adoptList(list: Item[]) {
-  const split = splitLocked(list);
+  const { shown, parts } = linkParts(list);
+  setLibraryParts(parts);
+  const split = splitLocked(shown);
   whole = list;
   items = split.open;
   const was = locked;
@@ -111,7 +115,8 @@ export async function refreshLibrary(opts?: { quiet?: boolean }) {
       const all = whole ?? list;
       prefetchThumbs(all); // the whole list: which thumbnails are fetched ahead must not depend on the folder (library.ts)
       // the cached pictures of locked items go too: none are kept for them (library.ts)
-      setTimeout(() => current() && pruneCache(new Set(now.map((i) => i.id))), 2000);
+      // (with the linked videos of what is shown: their thumbnails are fetched ahead like any other)
+      setTimeout(() => current() && pruneCache(new Set(now.flatMap((i) => { const v = motionPart(i); return v ? [i.id, v.id] : [i.id]; }))), 2000);
       // the rest waits until the grid is on screen and scrolling: both read the whole list on the JS thread
       setTimeout(() => {
         if (!current()) return;
@@ -130,13 +135,19 @@ export async function refreshLibrary(opts?: { quiet?: boolean }) {
   }
 }
 
+/** When the server's list last arrived for the account now unlocked (0: only the cached one so far, or none): the
+ *  partner catch-up (partnerCatchUp.ts) never plans from a list that may be incomplete. */
+export const libraryLoadedAt = () => (owner === session().me?.user.id && session().masterKey ? loadedAt : 0);
+
 /** Whether a list is loaded (or loading) for the account: only then does a live update load it again. */
 export const libraryLoaded = () => busy || (items !== null && owner === session().me?.user.id);
 
 export function forgetLibrary() {
   items?.forEach((i) => i.itemKey?.fill(0)); // the unwrapped item keys leave memory with the list
   locked.forEach((i) => i.itemKey?.fill(0));
+  whole?.forEach((i) => i.itemKey?.fill(0)); // with the linked videos left out of both
   forgetLists(); // which shares them with the lists kept current by live updates (library.ts)
+  setLibraryParts(new Map()); // the linked videos noted for their photos (their keys are in the lists above)
   if (followTimer) clearTimeout(followTimer);
   followTimer = null; followSince = 0;
   const hadLocked = locked.length > 0;
@@ -145,7 +156,7 @@ export function forgetLibrary() {
 }
 
 // a lock, sign-out or account change takes the decrypted list along
-onWipe(() => forgetLibrary());
+onWipe(() => { forgetLibrary(); forgetParts(); }); // the trash's and the shared albums' linked videos too
 
 /** Marks items as favorites (or not) on the server and in the list on screen. */
 export async function setFavorite(ids: string[], favorite: boolean) {

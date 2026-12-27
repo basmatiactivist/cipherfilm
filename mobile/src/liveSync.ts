@@ -11,6 +11,8 @@ import { startSearch, thisPhoneIndexes } from "./search/engine";
 import { refreshNotices } from "./noticesStore";
 import { sharesChanged } from "./sharesStore";
 import { contactsChanged } from "./contacts";
+import { commentsChanged } from "./comments";
+import { partnerPing } from "./partnerPing";
 
 const trashViews = new Set<() => void>();
 /** The trash screen, while it is open: called when the trash changed on another device. */
@@ -35,6 +37,10 @@ export async function sync(what: Set<Topic>) {
   // shared albums: what is open is listed again (sharesStore.ts); the contacts read again when next needed
   if (what.has("shares")) sharesChanged();
   if (what.has("contacts")) contactsChanged();
+  // comments and hearts of the shared albums opened (a new key brings the old epoch's comment key along)
+  if (what.has("comments") || what.has("shares")) commentsChanged();
+  // the owner's partner share follows the library and its settings (partnerCatchUp.ts, a little later)
+  if (what.has("shares") || what.has("items")) partnerPing();
   // the phone that indexes made those entries itself; a library refresh pulls them as well (libraryStore.ts)
   if (what.has("index") && !what.has("items") && !thisPhoneIndexes() && Date.now() - indexAt > INDEX_EVERY && libraryItems().length) {
     indexAt = Date.now();

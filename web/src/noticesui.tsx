@@ -1,10 +1,10 @@
 // The notices (notices.ts) under a bell in the top bar, next to the account button: a count of the unread ones on the
 // bell, and a panel that lists every notice with what it implies ("Review devices") and a way to remove it (a sign-in
-// notice is dismissed on every device, a two-step or recovery key change only on this one). Unread are the ones newer than the newest this browser already showed in the open panel
-// (notices.ts readUpTo); opening the panel marks them read. Escape or a click outside closes it.
+// notice is dismissed on every device, a two-step or recovery key change only on this one). Unread are the ones this
+// browser hasn't shown in the open panel yet (notices.ts readMark); opening the panel marks them read. Escape or a click outside closes it.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "./icons";
-import { markRead, newestId, noticeAction, noticeText, readUpTo, unreadCount, type Notice } from "./notices";
+import { isUnread, markRead, noticeAction, noticeText, readMark, unreadCount, type Notice, type ReadMark } from "./notices";
 
 export function NoticesButton(p: {
   /** the signed-in account's id: what was read is remembered per account */
@@ -16,22 +16,21 @@ export function NoticesButton(p: {
   onRemoveAll: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [upTo, setUpTo] = useState(() => readUpTo(p.account));
-  // what counted as read when the panel opened: the ones after it are marked new in the list
-  const [before, setBefore] = useState(upTo);
+  const [mark, setMark] = useState<ReadMark>(() => readMark(p.account));
+  // what counted as read when the panel opened: the others are marked new in the list
+  const [before, setBefore] = useState(mark);
   const btn = useRef<HTMLButtonElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
-  const unread = unreadCount(p.notices, upTo);
+  const unread = unreadCount(p.notices, mark);
 
   // shown in the open panel = read (also the ones that arrive while it is open)
   useEffect(() => {
     if (!open) return;
-    const newest = newestId(p.notices);
-    if (newest > upTo) { markRead(p.account, newest); setUpTo(newest); }
+    if (unreadCount(p.notices, mark) > 0) setMark(markRead(p.account, p.notices));
   }, [open, p.notices]);
   // another tab of the same browser read them
   useEffect(() => {
-    const f = () => setUpTo((u) => Math.max(u, readUpTo(p.account)));
+    const f = () => setMark(readMark(p.account));
     window.addEventListener("storage", f);
     return () => window.removeEventListener("storage", f);
   }, [p.account]);
@@ -39,7 +38,7 @@ export function NoticesButton(p: {
   const close = (focus: boolean) => { setOpen(false); if (focus) btn.current?.focus(); };
   const toggle = () => {
     if (open) { close(false); return; }
-    setBefore(upTo);
+    setBefore(mark);
     setOpen(true);
     requestAnimationFrame(() => head.current?.focus());
   };
@@ -75,7 +74,7 @@ export function NoticesButton(p: {
             <ul class="noticelist">
               {p.notices.map((n) => {
                 const act = noticeAction(n);
-                const fresh = n.id > before;
+                const fresh = isUnread(n, before);
                 return (
                   <li key={n.id} class={fresh ? "fresh" : undefined}>
                     <Icon name={n.kind === "sign_in" ? "shield" : "key"} size={20} />

@@ -60,7 +60,8 @@ CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 -- sessions signed out from another device: such a device is told so (X-CF-Session: revoked) and deletes its data
 CREATE TABLE IF NOT EXISTS revoked_sessions (
   id_hash TEXT PRIMARY KEY,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS items (
   id TEXT PRIMARY KEY,
@@ -170,6 +171,16 @@ CREATE TABLE IF NOT EXISTS notices (
 CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id);
 -- a change to two-step sign-in or a new recovery key is dismissed per device: the sessions that dismissed it
 -- (notices.go), so one held by whoever made the change can't take it down on the person's other devices
+-- an account's link to its account at the single sign-on identity provider (sso.go): one per account, and one
+-- account per (issuer, subject), never by e-mail
+CREATE TABLE IF NOT EXISTS sso_links (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  linked_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (issuer, subject)
+);
 CREATE TABLE IF NOT EXISTS notice_dismissals (
   notice_id INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
   session_pub TEXT NOT NULL,
@@ -355,6 +366,17 @@ func migrate(db *sql.DB) error {
 	// sessions.app_version: the Android app's version as it says (X-CF-App, appversion.go), for oldAndroidApps
 	if !scols["app_version"] {
 		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN app_version TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	// revoked_sessions.reason: why the session was ended from another device (revokeReason*), told to that device with
+	// X-CF-Session-Reason; '' for a sign-out from Account › Devices and for every session ended before 2.18
+	rcols, err := tableCols(db, "revoked_sessions")
+	if err != nil {
+		return err
+	}
+	if len(rcols) > 0 && !rcols["reason"] { // a database from before the table gets it whole from the schema
+		if _, err := db.Exec(`ALTER TABLE revoked_sessions ADD COLUMN reason TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}

@@ -25,7 +25,9 @@ var unsafeName = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}/\\:*?"<>|]`)
 // can make "IMG_\u202Egpj.exe" read as "IMG_exe.jpg") and zero-width characters.
 var invisible = regexp.MustCompile(`[\x{061c}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}\x{feff}]`)
 
-var winDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)`)
+// winDevice: a device name on Windows, whatever the extension, also with spaces or dots before it ("NUL .jpg"), which
+// Windows drops
+var winDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])[ .]*(\.|$)`)
 
 // safeName turns a name from the (decrypted, but uploaded by any of the account's devices) metadata into one file name:
 // no separators, no control characters, nothing Windows refuses, never "." or "..", at most 200 bytes.

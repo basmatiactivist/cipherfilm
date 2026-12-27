@@ -5,13 +5,15 @@ import { useEffect, useState } from "preact/hooks";
 import { isSecure } from "./env";
 import * as auth from "./auth";
 import { dropMasterKey, mem } from "./state";
-import { dropRequests } from "./api";
+import { dropRequests, revokedText, revokeReason } from "./api";
 import { clearCaches } from "./cache";
 import { clearPeople } from "./people/people";
 import { clearPlayer } from "./player";
 import { clearUploadMemory, forgetDecrypted } from "./items";
 import { forgetAlbums } from "./albums";
 import { forgetShares } from "./shares";
+import { forgetComments } from "./comments";
+import { forgetPartner } from "./partner";
 import { forgetStanding } from "./share/safety";
 import { forgetContacts } from "./contacts";
 import { forgetSigning } from "./sigkey";
@@ -23,6 +25,7 @@ import { Login, Unlock } from "./signin";
 import { lazy } from "./lazy";
 import { Loading } from "./loader";
 import { announce, endsHere, onAnnounce } from "./tabs";
+import { parseReturn, type SsoReturn as Ret } from "./sso";
 
 // first-time and recovery screens: most visits never show them
 const Setup = lazy(() => import("./screens").then((m) => m.Setup));
@@ -30,10 +33,12 @@ const Invite = lazy(() => import("./screens").then((m) => m.Invite));
 const Recover = lazy(() => import("./screens").then((m) => m.Recover));
 const RecoveryKey = lazy(() => import("./screens").then((m) => m.RecoveryKey));
 const PasskeyHandoff = lazy(() => import("./screens").then((m) => m.PasskeyHandoff));
+const SsoReturn = lazy(() => import("./ssoui").then((m) => m.SsoReturn));
 
 type Screen =
   | { n: "boot" } | { n: "setup" } | { n: "login" } | { n: "recover" } | { n: "unlock" } | { n: "home" } | { n: "passkey" }
   | { n: "invite"; token: string }
+  | { n: "sso"; ret: Ret }
   | { n: "keys"; pending: auth.PendingKey; then: "home" | "login"; title?: string; replacing?: boolean };
 
 /** Drops every key and decrypted byte this tab holds: locking, an ended session. shared: also what the browser keeps
@@ -46,6 +51,8 @@ function forgetKeys(shared = true) {
   forgetDecrypted();
   forgetAlbums();
   forgetShares();
+  forgetComments();
+  forgetPartner();
   forgetStanding();
   forgetContacts();
   forgetSigning();
@@ -55,7 +62,7 @@ function forgetKeys(shared = true) {
   if (shared) { clearPlayer(); clearUploadMemory(); }
 }
 
-const TITLES: Partial<Record<Screen["n"], string>> = { passkey: "Passkey", setup: "Set up", login: "Sign in", recover: "Reset password", unlock: "Unlock", invite: "Create your account", keys: "Recovery key" };
+const TITLES: Partial<Record<Screen["n"], string>> = { passkey: "Passkey", setup: "Set up", login: "Sign in", recover: "Reset password", unlock: "Unlock", invite: "Create your account", keys: "Recovery key", sso: "Single sign-on" };
 
 function App() {
   const [screen, setScreen] = useState<Screen>({ n: "boot" });
@@ -74,6 +81,16 @@ function App() {
     if (path === "/recover") return setScreen({ n: "recover" });
     // the Android app's passkey step for a private server, done here on the server's own address (it needs nothing of a session)
     if (path === "/passkey") return setScreen({ n: "passkey" });
+    // where a single sign-on round trip ends (sso.ts): read once, then gone from the address, so a reload or the back
+    // button doesn't claim it again
+    if (path === "/sso") {
+      const ret = parseReturn(location.hash);
+      if (ret.t !== "none") {
+        history.replaceState(null, "", "/sso");
+        return setScreen({ n: "sso", ret });
+      }
+      history.replaceState(null, "", "/");
+    }
     if (await auth.loadSession()) return setScreen(mem.masterKey ? { n: "home" } : { n: "unlock" });
     try {
       setScreen({ n: (await auth.needsSetup()) ? "setup" : "login" });
@@ -98,7 +115,7 @@ function App() {
     };
     // a 401 for a request that was already on its way when this tab signed out: nothing is left to end
     const ended = () => { if (mem.me) signedOut("Your session has ended. Sign in again."); };
-    const revoked = () => signedOut("This browser was signed out from another device. Its copy of your library was deleted.");
+    const revoked = (e: Event) => signedOut(revokedText(revokeReason((e as CustomEvent<string>).detail ?? null)));
     const deleted = () => {
       forgetKeys();
       auth.forgetLocal(); // auth.deleteAccount has told the other tabs
@@ -160,6 +177,8 @@ function App() {
       {screen.n === "unlock" && <Unlock onDone={() => setScreen({ n: "home" })} onSignOut={signOut} />}
       {screen.n === "invite" && <Invite token={screen.token} nav={nav} onKeys={(k) => keys(k, "home")} />}
       {screen.n === "passkey" && <PasskeyHandoff />}
+      {screen.n === "sso" && <SsoReturn ret={screen.ret} nav={nav} onKeys={(k) => keys(k, "home")}
+        onDone={() => { setNotice(""); history.replaceState(null, "", "/"); setScreen(mem.masterKey ? { n: "home" } : { n: "unlock" }); }} />}
       {screen.n === "recover" && <Recover nav={nav} onKeys={(k) => keys(k, "login", "Save your new recovery key", true)} />}
       {screen.n === "keys" && (
         <RecoveryKey pending={screen.pending} title={screen.title} replacing={screen.replacing}

@@ -5,7 +5,8 @@ import { Appbar, Button, Divider, List, Portal, ProgressBar, RadioButton, Text }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api } from "../api";
-import { biometricPossible, deleteAccount, disableBiometric, enableBiometric, forgetServer, lock, signOut, useSession } from "../session";
+import { biometricPossible, deleteAccount, disableBiometric, enableBiometric, forgetServer, lock, signOut, unlinkSso, useSession } from "../session";
+import { nameOf, ssoMe, type SsoMe } from "../sso";
 import { forgetLibrary } from "../libraryStore";
 import { clearImages } from "../library";
 import { Icon } from "../icons";
@@ -14,6 +15,7 @@ import { setShake, useShake } from "../shake";
 import { setAskBeforeClosing, useAskBeforeClosing } from "../exitConfirm";
 import { setScreenshots, useScreenshots } from "../screenshots";
 import { setMemoriesOn, useMemoriesOn } from "../memories";
+import { setMotionAutoplay, useMotionAutoplay } from "../motionSetting";
 import { CHOICES, away, expectAway, setAutoLock, useAutoLock } from "../autolock";
 import { privacyUrl } from "../store";
 import { mapProvider, mapProviderLong, setMapOn, useMapOn } from "../mapConsent";
@@ -59,11 +61,40 @@ export default function Account() {
   const delWays = useStepWays(delSecond);
   const delButtons = delWays ? stepButtons(delWays, delStep.recovery) : { passkey: false, code: false };
   const delStacked = delSecond && delButtons.passkey;
+  // single sign-on (sso.ts): whether the account is linked; removing the link takes the password (and second step).
+  // Linking is the web's (the browser can't carry this app's session) or happens at a single sign-on here
+  const [ssoState, setSsoState] = useState<SsoMe>();
+  const [unlink, setUnlink] = useState(false);
+  const [unPw, setUnPw] = useState("");
+  const [unBusy, setUnBusy] = useState(false);
+  const [unError, setUnError] = useState<string>();
+  const [unNeedsStep, setUnNeedsStep] = useState(false);
+  const unStep = useSecondStep();
+  const unSecond = unlink && (!!me?.two_factor || unNeedsStep);
+  const unWays = useStepWays(unSecond);
+  const unButtons = unWays ? stepButtons(unWays, unStep.recovery) : { passkey: false, code: false };
+  useEffect(() => { ssoMe().then(setSsoState, () => {}); }, []);
+  const closeUnlink = () => { if (!unBusy) { setUnlink(false); setUnPw(""); setUnError(undefined); setUnNeedsStep(false); unStep.reset(); } };
+  const doUnlink = async (withPasskey = false) => {
+    setUnError(undefined); setUnBusy(true);
+    try {
+      await unlinkSso(unPw, unSecond && unWays ? () => takeStep(unStep, withPasskey) : undefined);
+      setUnlink(false); setUnPw(""); unStep.reset();
+      setSsoState((v) => (v ? { ...v, linked: false, can_unlink: false } : v));
+    } catch (err) {
+      if (stepNeeded(err)) setUnNeedsStep(true);
+      const e = stepError(err);
+      setUnError(e instanceof Error ? e.message : t("That didn't work."));
+    } finally {
+      setUnBusy(false);
+    }
+  };
   const [bioOk, setBioOk] = useState(() => biometricPossible());
   const shake = useShake();
   const askClose = useAskBeforeClosing();
   const shots = useScreenshots();
   const memoriesOn = useMemoriesOn();
+  const motionOn = useMotionAutoplay();
   const auto = useAutoLock();
   const [pickLock, setPickLock] = useState(false);
   const [report, setReport] = useState(false);
@@ -150,6 +181,9 @@ export default function Account() {
           value={memoriesOn} onValueChange={setMemoriesOn} style={st.item} />
         {memoriesOn ? <List.Item title={t("Custom reviews")} description={t("Your own searches as a story, daily, weekly or monthly")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="sparkle" color={th.colors.primary} /></View>} onPress={() => router.push("/reviews")} style={st.item} /> : null}
+        <SwitchItem title={t("Play motion photos once when they open")} description={t("Photos taken with a moment of video move briefly, without sound. Touch and hold a photo to play it again.")}
+          left={() => <View style={st.icon}><Icon name="live" color={th.colors.primary} /></View>}
+          value={motionOn} onValueChange={setMotionAutoplay} style={st.item} />
         {me?.map ? <SwitchItem title={t("Map")} description={t("Your photos on a map. Map images from {who}.", { who: mapProviderLong() })}
           left={() => <View style={st.icon}><Icon name="map" color={th.colors.primary} /></View>}
           value={mapOn} onValueChange={(v) => setMapOn(v)} style={st.item} /> : null}
@@ -165,13 +199,23 @@ export default function Account() {
         <List.Subheader>{t("Security")}</List.Subheader>
         <List.Item title={t("Two-step sign-in")} description={me?.two_factor ? t("On: a new sign-in also needs a code") : t("Off: ask for a code from an authenticator app too")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />
-        <List.Item title={t("Sign in with passkey")} description={t("Sign in and unlock without your password")}
+        <List.Item title={t("Passkeys")} description={t("Sign in without your password, or as a second step")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
+        <List.Item title={t("Change password")} description={t("Also makes a new recovery key and signs out other devices")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => router.push("/password")} style={st.item} />
+        {ssoState && (ssoState.available || ssoState.linked) ? (
+          <List.Item title={t("Single sign-on")}
+            description={ssoState.linked
+              ? (ssoState.can_unlink ? t("Linked: you sign in with {name}. Tap to remove the link.", { name: nameOf(ssoState.display_name) }) : t("Linked: you sign in with {name}.", { name: nameOf(ssoState.display_name) }))
+              : t("Not linked. Link it in Cipherfilm in the browser.")}
+            descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>}
+            onPress={ssoState.linked && ssoState.can_unlink ? () => setUnlink(true) : undefined} style={st.item} />
+        ) : null}
         <List.Item title={t("Devices")} description={t("Where you're signed in, and when each last uploaded")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/devices")} style={st.item} />
         <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />
         <Text variant="bodySmall" style={[st.note, { color: th.colors.onSurfaceVariant }]}>
-          {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. Change your password and make a new recovery key in Cipherfilm in the browser.")}
+          {t("To make a new recovery key without changing your password, use Cipherfilm in the browser.")}
         </Text>
 
         <Divider />
@@ -292,6 +336,26 @@ export default function Account() {
                 disabled={delBusy || !delPw || (delSecond && (!delWays || !stepReady(delStep, delWays)))}>{t("Delete account")}</Button>
             ) : null}
             {delStacked ? <Button onPress={closeDel} disabled={delBusy}>{t("Cancel")}</Button> : null}
+          </Dialog.Actions>
+        </Dialog>
+        <Dialog visible={unlink} onDismiss={closeUnlink}>
+          <Dialog.Title>{t("Remove the link?")}</Dialog.Title>
+          <Dialog.Content>
+            <Text variant="bodyMedium" style={{ marginBottom: 12 }}>{t("You'll sign in with your e-mail and password again. Enter your password to confirm.")}</Text>
+            <Field label={t("Password")} value={unPw} onChangeText={setUnPw} password textContentType="password" autoComplete="current-password" autoFocus
+              hint={unBusy ? t("Checking your password…") : undefined} />
+            {unSecond && unWays ? <SecondStepFields step={unStep} ways={unWays} /> : null}
+            <Problem>{unError}</Problem>
+          </Dialog.Content>
+          <Dialog.Actions style={unSecond && unButtons.passkey ? st.stacked : undefined}>
+            <Button onPress={closeUnlink} disabled={unBusy}>{t("Cancel")}</Button>
+            {unSecond && unButtons.passkey ? (
+              <Button onPress={() => doUnlink(true)} disabled={unBusy || !unPw}>{t("Remove with a passkey")}</Button>
+            ) : null}
+            {!unSecond || !unWays || unButtons.code ? (
+              <Button onPress={() => doUnlink(false)} icon={unBusy ? busyIcon : undefined}
+                disabled={unBusy || !unPw || (unSecond && (!unWays || !stepReady(unStep, unWays)))}>{t("Remove link")}</Button>
+            ) : null}
           </Dialog.Actions>
         </Dialog>
       </Portal>

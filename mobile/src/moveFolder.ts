@@ -5,6 +5,8 @@
 import { folderOf, withFolder, type Folder } from "@edit/folders";
 import { forgetPictures, loadLibrary, MetaChanged, writable, writeMeta, type Item } from "./library";
 import { currentUnlock } from "./unlock";
+import { motionPart } from "./motionParts";
+import { partnerItemsLeft } from "./partnerPing";
 
 export type { Folder };
 
@@ -21,13 +23,19 @@ export interface Moved { moved: string[]; failed: number }
  * also deletes what this phone keeps of the item (its cached encrypted thumbnail and preview, the native bitmap).
  * The caller reloads the library afterwards.
  */
-export async function moveTo(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<Moved> {
+export async function moveTo(picked: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<Moved> {
   const u = currentUnlock(); // the whole move belongs to this unlock
+  // a motion photo's video moves with it (motionParts.ts, docs/MOTION.md), so it never stays behind in the timeline of
+  // a locked photo; what is counted (moved, failed, the progress) is what was picked
+  const pickedIds = new Set(picked.map((it) => it.id));
+  const parts = picked.map((it) => motionPart(it)).filter((v): v is Item => !!v && !pickedIds.has(v.id));
+  const items = [...picked, ...parts];
   const moved: string[] = [], changed: Item[] = [];
   let failed = 0, done = 0;
+  const fail = (it: Item) => { if (pickedIds.has(it.id)) failed++; };
   const queue = [...items];
   const one = async (it: Item, again = false) => {
-    if (!movable(it)) { failed++; return; }
+    if (!movable(it)) { fail(it); return; }
     if (folderOf(it.meta) === to) { moved.push(it.id); return; }
     u.check(); // locked meanwhile
     try {
@@ -36,13 +44,13 @@ export async function moveTo(items: Item[], to: Folder, onProgress?: (done: numb
       if (to === "locked") forgetPictures(it.id);
     } catch (e) {
       if (e instanceof MetaChanged && !again) changed.push(it);
-      else failed++;
+      else fail(it);
     }
   };
   const worker = async () => {
     for (let it = queue.shift(); it; it = queue.shift()) {
       await one(it);
-      onProgress?.(++done, items.length);
+      if (pickedIds.has(it.id)) onProgress?.(++done, picked.length);
     }
   };
   await Promise.all(Array.from({ length: Math.min(3, items.length) }, worker));
@@ -51,8 +59,11 @@ export async function moveTo(items: Item[], to: Folder, onProgress?: (done: numb
     const fresh = new Map((await loadLibrary().catch(() => [] as Item[])).map((it) => [it.id, it]));
     for (const old of changed) {
       const it = fresh.get(old.id);
-      if (it) await one(it, true); else failed++;
+      if (it) await one(it, true); else fail(old);
     }
   }
-  return { moved, failed };
+  // what went into the locked folder or the archive leaves the partner share right away (else at its next pass); the
+  // motion photos' videos moved along with them too
+  if (to !== "library") partnerItemsLeft(moved);
+  return { moved: moved.filter((id) => pickedIds.has(id)), failed };
 }

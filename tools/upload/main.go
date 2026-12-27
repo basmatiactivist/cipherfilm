@@ -207,6 +207,10 @@ func run(ctx context.Context, o options, folder string, w io.Writer) (int, error
 	if !unlimited && quotaLeft < need {
 		fmt.Fprintf(log, "Note: your storage has %s left; the upload stops once it is full (files already in the library are skipped and need no space).\n", human(float64(max(0, quotaLeft))))
 	}
+	units, pairs := planUnits(files)
+	if pairs > 0 {
+		fmt.Fprintf(log, "%d Live Photos: each photo is uploaded with its video, linked.\n", pairs)
+	}
 	u.stats.total.Store(int64(len(files)))
 	u.stats.bytesTotal.Store(need)
 
@@ -217,40 +221,30 @@ func run(ctx context.Context, o options, folder string, w io.Writer) (int, error
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	jobs := make(chan *localFile)
+	jobs := make(chan unit)
 	var fatal error
 	var fatalOnce sync.Once
-	var failedMu sync.Mutex
-	var failed []string
 	var wg sync.WaitGroup
 	for w := 0; w < o.parallel; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for f := range jobs {
-				err := u.uploadOne(ctx, f)
-				if err == nil {
-					continue
-				}
+			for un := range jobs {
+				err := u.uploadUnit(ctx, un)
 				if ctx.Err() != nil {
 					return
 				}
-				if errors.Is(err, errQuota) || errors.Is(err, errSignIn) {
+				if err != nil {
 					fatalOnce.Do(func() { fatal = err; cancel() })
 					return
 				}
-				u.stats.failed.Add(1)
-				failedMu.Lock()
-				failed = append(failed, fmt.Sprintf("%s: %v", f.Rel, err))
-				failedMu.Unlock()
-				u.note("failed: %s: %v", f.Rel, err)
 			}
 		}()
 	}
 feed:
-	for _, f := range files {
+	for _, un := range units {
 		select {
-		case jobs <- f:
+		case jobs <- un:
 		case <-ctx.Done():
 			break feed
 		}
@@ -266,13 +260,16 @@ feed:
 	s := &u.stats
 	fmt.Fprintf(log, "Uploaded %d, already done earlier %d, already in the library %d, failed %d (of %d).\n",
 		s.done.Load(), s.skipped.Load(), s.dup.Load(), s.failed.Load(), len(files))
+	if m := s.motion.Load(); m > 0 {
+		fmt.Fprintf(log, "%d motion photos: their videos were taken out of the photos and uploaded with them, linked.\n", m)
+	}
 	switch {
 	case fatal != nil:
 		return 1, fmt.Errorf("%v\nWhat was uploaded so far is kept; run the same command again to continue", fatal)
 	case ctx.Err() != nil:
 		fmt.Fprintln(log, "Stopped. Run the same command again to continue where it stopped.")
 		return 130, nil
-	case len(failed) > 0:
+	case len(u.failed) > 0:
 		fmt.Fprintln(log, "Some files failed (listed above). Run the same command again to retry them.")
 		return 1, nil
 	}

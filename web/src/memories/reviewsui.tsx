@@ -1,4 +1,4 @@
-// Custom reviews on the web: the "Your reviews" row above "Your years", and the menu to make, change and delete them
+// Custom reviews on the web: their cards in the memories row (ui.tsx), and the menu to make, change and delete them
 // (custom.ts has the rules, reviews.ts the encrypted document). The search runs here like the search box does
 // (library.tsx findFor): nothing about a review leaves this browser except in the encrypted document.
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -25,35 +25,6 @@ export function ordered(doc: ReviewDoc, now = new Date()): Review[] {
   return [...doc.reviews].sort((a, b) => nextDue(a, doc, now).getTime() - nextDue(b, doc, now).getTime() || a.name.localeCompare(b.name));
 }
 
-/** The row on the timeline: a card for each review, due ones first; a card to manage them. */
-export function ReviewsRow(p: { doc: ReviewDoc; byId: Map<string, Item>; onOpen: (r: Review) => void; onManage: () => void }) {
-  if (!p.doc.reviews.length) return null;
-  const now = new Date();
-  return (
-    <section class="memories" aria-labelledby="reviewshead">
-      <div class="memheadrow">
-        <h2 class="memhead" id="reviewshead">Your reviews</h2>
-        <button class="link small" onClick={p.onManage}>Manage</button>
-      </div>
-      <ul class="memrow">
-        {ordered(p.doc, now).map((r) => {
-          const cover = (p.doc.shown[r.id]?.now ?? []).map((id) => p.byId.get(id)).find((i) => i && !i.broken && i.has_thumb);
-          const when = whenText(r, p.doc, now);
-          return (
-            <li key={r.id}>
-              <button class={"memcard" + (isDue(r, p.doc, now) ? " due" : "")} onClick={() => p.onOpen(r)} aria-label={`${r.name}, ${EVERY_NAME[r.every].toLowerCase()}, ${when}`}>
-                <span class="cover">{cover ? <Tile plain item={cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /> : <span class="memblank"><Icon name="photos" size={28} /></span>}</span>
-                <span class="memago" dir="auto">{r.name}</span>
-                <span class="small">{when}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
 /** The menu: the reviews, and a form to make or change one. count: how many photos a search finds here. */
 export function ReviewsDialog(p: { doc: ReviewDoc | null; error: string; start?: Review | "new"; count: (query: string) => Promise<number>; onPlay: (r: Review) => void; onClose: () => void }) {
   const dlg = useRef<HTMLDialogElement>(null);
@@ -65,7 +36,7 @@ export function ReviewsDialog(p: { doc: ReviewDoc | null; error: string; start?:
   }, []);
   const close = () => (edit && p.start === undefined ? setEdit(null) : p.onClose());
   return (
-    <dialog ref={dlg} class="helpdlg reviewsdlg" aria-labelledby="reviews-title" onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
+    <dialog ref={dlg} class="helpdlg reviewsdlg sheet" aria-labelledby="reviews-title" onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
       <div class="helphead">
         <h2 id="reviews-title"><Icon name="photos" />{edit ? (edit.id ? "Edit review" : "New review") : "Custom reviews"}</h2>
         <button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button>
@@ -81,7 +52,7 @@ function List(p: { doc: ReviewDoc | null; error: string; onEdit: (r: Review) => 
   const now = new Date();
   return (
     <>
-      <p class="small">A search you save, played as a story like the year in review: daily, weekly or monthly, with other photos each time. Worked out in this browser; the server keeps it encrypted and can't read it.</p>
+      <p class="small">A saved search played as a story, daily, weekly or monthly. Worked out in this browser; the server can't read it.</p>
       {p.doc.reviews.length === 0 ? <p>No reviews yet.</p> : (
         <ul class="reviewlist">
           {ordered(p.doc, now).map((r) => (

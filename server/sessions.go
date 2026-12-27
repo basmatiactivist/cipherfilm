@@ -304,18 +304,31 @@ func (a *App) toRevoke(where string, args ...any) []string {
 	return out
 }
 
-func (a *App) revokeLater(hashes []string) {
+// reason says why (revokeReason*), for the device to tell the person: a password change or a recovery made on
+// another device, not only "signed out from another device".
+func (a *App) revokeLater(hashes []string, reason string) {
 	now := a.now()
 	a.db.Exec(`DELETE FROM revoked_sessions WHERE at < ?`, now.Add(-365*24*time.Hour).Unix())
 	for _, h := range hashes {
-		a.db.Exec(`INSERT OR IGNORE INTO revoked_sessions(id_hash,at) VALUES(?,?)`, h, now.Unix())
+		a.db.Exec(`INSERT OR IGNORE INTO revoked_sessions(id_hash,at,reason) VALUES(?,?,?)`, h, now.Unix(), reason)
 	}
 }
 
-func (a *App) revoked(token string) bool {
-	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM revoked_sessions WHERE id_hash=?`, sha256hex(token)).Scan(&n)
-	return n > 0
+// Why a session was ended from another device, sent to that device as X-CF-Session-Reason next to
+// X-CF-Session: revoked (older apps read only the latter). Empty: signed out from Account › Devices (or before 2.18).
+const (
+	revokeReasonPassword    = "password"              // the password changed; the recovery key stayed (an older client changed it)
+	revokeReasonPasswordKey = "password_recovery_key" // the password changed and a new recovery key replaced the old one
+	revokeReasonRecovered   = "recovered"             // the account was recovered with its recovery key: new password and recovery key
+)
+
+// revoked: the session behind token was ended from another device, and why (revokeReason*, or "").
+func (a *App) revoked(token string) (bool, string) {
+	var reason string
+	if a.db.QueryRow(`SELECT reason FROM revoked_sessions WHERE id_hash=?`, sha256hex(token)).Scan(&reason) != nil {
+		return false, ""
+	}
+	return true, reason
 }
 
 // claimIndexer makes this device the one that indexes (the person chose it, in the app's search settings).

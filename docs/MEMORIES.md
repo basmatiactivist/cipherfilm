@@ -1,4 +1,4 @@
-# Memories: On this day, trips, year recaps and custom reviews
+# Memories: On this day, trips, year recaps, custom reviews and the slideshow
 
 Everything here is worked out on the device from the decrypted capture dates and coordinates. There is no endpoint
 for it and nothing is stored: the results live in memory and are worked out again when the library changes. The
@@ -9,6 +9,16 @@ reviews are the exception to "nothing is stored": they are saved, encrypted, for
 The rules are written once in TypeScript (`web/src/memories/`), used by the web app and by the Android app (the
 `@memories` alias). `web/src/memories/testdata/trips.json` holds a library and the trips and recap it must give; the
 tests (`trips.test.ts`) check it.
+
+## The memories row
+
+At the top of the timeline (web) and Photos (Android) the memories are one row of large cards that scrolls sideways,
+as in other gallery apps; the month and day timeline starts right under it. The order is `web/src/memories/row.ts`
+(both apps, tested in `row.test.ts`): On this day ("1 year ago", "2 years ago" …), the custom reviews that are due,
+the six newest trips, the other reviews, then the year recaps ("2025 in review"). A card opens what it opened before:
+On this day the viewer with that year's photos, a review or a year its story, a trip its page. The row is hidden when
+it has no cards, and with Memories off. On the web the place file (for the trip names) is read a moment after the
+timeline shows; until then the row has no trips. Reviews are managed in Account › Memories › Custom reviews.
 
 ## On this day
 
@@ -45,8 +55,7 @@ thumbnail is shown.
 
 A search the person saves ("dogs", "Anna in Zürich", "beach 2019"), played as a story like the year in review, daily,
 weekly or monthly, with other photos each time. Made, changed and deleted in Account › Memories › Custom reviews on
-the web and Android; the due ones show in "Your reviews" above "Your
-years". The rules are in `web/src/memories/custom.ts` (web and Android), checked
+the web and Android; they show as cards in the memories row, the due ones first. The rules are in `web/src/memories/custom.ts` (web and Android), checked
 against a fixture (`testdata/custom.json`).
 
 - **What it shows.** The search runs on the device exactly like the search box (words, people, places, dates,
@@ -73,6 +82,34 @@ against a fixture (`testdata/custom.json`).
   showed, and deleted reviews' ids for 90 days (so a device that hadn't seen a delete can't bring one back). The
   server sees that the document exists, its padded size and when it is written: when a review is made, changed or
   deleted, and once when a due review is watched. At most 20 reviews.
+
+## Slideshow
+
+Full screen on black, the photos one after another. It starts from the viewer (its slideshow button, or S on the web;
+so also from a memory, a search or a shared album), from a page's Slideshow button (web: an album, a trip, a person,
+favorites, the archive and the locked folder; Android: an album, a trip and the locked folder) and from a selection
+(web: More › Slideshow; Android: the selection's More, or its own button in the locked folder and a shared album).
+The rules are in
+`web/src/memories/slideshow.ts` (both apps, tested in `slideshow.test.ts`):
+
+- **What it shows.** The photos and videos of the list it was started from, in its order: nothing in the trash or
+  unreadable, nothing without a picture. Items of the locked folder only when it starts inside the locked folder (and
+  there only those); archived items only when that list holds them (an album, a search, the archive; not the
+  timeline). On Android and the web it ends when the locked folder closes; on Android also at lock and sign-out.
+- **Order.** As listed from the photo it started on, or shuffled (the photo on screen stays first). The show goes
+  round: after the last photo comes the first.
+- **Timing.** 3, 5 or 10 seconds a photo (5 to begin with); a crossfade of at most 0.8 s, a cut with reduced motion. A
+  video plays to its end, without sound unless the sound switch is on; one that can't play here shows its still for
+  the interval. Play and pause, previous and next; Escape or Back ends it, on the photo it ended on when started from
+  the viewer.
+- **No new requests.** The pictures are the previews and thumbnails the viewer loads (decrypted in the app, kept in
+  memory), the next ones loaded ahead; videos play the way the viewer plays them. The web keeps the choices in this
+  browser (local storage: interval, shuffle, sound), Android for as long as the app runs. Android keeps the screen on
+  while the show plays and pauses it when the app leaves the screen; the web asks the browser to keep the screen on
+  where it can.
+- **On a TV (web).** A small "Show on a TV" note explains that the browser's own Cast… or Present menu can show the
+  tab on another screen, and that the photos are decrypted in the browser and then sent over the local network to
+  that screen. The app adds no casting code and talks to no other origin.
 
 ## Not included
 

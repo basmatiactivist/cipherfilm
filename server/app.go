@@ -86,6 +86,8 @@ type App struct {
 	lookups    *limiter                 // account lookups for sharing, per session (sharekeys.go)
 	invites    *limiter                 // share invitations sent, per account, per hour (shares.go inviteMember)
 	reports    *limiter                 // reports sent, per account, per day (safety.go)
+	comments   *limiter                 // comments posted in shared albums, per account, per hour (comments.go)
+	hearts     *limiter                 // hearts given in shared albums, per account, per hour (comments.go)
 	linkOpens  *limiter                 // share-link params and opens, per source (links.go)
 	linkWrong  *limiter                 // wrong share-link access proofs, per link, 15 minutes
 	linkWrongD *limiter                 // the same, per day
@@ -97,6 +99,12 @@ type App struct {
 	pairJoins  *limiter                 // phones joining, per source
 	pairPolls  *limiter                 // phones asking whether they were allowed, per source
 	pairClaims *limiter                 // phones claiming their session, per source
+	ssoEnv     ssoEnv                   // what the environment sets for single sign-on (sso.go)
+	ssoClient  *http.Client             // talks to the identity provider: timeouts, size caps, no redirects
+	ssoProv    ssoProviderCache         // the identity provider's discovery document and keys
+	ssoState   *ssoStore                // single sign-on round trips, results and link intents
+	ssoStarts  *limiter                 // single sign-on round trips started and called back, per source
+	ssoTests   *limiter                 // "Test connection" in Admin, per session
 	now        func() time.Time
 }
 
@@ -163,6 +171,10 @@ func newApp(dataDir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	ssoEnv, err := readSSOEnv(os.Getenv, os.ReadFile)
+	if err != nil {
+		return nil, err
+	}
 	dummy, _ := hashSecret(b64.EncodeToString(randBytes(32)))
 	a := &App{
 		db: db, dataDir: dataDir, secret: secret, dummyHash: dummy,
@@ -200,6 +212,8 @@ func newApp(dataDir string) (*App, error) {
 		modelReqs:  newLimiter(time.Hour, modelsPerHour),
 		invites:    newLimiter(time.Hour, invitesPerHour),
 		reports:    newLimiter(24*time.Hour, reportsPerDay),
+		comments:   newLimiter(time.Hour, commentsPerHour),
+		hearts:     newLimiter(time.Hour, heartsPerHour),
 		linkOpens:  newSourceLimiter(linkOpenWindow, linkOpensPerSource),
 		linkWrong:  newLimiter(linkOpenWindow, linkWrongShort),
 		linkWrongD: newLimiter(24*time.Hour, linkWrongDay),
@@ -210,6 +224,11 @@ func newApp(dataDir string) (*App, error) {
 		pairJoins:  newSourceLimiter(pairWindow, pairJoinsPerSource),
 		pairPolls:  newSourceLimiter(pairWindow, pairPollsPerSource),
 		pairClaims: newSourceLimiter(pairWindow, pairClaimsPerSource),
+		ssoEnv:     ssoEnv,
+		ssoClient:  newSSOClient(nil),
+		ssoState:   newSSOStore(),
+		ssoStarts:  newSourceLimiter(15*time.Minute, ssoStartsMax),
+		ssoTests:   newLimiter(15*time.Minute, ssoTestsMax),
 	}
 	// Without PUBLIC_HOSTS a page on any name that resolves to the app (DNS rebinding) is served as its own origin,
 	// and could pick its own X-Forwarded-For; the header is then not trusted at all.
@@ -392,8 +411,11 @@ func (a *App) auth(admin bool, next func(http.ResponseWriter, *http.Request, *us
 		quiet := r.Method == http.MethodGet && r.Header.Get("X-CF-Background") == "1"
 		u, s, err := a.lookupSession(c.Value, !quiet)
 		if err != nil {
-			if a.revoked(c.Value) {
+			if ok, why := a.revoked(c.Value); ok {
 				w.Header().Set("X-CF-Session", "revoked")
+				if why != "" {
+					w.Header().Set("X-CF-Session-Reason", why)
+				}
 			}
 			fail(w, http.StatusUnauthorized, "not signed in")
 			return

@@ -50,6 +50,7 @@ func (a *App) routes() http.Handler {
 	a.shareRoutes(m)
 	a.linkRoutes(m)
 	a.pairRoutes(m)
+	a.ssoRoutes(m)
 	m.HandleFunc("GET /api/admin/users", a.auth(true, a.adminListUsers))
 	m.HandleFunc("DELETE /api/admin/invites/{id}", a.auth(true, a.adminRevokeInvite))
 	m.HandleFunc("PATCH /api/admin/settings", a.auth(true, a.adminPatchSettings))
@@ -175,7 +176,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 
 // fakeParams are deterministic per e-mail so unknown accounts look like real ones.
 func (a *App) fakeParams(email string) kdfParams {
-	return kdfParams{Alg: "argon2id13", V: 1, Ops: 3, Mem: 64 << 20, Salt: b64.EncodeToString(hmacSum(a.secret, "fakesalt|"+email)[:16])}
+	return kdfParams{Alg: "argon2id13", V: 1, Ops: defaultOps, Mem: defaultMem, Salt: b64.EncodeToString(hmacSum(a.secret, "fakesalt|"+email)[:16])}
 }
 
 // paramsPerSource: answers of /api/auth/params per source per 15 minutes (a browser it knows for the account isn't
@@ -235,6 +236,8 @@ type loginReq struct {
 	// by the client when the account's are below the default (kdfupgrade.go)
 	NewKDF  *kdfParams `json:"new_kdf"`
 	NewAuth string     `json:"new_auth"`
+	// the token of a single sign-on round trip for this account (sso.go ssoClaim): the password step that follows it
+	SSO string `json:"sso"`
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
@@ -294,12 +297,35 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at.success()
+	// single sign-on (sso.go): with a round trip's token, the password step that follows it; without one, an account
+	// that must sign in through the identity provider is told so, only now that the password was right (so the answer
+	// doesn't tell anyone else which accounts are linked)
+	var sso *ssoResult
+	if req.SSO != "" {
+		if sso = a.ssoTake(req.SSO, u); sso == nil {
+			writeJSON(w, 401, map[string]string{"error": "this single sign-on expired; start again", "code": "sso_expired"})
+			return
+		}
+	} else if a.ssoRequired(u) {
+		failSSORequired(w, a)
+		return
+	}
 	// a raise of the password hash's settings sent with it goes on with the sign-in: left open for the session it
 	// starts, at once or, with two-step sign-in, once the second step is right (kdfupgrade.go)
 	up := raiseFor(u, req.NewKDF, req.NewAuth)
-	// two-step sign-in: no session and none of the account's keys yet, only a token for the code step (twofactor.go)
+	// two-step sign-in: no session and none of the account's keys yet, only a token for the code step (twofactor.go).
+	// After single sign-on too, unless the administrator let the identity provider's sign-in count as that step; never
+	// for linking an account by its e-mail, which the account's own second step must allow
+	if u.twoFactor() && !(sso != nil && sso.kind == "signin" && a.ssoSecondStep()) {
+		a.startPending(w, r, u, up, sso)
+		return
+	}
+	// signed in without the account's own second step (the IdP's counted as it): no raise then, since the new proof it
+	// stores is a password change, which needs that step; the next sign-in that gives it raises the settings
 	if u.twoFactor() {
-		a.startPending(w, r, u, up)
+		up = nil
+	}
+	if sso != nil && !a.ssoBeforeSession(w, u, sso) {
 		return
 	}
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)
@@ -312,6 +338,12 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.noticeSignIn(u, ss, r)
+	if sso != nil {
+		a.ssoSignedIn(u, sso)
+		if x, err := a.userByID(u.ID); err == nil {
+			u = x // the role may have changed with the admin groups
+		}
+	}
 	writeJSON(w, 200, a.openRaise(a.sessionBundle(u, ss), up, ss))
 }
 
@@ -529,7 +561,12 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 		return
 	}
 	at.success()
-	a.revokeLater(others)
+	// the other devices are told why: the password changed here (and, with a new key, the old recovery key stopped working)
+	why := revokeReasonPassword
+	if newKey {
+		why = revokeReasonPasswordKey
+	}
+	a.revokeLater(others, why)
 	a.revokeTickets(u.ID)                              // recoveries opened with the old recovery key, or for the old password, end
 	a.dropInvitesOf(u.ID, `created_session<>?`, s.Pub) // the other sessions just ended
 	// the pending sign-ins were issued for the old password. The account's code count stays: the session changing the
@@ -1012,7 +1049,7 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.tickets.CompareAndDelete(key, t) // single use
-	a.revokeLater(all)
+	a.revokeLater(all, revokeReasonRecovered)
 	a.revokeTickets(t.userID)
 	a.dropInvitesOf(t.userID, `1`) // every session just ended
 	// the pending sign-ins were issued for the old password; the code count stays: the recovery key alone (with no

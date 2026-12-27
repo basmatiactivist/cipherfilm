@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { setLang } from "./i18n";
-import { deviceLabel, lastActive, noticeOpens, noticeText, unreadCount, visibleNotices, type Notice } from "./notices";
+import { deviceLabel, isUnread, lastActive, markedWith, NO_MARK, noticeOpens, noticeText, parseMark, storedMark, unreadCount, visibleNotices, type Notice } from "./notices";
 
 describe("notices", () => {
   it("keeps known, well-formed, undismissed notices, newest first", () => {
@@ -101,9 +101,26 @@ describe("notices", () => {
     expect(noticeOpens("2fa_reset")).toBe("two-step");
     expect(noticeOpens("password_used")).toBeNull();
     const list: Notice[] = [3, 2, 1].map((id) => ({ id, kind: "sign_in", device: "", at: id }));
-    expect(unreadCount(list, 0)).toBe(3);
-    expect(unreadCount(list, 2)).toBe(1);
-    expect(unreadCount(list, 3)).toBe(0);
-    expect(unreadCount([], 0)).toBe(0);
+    expect(unreadCount(list, NO_MARK)).toBe(3);
+    expect(unreadCount(list, markedWith(NO_MARK, list.slice(1)))).toBe(1);
+    expect(unreadCount(list, markedWith(NO_MARK, list))).toBe(0);
+    expect(unreadCount([], NO_MARK)).toBe(0);
+  });
+
+  it("a 'password used' notice listed after a newer one was read still counts as unread", () => {
+    // the password step took id 5, an invitation took 6 and was read; then the password notice is listed
+    const pw: Notice = { id: 5, kind: "password_used", device: "", at: 5 };
+    const invite: Notice = { id: 6, kind: "share_invited", device: "", at: 6, actor: "x@y.org" };
+    const read = markedWith(NO_MARK, [invite]);
+    expect(unreadCount([invite, pw], read)).toBe(1);
+    expect(isUnread(pw, read)).toBe(true);
+    expect(unreadCount([invite, pw], markedWith(read, [invite, pw]))).toBe(0);
+    // other kinds below the newest shown are never listed late
+    expect(isUnread({ id: 4, kind: "sign_in", device: "", at: 4 }, read)).toBe(false);
+    // stored and read back; an older version's mark (the number) keeps everything up to it read
+    expect(parseMark(storedMark(read))).toEqual(read);
+    expect(isUnread(pw, parseMark("6"))).toBe(false);
+    expect(parseMark("junk")).toEqual(NO_MARK);
+    expect(parseMark(null)).toEqual(NO_MARK);
   });
 });

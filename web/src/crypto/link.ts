@@ -1,6 +1,6 @@
 import type { Sodium } from "./sodium";
 import { b64, unb64 } from "./sodium";
-import { CTX, kdfInRange, subkey } from "./kdf";
+import { CTX, DEFAULT_KDF, kdfInRange, subkey } from "./kdf";
 import { pwhashAsync } from "./kdf-async";
 import { open, seal } from "./wrap";
 import { id16 } from "./sign";
@@ -21,8 +21,9 @@ import { MAX_EPOCH } from "./share";
 export const LINK_SECRET_LEN = 32;
 export const LINK_LABEL = { key: "wrap/link/key", own: "wrap/link/own" } as const;
 const PW_LABEL = "cipherfilm link password v1";
-/** Argon2id for a link password: the sign-in defaults (kdf.ts DEFAULT_KDF). */
-export const LINK_KDF = { ops: 3, mem: 64 * 1024 * 1024 } as const;
+/** Argon2id for a new link's password: the sign-in defaults (kdf.ts DEFAULT_KDF; 3, 64 MiB before 2.18). A link keeps
+ *  the settings it was made with (they come with it, POST /api/link/params). */
+export const LINK_KDF = DEFAULT_KDF;
 const SALT_LEN = 16;
 
 /** The kdf a link with a password carries (POST /api/link/params): salt base64url, mem in bytes. */

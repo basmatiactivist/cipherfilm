@@ -50,6 +50,15 @@ func videoGPS(r io.ReaderAt, moov []box) (lat, lon float64, ok bool) {
 
 // metaLocation reads the ISO 6709 value of a keys + ilst metadata box.
 func metaLocation(r io.ReaderAt, meta box) (lat, lon float64, ok bool) {
+	v, ok := metaText(r, meta, appleLocationKey)
+	if !ok {
+		return 0, 0, false
+	}
+	return parseISO6709(v)
+}
+
+// metaText reads the UTF-8 value of the given key from a keys + ilst metadata box.
+func metaText(r io.ReaderAt, meta box, key string) ([]byte, bool) {
 	// QuickTime's meta is a plain box, ISO's a full box with 4 bytes of version and flags first: whichever start
 	// lists a handler box is the right one
 	inner := boxes(r, meta.start, meta.end)
@@ -59,11 +68,11 @@ func metaLocation(r io.ReaderAt, meta box) (lat, lon float64, ok bool) {
 	keys, ok1 := find(inner, "keys")
 	ilst, ok2 := find(inner, "ilst")
 	if !ok1 || !ok2 {
-		return 0, 0, false
+		return nil, false
 	}
 	kb, err := readAll(r, keys, 64<<10)
 	if err != nil || len(kb) < 8 {
-		return 0, 0, false
+		return nil, false
 	}
 	// version and flags, an entry count, then entries of size, namespace and name; items in ilst are numbered from 1
 	count := binary.BigEndian.Uint32(kb[4:])
@@ -72,16 +81,16 @@ func metaLocation(r io.ReaderAt, meta box) (lat, lon float64, ok bool) {
 	for i := uint32(1); i <= count && p+8 <= len(kb); i++ {
 		sz := int(binary.BigEndian.Uint32(kb[p:]))
 		if sz < 8 || sz > len(kb)-p {
-			return 0, 0, false
+			return nil, false
 		}
-		if string(kb[p+4:p+8]) == "mdta" && string(kb[p+8:p+sz]) == appleLocationKey {
+		if string(kb[p+4:p+8]) == "mdta" && string(kb[p+8:p+sz]) == key {
 			index = i
 			break
 		}
 		p += sz
 	}
 	if index == 0 {
-		return 0, 0, false
+		return nil, false
 	}
 	for _, item := range boxes(r, ilst.start, ilst.end) {
 		if binary.BigEndian.Uint32([]byte(item.typ)) != index {
@@ -89,19 +98,17 @@ func metaLocation(r io.ReaderAt, meta box) (lat, lon float64, ok bool) {
 		}
 		ib, err := readAll(r, item, 4096)
 		if err != nil {
-			return 0, 0, false
+			return nil, false
 		}
 		for _, d := range boxesInBytes(ib) {
 			// a type of 1 is UTF-8 text; then 4 bytes of locale and the value
 			if d.typ == "data" && len(d.data) >= 8 && binary.BigEndian.Uint32(d.data) == 1 {
-				if lat, lon, ok = parseISO6709(d.data[8:]); ok {
-					return lat, lon, true
-				}
+				return d.data[8:], true
 			}
 		}
-		return 0, 0, false
+		return nil, false
 	}
-	return 0, 0, false
+	return nil, false
 }
 
 // parseISO6709 reads the decimal-degrees form only: sign, two digits of latitude, sign, three digits of longitude,

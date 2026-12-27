@@ -22,8 +22,11 @@ import { type SecondStep, stepFields } from "./twofactor";
 import { forgetKemSync, syncKemPubkey } from "./kem";
 import { forgetSigning, syncSigKey } from "./sigkey";
 import { forgetShares, forgetShareDevice } from "./shares";
+import { forgetComments, forgetCommentsDevice } from "./comments";
+import { forgetPartner } from "./partner";
 import { forgetStanding } from "./share/safety";
 import { forgetContacts } from "./contacts";
+import { claimProblem, signupProblem, SsoEnded, ssoRequired, TOO_MANY } from "./sso";
 
 /** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
 export const paint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -142,14 +145,19 @@ async function accountFor(form: string, email: string, password: string): Promis
 
 /** Creates the account with send; if the response is lost, signing in shows whether it exists. It must also hold this
  *  attempt's master key: otherwise another attempt made it, with a recovery key this one never saw. */
-async function createChecked(acc: NewAccount, email: string, password: string, send: () => Promise<void>): Promise<PendingKey> {
+async function createChecked(acc: NewAccount, email: string, password: string, send: () => Promise<void>, refused?: (e: unknown) => boolean): Promise<PendingKey> {
   try {
     await send();
   } catch (e) {
+    if (refused?.(e)) throw e; // the server answered no: nothing was stored, nothing to check
     let step: CodeStep | null;
     try {
       step = await login(email, password);
-    } catch {
+    } catch (le) {
+      // an account that signs in through single sign-on only: the password was right, so it exists, but this tab
+      // can't tell whether it holds this attempt's keys
+      const req = ssoRequired(le);
+      if (req) throw new Error(`Your account may have been made, but the answer was lost. Sign in with ${req.name}, then make a new recovery key under Account.`);
       throw e;
     }
     // a new account has no two-step sign-in: one that asks for a code was there before
@@ -174,6 +182,21 @@ export async function setup(token: string, email: string, password: string): Pro
     const me = await api<Me>("POST", "/api/setup", { setup_token: token.trim(), email: normEmail(email), ...acc.bundle });
     await signedIn(me, acc.masterKey);
   });
+}
+
+/** Creates the account a single sign-on round trip allows (kind signup): keys made here exactly as for an invite,
+ *  sent with the round trip's token instead of an invite's. */
+export async function ssoSignup(token: string, email: string, password: string): Promise<PendingKey> {
+  const acc = await accountFor(`sso\0${normEmail(email)}`, email, password);
+  return createChecked(acc, email, password, async () => {
+    let me: Me;
+    try {
+      me = await api<Me>("POST", "/api/auth/sso/signup", { token, ...acc.bundle });
+    } catch (e) {
+      throw signupProblem(e);
+    }
+    await signedIn(me, acc.masterKey);
+  }, (e) => e instanceof SsoEnded || (e instanceof Error && e.message === TOO_MANY) || (e instanceof ApiError && e.status >= 400 && e.status < 500));
 }
 
 export async function inviteEmail(token: string): Promise<string> {
@@ -239,6 +262,9 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: 
     } catch (e) {
       if (codeProblem(e) === "expired") { cancel(); throw new CodeExpired(EXPIRED); }
       if (codeProblem(e) === "wrong") throw new Error(wrong);
+      // a single sign-on that ended meanwhile (or whose link can't be made): its token is used up, start over
+      const p = claimProblem(e);
+      if (p instanceof SsoEnded) { cancel(); throw new CodeExpired(p.message); }
       throw e;
     }
     open = false;
@@ -306,18 +332,21 @@ async function raised(s: Awaited<ReturnType<typeof getSodium>>, email: string, m
 
 /** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
  *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
-async function postLogin(email: string, auth: string, raise: Raise | null): Promise<Me> {
+async function postLogin(email: string, auth: string, raise: Raise | null, sso?: string): Promise<Me> {
+  const with_ = sso ? { sso } : {};
   try {
-    return await api<Me>("POST", "/api/auth/login", { email, auth, ...raise?.body });
+    return await api<Me>("POST", "/api/auth/login", { email, auth, ...with_, ...raise?.body });
   } catch (err) {
     if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
-    return api<Me>("POST", "/api/auth/login", { email, auth });
+    return api<Me>("POST", "/api/auth/login", { email, auth, ...with_ });
   }
 }
 
 /** Signs in. Returns a code step when the account has two-step sign-in (null when signed in already). An account whose
- *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
-export async function login(email: string, password: string): Promise<CodeStep | null> {
+ *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them.
+ *  sso: the token of a single sign-on round trip (sso.ts claim): the same sign-in, with it. A wrong password leaves
+ *  the token usable; one that ended throws SsoEnded. */
+export async function login(email: string, password: string, sso?: string): Promise<CodeStep | null> {
   const s = await getSodium();
   const e = normEmail(email);
   const kdf = await api<KdfParams>("GET", `/api/auth/params?email=${encodeURIComponent(e)}`);
@@ -326,10 +355,10 @@ export async function login(email: string, password: string): Promise<CodeStep |
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await postLogin(e, auth, raise);
+    me = await postLogin(e, auth, raise, sso);
   } catch (err) {
     const pending = pendingToken(err);
-    if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw err; }
+    if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw sso ? claimProblem(err) : err; }
     return codeStep(s, e, kek, pending, methods(err), raise);
   }
   await finishSignIn(s, e, kek, me, raise);
@@ -389,6 +418,8 @@ export function logout(): Promise<void> {
   if (mem.me) announce({ t: "signed-out", user: mem.me.user.id, session: mem.me.session_id });
   forgetLocal();
   forgetVersions(); // the person's own sign-out: not when the server ends the session (items.ts)
+  forgetCommentsDevice();
+  forgetPartner(true); // this browser's highest version seen of the partner settings (partner.ts)
   forgetShareDevice(); // the same for the rosters' seq and the pinned contacts this browser keeps (shares.ts, contacts.ts)
   return told;
 }
@@ -411,6 +442,8 @@ export function forgetLocal(): void {
   forgetKemSync();
   forgetSigning(true);
   forgetShares();
+  forgetComments();
+  forgetPartner();
   forgetStanding();
   forgetContacts();
   // what was read and whether the map was agreed to, per account: their keys name the account
@@ -607,14 +640,14 @@ async function openCopy(me: Me, copy: PasskeyCopy, secret: Uint8Array): Promise<
   try {
     key = openWithPasskey(s, me.user.email, copy.cred_id, secret, copy.wrapped_master_prf);
   } catch {
-    throw new Error("This passkey's copy of your key couldn't be opened. Sign in with your password, then remove this passkey under Account, Sign in with passkey, and add it again.");
+    throw new Error("This passkey's copy of your key couldn't be opened. Sign in with your password, then remove this passkey under Account, Passkeys, and add it again.");
   }
   if (!(await opensAccount(me, key))) { s.memzero(key); throw new Error("This passkey's copy of your key doesn't fit your account. Sign in with your password."); }
   return key;
 }
 
 const passkeyProblem = (e: unknown): Error => {
-  if (e instanceof ApiError && e.code === "passkey_no_unlock") return new Error("This passkey is for two-step sign-in only. Sign in with your password, or add a passkey under Account, Sign in with passkey.");
+  if (e instanceof ApiError && e.code === "passkey_no_unlock") return new Error("This passkey is for two-step sign-in only. Sign in with your password, or add one for signing in under Account, Passkeys.");
   if (e instanceof ApiError && e.code === "wrong_passkey") return new Error("That passkey wasn't accepted. Try again, or sign in with your password.");
   if (e instanceof ApiError && e.code === "passkey_expired") return new Error("That took too long. Try again.");
   return e instanceof Error ? e : new Error(String(e));
@@ -683,8 +716,10 @@ export async function makeSigninPasskey(options: Options, name: string): Promise
   return { options: r.options, credId: r.cred_id };
 }
 
-/** The new passkey answers with its secret; the master key is wrapped with it here, and only that copy is sent. */
-export async function finishSigninPasskey(made: { options: Options; credId: string }): Promise<void> {
+/** The new passkey answers with its secret; the master key is wrapped with it here, and only that copy is sent.
+ *  secondStep: stored as a second step of two-step sign-in too. The answer: whether it is one now (false from a server
+ *  before 2.18, which stores only the sign-in use), and the recovery codes when it turned two-step sign-in on. */
+export async function finishSigninPasskey(made: { options: Options; credId: string }, secondStep = false): Promise<{ secondStep: boolean; codes: string[] | null }> {
   const s = await getSodium();
   const me = mem.me!;
   if (!mem.masterKey) throw new Error("Unlock your library first.");
@@ -693,7 +728,8 @@ export async function finishSigninPasskey(made: { options: Options; credId: stri
   try {
     if (String(answer.rawId) !== made.credId) throw new Error("Use the passkey you just made.");
     const wrapped = wrapForPasskey(s, me.user.email, made.credId, mem.masterKey, secret);
-    await signinAdd(answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+    const r = await signinAdd(answer, wrapped, secondStep).catch((e) => { throw passkeyProblem(e); });
+    return { secondStep: !!r?.second_step, codes: r?.recovery_codes ?? null };
   } finally {
     s.memzero(secret);
   }

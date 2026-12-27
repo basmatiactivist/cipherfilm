@@ -3,6 +3,7 @@ import { getSodium, b64, unb64, Sodium } from "./crypto/sodium";
 import { cipherLen, decryptSegment, encryptSegment, segmentCount, segmentPlainLen, SEG_PLAIN } from "./crypto/file";
 import { accountKeyPair, decryptMeta, encryptMeta, encryptPreview, encryptThumb, kemKeyPair, newItemKey, unwrapAnyItemKey, unwrapItemKey, wrapItemKey, type KemPair, type KeyPair } from "./crypto/item";
 import { normEmail } from "./crypto/account";
+import { normCreatedIn } from "./edit/create";
 import { decodeImage, decodeVideoFrame, ItemMeta, kindOf, kindOfMeta, PREVIEW_PX, readMeta, THUMB_PX, thumbsInWorker, toJpeg } from "./media";
 import { mem } from "./state";
 import { ListSync, type Page } from "./sync";
@@ -12,6 +13,8 @@ import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } fro
 import { normFolders, withFolder, type Folder } from "./edit/folders";
 import { forgetReseal, kickReseal, noteSealedV2 } from "./rewrap";
 import { fetchFile, srcOf, type ItemSource } from "./source";
+import { linkMotion, withParts } from "./motion/link";
+import { findMotion, motionName } from "./motion/motion";
 
 /** The first byte of an item key sealed to the X25519 key alone (crypto/item.ts). */
 const SEALED_V2 = 2;
@@ -47,6 +50,9 @@ export interface Item {
   /** Not the account's own library: a shared album's photo (shares.ts), whose key, metadata (the shared copy) and
    *  files come from the share (source.ts). Never edited, favorited or moved from there. */
   src?: ItemSource;
+  /** In the account's own timeline but someone else's: a photo of a partner share (partner.ts) shown there by choice,
+   *  with the owner's e-mail. Opened in a viewer of its own, never selected or changed with the library's actions. */
+  theirs?: string;
   /** A shared photo whose original this account may not fetch (an image with a place, shared without places): its
    *  preview stands in for viewing and downloading (docs/SHARING.md §3.6). */
   noOriginal?: boolean;
@@ -118,6 +124,7 @@ export function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
   if (m.sha256 !== undefined && !(typeof m.sha256 === "string" && SHA256_HEX.test(m.sha256))) delete m.sha256;
   if (m.mv !== undefined && metaVersion(m) !== m.mv) delete m.mv;
   normFolders(m); // archived / locked: only `true` counts (edit/folders.ts)
+  normCreatedIn(m); // a collage's or animation's sources (edit/create.ts)
   return m;
 }
 
@@ -189,17 +196,44 @@ let sodium: Sodium | undefined;
 const listSync = (path: string) => new ListSync<Item>({ path, get: (p) => api<Page>("GET", p), decrypt: (raw) => decryptRecords(sodium!, raw), order: byCapture });
 const library = listSync("/api/items"), trash = listSync("/api/trash");
 
+// ---- motion photos (docs/MOTION.md) ----
+// A photo's linked video (motion/link.ts) is left out of the lists the app shows; it is kept here, by the photo's
+// object, for the viewer, and by the photo's id per list, so trash, restore, delete and moves take it along.
+const motionOfItem = new WeakMap<Item, Item>();
+let libParts = new Map<string, Item>(), trashParts = new Map<string, Item>();
+
+/** Leaves the linked videos out of a list and notes them for their photos. Also for a shared album's list (shares.ts). */
+export function linkParts(items: Item[]): { shown: Item[]; parts: Map<string, Item> } {
+  const r = linkMotion(items);
+  for (const it of r.shown) {
+    const v = it.kind === "image" ? r.parts.get(it.id) : undefined;
+    if (v) motionOfItem.set(it, v); else motionOfItem.delete(it);
+  }
+  return r;
+}
+/** The photo's moving part, when it has one in the same list (a copy of the photo made on screen, such as a favorite
+ *  marked, is found by its id in the library or trash). */
+export const motionPart = (it: Item): Item | undefined =>
+  motionOfItem.get(it) ?? (it.src || it.kind !== "image" ? undefined : libParts.get(it.id) ?? trashParts.get(it.id));
+/** The library's or trash's ids with the linked videos of the photos among them. */
+export const withMotion = (ids: string[], where: "library" | "trash" | "both") =>
+  where === "library" ? withParts(ids, libParts) : where === "trash" ? withParts(ids, trashParts) : withParts(withParts(ids, libParts), trashParts);
+
 /** The library, newest capture first: after the first load only what changed is fetched and decrypted. */
 export async function loadItems(): Promise<{ items: Item[]; quotaLeft: number; unlimited: boolean }> {
   sodium = await getSodium();
   const r = await library.load();
-  return { items: r.items, quotaLeft: r.extra.quota_left as number, unlimited: r.extra.unlimited as boolean };
+  const { shown, parts } = linkParts(r.items);
+  libParts = parts;
+  return { items: shown, quotaLeft: r.extra.quota_left as number, unlimited: r.extra.unlimited as boolean };
 }
 
 export async function loadTrash(): Promise<{ items: Item[]; retentionDays: number }> {
   sodium = await getSodium();
   const r = await trash.load();
-  return { items: r.items, retentionDays: (r.extra.retention_days as number) ?? 30 };
+  const { shown, parts } = linkParts(r.items);
+  trashParts = parts;
+  return { items: shown, retentionDays: (r.extra.retention_days as number) ?? 30 };
 }
 
 /** The server takes at most 500 ids per request: a bigger selection (Select all on a large library) goes in batches. */
@@ -207,8 +241,9 @@ export const BATCH = 500;
 export async function inBatches(ids: string[], send: (part: string[]) => Promise<unknown>) {
   for (let i = 0; i < ids.length; i += BATCH) await send(ids.slice(i, i + BATCH));
 }
-export const trashItems = (ids: string[]) => inBatches(ids, (part) => api("POST", "/api/items/trash", { item_ids: part }));
-export const restoreItems = (ids: string[]) => inBatches(ids, (part) => api("POST", "/api/items/restore", { item_ids: part }));
+// a motion photo's video goes and comes back with it (docs/MOTION.md)
+export const trashItems = (ids: string[]) => inBatches(withMotion(ids, "library"), (part) => api("POST", "/api/items/trash", { item_ids: part }));
+export const restoreItems = (ids: string[]) => inBatches(withMotion(ids, "trash"), (part) => api("POST", "/api/items/restore", { item_ids: part }));
 export const setFavorite = (ids: string[], favorite: boolean) => inBatches(ids, (part) => api("POST", "/api/items/favorite", { item_ids: part, favorite }));
 /** The item's metadata changed on another device after the copy here was decrypted: the change was not written. */
 export class MetaChanged extends Error {
@@ -260,7 +295,11 @@ export const metaWritten = new Set<(it: Item, meta: ItemMeta) => void>();
  * left alone: writing on top of an older copy would undo a change. One another device changed meanwhile is loaded
  * again and moved from its current metadata. Resolves with the ids that moved.
  */
-export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<{ moved: string[]; failed: number; notOwned: number }> {
+export async function moveToFolder(picked: Item[], to: Folder, onProgress?: (done: number, total: number) => void): Promise<{ moved: string[]; failed: number; notOwned: number }> {
+  // a motion photo's video moves with it (docs/MOTION.md), so it never stays behind in the timeline of a locked photo;
+  // the counts are of what was picked
+  const pickedIds = new Set(picked.map((it) => it.id));
+  const items = [...picked, ...picked.map((it) => libParts.get(it.id)).filter((v): v is Item => !!v && !pickedIds.has(v.id))];
   const notOwned = items.filter((it) => writable(it) && !ownedHere(it)).length;
   const todo = items.filter((it) => writable(it) && ownedHere(it));
   const moved: string[] = [], changed: Item[] = [];
@@ -292,13 +331,13 @@ export async function moveToFolder(items: Item[], to: Folder, onProgress?: (done
     }
   }
   if (!moved.length && last) throw last;
-  return { moved, failed, notOwned };
+  return { moved: moved.filter((id) => pickedIds.has(id)), failed, notOwned };
 }
 /** Deletes exactly these trashed items permanently, in batches the server accepts. Emptying the trash passes the ids
  *  that are on screen, so an item trashed on another device in the meantime is not deleted unseen. */
 export async function purgeTrash(ids: string[]): Promise<number> {
   let removed = 0;
-  await inBatches(ids, async (part) => { removed += (await api<{ removed: number }>("POST", "/api/trash/purge", { item_ids: part })).removed; });
+  await inBatches(withMotion(ids, "both"), async (part) => { removed += (await api<{ removed: number }>("POST", "/api/trash/purge", { item_ids: part })).removed; });
   return removed;
 }
 
@@ -363,11 +402,48 @@ const savePending = (owner: string, f: File, p: Pending | null) => {
   try { p ? localStorage.setItem(pendingKey(owner, f), JSON.stringify(p)) : localStorage.removeItem(pendingKey(owner, f)); } catch { /* storage unavailable: resume across reloads is simply off */ }
 };
 
+/** What links an upload to another (docs/MOTION.md). */
+export interface UploadLink {
+  /** the video of a motion photo: the photo's id, written into its metadata (`motion_of`) */
+  motionOf?: string;
+  /** a Live Photo's MOV, uploaded with this photo (before it is finalized) */
+  pair?: File;
+  /** set by the upload: the paired MOV went up with the photo (else it is left for an upload of its own) */
+  pairDone?: boolean;
+  /** for `pair`: its metadata changed before it is sealed (a copy saved from a share, share/keep.ts), and what the
+   *  photo's `motion` says it is ("pair" unless given: a motion photo's cut-out video is "file") */
+  pairMeta?: (m: ItemMeta) => ItemMeta;
+  pairFrom?: "file" | "pair";
+  /** don't look for a motion photo's video in the file (a copy whose share left the video out) */
+  noMotion?: boolean;
+}
+
+/** Looks for an Android motion photo's video in the file and uploads it as its own item, linked to the photo `id`;
+ *  a Live Photo's MOV (`pair`) goes up the same way. Returns the photo's `motion` field, or undefined. */
+async function uploadMotion(f: File, id: string, link: UploadLink | undefined, stop?: { cancelled: boolean }): Promise<ItemMeta["motion"]> {
+  if (link?.pair) {
+    const vid = await uploadFile(link.pair, () => {}, stop, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
+    link.pairDone = true;
+    return { id: vid, from: link.pairFrom ?? "pair" };
+  }
+  if (link?.noMotion) return undefined;
+  const found = await findMotion(f.size, async (o, n) => new Uint8Array(await f.slice(o, o + n).arrayBuffer()));
+  if (!found) return undefined;
+  const video = new File([f.slice(found.offset, found.offset + found.length)], motionName(f.name), { type: "video/mp4", lastModified: f.lastModified });
+  return { id: await uploadFile(video, () => {}, stop, { motionOf: id }), from: "file" };
+}
+
+/** For a file made here (edit/create.ts): its metadata changed before it is encrypted (the date and place of its
+ *  sources, the locked folder), and no note to resume it after a reload (it is made again instead). With what links it
+ *  to another upload (motion photos, UploadLink). */
+export interface UploadOpts extends UploadLink { meta?: (m: ItemMeta) => ItemMeta; resume?: false }
+
 /**
  * Encrypts a file in the browser and uploads it segment by segment. Safe to call again for the same
- * file after a failure or a reload: segments the server already has are skipped.
+ * file after a failure or a reload: segments the server already has are skipped. A photo's moving part (an Android
+ * motion photo's video, or the Live Photo MOV in `link.pair`) goes up as its own item first (docs/MOTION.md).
  */
-export async function uploadFile(f: File, onProgress: (done: number, total: number) => void, stop?: { cancelled: boolean }): Promise<string> {
+export async function uploadFile(f: File, onProgress: (done: number, total: number) => void, stop?: { cancelled: boolean }, opts?: UploadOpts): Promise<string> {
   const s = await getSodium();
   const master = need();
   // bound to the session that started it: after a sign-out (and maybe someone else's sign-in in this tab) it stops.
@@ -389,7 +465,8 @@ export async function uploadFile(f: File, onProgress: (done: number, total: numb
   let received = new Set<number>();
   let hasThumb = false;
 
-  const prev = readPending(owner, f);
+  const resumable = opts?.resume !== false;
+  const prev = resumable ? readPending(owner, f) : null;
   let resumed = false;
   if (prev) {
     try {
@@ -411,66 +488,84 @@ export async function uploadFile(f: File, onProgress: (done: number, total: numb
     if (!isItemId(id)) throw new Error("The server sent an unexpected item id. The upload was stopped.");
     itemKey = newItemKey(s);
     wrapped = b64(s, wrapItemKey(s, itemKey, master, id));
-    savePending(owner, f, { id, wrapped });
+    if (resumable) savePending(owner, f, { id, wrapped });
   }
   id = id!; itemKey = itemKey!; wrapped = wrapped!;
+  try {
 
-  // Thumbnails are made while the segments upload: the two do not depend on each other. A file the browser
-  // cannot decode still uploads, just without a thumbnail.
-  let dims: { width: number; height: number; duration?: number } | undefined;
-  const thumbWork = (async () => {
-    if ((kind !== "image" && kind !== "video") || hasThumb) return;
-    try {
-      const made = await thumbsInWorker(f);
-      if (made) {
-        dims = { width: made.width, height: made.height };
+    // Thumbnails are made while the segments upload: the two do not depend on each other. A file the browser
+    // cannot decode still uploads, just without a thumbnail.
+    let dims: { width: number; height: number; duration?: number } | undefined;
+    const thumbWork = (async () => {
+      if ((kind !== "image" && kind !== "video") || hasThumb) return;
+      try {
+        const made = await thumbsInWorker(f);
+        if (made) {
+          dims = { width: made.width, height: made.height };
+          mine();
+          await Promise.all([putBytes(`/api/items/${id}/thumb`, encryptThumb(s, made.thumb, itemKey, id)), putBytes(`/api/items/${id}/preview`, encryptPreview(s, made.preview, itemKey, id))]);
+          return;
+        }
+        const d = kind === "video" ? await decodeVideoFrame(f) : await decodeImage(f);
+        dims = { width: d.width, height: d.height, duration: d.duration };
+        const thumb = encryptThumb(s, await toJpeg(d, THUMB_PX, 0.82), itemKey, id);
+        const preview = encryptPreview(s, await toJpeg(d, PREVIEW_PX, 0.85), itemKey, id);
+        d.close();
         mine();
-        await Promise.all([putBytes(`/api/items/${id}/thumb`, encryptThumb(s, made.thumb, itemKey, id)), putBytes(`/api/items/${id}/preview`, encryptPreview(s, made.preview, itemKey, id))]);
-        return;
-      }
-      const d = kind === "video" ? await decodeVideoFrame(f) : await decodeImage(f);
-      dims = { width: d.width, height: d.height, duration: d.duration };
-      const thumb = encryptThumb(s, await toJpeg(d, THUMB_PX, 0.82), itemKey, id);
-      const preview = encryptPreview(s, await toJpeg(d, PREVIEW_PX, 0.85), itemKey, id);
-      d.close();
-      mine();
-      await Promise.all([putBytes(`/api/items/${id}/thumb`, thumb), putBytes(`/api/items/${id}/preview`, preview)]);
-    } catch (e) { console.warn("thumbnail failed:", e); }
-  })();
+        await Promise.all([putBytes(`/api/items/${id}/thumb`, thumb), putBytes(`/api/items/${id}/preview`, preview)]);
+      } catch (e) { console.warn("thumbnail failed:", e); }
+    })();
 
-  const total = f.size || 1;
-  let done = received.size ? Math.min(f.size, received.size * SEG_PLAIN) : 0;
-  onProgress(done, total);
-  // a few segments in flight at once: one round trip per 4 MiB part is what limits a single stream
-  const inflight = new Set<Promise<void>>();
-  let failure: unknown;
-  // the original's SHA-256 for the metadata (finding the same file again, docs/CRYPTO.md): from the parts as they are
-  // read; the parts the server already has (a resumed upload) are read for it alone
-  const hash = new Sha256();
-  for (let i = 0; i < count && failure === undefined; i++) {
-    const len = f.size === 0 ? 0 : segmentPlainLen(f.size, i);
-    const plain = new Uint8Array(await f.slice(i * SEG_PLAIN, i * SEG_PLAIN + len).arrayBuffer());
-    if (plain.length !== len) throw new Error("The file changed while it was being read.");
-    hash.update(plain);
-    if (received.has(i)) continue;
+    const total = f.size || 1;
+    let done = received.size ? Math.min(f.size, received.size * SEG_PLAIN) : 0;
+    onProgress(done, total);
+    // a few segments in flight at once: one round trip per 4 MiB part is what limits a single stream
+    const inflight = new Set<Promise<void>>();
+    let failure: unknown;
+    // the original's SHA-256 for the metadata (finding the same file again, docs/CRYPTO.md): from the parts as they are
+    // read; the parts the server already has (a resumed upload) are read for it alone
+    const hash = new Sha256();
+    for (let i = 0; i < count && failure === undefined; i++) {
+      const len = f.size === 0 ? 0 : segmentPlainLen(f.size, i);
+      const plain = new Uint8Array(await f.slice(i * SEG_PLAIN, i * SEG_PLAIN + len).arrayBuffer());
+      if (plain.length !== len) throw new Error("The file changed while it was being read.");
+      hash.update(plain);
+      if (received.has(i)) continue;
+      mine();
+      const ct = encryptSegment(s, itemKey, id, i, count, f.size, plain);
+      if (ct.length !== cipherLen(len)) throw new Error("internal size error");
+      const put: Promise<void> = putBytes(`/api/items/${id}/segments/${i}`, ct)
+        .then(() => { done += len; onProgress(Math.min(done, total), total); }, (e) => { failure ??= e; })
+        .finally(() => { inflight.delete(put); });
+      inflight.add(put);
+      if (inflight.size >= SEGMENTS_IN_FLIGHT) await Promise.race(inflight);
+    }
+    await Promise.all(inflight);
+    await thumbWork;
+    if (failure !== undefined) throw failure;
+    let meta = await readMeta(f, dims);
+    meta.sha256 = hash.hex();
+    if (opts?.meta) meta = opts.meta(meta);
+    if (opts?.motionOf && kind === "video") meta.motion_of = opts.motionOf;
+    if (kind === "image") {
+      // the moving part first, so the photo is finalized already naming it; if it fails, the photo goes up without
+      try {
+        const motion = await uploadMotion(f, id, opts, stop);
+        if (motion) meta.motion = motion;
+      } catch (e) {
+        if (e instanceof Cancelled || e instanceof SignedOut) throw e;
+        console.warn("motion part failed:", e);
+      }
+    }
     mine();
-    const ct = encryptSegment(s, itemKey, id, i, count, f.size, plain);
-    if (ct.length !== cipherLen(len)) throw new Error("internal size error");
-    const put: Promise<void> = putBytes(`/api/items/${id}/segments/${i}`, ct)
-      .then(() => { done += len; onProgress(Math.min(done, total), total); }, (e) => { failure ??= e; })
-      .finally(() => { inflight.delete(put); });
-    inflight.add(put);
-    if (inflight.size >= SEGMENTS_IN_FLIGHT) await Promise.race(inflight);
+    await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) });
+    savePending(owner, f, null);
+    return id;
+  } catch (e) {
+    // a file made here isn't resumed: what went up is thrown away at once
+    if (!resumable) api("DELETE", `/api/items/${id}`).catch(() => {});
+    throw e;
   }
-  await Promise.all(inflight);
-  await thumbWork;
-  if (failure !== undefined) throw failure;
-  const meta = await readMeta(f, dims);
-  meta.sha256 = hash.hex();
-  mine();
-  await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) });
-  savePending(owner, f, null);
-  return id;
 }
 
 /**

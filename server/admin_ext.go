@@ -111,10 +111,11 @@ func forgetEmail(x interface {
 // two parts people write themselves, one account keeps at most auditPerActor rows, so one account alone can't push
 // every other account's entries out of its part either.
 const ownSignIn = `action IN ('signed out a device','signed out other devices','signed out unused devices','turned on two-step sign-in','turned off two-step sign-in','made new recovery codes','made a new recovery key','added a passkey','removed a passkey','added an authenticator app','removed the authenticator app','added a sign-in passkey','removed a sign-in passkey','recovered the account',
-	'strengthened the password hash','changed their sharing key','connected a phone')`
+	'strengthened the password hash','changed their sharing key','connected a phone',
+	'signed in with single sign-on','linked single sign-on','unlinked single sign-on','single sign-on refused (groups)')`
 
 const ownSharing = `action IN ('shared an album with','removed someone from a shared album','left a shared album of','joined a shared album of','stopped sharing an album',
-	'made a share link','revoked a share link','reported someone')`
+	'made a share link','revoked a share link','reported someone','shared their library with','stopped sharing their library')`
 
 // selfService matches the entries people write about their own account (both of their parts).
 const selfService = `(` + ownSignIn + ` OR ` + ownSharing + `)`

@@ -42,7 +42,7 @@ vi.mock("./api", () => ({
 }));
 
 const weak = { alg: "argon2id13", v: 1, ops: 2, mem: 32 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" };
-const strong = { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "BBBBBBBBBBBBBBBBBBBBBB" };
+const strong = { alg: "argon2id13", v: 1, ops: 3, mem: 128 << 20, salt: "BBBBBBBBBBBBBBBBBBBBBB" };
 const bundle = { user: { id: "u1", email: "a@x.org", role: "user" }, csrf: "c", kdf: weak, wrapped_master_pw: "w", wrapped_privkey: "", pubkey: "" };
 const paths = () => srv.calls.map((c) => c.path);
 

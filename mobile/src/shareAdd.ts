@@ -12,6 +12,8 @@ import type { Item } from "./library";
 import { refreshShares } from "./sharesStore";
 import type { Share } from "./shares";
 import { t } from "./i18n";
+import { motionGoesAlong } from "@motion/link";
+import { motionPart } from "./motionParts";
 
 const BATCH = 500;
 
@@ -63,6 +65,24 @@ export function planAdd(items: Item[], includePlaces: boolean, myItems: (it: Ite
   return plan;
 }
 
+/** The linked videos of the photos among `rows` that go along (docs/MOTION.md, @motion/link motionGoesAlong), each as
+ *  its own row and always with its original: never when the photo's date or place was changed, else only when places
+ *  are included or the video's own file was read for a place and holds none. Never asked about: one that would need
+ *  asking stays out, and so does one not readable here, in the trash or in the locked folder. */
+export function motionRows(rows: { item: Item; orig: 0 | 1 }[], includePlaces: boolean): { item: Item; orig: 1 }[] {
+  const have = new Set(rows.map((r) => r.item.id));
+  const out: { item: Item; orig: 1 }[] = [];
+  for (const r of rows) {
+    if (r.item.kind !== "image" || r.item.share) continue;
+    const v = motionPart(r.item);
+    if (!v || have.has(v.id) || v.broken || v.stale || !v.meta || !v.itemKey || v.share || v.trashed_at || v.meta.locked) continue;
+    if (!motionGoesAlong(r.item.meta, v.meta, includePlaces)) continue;
+    have.add(v.id);
+    out.push({ item: v, orig: 1 });
+  }
+  return out;
+}
+
 /** The row of one item for the share's key and epoch. */
 export function shareRow(s: Sodium, key: Uint8Array, shareId: string, epoch: number, it: Item, orig: 0 | 1, includePlaces: boolean) {
   return {
@@ -82,8 +102,11 @@ export class KeyRenewing extends Error {
 /** Sends the rows, 500 at a time. At a new epoch meanwhile (409 epoch_changed) the share is loaded again and the rest
  *  wrapped under its new key. A new key due (409 needs_rotation): the owner makes it first, once; a member gets
  *  KeyRenewing. */
-export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], includePlaces: boolean, onProgress?: (done: number, total: number) => void): Promise<number> {
+export async function addRows(sh: Share, picked: { item: Item; orig: 0 | 1 }[], includePlaces: boolean, onProgress?: (done: number, total: number) => void): Promise<number> {
   const u: Unlock = currentUnlock();
+  // a motion photo's video goes along as its own row, after the rows picked; only those are counted
+  const rows = [...picked, ...motionRows(picked, includePlaces)];
+  const counted = (from: number, n: number) => Math.max(0, Math.min(from + n, picked.length) - from);
   const s = await getSodium();
   let share = sh;
   let done = 0;
@@ -128,9 +151,27 @@ export async function addRows(sh: Share, rows: { item: Item; orig: 0 | 1 }[], in
       if (e instanceof ApiError && e.status === 413) throw new Error(t("This would go over your storage limit."));
       throw e;
     }
+    done += counted(i, part.length);
     i += part.length;
-    done += part.length;
-    onProgress?.(done, rows.length);
+    onProgress?.(done, picked.length);
   }
   return done;
+}
+
+/** The owner's album and its share are one list (docs/SHARING.md section 3.5): the ids that go into the album too when
+ *  `rows` go into the share, with `alsoShared` (picked, already in the share) joining it. None for another's album. */
+export function albumIdsFor(share: Pick<Share, "state" | "kind">, rows: { item: { id: string } }[], alsoShared: string[] = []): string[] {
+  if (share.state !== "owner" || share.kind !== "album") return [];
+  return [...new Set([...rows.map((r) => r.item.id), ...alsoShared])];
+}
+
+/** addRows, and for the owner's own album the same photos into the album (a video left out stays out of both). */
+export async function addRowsWithAlbum(share: Share, rows: { item: Item; orig: 0 | 1 }[], includePlaces: boolean, onProgress?: (done: number, total: number) => void, alsoShared: string[] = []): Promise<number> {
+  const n = await addRows(share, rows, includePlaces, onProgress);
+  const ids = albumIdsFor(share, rows, alsoShared);
+  if (ids.length) {
+    const { addToAlbum } = await import("./albums");
+    await addToAlbum(share.id, ids);
+  }
+  return n;
 }

@@ -7,7 +7,7 @@ import { t } from "./i18n";
 let base = "";
 let csrf = "";
 let onSessionEnded: () => void = () => {};
-let onRevoked: (origin: string) => void = () => {};
+let onRevoked: (origin: string, reason: RevokeReason) => void = () => {};
 
 /** How this phone shows in the account's device list (web, Account › Devices); only a label. */
 // ASCII only: a header value with any other character makes the request fail before it is sent
@@ -69,7 +69,13 @@ const here = (): Remote => ({ base, csrf, epoch });
 export const whenSessionEnds = (f: () => void) => { onSessionEnded = f; };
 /** The person signed this phone out from another device: everything it keeps for the account goes. Gets the server
  *  that said so (session.ts checks it is the app's own, also for a background run, which has its own Remote). */
-export const whenRevoked = (f: (origin: string) => void) => { onRevoked = f; };
+export const whenRevoked = (f: (origin: string, reason: RevokeReason) => void) => { onRevoked = f; };
+
+/** Why another device signed this one out, as the server says (X-CF-Session-Reason, server/sessions.go): the
+ *  password changed (and with it the recovery key), or the account was recovered; "" for Account › Devices. */
+export type RevokeReason = "" | "password" | "password_recovery_key" | "recovered";
+export const revokeReason = (h: string | null): RevokeReason =>
+  h === "password" || h === "password_recovery_key" || h === "recovered" ? h : "";
 
 // a request that gets no answer fails instead of waiting forever (uploads get longer for a 4 MB part)
 const JSON_TIMEOUT = 20_000;
@@ -96,7 +102,7 @@ function ended(res: Response, path: string, to: Remote) {
   // only an answer from the app's own server ends its session
   if (res.status !== 401 || path.startsWith("/api/auth/")) return;
   // revoked: also to a background run, whose server session.ts compares with the stored one
-  if (res.headers.get("X-CF-Session") === "revoked") { if ((to.epoch ?? epoch) === epoch) onRevoked(to.base); }
+  if (res.headers.get("X-CF-Session") === "revoked") { if ((to.epoch ?? epoch) === epoch) onRevoked(to.base, revokeReason(res.headers.get("X-CF-Session-Reason"))); }
   else if (to.base === base && path !== "/api/me") onSessionEnded();
 }
 

@@ -1,5 +1,5 @@
-// A row of photo cards that scrolls sideways, like "On this day" (MemoriesRow.tsx): the year recaps on Photos, the
-// suggested trips in Albums, the places in a recap.
+// A row of small photo cards that scrolls sideways: the suggested trips in Albums, the places in a recap. (The
+// memories on Photos are the larger cards of MemoryRow.tsx.)
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "react-native-paper";

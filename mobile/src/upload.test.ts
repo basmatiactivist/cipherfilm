@@ -116,6 +116,14 @@ describe("whether a photo's file was read for a place (gps_read)", () => {
     expect((await read(new Uint8Array([...jpg, ...new TextEncoder().encode("http://ns.adobe.com/")]), { exif: {} })).gps_read).toBe(true); // not XMP's namespace
   });
 
+  it("not for a file with more than one EXIF block (a second segment, a further image's): the reader reads one", async () => {
+    const exif = [0xff, 0xe1, 0, 10, ...new TextEncoder().encode("Exif\0\0"), 0, 0];
+    const one = new Uint8Array([0xff, 0xd8, ...exif, 0xff, 0xd9]);
+    expect((await read(one, { exif: {} })).gps_read).toBe(true);
+    expect((await read(new Uint8Array([0xff, 0xd8, ...exif, ...exif, 0xff, 0xd9]), { exif: {} })).gps_read).toBeUndefined();
+    expect((await read(new Uint8Array([...one, ...one]), { exif: {} })).gps_read).toBeUndefined();
+  });
+
   it("not when the reader didn't open it, nor for a format whose place it may miss (PNG): shared without places, no original", async () => {
     expect((await read(jpg, {})).gps_read).toBeUndefined();
     expect((await read(pngFile, { exif: {} })).gps_read).toBeUndefined();
@@ -250,5 +258,21 @@ describe("the uploads' notification", () => {
     expect(uploadsSummary(1, 2)).toEqual({ title: "Upload incomplete", text: "1 file uploaded. 2 files didn't upload. Open Cipherfilm to try again." });
     expect(uploadsSummary(1, 2, true)).toEqual({ title: "Upload stopped", text: "1 file uploaded. Upload stopped because the app locked. Unlock to start it again." });
     expect(uploadsSummary(0, 1, true)).toEqual({ title: "Upload stopped", text: "Upload stopped because the app locked. Unlock to start it again." });
+  });
+});
+
+describe("a file made on the phone (a collage or animation, create.ts)", () => {
+  it("gets the metadata from its sources over what was read from the file", async () => {
+    const s = await getSodium();
+    srv.id = "7d".repeat(16); phoneFile.info = { lat: 1, lon: 2, make: "x" };
+    let key = new Uint8Array(0);
+    try {
+      await uploadFile(file, s, (k) => { key = k.slice(); return new Uint8Array(8); }, () => {}, () => {}, undefined,
+        { meta: (m) => ({ ...m, capture_ts: 4242, gps: undefined, locked: true, created: { kind: "animation", from: ["a".repeat(32)] } }) });
+    } finally { phoneFile.info = {}; }
+    const body = srv.bodies.get(`POST /api/items/${srv.id}/finalize`);
+    const meta = decryptMeta<Record<string, unknown>>(s, unb64(s, body.meta_enc), key, srv.id as string);
+    expect(meta).toMatchObject({ name: "a.jpg", capture_ts: 4242, locked: true, created: { kind: "animation", from: ["a".repeat(32)] } });
+    expect(meta.gps).toBeUndefined();
   });
 });

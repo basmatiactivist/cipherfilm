@@ -9,6 +9,7 @@ import { refreshLibrary } from "../libraryStore";
 import { refreshAlbums } from "../albumsStore";
 import { api } from "../api";
 import { onTrashChanged } from "../liveSync";
+import { withMotion } from "../motionParts";
 import { useAppTheme } from "../ui";
 import { text } from "../tokens";
 import { t, tn } from "../i18n";
@@ -39,7 +40,9 @@ export default function Trash() {
     loadTrash().then((r) => { setItems(r.items); setDays(r.retentionDays); }, () => {});
   }), []);
 
-  const inBatches = async (path: string, ids: string[]) => {
+  // a motion photo's video comes back or goes for good with it (motionParts.ts); the notes count what was picked
+  const inBatches = async (path: string, picked: string[]) => {
+    const ids = withMotion(picked, "trash");
     for (let i = 0; i < ids.length; i += 500) await api("POST", path, { item_ids: ids.slice(i, i + 500) });
   };
   const actions: ExtraAction[] = [

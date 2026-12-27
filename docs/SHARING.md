@@ -64,6 +64,7 @@ All 8 bytes, added to `CTX` in `web/src/crypto/kdf.ts` and to the "no two labels
 | `LINKLOOK` | link secret `f`, id 1 | link lookup value |
 | `LINKKEY1` | link secret `f`, id 1 | link key base |
 | `LINKAUTH` | link key `K_L`, id 1 | link access proof |
+| `SHARECMT` | `K_S`, id = epoch | the comment key of that epoch (comments, §18) |
 
 ### 2.2 The account's signing key
 
@@ -422,12 +423,23 @@ Any member (owner included) adds **their own** finished photos: from the album (
 upload new ones, which go into the person's library first as any upload does, then into the share) or from the
 library's selection ("Add to album" lists shared albums too).
 
-**From the photo viewer** (web and Android, own library only, not the trash or the locked folder): Share offers
-"Share by link…" (a selection link for that one photo, §4) and "Add to shared album…". The latter lists the own shared
+**From the photo viewer** (web and Android, own library only, not the trash or the locked folder). Android: Share means
+the same in the viewer and the grid's selection, "Make a link…" (a selection link, §4) or "Send a copy…" to another
+app; shared albums are reached through Add to album, the same picker in both places: the own albums (a shared one
+marked), the albums shared with this account that it may add to ("Shared with you"), and a new album. A shared album
+asks first (the add dialog, §3.6; Cancel adds nothing), then the photos go into its share and, for the owner's own
+album, into the album too (the album and its share are one list; taking a photo out of the share takes it out of the
+album). An owner's shared album has one screen, the shared album's, with Share (people and links), Rename, Stop
+sharing and Delete album; Share on an album not shared yet goes straight to inviting (or making a link), and the first
+invitation or link shares the album after the add dialog. The viewer's Share lists, on the web, the own shared
 albums and those joined with the right to add (never a view-only one, an open invitation, a share that didn't check
 out, or a frozen one), and the own albums not shared yet: picking one puts the photo in it and starts sharing the whole
-album (web: the add dialog, then the album's people; Android: the album's People screen). Android's Share keeps "Send a
-copy…" to another app. In a shared album's viewer Share stays as it was: only the owner makes links, and a photo of
+album (the add dialog, then the album's people). On the web both ways are one dialog: the viewer's Share button, and Share… under the
+selection's More, open it with "Add to a shared album" (the same list, for every photo picked) beside "Share by link"
+(a selection link). An album has one Share… too (its page and its context menu): one not shared yet gets a dialog with
+"Invite someone" (Invite people… shares the album first, after the places question, then opens its Share dialog with
+the invitation form) and its links; a shared album's owner gets its people, the invite form and its links in one
+dialog, titled the same ("Share “album”"). Members keep "Who's in it". In a shared album's viewer Share stays as it was: only the owner makes links, and a photo of
 someone else's can't be re-shared.
 
 For each item: unwrap the item key, make the item key wrap under the current `K_S`, the shared metadata (§3.6), and
@@ -457,7 +469,12 @@ add to shared albums in this version.
 Members never receive `items.meta_enc`; the server hands them the row's shared metadata instead. The person adding
 writes it from the item's decrypted metadata:
 
-- Kept: `name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`, `duration`, `edit`, `mv`.
+- Kept: `name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`, `duration`, `edit`, `mv`, and the
+  motion-photo link `motion` / `motion_of` (item ids only, in their checked form; docs/MOTION.md).
+- A motion photo's linked video goes in as its own row, only with `orig = 1` and only when it holds no place that
+  isn't included and the photo's date or place wasn't changed (`motionGoesAlong`, web/src/motion/link.ts); otherwise
+  it stays out, unasked. It leaves the share with its photo, and when a later change of the photo's date or place
+  lowers the photo's `orig` (docs/MOTION.md, "Sharing").
 - Always dropped: `orig` (values before an edit), `make`, `model`, `sha256`, `archived`, `locked`, and any field this
   version doesn't know (an allow-list, so a future field doesn't leak by default).
 - `gps`: kept only if the person ticked **"Include places"** in the add dialog. Off by default, remembered per device.
@@ -477,11 +494,14 @@ asserts this. So:
   without their original file, since a place is or may be written in them." An image's file counts as read when the
   app read it at upload with a reader that finds the place in its format, told by the file's first bytes
   (`web/src/places/fileLocation.ts`): on the web exifr for JPEG, TIFF, HEIC and AVIF; on Android ExifInterface for
-  JPEG, WebP and HEIC; and only when that read had no errors and the file holds no XMP packet (neither reader reads a
-  place stored in XMP; the app looks through the file's bytes for XMP's markers, on the web in files up to 256 MiB).
-  Anything else (WebP on the web, PNG, a read that failed or had errors, a file with XMP, a crafted file the reader
-  isn't given, an image uploaded before 2.17 or by the command-line tool) may hold a place nobody read, so it goes
-  without its original unless places are included.
+  JPEG, WebP and HEIC; and only when that read had no errors, the file holds no XMP packet (neither reader reads a
+  place stored in XMP; the app looks through the file's bytes for XMP's markers, on the web in files up to 256 MiB)
+  and at most one EXIF block (each reader reads one: a second EXIF segment, the EXIF of a further image in a
+  multi-picture file, or a second EXIF item in HEIF may hold a place it didn't read; the same look through the bytes
+  counts their headers). The web reads the whole file for its EXIF, not only the first part, and takes the place from
+  the GPS tags it read. Anything else (WebP on the web, PNG, a read that failed or had errors, a file with XMP or more
+  than one EXIF block, a crafted file the reader isn't given, an image uploaded before 2.17 or by the command-line
+  tool) may hold a place nobody read, so it goes without its original unless places are included.
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
   may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
@@ -616,7 +636,7 @@ lookup     = KDF(f, "LINKLOOK", 1)                                     server st
 base       = KDF(f, "LINKKEY1", 1)
 K_L        = base                                                      without a password
 K_L        = crypto_generichash(32, "cipherfilm link password v1" ‖ pw, key = base)    with a password, where
-pw         = crypto_pwhash(32, NFC(password), salt(16), ops = 3, mem = 64 MiB, ARGON2ID13)
+pw         = crypto_pwhash(32, NFC(password), salt(16), ops = 3, mem = 128 MiB, ARGON2ID13)   64 MiB before 2.18; a link keeps its own
 access     = KDF(K_L, "LINKAUTH", 1)                                   server stores SHA-256(access)
 wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ‖ ":" ‖ epoch)    73 B, the only key the server gives out
 owner copy = wrap(f ‖ K_L, masterKey, "wrap/link/own", link_id)        105 B with a password
@@ -871,7 +891,7 @@ else 404.
 | `POST /api/shares/{id}/rotate` | owner | `{epoch}` (= current + 1) → 200 `{rotation}`; clears earlier `next_wrap` and replaces an earlier rotation id |
 | `GET /api/shares/{id}/rotate/items` | owner | `?after=<item id>` pages of 2,000 → `{items: [{id, key_wrap}], next}`: every row of the share, photos in the trash and unfinished ones too (added in integration: the rotation needs a new wrap for each). Runs under `listing()`. |
 | `PUT /api/shares/{id}/rotate/items` | owner | `{epoch, rotation, items: [{id, key_wrap}]}` (≤ 2,000) → 200; 409 `rotation_replaced` when another start replaced this rotation |
-| `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, rotation, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig}` → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
+| `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, rotation, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig, prev_wrap?}` (`prev_wrap`: the old epoch's comment key under the new one, §18) → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
 | `POST /api/shares/{id}/links` | owner | `{id, lookup, access, kdf: null or {salt, ops, mem}, wrapped_key, owner_copy, expires_at, roster, roster_sig}` → 201. Server stores SHA-256 of `lookup` and `access`. `kdf` must be within the sign-in KDF range. |
 | `DELETE /api/shares/{id}/links/{lid}` | owner | → 200 (with a new `roster`) |
 
@@ -893,7 +913,7 @@ else 404.
 | `POST /api/link/thumbs` | as `/api/items/thumbs` |
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
 
-Blocking and reports have routes of their own (§17). There are no sharing rules to accept (§17.1).
+Blocking and reports have routes of their own (§17), comments and hearts too (§18). There are no sharing rules to accept (§17.1).
 
 Every signed field the server stores (`roster`) it also parses: share id, owner id, kind, epoch must match; `seq` must
 be above the stored `seq` (§2.7); the member list must equal the members after the change; the link list must equal the links
@@ -970,7 +990,7 @@ All binary encoders are byte-exact and covered by the vectors (§13.2).
    per share (`?since`, `reset` on epoch change), dropped at lock and sign-out like albums.
 3. **Share dialog** on an album: members with their states and "Verify encryption", "Invite by e-mail", remove,
    links (make with expiry and optional password, copy, revoke), "Stop sharing". Selection links from the library's
-   selection bar ("Share link").
+   selection bar (More › Share…, the same dialog as the viewer's Share, §3.4).
 4. **Item sources:** the grid, lightbox, player, download and Service Worker key hand-off take a source that says how
    to get a photo's key, metadata and file URLs: the library (today) or a share (key via `K_S`, shared metadata,
    `/api/shares/{id}/…` paths) or a link (`/api/link/…` with `X-CF-Link`). Thumbnails of shares are cached in the
@@ -1350,7 +1370,8 @@ Deviations and limits:
   a valid statement with another key ("changed") is covered by the unit tests, as the e2e can't sign one.
 - Rotation and links with a password: settled in WP5 (a password link's owner copy holds `f ‖ K_L`, §4.2); the
   rotation takes every link's key from `ownerLinkKey` (integration, below).
-- Links in the owner's people panel: `share/ui.tsx` shows `AlbumLinksPanel` (links.tsx, loaded lazily) there.
+- Links in the owner's people panel: `share/ui.tsx` shows `AlbumLinksPanel` (links.tsx, loaded lazily) there. Since
+  the one-Share change, `share/sharedlg.tsx` holds the Share dialogs of an album not shared yet and of photos.
 
 **WP5 — Web: links and the link page**
 Files: `web/src/crypto/link.ts` (from WP2), `web/src/share/linkview.tsx`, `web/src/main.tsx` (`/s` route before
@@ -1482,8 +1503,8 @@ What a block does (table `blocks(user_id, blocked_id, at)`, both cascading with 
 
 ### 17.3 Reporting a person or an album
 
-"Report…" next to a person (invitation, people of an album) and "Report album…" for a member (reports the owner, with
-the share). The report holds: the reporter and the reported account, the share id (optional; both must be in that
+"Report…" next to a person (invitation, people of an album; on the web under the person's More) and "Report album…"
+for a member (under More in the album's head; reports the owner, with the share). The report holds: the reporter and the reported account, the share id (optional; both must be in that
 share, and the reported person must own it or have joined it), a reason (`child_safety` "Sexualises minors", `illegal` "Abusive or illegal content", `harassment`, `spam`,
 `other` "Something else") and an optional note (at most 500 characters, line breaks allowed, no other control
 characters, no text-direction marks). **Never photos, names or keys**: the server has none to give. "Also block" blocks right after.
@@ -1509,3 +1530,217 @@ Who blocked whom and since when, and every report with its note (docs/THREAT_MOD
 still hold when each account accepted the old sharing rules. Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
 it still can't make an invitation readable without the owner's signature and the person accepting.
 
+
+## 18. Comments and hearts
+
+Built 2026-12-27 (server `server/comments.go`, shared crypto `web/src/crypto/comment.ts` and `commentview.ts`, web
+`web/src/comments.ts` and `web/src/share/comments.tsx`, Android `mobile/src/comments.ts` and `CommentsSheet.tsx`, Go
+decoder `tools/decrypt/comment.go`, vectors `tools/decrypt/testdata/comments.json`).
+
+**Who.** The owner and every joined member of a shared album (both roles: "can view" members comment too) can give a
+photo or video a heart, and comment on a photo or video or on the album as a whole. The author deletes their own
+comment; the owner deletes any comment in their album. There is no editing (delete and write again). Invited people,
+removed members, other accounts and link holders see none of it and can't post (404; the link routes have no comments).
+Selections (link-only shares) have no comments. A blocked person's comments and hearts are left out for the one who
+blocked them, by the server (the list) and by the apps (their own block list). A comment can be reported through the
+report flow of §17.3 with its id (`comment_id`, with the album's `share_id`); the administrators get the id, never the
+text, so the reporter's note says what it was about.
+
+### 18.1 Format
+
+```
+K_C(e)   = KDF(K_S(e), "SHARECMT", e)                       the comment key of epoch e (new context, §2.1)
+ct       = wrap(pad(UTF-8 text, 64), K_C(e), "share/comment", share_id ":" e ":" target ":" comment_id ":" author_id)
+           target = the item id, or "album"; a fresh random nonce each time; at most 4073 bytes
+P        = id16(share_id) ‖ u32(e) ‖ u8(1 album, 2 item) ‖ id16(item_id; 16 zero bytes for the album) ‖ id16(comment_id)
+           ‖ id16(author_id) ‖ u64(ts) ‖ H(ct)                                                         109 bytes
+sig      = sign("cipherfilm/comment/v1", P)                 the author's hybrid signature (§2.2)
+prev(e)  = wrap(K_C(e), K_C(e+1), "wrap/share/cprev", share_id ":" e)                                  73 bytes
+```
+
+The text has 1 to 1,000 characters (code points), trimmed, no control characters but line breaks, no text-direction
+marks (`cleanCommentText`; a decrypted text that breaks this counts as not verified). The comment id is 16 random
+bytes the author's device makes, so it is signed before the server sees it; `ts` is the author's clock in unix
+seconds (the server refuses one more than 15 minutes from its own, `clock`). So the server can't write a comment, change
+one, give it to another author, move it to another photo, album or epoch, or date it anew: each changes `P` or `ct`.
+It can still withhold or delete comments, and show them in another order than written (the apps sort by the signed
+`ts`).
+
+**Older epochs.** After a member is removed the owner's device makes a new epoch (§3.8). Comments are not encrypted
+again (the author's signature covers the ciphertext): instead the commit carries `prev_wrap` = `prev(n)`, the old
+epoch's comment key under the new one, and the server keeps it (`share_ckeys`). Whoever holds the current `K_S` walks
+back one epoch at a time (`commentKeys`), so remaining members and people who join later read the album's earlier
+comments; a removed member gets no new grant and so no key to anything written after. Only comment keys are chained,
+never share keys, so the chain opens no old item key wrap. A new epoch made by an app before comments (2.17.0) sends no
+`prev_wrap`: comments from before it show as "Written before the album's key changed; it can't be read here" (it
+could only matter for comments written with a newer app before an older app's rotation).
+
+**Checking on display.** Each comment's signature is verified with the key this device trusts for its author: its own
+(from the master key), the owner's pinned key, a member's key when it is the one the owner signed in the roster
+(status ok), else the key pinned for that person in the contacts document (former members). No key, a signature that
+doesn't verify, or a text that doesn't open or isn't clean: the apps show "This comment couldn't be verified" instead
+of the text. Post-quantum: nothing new is sealed to a public key; the texts are symmetric (XChaCha20-Poly1305 under a
+key from the X-Wing-delivered `K_S`), the signatures hybrid.
+
+### 18.2 Server
+
+Tables `share_comments` (id, share, item or NULL for the album, author, epoch, ts, ct, sig, created_at, rev),
+`share_hearts` (share, item, user, at, rev), `share_comment_tombs`, `share_ckeys` (share, epoch, wrap); columns
+`shares.crev`, `shares.ctomb_floor`, `reports.comment_id`. Everything cascades: a share stopped, a photo purged or taken
+out of the album (also when its owner leaves), an account deleted (its comments and hearts go; its comments on others'
+photos too).
+
+| Route | Who | Body → answer |
+|---|---|---|
+| `GET /api/shares/{id}/comments?since=` | owner, joined | → `{comments: [{id, item_id ("" album), author_id, epoch, ts, ct, sig, created_at}], hearts: [{item_id, user_id, at}], removed: ["c:<id>", "h:<item>:<user>"], chain: {"<epoch>": wrap}, cursor, more, reset}`; pages of 500 comments and 2,000 hearts |
+| `POST /api/shares/{id}/comments` | owner, joined | `{id, item_id, epoch, ts, ct, sig}` → 201 `{created_at}`. The server rebuilds `P` and verifies `sig` with the caller's published key (400 `signature`); 409 `epoch_changed`, 409 `needs_rotation` (someone lost access and still holds the current key, as for adding photos), 409 `exists`, 400 `clock`, 400 `too_many` |
+| `DELETE /api/shares/{id}/comments/{cid}` | author, or the album's owner | → 200 |
+| `PUT`/`DELETE /api/shares/{id}/items/{item}/heart` | owner, joined | → 200, again: 200 |
+
+Limits: 10,000 comments per album, 120 comments and 600 hearts per account per hour. Comments cost no storage quota
+(bounded by the cap, like rosters). Sharing turned off (server or account, §16 decision 4) stops new comments and
+hearts; deleting stays possible. Live updates: topic `comments` to the owner and joined members (and to someone who
+blocks or unblocks, whose app then loads again from the start). Notices: `share_comment`, "New comment in a shared
+album", to the others in the album, never with a name, the text or the album; one until it's dismissed; not to someone
+who blocked the author. No activity-log entries for comments or hearts (they would flood the log; the server keeps the
+rows anyway). A restore (§2.7 "Restoring a backup") takes the comments, hearts and key chain of the replaced database
+along with its shares.
+
+### 18.3 What the server learns
+
+Who hearted which photo (an opaque id) and when; who commented on which photo or on the album, when, and roughly how
+long the text is (padded to 64 bytes); who deleted what. Never the text. Administrators see comment ids in reports.
+
+### 18.4 Apps
+
+Web: in a shared album's viewer a heart (with a count) and a Comments button in the top row; the photo's comments at
+the end of its details panel. On the album page a Comments button with the number of new comments (album and photos;
+"new" = by others, taken by the server after the newest one this browser showed), opening the album's comments.
+Android: the same in the shared album screen (a comments button with a badge in the app bar) and in the shared photo
+viewer (heart and comments in the bottom bar, a sheet with the comments), in English and German. Texts live only in
+memory and go at every lock; the "seen" marks (album ids and times) stay on the device until sign-out.
+
+**Export.** `cipherfilm export` and `cipherfilm-decrypt` don't export comments: they export the account's own photos
+(§7.4), and comments need the share key and the authors' pinned keys to be checked. `tools/decrypt/comment.go` can
+open and check a comment (tested against the vectors); `cipherfilm export --shared` (§19.5) doesn't export comments
+yet.
+
+## 19. Partner sharing: sharing a whole library (built 2026-12-27)
+
+Built on the share machinery of §1–§9 (server `server/shares.go`, `sharekeys.go`; shared code
+`web/src/crypto/partner.ts`, also Android's `@crypto/partner`; web `web/src/partner.ts`, `share/partnerui.tsx`,
+`share/keep.ts`, `share/partnertimeline.ts`; Android `mobile/src/partnerSync.ts`, `partnerCatchUp.ts`,
+`partnerSettings.ts`, `partnerPing.ts`, `keepShared.ts`, `shareLists.ts`, `app/partner.tsx`; CLI
+`tools/upload/exportshared.go`).
+
+### 19.1 What it is
+
+An owner shares their library (whole, from a start date, and/or only photos of chosen people; with or without places)
+with one to five accounts on the same server, view only. It is a share of a third kind, **`partner`** (roster kind
+byte 3), next to `album` (1) and `selection` (2):
+
+- At most one per owner (`POST /api/shares` with `kind: "partner"` → 409 `partner_exists` for a second), at most 5
+  members (the server's `maxPartnerMembers`), each with role 1 ("can view"). A roster of kind 3 with role 2 or with
+  links is refused by the server (`errRoster`), the web, Android and both tools (`share.go`). No links: `POST
+  /api/shares/{id}/links` → 400 `partner_no_links`.
+- The name is `"Library"`, encrypted like any share name; the apps show "<owner e-mail>'s library".
+- The per-share cap of 2000 rows (`maxShareItems`) doesn't apply; the owner's total of shared rows
+  (`maxShareRowsOwned`) does.
+- Invitation, accept, decline, leave, remove, Verify encryption, rotation and stop are exactly as for an album (§3,
+  §5). The notice is `partner_invited` ("wants to share their library with you"); the activity log says "shared their
+  library with" and "stopped sharing their library".
+- The SQLite CHECK on `shares.kind` gains `'partner'` by rebuilding the table (`migratePartnerKind`, foreign keys off
+  on a dedicated connection, `foreign_key_check` after).
+
+### 19.2 The settings document
+
+What is shared is the owner's choice, stored so every device of theirs fills the share alike, and never told to the
+server: `{v, s, since, people, places}`, `v` a version raised by every write, `s` the partner share's id, `since` a
+capture time in ms (0: everything), `people` up to 50 person ids of the account's people document, `places` a boolean.
+Strictly checked (no other keys). Sealed as `wrap(sodium_pad(JSON, 256), KDF(master, "PARTNERS", 0), "blob/partner",
+user_id)` and stored as the account blob `partner` (`GET/PUT /api/me/blobs/partner`, optimistic version like the
+contacts document). Test vector: `partner` in `tools/decrypt/testdata/sharing.json`.
+
+Rollback: each device keeps the highest `v` it saw (web: `localStorage`, named by the device's signing fingerprint,
+dropped at sign-out, plus memory for the tab; Android: a private file named by a keyed hash of the master key, kept
+over sign-outs). An older document is refused, and the next write goes above it. Settings are used only when they open,
+aren't rolled back and name this very share (`s`): settings left over from a stopped share are never used for a new one.
+
+### 19.3 Filling the share: the catch-up pass
+
+The phone's background backup has no master key, so it can't wrap a new photo's key for the share. The owner's next
+**unlocked** session, on the web or Android, adds it. A pass (`planCatchUp`, shared code):
+
+- Lists the share's rows and judges each: a row is the photo's **own** only when its wrap opens under K_S to exactly
+  the photo's own item key and its shared copy opens under that key (the server's list and `added_by` prove nothing).
+- Removes rows that aren't the photo's own, of photos gone (deleted, in the trash), in the locked folder, archived,
+  before the start date or not showing a chosen person. Narrows rows that carry a place when places are off (shared copy
+  written again without it, original taken away where `origFor` says so).
+- Adds the wanted photos without a row, newest first, with `sharedMetaOf(meta, places)` and `origFor` (a video that may
+  hold a place goes as its still without places: "ask" counts as 0 here, there is no one to ask).
+- A motion photo's linked video (docs/MOTION.md) follows its photo: added right after it and taken out with it, judged
+  by the photo for the date and the people, and only where it may go along as in an album (`motionGoesAlong`: never
+  after the photo's date or place was changed, only with its original, never with a place that isn't included; with
+  places turned off, a video whose file holds a place leaves). Members see the pair as a motion photo.
+- At most 2000 adds and 2000 removals per pass; the driver runs a few passes per trigger, then waits for the next one.
+  Each pass recomputes the whole difference, so it is idempotent and resumes after any interruption. Adds go in
+  batches of 500; `epoch_changed` reloads the shares once, `needs_rotation` makes the new key first.
+- **Only removals** while the settings aren't usable (missing, unreadable, rolled back, another share's), the share is
+  frozen (sharing turned off by an administrator) or a new key is due; and, with people chosen but this device's face
+  groups not ready, adds nothing and removes only for reasons that don't depend on the people, so a device without the
+  faces never empties the share.
+- A photo another device of the owner shared but this one can't vouch for (its key only sealed to the public key, not
+  yet wrapped again by the phone that uploaded it) keeps its own row; it is never added from here. Two devices so never
+  take turns adding and removing it.
+- Triggers: after unlock once the library and shares are loaded (after the album upkeep), after changes of the library
+  or the shares (debounced: 2 s on the web, 8 s on Android), right after the settings are saved; a photo moved into the
+  locked folder or the archive on this device leaves the share at once (`metaWritten` on the web, `partnerPing` on
+  Android).
+
+Decisions (owner's brief, decided here): **archived photos are not shared** (the archive is "out of the main view"; a
+photo moved there leaves); **the locked folder is never shared**; turning places **off** narrows rows already shared,
+turning them **on** applies to photos added from then on (rows already shared stay without places, as for an album:
+adding a place to a shared copy needs a fresh choice); a changed start date or people list applies at the next pass in
+both directions. The places-off rule is §3.6's.
+
+### 19.4 What members see
+
+- An invitation "<e-mail> wants to share their library with you", accepted after Verify encryption like an album.
+- Under Shared with me, "<e-mail>'s library": a shared album page without add, rename, links or remove; "Stop seeing
+  this library" leaves it. Never counted toward the member's storage (rows count for the owner only).
+- On the web, **Show in my timeline** (per browser, off by default) merges the photos of every library shared with the
+  account into the timeline, each with a badge and "Shared by <e-mail>" in the details. They open in the viewer but
+  can't be selected, dragged, favorited, edited, shared or trashed; search, albums, people and the map leave them out.
+  Android shows them only in the library's own page (no merge in this version).
+- Not re-shareable: a member can share only a copy (below).
+- No comments or hearts: those are for albums only (§18; the server answers 404 for a library share).
+
+### 19.5 Save to my library and downloads (WP8)
+
+A member of any shared album or library can **Save to my library** one photo or video (viewer button) or **Save all**
+(the share's page): the original if the share hands it out, else the preview JPEG; decrypted on the device and
+uploaded as a new item under the member's own keys (counts toward their storage, theirs to edit, share and delete).
+The copy takes the shared copy's capture date, its place only if the shared copy carries one (a place the file holds
+but wasn't shared is dropped and `gps_read` cleared, so sharing the copy on without places never gives out its
+original), its edit only with the original. A motion photo (docs/MOTION.md) saved with its original takes the video the share links with it (the Live
+Photo MOV or the separate video), copied the same way and linked to the new photo; the file is not searched for a video
+again, so where the share left the video out the copy is a still. Downloading originals (one, or a ZIP on the web) was already there and is
+unchanged. `cipherfilm export --shared` exports the albums and libraries shared with the account, read-only, into
+`Shared/<name>/` (docs/TOOLS.md). Decision 6 of §16 ("no keep a copy in v1") and 7 ("WP8 later") are superseded by
+this.
+
+### 19.6 Threat model
+
+The server learns that a share is a partner share, its members, and its size over time (when rows come and go:
+bursts after the owner's unlocks), and that the settings blob exists, its padded size and when it changes; never the
+settings or why a photo left (docs/THREAT_MODEL.md, "Partner sharing"). Members see the shared part of the library as
+it changes.
+
+### 19.7 Tests
+
+Server `server/partner_test.go` (rules, one per owner, member cap, view only, no links, cross-account negatives,
+notices, rotation and stop, the migration); shared code `web/src/crypto/partner.test.ts` (settings, rollback,
+`planCatchUp`) and the vector; web `web/src/partner.flow.test.ts` (the pass against a stand-in server with real
+crypto: adds, forged rows, narrowing, no settings, rollback, people not ready, unvouched own rows, bounds and resume,
+epoch retry, key due first, frozen, at-once removal), `share/keep.test.ts`; Android `partnerSync.test.ts`,
+`partner.test.ts`; tools `TestSharePartner`, `export_shared_test.go`.

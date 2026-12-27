@@ -53,11 +53,16 @@ export function cleanReportText(s: string): string {
   return Array.from(kept).slice(0, REPORT_TEXT_MAX).join("").trim();
 }
 
-/** Sends a report about a person (and the album it is about, where there is one) to this server's administrators. */
-export async function report(p: { userId: string; shareId?: string; reason: ReportReason; text?: string }): Promise<void> {
+/** Sends a report about a person (and the album it is about, where there is one; and their comment in it) to this
+ *  server's administrators. A comment's text stays encrypted: only its id goes. */
+export async function report(p: { userId: string; shareId?: string; commentId?: string; reason: ReportReason; text?: string }): Promise<void> {
   if (!REPORT_REASONS.includes(p.reason)) throw new Error(t("Choose a reason."));
   const body: Record<string, string> = { user_id: checked(p.userId), reason: p.reason };
   if (p.shareId) body.share_id = checked(p.shareId);
+  if (p.commentId) {
+    if (!p.shareId) throw new Error(t("That couldn't be found. It may have been removed."));
+    body.comment_id = checked(p.commentId);
+  }
   const text = cleanReportText(p.text ?? "");
   if (text) body.text = text;
   try {

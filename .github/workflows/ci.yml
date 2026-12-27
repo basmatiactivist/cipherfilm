@@ -77,7 +77,7 @@ jobs:
         working-directory: server
         env: { CGO_ENABLED: "1" }  # -race needs cgo; the runner has gcc (locally: make test-server-race)
         # the race detector slows the argon2-heavy tests down a lot: more than go test's default 10 minutes
-        run: mkdir -p static && go vet ./... && go test -race -timeout 30m ./...
+        run: mkdir -p static && go vet ./... && go test -race -timeout 55m ./...
   web:
     needs: changes
     # see "changes"; runs if that job itself failed

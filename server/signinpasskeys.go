@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,7 @@ func (a *App) signinPasskeyRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/me/signin-passkeys", a.auth(false, a.signinAdd))
 	m.HandleFunc("PATCH /api/me/signin-passkeys/{id}", a.auth(false, a.signinRename))
 	m.HandleFunc("DELETE /api/me/signin-passkeys/{id}", a.auth(false, a.signinDelete))
+	m.HandleFunc("POST /api/me/signin-passkeys/{id}/second-step", a.auth(false, a.signinAsSecondStep))
 	m.HandleFunc("POST /api/me/unlock/passkey/begin", a.auth(false, a.reopenBegin))
 	m.HandleFunc("POST /api/me/unlock/passkey", a.auth(false, a.reopen))
 	// 2.12.0 let a second-step passkey unlock; the apps of that version get told to update
@@ -146,6 +148,7 @@ func (a *App) recordSigninUse(u *user, k signinKey, cred *webauthn.Credential) b
 
 type signinView struct {
 	ID       string `json:"id"`
+	CredID   string `json:"cred_id"` // the credential id (base64url): a passkey also in the two-step list has the same one
 	Name     string `json:"name"`
 	RPID     string `json:"rp_id"`
 	Here     bool   `json:"here"` // made for the name this request reached the server by
@@ -162,7 +165,7 @@ func (a *App) signinList(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	name, _, rpErr := a.rpName(r)
 	out := []signinView{}
 	for _, k := range l {
-		out = append(out, signinView{k.ID, k.Name, k.RPID, k.RPID == name, k.Created, k.LastUsed})
+		out = append(out, signinView{k.ID, k.CredID, k.Name, k.RPID, k.RPID == name, k.Created, k.LastUsed})
 	}
 	writeJSON(w, 200, map[string]any{"passkeys": out, "available": rpErr == nil, "max": passkeyMax})
 }
@@ -291,6 +294,9 @@ func (a *App) signinAddCheck(w http.ResponseWriter, r *http.Request, u *user, s 
 type signinAddReq struct {
 	Credential json.RawMessage `json:"credential"`
 	Wrapped    string          `json:"wrapped_master_prf"`
+	// SecondStep stores the same passkey as a second step of two-step sign-in too, in the same transaction: adding one
+	// was begun with the same proof (the password and, while two-step sign-in is on, a second step)
+	SecondStep bool `json:"second_step"`
 }
 
 // signinAdd stores the new passkey with its wrapped copy of the master key, made by the client from the PRF output of
@@ -373,13 +379,135 @@ func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 		fail(w, 500, "server error")
 		return
 	}
+	var step *addedStep
+	if req.SecondStep {
+		if step = a.addSecondStepTx(w, tx, u, credID, ch.rpID, sealed, ch.name, now); step == nil {
+			return
+		}
+	}
 	if tx.Commit() != nil {
 		fail(w, 500, "server error")
 		return
 	}
 	a.audit(u.Email, "added a sign-in passkey", u.Email, "")
 	a.factorNotice(u, s, r, noticePasskeyUnlock)
-	writeJSON(w, 200, map[string]any{"passkey": signinView{id, ch.name, ch.rpID, true, now, now}})
+	out := map[string]any{"passkey": signinView{id, credID, ch.name, ch.rpID, true, now, now}}
+	if step != nil {
+		a.secondStepAdded(u, s, r, step, out, "second_step")
+	}
+	writeJSON(w, 200, out)
+}
+
+// addedStep is a passkey just stored as a second step (addSecondStepTx), with the recovery codes when it turned
+// two-step sign-in on.
+type addedStep struct {
+	view  passkeyView
+	codes []string
+}
+
+// addSecondStepTx stores a passkey, already checked and sealed, as a second step of two-step sign-in, within tx, with
+// the rules of passkeyRegisterFinish: still room, an authenticator setup still open dropped, and the recovery codes
+// made when it is the account's first second step. The caller has checked the proof that adding a second step needs
+// (the password and, while two-step sign-in is on, a second step) and that two-step sign-in is still as it was then.
+// Nil when it answered an error.
+func (a *App) addSecondStepTx(w http.ResponseWriter, tx *sql.Tx, u *user, credID, rpID, sealed, name string, now int64) *addedStep {
+	var totp string
+	var count int
+	if err := tx.QueryRow(`SELECT totp_secret, (SELECT COUNT(*) FROM passkeys WHERE user_id=users.id) FROM users WHERE id=?`, u.ID).Scan(&totp, &count); err != nil {
+		fail(w, 500, "server error")
+		return nil
+	}
+	if count >= passkeyMax {
+		fail(w, http.StatusConflict, fmt.Sprintf("an account can have at most %d passkeys", passkeyMax))
+		return nil
+	}
+	id := randID()
+	if _, err := tx.Exec(`INSERT INTO passkeys(id,user_id,cred_id,rp_id,cred,name,created_at,last_used_at) VALUES (?,?,?,?,?,?,?,0)`,
+		id, u.ID, credID, rpID, sealed, name, now); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "this passkey is already a second step", "code": "passkey_already_step"})
+			return nil
+		}
+		fail(w, 500, "server error")
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE users SET totp_pending='' WHERE id=?`, u.ID); err != nil {
+		fail(w, 500, "server error")
+		return nil
+	}
+	st := &addedStep{view: passkeyView{id, credID, name, rpID, true, now, 0}}
+	if totp == "" && count == 0 {
+		st.codes = newRecoveryCodes()
+		if a.replaceCodes(tx, u.ID, st.codes) != nil {
+			fail(w, 500, "server error")
+			return nil
+		}
+	}
+	return st
+}
+
+// secondStepAdded tells of a second step stored by addSecondStepTx, once committed: the log, the other devices, and
+// the answer (the passkey under key, and the recovery codes when it turned two-step sign-in on).
+func (a *App) secondStepAdded(u *user, s *session, r *http.Request, st *addedStep, out map[string]any, key string) {
+	if st.codes != nil {
+		a.audit(u.Email, "turned on two-step sign-in", u.Email, "passkey")
+		out["recovery_codes"] = st.codes
+	} else {
+		a.audit(u.Email, "added a passkey", u.Email, "")
+	}
+	a.factorNotice(u, s, r, noticePasskeyAdded)
+	out[key] = st.view
+}
+
+// signinAsSecondStep stores one of the account's sign-in passkeys as a second step of two-step sign-in too (the same
+// passkey, so it is one for both). It needs what adding a second-step passkey needs: the password and, while two-step
+// sign-in is on, a second step. The passkey's record is the one stored (sealed the same way, bound to the account and
+// the credential id), so no new ceremony is needed; the person holds it already, and with the password and the second
+// step they could add a passkey of their own anyway.
+func (a *App) signinAsSecondStep(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	var req proofReq
+	if !readJSON(w, r, &req) || !a.checkPassword(w, r, u, s, "passkey-add", req.CurrentAuth) {
+		return
+	}
+	on := u.twoFactor()
+	if on && !a.secondFactor(w, r, u, s, req) {
+		return
+	}
+	var credID, rpID, sealed, name string
+	if err := a.db.QueryRow(`SELECT cred_id, rp_id, cred, name FROM signin_passkeys WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID).
+		Scan(&credID, &rpID, &sealed, &name); err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	if _, err := a.openPasskey(u.ID, credID, sealed); err != nil {
+		fail(w, 404, "not found") // not this server's record: never accepted
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	defer tx.Rollback()
+	// still the password this was checked under, and two-step sign-in as it was then: turned on meanwhile, this would
+	// add a second step that skipped one (decided from what is stored, as stepUpLate)
+	var now2FA bool
+	if err := tx.QueryRow(`SELECT NOT `+noSecondStep+` FROM users WHERE id=? AND auth_hash=? AND status='active'`, u.ID, u.AuthHash).Scan(&now2FA); err != nil || now2FA != on {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "start again", "code": "passkey_expired"})
+		return
+	}
+	now := a.now().Unix()
+	st := a.addSecondStepTx(w, tx, u, credID, rpID, sealed, name, now)
+	if st == nil {
+		return
+	}
+	if tx.Commit() != nil {
+		fail(w, 500, "server error")
+		return
+	}
+	out := map[string]any{}
+	a.secondStepAdded(u, s, r, st, out, "passkey")
+	writeJSON(w, 200, out)
 }
 
 func (a *App) signinRename(w http.ResponseWriter, r *http.Request, u *user, s *session) {
@@ -527,6 +655,11 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 	i := slices.IndexFunc(keys, func(k signinKey) bool { return bytes.Equal(k.cred.ID, cred.ID) })
 	if i < 0 || !a.recordSigninUse(u, keys[i], cred) {
 		refused("wrong_passkey", "that passkey wasn't accepted")
+		return
+	}
+	// an account that must sign in through single sign-on doesn't sign in with a passkey alone (sso.go)
+	if a.ssoRequired(u) {
+		failSSORequired(w, a)
 		return
 	}
 	ss, err := a.startSession(w, r, u.ID, u.AuthHash)

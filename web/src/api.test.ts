@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, dropRequests, Dropped, getBytes, postForBytes, putBytes } from "./api";
+import { api, ApiError, dropRequests, Dropped, getBytes, postForBytes, putBytes, revokedText, revokeReason } from "./api";
 
 // fetch stand-in: each call waits until the test answers it, and honours the abort signal like a browser
 type Call = { path: string; init: RequestInit; answer: (r: Response) => void };
@@ -75,6 +75,30 @@ describe("api", () => {
     calls[0].answer(json(401, { error: "not signed in" }));
     await expect(p).rejects.toMatchObject({ status: 401 });
     expect(events).toEqual(["cf-session-ended"]);
+  });
+
+  it("a session signed out from another device says why: the password, the recovery key, a recovery", async () => {
+    const details: unknown[] = [];
+    vi.stubGlobal("window", { dispatchEvent: (e: Event) => { events.push(e.type); details.push((e as CustomEvent).detail); } });
+    for (const why of ["password_recovery_key", "password", "recovered", "", "something new"]) {
+      const p = api("GET", "/api/items");
+      await tick();
+      const h = new Headers({ "X-CF-Session": "revoked" });
+      if (why) h.set("X-CF-Session-Reason", why);
+      calls[calls.length - 1].answer(new Response(JSON.stringify({ error: "not signed in" }), { status: 401, headers: h }));
+      await expect(p).rejects.toMatchObject({ status: 401 });
+    }
+    expect(events).toEqual(Array(5).fill("cf-session-revoked"));
+    expect(details).toEqual(["password_recovery_key", "password", "recovered", "", ""]);
+  });
+
+  it("the sign-in screen's words name the recovery key only when it was replaced", () => {
+    expect(revokedText("password_recovery_key")).toMatch(/password was changed.*new recovery key replaced the old one/);
+    expect(revokedText("password")).toMatch(/password was changed/);
+    expect(revokedText("password")).not.toMatch(/recovery key/);
+    expect(revokedText("recovered")).toMatch(/recovered with its recovery key.*new recovery key/);
+    expect(revokedText(revokeReason(null))).toBe("This browser was signed out from another device. Its copy of your library was deleted.");
+    expect(revokeReason("other")).toBe("");
   });
 
   it("requests after the drop run normally", async () => {

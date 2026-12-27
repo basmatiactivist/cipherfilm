@@ -1,6 +1,9 @@
 
-// WebCrypto, not libsodium: the main thread loads libsodium's standard build, which has no SHA-256.
-const checksum = async (key: Uint8Array) => new Uint8Array(await crypto.subtle.digest("SHA-256", key as BufferSource))[0];
+import { Sha256 } from "./sha256";
+
+// Our own SHA-256, not libsodium's (the main thread loads its standard build, which has none) nor WebCrypto's (the
+// Android app's JavaScript engine has no crypto.subtle, and it makes recovery keys too since 2.18).
+const checksum = async (key: Uint8Array) => new Sha256().update(key).digest()[0];
 
 /** 256-bit key + 8-bit checksum (first byte of SHA-256) = 264 bits = 24 words of 11 bits. */
 export async function keyToWords(key: Uint8Array): Promise<string[]> {

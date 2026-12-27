@@ -11,13 +11,18 @@ import { fingerprint, id16, identityPayload, SIG_PUBKEY_LEN, SIGN_LABEL, verify 
 //   wrap(pad(JSON, 1024), KDF(master, "CONTACTS", 0), "blob/contacts", user_id)
 //   {"v": 7, "c": {"<user_id>": {"e": "<e-mail>", "k": "<b64 sig_pubkey>", "at": <unix s>, "ok": <compared>,
 //                                "oa": <unix s compared, optional>, "x": <unix s another key first seen, optional>}},
-//    "r": {"<share_id>": <highest roster seq seen>}}
+//    "r": {"<share_id>": <highest roster seq seen>},
+//    "d": {"<user_id>": {"<b64 sig_pubkey>": <unix s removed>}}}
 // v goes up by one at every write; a device refuses a document older than the newest it saw (rollback), and keeps its
 // own copy of the pins, so a server withholding the document gets no fresh first use either. "r" (optional) carries
 // the highest roster seq the account's devices saw per share, so a new device or one after sign-out refuses an older
 // roster too. A small sealed marker that stays on the device over sign-outs (seen*) says this account had a document
 // of version v here: a document then missing, older or unreadable stops sharing (ContactsBlocked) instead of starting
-// over empty.
+// over empty. "d" (optional, from 2.17) keeps the pins the person removed: when they verified another key for a person
+// (the old key under that user id, or a pin under another user id with the same e-mail). A merge drops a pin that a
+// removal covers (same user id, same key, pinned no later than removed), so an older copy can't bring it back, and that
+// key under that user id is "changed" again until verified. Apps before 2.17 ignore "d" and write the document back
+// without it; a 2.17 device's own copy still has it, and its next merge drops the pin again.
 // Shared by the web app and Android (@crypto/contacts).
 
 export const CONTACTS_LABEL = "blob/contacts";
@@ -44,11 +49,16 @@ export interface ContactsDoc {
   c: Record<string, Contact>;
   /** the highest roster seq seen per share id (section 2.7 point 2), kept with the account; absent: none */
   r?: Record<string, number>;
+  /** removed pins: per user id, per removed key (base64url), when it was removed, unix seconds; absent: none */
+  d?: Record<string, Record<string, number>>;
 }
 
 export const emptyContacts = (): ContactsDoc => ({ v: 0, c: {} });
 
 const ID_RE = /^[0-9a-f]{32}$/;
+
+const validKey = (k: string) => /^[A-Za-z0-9_-]+$/.test(k) && Math.floor((k.length * 3) / 4) === SIG_PUBKEY_LEN;
+const validTime = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
 function validContact(x: unknown): x is Contact {
   if (!x || typeof x !== "object") return false;
@@ -56,7 +66,7 @@ function validContact(x: unknown): x is Contact {
   if (typeof c.e !== "string" || c.e.length === 0 || typeof c.k !== "string" || typeof c.ok !== "boolean") return false;
   if (typeof c.at !== "number" || !Number.isSafeInteger(c.at) || c.at < 0) return false;
   for (const f of ["oa", "x"] as const) if (c[f] !== undefined && (typeof c[f] !== "number" || !Number.isSafeInteger(c[f]) || (c[f] as number) < 0)) return false;
-  return /^[A-Za-z0-9_-]+$/.test(c.k) && Math.floor((c.k.length * 3) / 4) === SIG_PUBKEY_LEN;
+  return validKey(c.k);
 }
 
 /** A contact with only the known fields (the optional dates only when set). */
@@ -69,7 +79,7 @@ function cleanContact(x: Contact): Contact {
 
 function checkDoc(d: unknown): ContactsDoc {
   if (!d || typeof d !== "object" || Array.isArray(d)) throw new Error("bad contacts");
-  const { v, c, r } = d as Record<string, unknown>;
+  const { v, c, r, d: gone } = d as Record<string, unknown>;
   if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0 || !c || typeof c !== "object" || Array.isArray(c)) throw new Error("bad contacts");
   const out: ContactsDoc = { v, c: {} };
   for (const [id, x] of Object.entries(c as Record<string, unknown>)) {
@@ -84,6 +94,20 @@ function checkDoc(d: unknown): ContactsDoc {
       marks[id] = n;
     }
     if (Object.keys(marks).length) out.r = marks;
+  }
+  if (gone !== undefined) {
+    if (!gone || typeof gone !== "object" || Array.isArray(gone)) throw new Error("bad contacts");
+    const removed: Record<string, Record<string, number>> = {};
+    for (const [id, keys] of Object.entries(gone as Record<string, unknown>)) {
+      if (!ID_RE.test(id) || !keys || typeof keys !== "object" || Array.isArray(keys)) throw new Error("bad contacts");
+      const ks: Record<string, number> = {};
+      for (const [k, at] of Object.entries(keys as Record<string, unknown>)) {
+        if (!validKey(k) || !validTime(at)) throw new Error("bad contacts");
+        ks[k] = at;
+      }
+      if (Object.keys(ks).length) removed[id] = ks;
+    }
+    if (Object.keys(removed).length) out.d = removed;
   }
   return out;
 }
@@ -128,23 +152,58 @@ export function decryptContacts(s: Sodium, blob: Uint8Array, masterKey: Uint8Arr
  * The server's document merged with this device's own copy. Both are authentic (only the account can write them),
  * but either may be behind: pins only one of them has are kept, and where both pin a person, the newer document wins
  * (a changed key is pinned only after comparing, which writes a newer one); "compared" stays set if either has it for
- * the same key. changed: the result differs from the server's copy and must be written (with v one higher).
+ * the same key. A pin that either copy's removals cover is dropped first (removed), whichever copy is newer: the person
+ * verified another key, so the old one never comes back. changed: the result differs from the server's copy and must
+ * be written (with v one higher).
  */
 export function mergeContacts(server: ContactsDoc | null, device: ContactsDoc | null): { doc: ContactsDoc; changed: boolean } {
   const a = server ?? emptyContacts();
   const b = device ?? emptyContacts();
   const [newer, older] = a.v >= b.v ? [a, b] : [b, a];
+  const d = unionRemoved(a.d, b.d);
+  const live = (id: string, x: Contact) => !removed(d, id, x);
   const c: Record<string, Contact> = {};
-  for (const [id, x] of Object.entries(older.c)) c[id] = { ...x };
+  for (const [id, x] of Object.entries(older.c)) if (live(id, x)) c[id] = { ...x };
   for (const [id, x] of Object.entries(newer.c)) {
+    if (!live(id, x)) continue;
     const o = c[id];
     c[id] = o && o.k === x.k ? mergeSame(x, o) : { ...x };
   }
   const r = maxMarks(a.r, b.r);
-  const changed = !sameDoc(c, a.c) || !sameMarks(r, a.r);
+  const changed = !sameDoc(c, a.c) || !sameMarks(r, a.r) || !sameRemoved(d, a.d);
   const doc: ContactsDoc = { v: changed ? Math.max(a.v, b.v) + 1 : a.v, c };
   if (r) doc.r = r;
+  if (d) doc.d = d;
   return { doc, changed };
+}
+
+/** A removal covers this pin: the same key under the same user id, pinned no later than it was removed (a key pinned
+ *  again after verifying it once more has a later date). */
+function removed(d: ContactsDoc["d"], id: string, x: Contact): boolean {
+  const at = d?.[id]?.[x.k];
+  return at !== undefined && x.at <= at;
+}
+
+/** Both copies' removals; for one in both, the later date. */
+function unionRemoved(x: ContactsDoc["d"], y: ContactsDoc["d"]): ContactsDoc["d"] {
+  if (!x && !y) return undefined;
+  const out: Record<string, Record<string, number>> = {};
+  for (const src of [x, y]) for (const [id, keys] of Object.entries(src ?? {})) {
+    const o = (out[id] ??= {});
+    for (const [k, at] of Object.entries(keys)) o[k] = Math.max(o[k] ?? 0, at);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function sameRemoved(x: ContactsDoc["d"], y: ContactsDoc["d"]): boolean {
+  const ix = Object.keys(x ?? {}), iy = Object.keys(y ?? {});
+  if (ix.length !== iy.length) return false;
+  return ix.every((id) => {
+    const p = x![id], q = y?.[id];
+    if (!q) return false;
+    const kp = Object.keys(p);
+    return kp.length === Object.keys(q).length && kp.every((k) => q[k] === p[k]);
+  });
 }
 
 /** One person pinned with the same key in both copies: compared if either says so (with the earlier known date),
@@ -282,6 +341,7 @@ export function restartContacts(seenV: number, readable: (ContactsDoc | null | u
   const doc: ContactsDoc = { v: Math.max(0, seenV, kept?.v ?? 0) + 1, c: {} };
   for (const [id, x] of Object.entries(kept?.c ?? {})) doc.c[id] = { ...x };
   if (kept?.r && Object.keys(kept.r).length) doc.r = { ...kept.r };
+  if (kept?.d) doc.d = unionRemoved(kept.d, undefined);
   return doc;
 }
 
@@ -333,7 +393,10 @@ export type PinState = "new" | "same" | "changed";
 
 export function pinState(s: Sodium, doc: ContactsDoc, id: Identity): PinState {
   const c = doc.c[id.userId];
-  if (c) return c.k === b64(s, id.sigPubkey) ? "same" : "changed";
+  const k = b64(s, id.sigPubkey);
+  if (c) return c.k === k ? "same" : "changed";
+  // a key the person removed for this user id (they verified another one) is never a silent "new" again
+  if (doc.d?.[id.userId]?.[k] !== undefined) return "changed";
   // never pinned under this user id, but the e-mail is pinned under another one: a different account under the same
   // e-mail (deleted and made again) or a server lying (section 2.6) stops like a changed key, never a silent "new"
   return sameEmailElsewhere(doc, id).length ? "changed" : "new";
@@ -348,8 +411,9 @@ function sameEmailElsewhere(doc: ContactsDoc, id: Identity): string[] {
 /**
  * The document with this identity pinned (v one higher). For a "changed" key only after the person verified the new
  * one (compared the number or scanned the code): pass compared = true, otherwise it throws. A changed key is a new
- * entry: nothing of the old one carries over (not "compared", not its dates). Pinning the same key again keeps
- * "compared" and its date; compared now sets them.
+ * entry: nothing of the old one carries over (not "compared", not its dates); the pins it replaces are noted as
+ * removed (d), so no older copy brings them back in a merge. Pinning the same key again keeps "compared" and its date;
+ * compared now sets them.
  */
 export function pin(s: Sodium, doc: ContactsDoc, id: Identity, now: number, compared = false): ContactsDoc {
   const state = pinState(s, doc, id);
@@ -362,13 +426,25 @@ export function pin(s: Sodium, doc: ContactsDoc, id: Identity, now: number, comp
     if (compared && !old.ok) entry.oa = t;
     delete entry.x; // the pinned key again: no other key stands
   } else {
-    entry = { e: id.email, k: b64(s, id.sigPubkey), at: t, ok: compared };
+    const k = b64(s, id.sigPubkey);
+    // pinned after any removal of this same key (verified again), so the removal doesn't cover it
+    const gone = doc.d?.[id.userId]?.[k];
+    const at = gone !== undefined ? Math.max(t, gone + 1) : t;
+    entry = { e: id.email, k, at, ok: compared };
     if (compared) entry.oa = t;
   }
   const c = { ...doc.c, [id.userId]: entry };
+  if (state !== "changed") return { ...doc, v: doc.v + 1, c };
+  const d: Record<string, Record<string, number>> = {};
+  for (const [uid, keys] of Object.entries(doc.d ?? {})) d[uid] = { ...keys };
+  const note = (uid: string, x: Contact) => { d[uid] = { ...d[uid], [x.k]: Math.max(t, x.at, d[uid]?.[x.k] ?? 0) }; };
+  // the old key under this user id, verified away
+  if (old && old.k !== entry.k) note(id.userId, old);
   // compared and confirmed: the e-mail now belongs to this account; an older pin under it goes
-  if (state === "changed") for (const uid of sameEmailElsewhere(doc, id)) delete c[uid];
-  return { ...doc, v: doc.v + 1, c };
+  for (const uid of sameEmailElsewhere(doc, id)) { note(uid, doc.c[uid]); delete c[uid]; }
+  const out: ContactsDoc = { ...doc, v: doc.v + 1, c };
+  if (Object.keys(d).length) out.d = d;
+  return out;
 }
 
 /** "They match" (or a matching scan) for a pinned contact whose key is this one. */

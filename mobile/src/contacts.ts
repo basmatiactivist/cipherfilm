@@ -159,23 +159,27 @@ export function loadContacts(): Promise<ContactsDoc> {
 
 /** Starts the list of trusted keys again after sharing stopped because it was missing or unreadable: the person's
  *  decision under Account › Sharing, after the warning. It keeps the pins and roster marks of every copy that still
- *  opens (the server's, this phone's), and is empty only when none does. Its version is above every one seen here. */
+ *  opens (the server's, this phone's), and is empty only when none does. A server copy older than the newest this phone
+ *  saw is left out (the rollback check of loading): its pins may be ones the account since replaced. Its version is
+ *  above every one seen here. */
 export async function startContactsAgain(): Promise<void> {
   if (blocked !== "missing" && blocked !== "unreadable") throw new Error(t("Your contacts don't need to be started again."));
   const u = currentUnlock();
   const s = await getSodium();
   const seen = readSeen(s, u);
   const device = readDevice(s, u);
+  const seenV = Math.max(seen?.v ?? 0, docOf(device)?.v ?? 0);
   let at = 0;
   let fromServer: ContactsDoc | null = null;
   try {
     const r = await api<{ data_enc: string; version: number }>("GET", PATH);
     at = r.version;
-    try { fromServer = decryptContacts(s, unb64(s, r.data_enc), u.masterKey, u.me.user.id, 0); } catch { /* unreadable: written over */ }
+    // unreadable or older than seen: written over, its pins not kept
+    try { fromServer = decryptContacts(s, unb64(s, r.data_enc), u.masterKey, u.me.user.id, seenV); } catch { /* see above */ }
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) throw e;
   }
-  const fresh = restartContacts(Math.max(seen?.v ?? 0, docOf(device)?.v ?? 0, fromServer?.v ?? 0), [fromServer, docOf(device)]);
+  const fresh = restartContacts(Math.max(seenV, fromServer?.v ?? 0), [fromServer, docOf(device)]);
   u.check();
   const r = await api<{ version: number }>("PUT", PATH, { data_enc: b64(s, encryptContacts(s, fresh, u.masterKey, u.me.user.id)), version: at });
   version = r.version; doc = fresh; blocked = null; rolledBack = false;

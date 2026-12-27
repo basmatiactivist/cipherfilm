@@ -193,6 +193,16 @@ for this person than the pinned one. Both only feed the status shown on Verify e
 them and drops them when it writes the document (the status then shows no date; "verified" stays). A changed key that
 is verified is a new entry: neither `ok`, `oa` nor `x` of the old key carries over.
 
+**Removed pins** (since 2.17). Verifying a changed key removes the pins it replaces: the old key under that user id,
+and a pin under another user id with the same e-mail. The document keeps each removal as
+`"d": {"<user_id>": {"<b64 sig_pubkey>": <unix s removed>}}` (optional; the date is never earlier than the removed
+pin's `at`). A merge drops every pin that a removal in either copy covers (same user id, same key, `at` no later than
+the removal), whichever copy is newer, and keeps the removals of both. So a device with a copy from before, or a
+server handing out an older copy, can't bring back a key the server swapped in at first contact, which would then
+show "Key unchanged" again. A removed key under that user id is "changed", never a silent new pin; verifying it once
+more pins it with an `at` after the removal. An app before 2.17 ignores `d` and drops it when it writes the document;
+a 2.17 device's own copy still has it, and its next merge drops the pin again (the old app shows the pin until then).
+
 **When there is no usable document.** A device loads the pins by one rule (`contactsProblem` in
 `web/src/crypto/contacts.ts`, the same on Android) and stops sharing (no lookup, no invite, no accept, no share opened;
 Account › Sharing says why) instead of starting from no pins when:
@@ -214,8 +224,9 @@ For a list that is really gone (a server restored from a backup older than the d
 Account › Sharing offers "Start a new list" after a warning: a document with `v` one above every version the device
 saw, so no device of the account takes an older copy over it. It keeps the pins and roster marks of every copy that
 still opens (when only the server's is missing or unreadable, the device's; when only the device's is unreadable, the
-server's), and is empty only when none opens; a device of the account that still has its copy brings its pins back
-when it merges. Afterwards the person verifies encryption again with the people they share with.
+server's), and is empty only when none opens. A server copy older than the newest version the device saw is left out
+(the same rollback check as loading): its pins may be ones the account since replaced. A device of the account that
+still has its copy brings its pins back when it merges, and the removals in it drop any old pin again. Afterwards the person verifies encryption again with the people they share with.
 
 **Roster high-water marks.** The document also carries `"r": {"<share_id>": seq}`, the highest roster `seq` the
 account's devices accepted per share (§2.7 point 2). A device notes each roster it accepted or signed there too (one
@@ -225,7 +236,7 @@ owner's fresh device never takes an old epoch's key as the current one (which wo
 removed member still holds).
 
 **Merging with the device's copy** (`mergeContacts`). Both copies are authentic (only the account's master key writes
-them); either can be behind. Pins only one of them has are kept. Where both pin a person, the one with the higher `v`
+them); either can be behind. Pins only one of them has are kept. A pin that a removal (`d`) in either copy covers is dropped first. Where both pin a person, the one with the higher `v`
 wins: a changed key is pinned only after comparing, which writes a newer document. `ok` stays true if either copy has
 it for the same key. If the result differs from the server's copy, the device writes it with `v` one above the higher
 of the two. The JSON is checked strictly (ids, a 1345-byte key, an e-mail, `at` and `ok` of the right type); anything

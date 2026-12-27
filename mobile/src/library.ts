@@ -26,6 +26,7 @@ import { normEdit, normOrig, pictureKey, type Edit, type Orig } from "@edit/edit
 import { SHA256_HEX } from "@crypto/sha256";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "@crypto/metaVersion";
 import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
+import { normCreatedIn, type Created } from "@edit/create";
 
 export interface ItemMeta {
   name: string; mime: string; size: number; lastModified: number; capture_ts: number;
@@ -43,6 +44,8 @@ export interface ItemMeta {
   /** in the archive or the locked folder (@edit/folders); only `true` counts, written inside the encrypted metadata */
   archived?: true;
   locked?: true;
+  /** a collage or animation made from other items on a device (@edit/create): what kind, and the source ids */
+  created?: Created;
 }
 
 /** What an edit says is checked like the rest: what doesn't make sense is dropped, not trusted. */
@@ -54,6 +57,7 @@ export function checkedMeta(m: ItemMeta): ItemMeta {
   if (m.sha256 !== undefined && !(typeof m.sha256 === "string" && SHA256_HEX.test(m.sha256))) delete m.sha256;
   if (m.mv !== undefined && metaVersion(m) !== m.mv) delete m.mv;
   normFolders(m);
+  normCreatedIn(m);
   return m;
 }
 

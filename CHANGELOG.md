@@ -12,6 +12,9 @@ version into the GitHub release notes, so a release cannot be published without 
   shown first with Copy and Share; once you save, the old recovery key stops working (docs/CRYPTO.md).
 - Devices signed out by a password change or an account recovery elsewhere now say so ("Your password was changed on
   another device, and a new recovery key replaced the old one") instead of only "signed out from another device".
+- Make a collage or an animation from selected photos, on the web and Android: a collage of 2 to 9 photos (grid or
+  one big photo, move, zoom and swap them, thin gaps or none), or a short looping video of 2 to 30 photos. It is made on
+  the device and added as a new photo or video with the date of the newest one; the photos stay as they are.
 
 ## [2.17.0] - 2026-12-27
 

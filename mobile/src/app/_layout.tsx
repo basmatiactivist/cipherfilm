@@ -36,7 +36,7 @@ const themes = { light: paperTheme(light, false), dark: paperTheme(dark, true) }
 export default function Root() {
   const theme = useColorScheme() === "dark" ? themes.dark : themes.light;
   useEffect(() => { SystemUI.setBackgroundColorAsync(theme.colors.background); }, [theme]);
-  useEffect(() => { clearOutbox(); start(); startShake(); startAutoLock(); startLiveSync(); scheduleBackground().catch(() => {}); runBackup("app").catch(() => {}); }, []);
+  useEffect(() => { clearOutbox(true); start(); startShake(); startAutoLock(); startLiveSync(); scheduleBackground().catch(() => {}); runBackup("app").catch(() => {}); }, []);
   useEffect(() => {
     // a language changed in Android's settings meanwhile (the phone's or the app's own) applies at once (below)
     refreshLang();

@@ -19,6 +19,7 @@ import { refreshAlbums, useAlbums } from "../../albumsStore";
 import { addToAlbum, type Album } from "../../albums";
 import { api, server } from "../../api";
 import N, { ThumbView, VideoView } from "../../../modules/cf-native/src/CfNativeModule";
+import { loops } from "@edit/create";
 import { AlbumPicker } from "../../Gallery";
 import { LinkDialog } from "../../LinkDialog";
 import { ShareAddDialog } from "../../ShareAddDialog";
@@ -441,7 +442,7 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
       {ready ? (
         // the whole page, like the still under it (same fit, so it lines up); the controls keep clear of the bars and
         // come and go with them: a tap on the video shows or hides both
-        <VideoView item={item.id} controlsInset={[inset.top + 56, inset.bottom + 80]} controls={chrome}
+        <VideoView item={item.id} loop={loops(item.meta)} controlsInset={[inset.top + 56, inset.bottom + 80]} controls={chrome}
           onControls={(e) => onChrome(e.nativeEvent.visible)} onBuffering={(e) => setBuffering(e.nativeEvent.buffering)}
           style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
       ) : null}

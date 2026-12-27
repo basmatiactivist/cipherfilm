@@ -1,5 +1,6 @@
 import { stripJpegMeta } from "./jpegmeta";
 import type { Edit, Orig } from "./edit/edit";
+import type { Created } from "./edit/create";
 import { fileVideoLocation } from "./places/videoLocation";
 import { captureDate, exifCapture, videoDate } from "./places/captureDate";
 import { HEAD_BYTES, heifMetaReachable, imageFormat, mayHoldXmp, WEB_READS } from "./places/fileLocation";
@@ -38,6 +39,8 @@ export interface ItemMeta {
   archived?: true;
   /** in the locked folder only (edit/folders.ts); written only as `true` */
   locked?: true;
+  /** a collage or animation made from other items on a device (edit/create.ts): what kind, and the source ids */
+  created?: Created;
 }
 
 export const isHeic = (f: Pick<File, "type" | "name">): boolean => /^image\/hei[cf]/.test(f.type) || /\.(heic|heif)$/i.test(f.name);

@@ -15,6 +15,7 @@ import { onWipe, session } from "./session";
 import { away } from "./autolock";
 import { t } from "./i18n";
 import { leavesAs } from "@edit/edit";
+import { anyHeld, forgetHolds, pruneOutbox } from "./outboxLease";
 
 export const OUT = () => new Directory(Paths.cache, "cf-out");
 const KEEP_FOR = 15 * 60 * 1000;
@@ -29,17 +30,21 @@ export function sweepLater() {
  *  while it waited): decrypted pixels too, so it goes with the outbox. */
 const EDITOR = () => new Directory(Paths.cache, "ImageManipulator");
 
-export function clearOutbox() {
+/** Empties the outbox. While the app is open (`all` false) the folders an upload or an edit still reads are kept
+ *  (outboxLease.ts); `all`: everything, at a lock and when the app starts. */
+export function clearOutbox(all = false) {
   try { N.revokeShared(); } catch { /* nothing shared */ }
-  for (const d of [OUT(), EDITOR()]) {
-    try { if (d.exists) d.delete(); } catch { /* nothing to remove */ }
-  }
+  if (all) forgetHolds();
+  try { pruneOutbox(OUT()); } catch { /* nothing to remove */ }
+  // the image editor writes there while an edit saves (edit.ts)
+  if (!anyHeld()) try { const d = EDITOR(); if (d.exists) d.delete(); } catch { /* nothing to remove */ }
 }
 
 // decrypted copies don't outlive the unlocked session
-onWipe(() => clearOutbox());
+onWipe(() => clearOutbox(true));
 
-/** Called when the app comes to the foreground: copies from an old share are not kept around. */
+/** Called when the app comes to the foreground: copies from an old share are not kept around (what an upload or an
+ *  edit still reads is: clearOutbox). */
 export function tidyOutbox() {
   if (!lastShare || Date.now() - lastShare > KEEP_FOR) clearOutbox();
 }

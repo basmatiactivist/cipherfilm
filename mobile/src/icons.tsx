@@ -18,6 +18,7 @@ const paths = {
   logout: <><Path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4" /><Path d="M16 8l4 4-4 4M20 12H9" /></>,
   lock: <><Rect x="4" y="10" width="16" height="10" rx="2" /><Path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
   video: <><Rect x="3" y="5" width="18" height="14" rx="3" /><Path d="M10 9.5v5l4.5-2.5z" /></>,
+  collage: <><Rect x="3" y="3" width="18" height="18" rx="3" /><Path d="M12 3v18M12 12h9" /></>,
   info: <><Circle cx="12" cy="12" r="9" /><Path d="M12 11v5.5M12 7.8v.2" /></>,
   trash: <><Path d="M4 7h16" /><Path d="M9 7V4h6v3" /><Path d="M6 7l1 13h10l1-13" /><Path d="M10 11v5M14 11v5" /></>,
   cloud: <Path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.2 4.2 0 0 1 0 8.5z" />,

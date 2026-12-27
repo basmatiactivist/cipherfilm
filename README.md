@@ -88,6 +88,8 @@ too.
   the device from the decrypted dates and places ([docs/MEMORIES.md](docs/MEMORIES.md)).
 - **Simple editing.** Turn and crop photos, fix when and where a photo or video was taken, on the web and Android;
   the original is never changed and "Revert to original" brings it back ([docs/EDITING.md](docs/EDITING.md)).
+- **Collages and animations.** Make a collage (2–9 photos) or a short looping video (2–30 photos) from a selection,
+  on the web and Android, on the device; it is added as a new encrypted photo or video ([docs/EDITING.md](docs/EDITING.md)).
 - **Archive and locked folder.** Archive screenshots and receipts out of the timeline (search, albums and the map
   still find them), or move photos and videos into a locked folder that shows them nowhere else and asks for your
   fingerprint or password each time it opens. Which folder a photo is in is encrypted with its other details, so the
@@ -228,7 +230,7 @@ Don't rely on it where losing or leaking the data would be catastrophic, and kee
 | [CRYPTO.md](docs/CRYPTO.md) · [THREAT_MODEL.md](docs/THREAT_MODEL.md) | the encryption and what it does and doesn't protect |
 | [SEARCH.md](docs/SEARCH.md) · [MODELS.md](docs/MODELS.md) | on-device search and the models it uses |
 | [MAP.md](docs/MAP.md) | the map, place names, and using your own map server |
-| [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, the archive and the locked folder |
+| [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, collages and animations, the archive and the locked folder |
 | [MEMORIES.md](docs/MEMORIES.md) | On this day, trips and year recaps |
 | [SHARING.md](docs/SHARING.md) | shared albums and share links: how they work, keys and signatures, limits |
 | [RELEASING.md](docs/RELEASING.md) | how releases are built and signed |

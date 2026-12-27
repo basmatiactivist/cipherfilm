@@ -199,7 +199,7 @@ Built-in limits: 20 GB per invited user (changeable; thumbnails and previews cou
 Passkeys come in two separate lists. Two-step sign-in can use passkeys instead of the authenticator app's code (the
 password stays needed). Sign-in passkeys sign in and unlock without the password; the web shows both in one list
 (Account › Passkeys, each with what it is for: signing in, the second step, or both, which stores the same passkey in
-both lists; Android: Sign in with passkey and Two-step sign-in). Each sign-in passkey keeps its own copy of the master
+both lists; Android the same, Account › Passkeys). Each sign-in passkey keeps its own copy of the master
 key, opened by the passkey's PRF secret, so they
 need a passkey provider with PRF support (docs/CRYPTO.md, docs/THREAT_MODEL.md). An administrator's or the console's
 `reset-2fa` removes the two-step passkeys but leaves sign-in passkeys alone. Both kinds are made for the name the

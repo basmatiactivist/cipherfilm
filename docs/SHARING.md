@@ -423,12 +423,18 @@ Any member (owner included) adds **their own** finished photos: from the album (
 upload new ones, which go into the person's library first as any upload does, then into the share) or from the
 library's selection ("Add to album" lists shared albums too).
 
-**From the photo viewer** (web and Android, own library only, not the trash or the locked folder): Share offers
-"Share by link…" (a selection link for that one photo, §4) and "Add to shared album…". The latter lists the own shared
+**From the photo viewer** (web and Android, own library only, not the trash or the locked folder). Android: Share means
+the same in the viewer and the grid's selection, "Make a link…" (a selection link, §4) or "Send a copy…" to another
+app; shared albums are reached through Add to album, the same picker in both places: the own albums (a shared one
+marked), the albums shared with this account that it may add to ("Shared with you"), and a new album. A shared album
+asks first (the add dialog, §3.6; Cancel adds nothing), then the photos go into its share and, for the owner's own
+album, into the album too (the album and its share are one list; taking a photo out of the share takes it out of the
+album). An owner's shared album has one screen, the shared album's, with Share (people and links), Rename, Stop
+sharing and Delete album; Share on an album not shared yet goes straight to inviting (or making a link), and the first
+invitation or link shares the album after the add dialog. The viewer's Share lists, on the web, the own shared
 albums and those joined with the right to add (never a view-only one, an open invitation, a share that didn't check
 out, or a frozen one), and the own albums not shared yet: picking one puts the photo in it and starts sharing the whole
-album (web: the add dialog, then the album's people; Android: the album's People screen). Android's Share keeps "Send a
-copy…" to another app. On the web both ways are one dialog: the viewer's Share button, and Share… under the
+album (the add dialog, then the album's people). On the web both ways are one dialog: the viewer's Share button, and Share… under the
 selection's More, open it with "Add to a shared album" (the same list, for every photo picked) beside "Share by link"
 (a selection link). An album has one Share… too (its page and its context menu): one not shared yet gets a dialog with
 "Invite someone" (Invite people… shares the album first, after the places question, then opens its Share dialog with

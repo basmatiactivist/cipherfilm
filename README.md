@@ -115,7 +115,7 @@ too.
 - **Locks itself.** Fingerprint unlock, automatic lock after a time you choose or when the screen turns off, and
   shake to lock and close. On Android, screenshots and the recent-apps preview are blocked unless you allow them. On
   the web, a reload asks for the password again unless you switch on "Stay unlocked when this tab reloads".
-- **Sign in with passkey.** Optional: a passkey you add under Account (web: Account › Passkeys, where each passkey
+- **Sign in with passkey.** Optional: a passkey you add under Account › Passkeys (web and Android; each passkey
   says whether it signs in, is the second step of two-step sign-in, or both) signs you in and
   unlocks your photos without the password, on the web and Android. Whoever can use the passkey can open
   the library, so a synced passkey is as safe as the account it syncs with

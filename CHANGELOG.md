@@ -51,6 +51,11 @@ version into the GitHub release notes, so a release cannot be published without 
   server as the way back in ([docs/SSO.md](docs/SSO.md)).
 
 ### Changed
+- Android: simpler and the same everywhere. Add to album also adds to shared albums (asked first: Cancel leaves
+  everything as it was), Share is a copy or a link in the viewer and the selection, an owner's shared album has one
+  screen, and its Share goes straight to inviting or making a link. One Passkeys page in Account (each passkey for
+  signing in, as a second step, or both). Uploads no longer end in the delete prompt (Remove from phone is a button),
+  Free up space confirms once, rarer actions are under More, shorter texts. Admin shows free disk space under Storage.
 - Web: one Share… per album, in the viewer and for a selection, with both ways in one dialog: invite people or add to a
   shared album, or make a link. A shared album's people and links are in the same dialog.
 - Web: one Passkeys page under Account instead of Sign in with passkey and the passkeys under Two-step sign-in. Each

@@ -87,7 +87,7 @@ export default function PairScreen() {
       joinedRef.current = null;
       setStep({ at: "signedIn" });
       if (await offerBiometric()) setOfferBio(true);
-      else router.replace("/library");
+      else done();
     } catch (e) {
       joinedRef.current = null;
       setStep({ at: "failed", message: e instanceof PairFailed || e instanceof Error ? e.message : t("Something went wrong.") });
@@ -96,7 +96,10 @@ export default function PairScreen() {
 
   const again = () => { joinedRef.current?.cancel(); joinedRef.current = null; setNotCode(false); setStep({ at: "camera" }); };
   const leave = () => { joinedRef.current?.cancel(); joinedRef.current = null; router.canGoBack() ? router.back() : router.replace("/"); };
-  const done = () => router.replace("/library");
+  // this screen was opened on top of the sign-in or address screen: the whole stack goes, or Back would show that
+  // screen again while the library is open
+  const fresh = (to: "/library" | "/") => { if (router.canDismiss()) router.dismissAll(); router.replace(to); };
+  const done = () => fresh("/library");
 
   // already signed in (the camera app opened the address): nothing to connect
   if ((phase === "locked" || phase === "unlocked") && step.at !== "signedIn" && step.at !== "signing") {
@@ -105,7 +108,7 @@ export default function PairScreen() {
         <Column>
           <Title>{t("Already signed in")}</Title>
           <Lead>{t("This phone is signed in already. To connect it to another account, sign out first.")}</Lead>
-          <Button mode="contained" onPress={() => router.replace("/")} contentStyle={{ height: 48 }}>{t("Back")}</Button>
+          <Button mode="contained" onPress={() => fresh("/")} contentStyle={{ height: 48 }}>{t("Back")}</Button>
         </Column>
       </Screen>
     );

@@ -37,11 +37,12 @@ import { decodeRoster, encryptShareName, hash32, newShareKey, openOwnShareKey, R
 import { emptyContacts, type PublicKeys } from "@crypto/contacts";
 import { ApiError } from "./api";
 import { keyDueMarks, loadShares, openShare, removeMember, renameShare, setRole, signRoster, type Ctx, type RawShare } from "./shares";
-import { rotate, rotatePending, rotationDropped } from "./sharesUpkeep";
+import { ownMetaChanged, rotate, rotatePending, rotationDropped } from "./sharesUpkeep";
 import { makeLink, revokeLink } from "./shareLinks";
+import { decryptSharedMeta, encryptSharedMeta, sharedMetaOf } from "@crypto/share";
 import { addRows, KeyRenewing } from "./shareAdd";
 import type { Unlock } from "./unlock";
-import type { Item } from "./library";
+import type { Item, ItemMeta } from "./library";
 
 let s: Sodium;
 const hexId = (n: number) => n.toString(16).padStart(32, "0");
@@ -426,5 +427,31 @@ describe("a new key without the server's word (section 3.8)", () => {
     expect(fake.open().keyDue).toBe(true);
     await rotatePending();
     expect(fake.epoch).toBe(1);
+  });
+});
+
+describe("an edit while a share isn't verified (section 3.6)", () => {
+  it("a place removed still leaves the shared copy and the original goes; nothing new reaches it", async () => {
+    const id = row(1);
+    const ik = items.get(id)!;
+    const meta = { name: "p.jpg", mime: "image/jpeg", size: 10, capture_ts: 5, gps: { lat: 3, lon: 4 } };
+    fake.metas.set(id, { meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(meta, true), ik, SHARE, id)), added_by: owner.id, orig: true });
+    fake.rosterSig = b64(s, s.randombytes_buf(unb64(s, fake.rosterSig).length)); // the roster doesn't check out here
+    expect(fake.open().problem).toBe("unverified");
+    await ownMetaChanged(id, { ...meta, gps: undefined, name: "new.jpg", orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as unknown as ItemMeta, ik, meta as unknown as ItemMeta);
+    const x = fake.metas.get(id)!;
+    expect(x.orig).toBe(false);
+    const copy = decryptSharedMeta(s, unb64(s, x.meta_enc), ik, SHARE, id) as unknown as Record<string, unknown>;
+    expect(copy.gps).toBeUndefined();
+    expect(copy.name).toBe("p.jpg");
+  });
+
+  it("a row whose copy doesn't open under the photo's own key gets nothing", async () => {
+    const id = row(1);
+    const meta = { name: "p.jpg", mime: "image/jpeg", size: 10, gps: { lat: 3, lon: 4 } };
+    fake.metas.set(id, { meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(meta, true), s.randombytes_buf(32), SHARE, id)), added_by: owner.id, orig: true });
+    fake.rosterSig = b64(s, s.randombytes_buf(unb64(s, fake.rosterSig).length));
+    await ownMetaChanged(id, { ...meta, gps: undefined, orig: { gps: { lat: 3, lon: 4 } }, mv: 2 } as unknown as ItemMeta, items.get(id)!, meta as unknown as ItemMeta);
+    expect(fake.calls.some((c) => c.method === "PUT" && c.path.endsWith("/meta"))).toBe(false);
   });
 });

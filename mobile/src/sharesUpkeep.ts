@@ -4,7 +4,7 @@
 // photos' metadata kept in step with the photos' own (an edit here, or on a 2.15.0 app).
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
-  decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedRewrite, unwrapShareItemKey,
+  decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedNarrowed, sharedRewrite, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type RosterLink, type RosterMember,
 } from "@crypto/share";
 import { expired } from "@crypto/rotationDue";
@@ -228,7 +228,10 @@ export function nextSharedMeta(own: ItemMeta, shared: { mv?: number; gps?: unkno
 }
 
 /** Only rows whose metadata opens under the photo's own item key are written again: the server's added_by proves
- *  nothing, and a row it made up for a photo can't be opened with that photo's key. */
+ *  nothing, and a row it made up for a photo can't be opened with that photo's key. A share that didn't pass its
+ *  checks here (`sh.problem`: a changed key, a roster that didn't verify) gets only what takes something away (@crypto/
+ *  share sharedNarrowed: a place removed or moved leaves, a changed place or date takes the original away), nothing
+ *  new, until it checks out again. */
 async function syncRows(s: Sodium, u: Unlock, sh: Share, rows: RawShareItem[], metaOf: (id: string) => { meta: ItemMeta; key: Uint8Array; prev?: ItemMeta } | null) {
   for (const r of rows) {
     if (r.added_by !== u.me.user.id) continue;
@@ -236,7 +239,9 @@ async function syncRows(s: Sodium, u: Unlock, sh: Share, rows: RawShareItem[], m
     if (!own) continue;
     try {
       const cur = decryptSharedMeta(s, unb64(s, r.meta_enc), own.key, sh.id, r.id);
-      const next = nextSharedMeta(own.meta, cur, own.prev ?? own.meta, !!r.orig);
+      const next = sh.problem
+        ? sharedNarrowed(own.meta as unknown as Record<string, unknown>, own.prev ?? own.meta, cur as unknown as Record<string, unknown>, !!r.orig, kindOf({ mime: own.meta.mime ?? "", name: own.meta.name ?? "" }))
+        : nextSharedMeta(own.meta, cur, own.prev ?? own.meta, !!r.orig);
       if (!next) continue;
       u.check(own.key);
       await api("PUT", `/api/shares/${sh.id}/items/${r.id}/meta`, {
@@ -253,7 +258,7 @@ export async function ownMetaChanged(id: string, meta: ItemMeta, key: Uint8Array
   const s = await getSodium();
   const list = await refreshShares();
   for (const sh of list) {
-    if (!sh.key || sh.problem || sh.state === "invited") continue;
+    if ((!sh.key && !sh.problem) || sh.state === "invited") continue;
     const rows = (await allRows(sh.id)).filter((r) => r.id === id);
     if (rows.length) await syncRows(s, u, sh, rows, () => ({ meta, key, prev }));
   }
@@ -267,7 +272,7 @@ export async function repairSharedMeta(): Promise<void> {
   const u = currentUnlock();
   const s = await getSodium();
   for (const sh of sharesNow() ?? []) {
-    if (!sh.key || sh.problem || sh.state === "invited") continue;
+    if ((!sh.key && !sh.problem) || sh.state === "invited") continue;
     const rows = await allRows(sh.id).catch(() => [] as RawShareItem[]);
     await syncRows(s, u, sh, rows, (id) => { const it = mine.get(id); return it ? { meta: it.meta!, key: it.itemKey! } : null; });
   }

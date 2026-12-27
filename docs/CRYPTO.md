@@ -246,6 +246,9 @@ ad for every chunk = "seg" || itemId || u32(i) || u32(segment_count) || u64(tota
   person changed them); the thumbnail and preview made for an edit replace the old ones under the same subkeys and `ad`.
   The archive and the locked folder (docs/EDITING.md) add the optional `archived: true` and `locked: true`; only
   `true` counts, anything else is dropped after decrypting. Like an edit, a move writes the next version.
+  Motion photos and Live Photos (docs/MOTION.md) add the optional `motion: {id, from}` on a photo (the item id of its
+  video, `"file"` or `"pair"`) and `motion_of` (the photo's item id) on that video, which is an ordinary item with its
+  own item key; no new key, label or format. Only a pair that names each other in the same list counts as linked.
   **Metadata version** `mv` (optional integer, `web/src/crypto/metaVersion.ts`): every change of the metadata (an edit,
   a new date or place, a place added afterwards, a move to or from the archive or the locked folder) writes it one
   higher than the metadata it changes; an upload writes

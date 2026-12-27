@@ -60,7 +60,7 @@ ordinary video, shown like any other, so nothing can disappear by a field alone.
 ## What the apps do with a linked pair
 
 - The video is **left out** of the timeline, albums' grids, search, the map, memories, recaps, trips, people and the
-  duplicate finder. It is still counted in storage (Account › Storage lists it under videos).
+  duplicate finder. It is still counted in storage (the server counts it like any item).
 - Trash, restore, delete for good, move to the archive or the locked folder: whatever happens to the photo happens to
   its video, in the same request.
 - Grid tiles of the photo show a small "Live" badge; the viewer shows it too. On open, the viewer plays the video once,
@@ -71,10 +71,26 @@ ordinary video, shown like any other, so nothing can disappear by a field alone.
   `IMG_1234.MOV`), as an iPhone exports them; an embedded one's extracted MP4 is not written (it is inside the photo).
   `cipherfilm-decrypt` decrypts every item, the video included; its metadata names its photo.
 
-**Older uploads** (before this version) have no `motion` field. The viewer may still find the video in the photo's
-own file: for a JPEG or HEIC of at most two parts (8 MiB) it fetches and decrypts the original's last part after the
-photo has been shown for a moment and looks for an MP4 at the end, in memory only, never uploaded or written back.
-Embedded motion photos uploaded earlier play this way; an earlier Live Photo pair stays two items.
+**Older uploads** (before this version) have no `motion` field. The web viewer may still find the video in the
+photo's own file: for a JPEG or HEIC of at most two parts (8 MiB) whose original may be fetched it decrypts the
+original after the photo has been shown for 0.8 s (with auto-play off: only when Live is chosen) and looks for an MP4
+at its end, in memory only, never uploaded or written back; the decrypted video goes at the next lock. Embedded
+motion photos uploaded earlier play this way on the web. The Android app doesn't do this yet (its player streams only
+encrypted parts from the server). An earlier Live Photo pair stays two items.
+
+## Per platform
+
+- **Web** (web/src/items.ts `uploadMotion`, web/src/library.tsx `add`, web/src/motion/ui.tsx): pairs are found among
+  the files of one choice or drop; a MOV waits for its photo's upload and goes up on its own (as an ordinary video) if
+  the photo is cancelled or finishes without it. The setting is Account › Motion photos, for this browser.
+- **Android** (mobile/src/upload.ts, backup.ts, livePairs.ts, motionParts.ts): the share-to-app upload and the
+  background backup both extract and pair; the backup pairs within one batch of a folder (a pair split across two
+  batches stays two items) and seals the video like the photo. The extracted video is read straight from the photo's
+  file at its offset, so it has no thumbnail, size in pixels or duration (it is never shown on its own in this version).
+  The viewer plays the video muted in the native player without controls; touches go through to the photo. The setting
+  is in Account, on this phone.
+- **`cipherfilm import`** (tools/upload/motion.go): pairs within one run, by name only within one folder (by content
+  identifier across folders). It sets no `gps_read` on any video, so with places off such a video stays out of shares.
 
 ## Sharing
 
@@ -102,5 +118,8 @@ older Android apps and command-line tools see this.
 ## Not done
 
 - No re-encoding: a video the browser or phone can't play (HEVC in some browsers) shows only the photo.
+- If a photo fails at its very last step after its video was finalized, the video stays as an ordinary video.
+- Storage: an embedded motion photo's video is stored twice (inside the original, kept byte for byte, and as its own
+  item), typically 1 to 3 MB more per photo.
 - An older Live Photo pair is not linked afterwards; an older embedded one is played from its file (above), not
   extracted into an item.

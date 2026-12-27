@@ -7,6 +7,13 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Motion photos and Live Photos: Android motion photos and iPhone Live Photos (photo and MOV uploaded together on the
+  web, from Android or with `cipherfilm import`) show "Live" and play once when opened (Account settings can turn
+  that off; nothing plays with reduced motion); hover or Live on the web, press and hold on Android plays them again.
+  The moving part is its own encrypted item, hidden next to its photo and trashed, restored, deleted and shared with
+  it, never with a place you didn't include. Older Android apps show it as a separate short video (docs/MOTION.md).
+
 ## [2.17.0] - 2026-12-27
 
 **Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at

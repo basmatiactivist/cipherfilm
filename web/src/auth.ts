@@ -640,14 +640,14 @@ async function openCopy(me: Me, copy: PasskeyCopy, secret: Uint8Array): Promise<
   try {
     key = openWithPasskey(s, me.user.email, copy.cred_id, secret, copy.wrapped_master_prf);
   } catch {
-    throw new Error("This passkey's copy of your key couldn't be opened. Sign in with your password, then remove this passkey under Account, Sign in with passkey, and add it again.");
+    throw new Error("This passkey's copy of your key couldn't be opened. Sign in with your password, then remove this passkey under Account, Passkeys, and add it again.");
   }
   if (!(await opensAccount(me, key))) { s.memzero(key); throw new Error("This passkey's copy of your key doesn't fit your account. Sign in with your password."); }
   return key;
 }
 
 const passkeyProblem = (e: unknown): Error => {
-  if (e instanceof ApiError && e.code === "passkey_no_unlock") return new Error("This passkey is for two-step sign-in only. Sign in with your password, or add a passkey under Account, Sign in with passkey.");
+  if (e instanceof ApiError && e.code === "passkey_no_unlock") return new Error("This passkey is for two-step sign-in only. Sign in with your password, or add one for signing in under Account, Passkeys.");
   if (e instanceof ApiError && e.code === "wrong_passkey") return new Error("That passkey wasn't accepted. Try again, or sign in with your password.");
   if (e instanceof ApiError && e.code === "passkey_expired") return new Error("That took too long. Try again.");
   return e instanceof Error ? e : new Error(String(e));
@@ -716,8 +716,10 @@ export async function makeSigninPasskey(options: Options, name: string): Promise
   return { options: r.options, credId: r.cred_id };
 }
 
-/** The new passkey answers with its secret; the master key is wrapped with it here, and only that copy is sent. */
-export async function finishSigninPasskey(made: { options: Options; credId: string }): Promise<void> {
+/** The new passkey answers with its secret; the master key is wrapped with it here, and only that copy is sent.
+ *  secondStep: stored as a second step of two-step sign-in too. The answer: whether it is one now (false from a server
+ *  before 2.18, which stores only the sign-in use), and the recovery codes when it turned two-step sign-in on. */
+export async function finishSigninPasskey(made: { options: Options; credId: string }, secondStep = false): Promise<{ secondStep: boolean; codes: string[] | null }> {
   const s = await getSodium();
   const me = mem.me!;
   if (!mem.masterKey) throw new Error("Unlock your library first.");
@@ -726,7 +728,8 @@ export async function finishSigninPasskey(made: { options: Options; credId: stri
   try {
     if (String(answer.rawId) !== made.credId) throw new Error("Use the passkey you just made.");
     const wrapped = wrapForPasskey(s, me.user.email, made.credId, mem.masterKey, secret);
-    await signinAdd(answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+    const r = await signinAdd(answer, wrapped, secondStep).catch((e) => { throw passkeyProblem(e); });
+    return { secondStep: !!r?.second_step, codes: r?.recovery_codes ?? null };
   } finally {
     s.memzero(secret);
   }

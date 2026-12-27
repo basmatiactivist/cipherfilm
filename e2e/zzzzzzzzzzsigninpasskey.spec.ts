@@ -2,7 +2,7 @@ import { BrowserContext, Browser, CDPSession, expect, Page, test } from "@playwr
 import { pw } from "./creds";
 import { openMenuItem } from "./nav";
 
-// Sign-in passkeys on the web (server/signinpasskeys.go, docs/CRYPTO.md): a passkey added under Sign in with passkey,
+// Sign-in passkeys on the web (server/signinpasskeys.go, docs/CRYPTO.md): a passkey added under Account › Passkeys for signing in,
 // whose provider has the PRF extension, signs in and unlocks with no e-mail and no password. Chromium's virtual
 // authenticator with hasPrf stands in for a password manager that has it; one without can't be added or used. Its own
 // account. Screenshots of the sign-in page and the settings go to test-results/screens/.
@@ -36,13 +36,20 @@ const library = (page: Page) => expect(page.getByRole("button", { name: "Timelin
 
 async function signinPasskeys(page: Page) {
   await openMenuItem(page, "Account");
-  await page.getByText("Sign in with passkey", { exact: true }).click();
+  await page.locator("details.acc > summary").filter({ hasText: /^Passkeys/ }).click();
+}
+
+/** Add a passkey…, for signing in (the question what it is for comes first). */
+async function addForSignIn(page: Page) {
+  await page.getByRole("button", { name: "Add a passkey…" }).click();
+  await page.getByLabel(/^Signing in/).check();
+  await page.getByRole("button", { name: "Continue" }).click();
 }
 
 const SIGN_IN = { name: "Sign in with passkey", exact: true };
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/${name}.png` });
 const shotPanel = (page: Page, name: string) =>
-  page.locator("details.acc", { has: page.getByText("Sign in with passkey", { exact: true }) }).first().screenshot({ path: `test-results/screens/${name}.png` });
+  page.locator("details.acc", { has: page.locator("summary").filter({ hasText: /^Passkeys/ }) }).first().screenshot({ path: `test-results/screens/${name}.png` });
 
 let credentials: unknown[] = [];
 // Chromium's credential export leaves out the PRF secret, so the passkey that unlocks stays in judy's own tab (its
@@ -84,7 +91,7 @@ test.describe.serial("sign-in passkeys", () => {
     // what it means, a name, the password; the passkey is made, then confirmed on a second tap
     await signinPasskeys(page);
     await shotPanel(page, "settings-empty");
-    await page.getByRole("button", { name: "Add a sign-in passkey…" }).click();
+    await addForSignIn(page);
     await expect(page.getByText(/Anyone who can use this passkey can open your photos/)).toBeVisible();
     await page.getByLabel("Name").fill("Laptop");
     await page.getByLabel("Your password").fill(JUDY_PW);
@@ -94,9 +101,10 @@ test.describe.serial("sign-in passkeys", () => {
     await expect(page.locator(".passkeys li")).toContainText("Laptop", { timeout: 30_000 });
     await shotPanel(page, "settings-one");
 
-    // it is not a second step: two-step sign-in stays off and lists no passkey
-    await page.getByText("Two-step sign-in", { exact: true }).click();
-    await expect(page.getByRole("button", { name: "Use a passkey…" })).toBeVisible();
+    // it is not a second step: the list says what it is for, and two-step sign-in stays off
+    await expect(page.locator(".passkeys li")).toContainText("Signs in without the password");
+    await expect(page.locator(".passkeys li").getByRole("button", { name: "Also as a second step…" })).toBeVisible();
+    await expect(page.locator("details.acc > summary").filter({ hasText: /^Two-step sign-in/ })).toContainText("Off");
 
     const { credentials: made } = await auth.cdp.send("WebAuthn.getCredentials", { authenticatorId: auth.id });
     expect(made.length).toBe(1);
@@ -145,7 +153,7 @@ test.describe.serial("sign-in passkeys", () => {
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await library(page);
     await signinPasskeys(page);
-    await page.getByRole("button", { name: "Add a sign-in passkey…" }).click();
+    await addForSignIn(page);
     await page.getByLabel("Name").fill("Old manager");
     await page.getByLabel("Your password").fill(JUDY_PW);
     await page.getByRole("button", { name: "Continue" }).click();

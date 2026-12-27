@@ -323,7 +323,8 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 - Native details: 8px radius, sand border (strong when open), 64px summary with teal icon, teal-ink bold title, muted subtitle and a chevron that rotates 180deg over 0.15s. Body padding 4px/16px/16px, forms capped at 420px.
 - Grouped under quiet labels (label size, 600, muted; more room above than below), in the same order as the Android
   app's Account: the profile and Storage first; Photos (search, memories, map, shared links); Security (two-step
-  sign-in, sign-in passkeys, recovery key, password, reload, devices, sharing); About; Delete account last. Each device and its last upload is listed once, under Devices.
+  sign-in, passkeys (one list, each passkey with what it is for: signing in, the second step, or both), recovery key,
+  password, reload, devices, sharing); About; Delete account last. Each device and its last upload is listed once, under Devices.
 
 ### Lightbox
 - Full-screen black dialog. Top row of 44px icon-only buttons (back, favorite, info, share, edit, download, trash or restore) with the file name and "n of m" beside them (on phones under 480px with six or more buttons, the name drops to its own line under them); Share opens the one Share dialog (add to a shared album, or share by link) and is left out in the trash, the locked folder and when sharing is off. A link to one photo or video opens in this viewer with the mark in place of back, the link's name and expiry as the title, and no prev/next or filmstrip; 44px translucent circular prev/next; filmstrip of 52px thumbnails (4px radius, white border on current); info panel 340px in paper and ink (overlay on phones) showing date, file, size, camera, location and the people in the photo.

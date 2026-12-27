@@ -45,14 +45,15 @@ describe("notices", () => {
     expect(t("2fa_off", "")).toMatch(/^Two-step sign-in was turned off on an unknown device, /);
     for (const kind of ["totp_added", "totp_removed", "passkey_added", "passkey_removed", "recovery_codes", "2fa_off"]) {
       expect(usable({ notices: [{ id: 1, kind, device: "x", at: 1 }] })).toHaveLength(1);
-      expect(noticeAction({ id: 1, kind: kind as Notice["kind"], device: "", at: 1 })).toEqual({ open: "2fa", label: "Review two-step sign-in" });
+      // the passkeys are all under Account › Passkeys
+      expect(noticeAction({ id: 1, kind: kind as Notice["kind"], device: "", at: 1 })).toEqual(kind.startsWith("passkey_") ? { open: "passkeys", label: "Review passkeys" } : { open: "2fa", label: "Review two-step sign-in" });
     }
   });
   it("links to what can be done about it", () => {
     expect(noticeAction({ id: 1, kind: "sign_in", device: "", at: 1 })).toEqual({ open: "devices", label: "Review devices" });
     expect(noticeAction({ id: 2, kind: "2fa_reset", device: "", at: 1 })).toEqual({ open: "2fa", label: "Open Account" });
     expect(noticeAction({ id: 3, kind: "password_used", device: "", at: 1 })).toEqual({ open: "password", label: "Change your password" });
-    expect(noticeAction({ id: 4, kind: "passkey_unlock", device: "", at: 1 })).toEqual({ open: "signin", label: "Review sign-in passkeys" });
+    expect(noticeAction({ id: 4, kind: "passkey_unlock", device: "", at: 1 })).toEqual({ open: "passkeys", label: "Review passkeys" });
   });
   it("tells of a new recovery key made on another device", () => {
     const n = { id: 4, kind: "recovery_key" as const, device: "Pixel 8 (Android app)", at: 1_700_000_000 };

@@ -197,8 +197,10 @@ Built-in limits: 20 GB per invited user (changeable; thumbnails and previews cou
 ## Passkeys
 
 Passkeys come in two separate lists. Two-step sign-in can use passkeys instead of the authenticator app's code (the
-password stays needed). Sign-in passkeys (Account › Sign in with passkey) sign in and
-unlock without the password: each keeps its own copy of the master key, opened by the passkey's PRF secret, so they
+password stays needed). Sign-in passkeys sign in and unlock without the password; the web shows both in one list
+(Account › Passkeys, each with what it is for: signing in, the second step, or both, which stores the same passkey in
+both lists; Android: Sign in with passkey and Two-step sign-in). Each sign-in passkey keeps its own copy of the master
+key, opened by the passkey's PRF secret, so they
 need a passkey provider with PRF support (docs/CRYPTO.md, docs/THREAT_MODEL.md). An administrator's or the console's
 `reset-2fa` removes the two-step passkeys but leaves sign-in passkeys alone. Both kinds are made for the name the
 server is reached by, so:
@@ -239,7 +241,7 @@ only on the server your administrator runs.
 
 ## Admin area
 
-**Admin** (visible to administrators only) shows who is on the server and how much they use, last sign-in per person, open invites (revocable), a default storage limit for new people, per-person limits, role changes (make someone an administrator or a regular user), server status (disk, data size, signed-in devices, last backup), sharing switches, reports and an activity log. The log shows every administrator the last administrative events (invites, limit and role changes, disabling, deleting, people joining or deleting their own account) and, apart from those, the changes people made to their own sign-in: signing out a device (with that device's label) or all other or unused devices, turning two-step sign-in on or off, adding or removing an authenticator app or a passkey, making new recovery codes; each with the time and the e-mail addresses involved. None of it exposes photos, album names or file names.
+**Admin** (visible to administrators only) shows who is on the server and how much they use, last sign-in per person, open invites (revocable), a default storage limit for new people, per-person limits, role changes (make someone an administrator or a regular user), server status (data size, signed-in devices, last backup; the disk's free space is under Storage), sharing switches, reports and an activity log. The log shows every administrator the last administrative events (invites, limit and role changes, disabling, deleting, people joining or deleting their own account) and, apart from those, the changes people made to their own sign-in: signing out a device (with that device's label) or all other or unused devices, turning two-step sign-in on or off, adding or removing an authenticator app or a passkey, making new recovery codes; each with the time and the e-mail addresses involved. None of it exposes photos, album names or file names.
 
 **Sign-in with SSO** sets up single sign-on with your identity provider (OpenID Connect): issuer, client, groups,
 sign-up, optional or required, and a Test connection button; settings from the server's environment show as locked,

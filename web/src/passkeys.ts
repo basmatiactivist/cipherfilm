@@ -5,7 +5,9 @@ import { api } from "./api";
 
 type J = Record<string, any>;
 
-export interface Passkey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+/** cred_id: the credential id (base64url), from a server of 2.18 on; one passkey for both uses has the same one in both
+ *  lists. */
+export interface Passkey { id: string; cred_id?: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
 
 const fromB64u = (s: string): Uint8Array<ArrayBuffer> => {
   const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
@@ -254,7 +256,7 @@ export function handoffReturn(answer: J | null, error: string, app: HandoffApp, 
 
 // ---- sign-in passkeys (server/signinpasskeys.go): apart from those of two-step sign-in ----
 
-export interface SigninPasskey { id: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+export interface SigninPasskey { id: string; cred_id?: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
 
 export const signinList = () => api<{ passkeys: SigninPasskey[]; available: boolean; max: number }>("GET", "/api/me/signin-passkeys");
 export const signinRename = (id: string, name: string) => api("PATCH", `/api/me/signin-passkeys/${encodeURIComponent(id)}`, { name });
@@ -264,5 +266,41 @@ export const signinRemove = (id: string) => api("DELETE", `/api/me/signin-passke
 export const signinBegin = async (proof: Proof): Promise<J> => (await api<{ options: J }>("POST", "/api/me/signin-passkeys/begin", proof)).options;
 /** Step 2: the new passkey; the options of the challenge it then answers with the PRF salt. */
 export const signinCheck = (credential: J, name: string) => api<{ options: J; cred_id: string }>("POST", "/api/me/signin-passkeys/check", { credential, name });
-/** Step 3: its answer and the master key wrapped with its secret; only then is it stored. */
-export const signinAdd = (credential: J, wrapped: string) => api<{ passkey: SigninPasskey }>("PUT", "/api/me/signin-passkeys", { credential, wrapped_master_prf: wrapped });
+/** Step 3: its answer and the master key wrapped with its secret; only then is it stored. secondStep: stored as a
+ *  second step of two-step sign-in too (the same passkey, one for both); then the recovery codes come back when it is the
+ *  account's first second step. */
+export const signinAdd = (credential: J, wrapped: string, secondStep = false) =>
+  api<{ passkey: SigninPasskey; second_step?: Passkey; recovery_codes?: string[] }>("PUT", "/api/me/signin-passkeys", { credential, wrapped_master_prf: wrapped, ...(secondStep ? { second_step: true } : {}) });
+/** One of the sign-in passkeys becomes a second step too (the password and, while two-step sign-in is on, a second
+ *  step): the recovery codes when it is the account's first second step, else null. */
+export async function signinAsSecondStep(id: string, proof: Proof): Promise<string[] | null> {
+  const r = await api<{ passkey: Passkey; recovery_codes?: string[] }>("POST", `/api/me/signin-passkeys/${encodeURIComponent(id)}/second-step`, proof);
+  return r.recovery_codes ?? null;
+}
+
+// ---- one list of the account's passkeys (Account › Passkeys) ----
+
+/** A passkey as the person sees it: what it is used for, signing in (`signin`), as a second step (`step`) or both. The
+ *  server keeps the two lists apart; one passkey for both is in both, with the same credential id. Without that id (a
+ *  server before 2.18) nothing is matched, so each is shown with its one use. */
+export interface AccountPasskey { key: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number; signin?: SigninPasskey; step?: Passkey }
+
+export function mergePasskeys(signin: SigninPasskey[], steps: Passkey[]): AccountPasskey[] {
+  const byCred = new Map<string, Passkey>();
+  for (const k of steps) if (k.cred_id) byCred.set(k.cred_id, k);
+  const out: AccountPasskey[] = [];
+  const taken = new Set<string>();
+  for (const k of signin) {
+    const step = k.cred_id ? byCred.get(k.cred_id) : undefined;
+    if (step) taken.add(step.id);
+    out.push({ key: "s:" + k.id, name: k.name, rp_id: k.rp_id, here: k.here, created_at: Math.min(k.created_at, step?.created_at ?? k.created_at),
+      last_used_at: Math.max(k.last_used_at, step?.last_used_at ?? 0), signin: k, step });
+  }
+  for (const k of steps) if (!taken.has(k.id)) out.push({ key: "t:" + k.id, name: k.name, rp_id: k.rp_id, here: k.here, created_at: k.created_at, last_used_at: k.last_used_at, step: k });
+  return out.sort((a, b) => a.created_at - b.created_at || a.key.localeCompare(b.key));
+}
+
+/** What a passkey is used for, in the words of the list. */
+export function passkeyUse(k: Pick<AccountPasskey, "signin" | "step">): string {
+  return k.signin && k.step ? "Signs in, and is a second step" : k.signin ? "Signs in without the password" : "Second step after the password";
+}

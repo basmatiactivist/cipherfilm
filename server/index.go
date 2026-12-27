@@ -405,14 +405,15 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 	// modelsPerHour per account (each one is a download and an upload of the full file, which costs the server's
 	// bandwidth; one turned away as busy below doesn't count), one at a time per account, and a few at once for the
 	// whole server, so one account must not hold every place by reading slowly
-	if !a.modelReqs.take(u.ID) {
+	counted, ok := a.modelReqs.takeIn(u.ID)
+	if !ok {
 		w.Header().Set("Retry-After", "3600")
 		fail(w, 429, "too many model downloads, try again later")
 		return
 	}
 	mine, ok := a.modelBusy.take(u.ID, 1)
 	if !ok {
-		a.modelReqs.give(u.ID)
+		a.modelReqs.giveIn(u.ID, counted)
 		w.Header().Set("Retry-After", "60")
 		fail(w, 503, "busy, try again in a minute")
 		return
@@ -422,7 +423,7 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 	case modelSlots <- struct{}{}:
 		defer func() { <-modelSlots }()
 	default:
-		a.modelReqs.give(u.ID)
+		a.modelReqs.giveIn(u.ID, counted)
 		w.Header().Set("Retry-After", "60")
 		fail(w, 503, "busy, try again in a minute")
 		return

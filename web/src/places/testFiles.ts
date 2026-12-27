@@ -37,8 +37,20 @@ export function mp4(o: { mvhd?: Uint8Array; meta?: Uint8Array; metaInUdta?: bool
 export type Tags = Partial<Record<"DateTime" | "DateTimeOriginal" | "CreateDate" | "OffsetTime" | "OffsetTimeOriginal" | "OffsetTimeDigitized", string>>;
 const TAG: Record<keyof Tags, number> = { DateTime: 0x0132, DateTimeOriginal: 0x9003, CreateDate: 0x9004, OffsetTime: 0x9010, OffsetTimeOriginal: 0x9011, OffsetTimeDigitized: 0x9012 };
 
-/** A 720×1280 JPEG whose EXIF has width, height, orientation, a user comment and light source, plus `tags`. */
-export function jpeg(tags: Tags = {}): Uint8Array {
+/** A 720×1280 JPEG whose EXIF has width, height, orientation, a user comment and light source, plus `tags`; with
+ *  `gps`, a GPS block with that place; with `before`, these segments between SOI and the EXIF segment, with `after`
+ *  these after it. */
+export function jpeg(tags: Tags = {}, o: { gps?: { lat: number; lon: number }; before?: Uint8Array[]; after?: Uint8Array[] } = {}): Uint8Array {
+  const seg = exifSegment(tags, o.gps);
+  const scan = new Uint8Array([0xff, 0xda, 0, 4, 1, 2, 3, 4, 5, 0xff, 0xd9]);
+  return cat(new Uint8Array([0xff, 0xd8]), ...(o.before ?? []), seg, ...(o.after ?? []), scan);
+}
+
+/** A JPEG APP segment (marker 0xE0-0xEF) of this payload, at most 65533 bytes. */
+export const appSegment = (marker: number, payload: Uint8Array) => cat(new Uint8Array([0xff, marker, (payload.length + 2) >> 8, (payload.length + 2) & 255]), payload);
+
+/** The APP1 EXIF segment of jpeg(). */
+export function exifSegment(tags: Tags = {}, gps?: { lat: number; lon: number }): Uint8Array {
   type E = { tag: number; type: number; count: number; value: Uint8Array }; // value: the raw little-endian bytes
   const le16 = (n: number) => new Uint8Array([n & 255, n >> 8]);
   const le32 = (n: number) => new Uint8Array([n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255]);
@@ -47,11 +59,20 @@ export function jpeg(tags: Tags = {}): Uint8Array {
   const exif: E[] = [{ tag: 0x9208, type: 3, count: 1, value: cat(le16(0), le16(0)) }, { tag: 0x9286, type: 7, count: 16, value: cat(enc("ASCII\0\0\0"), enc("comment\0")) }];
   for (const [k, v] of Object.entries(tags) as [keyof Tags, string][]) (TAG[k] < 0x8000 ? ifd0 : exif).push(ascii(TAG[k], v));
   ifd0.push({ tag: 0x8769, type: 4, count: 1, value: le32(0) }); // the EXIF IFD's offset, set below
-  // lay out: header (8), IFD0, its data, EXIF IFD, its data
+  const rational3 = (v: number) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60), sec = Math.round(((a - d) * 60 - m) * 60 * 1000); return cat(le32(d), le32(1), le32(m), le32(1), le32(sec), le32(1000)); };
+  const gpsIfd: E[] = gps ? [
+    { tag: 1, type: 2, count: 2, value: cat(enc(gps.lat < 0 ? "S" : "N"), new Uint8Array([0])) },
+    { tag: 2, type: 5, count: 3, value: rational3(gps.lat) },
+    { tag: 3, type: 2, count: 2, value: cat(enc(gps.lon < 0 ? "W" : "E"), new Uint8Array([0])) },
+    { tag: 4, type: 5, count: 3, value: rational3(gps.lon) },
+  ] : [];
+  if (gps) ifd0.push({ tag: 0x8825, type: 4, count: 1, value: le32(0) }); // the GPS IFD's offset, set below
+  // lay out: header (8), IFD0, its data, EXIF IFD, its data, GPS IFD, its data
   const size = (l: E[]) => 2 + l.length * 12 + 4;
   const dataSize = (l: E[]) => l.reduce((n, e) => n + (e.value.length > 4 ? e.value.length + (e.value.length & 1) : 0), 0);
-  const ifd0At = 8, exifAt = ifd0At + size(ifd0) + dataSize(ifd0);
-  ifd0[ifd0.length - 1].value = le32(exifAt);
+  const ifd0At = 8, exifAt = ifd0At + size(ifd0) + dataSize(ifd0), gpsAt = exifAt + size(exif) + dataSize(exif);
+  ifd0.find((e) => e.tag === 0x8769)!.value = le32(exifAt);
+  if (gps) ifd0.find((e) => e.tag === 0x8825)!.value = le32(gpsAt);
   const write = (l: E[], at: number) => {
     l.sort((a, b) => a.tag - b.tag);
     const head: Uint8Array[] = [le16(l.length)], data: Uint8Array[] = [];
@@ -64,9 +85,6 @@ export function jpeg(tags: Tags = {}): Uint8Array {
     head.push(le32(0));
     return cat(...head, ...data);
   };
-  const tiff = cat(enc("II"), le16(42), le32(8), write(ifd0, ifd0At), write(exif, exifAt));
-  const app1 = cat(enc("Exif\0\0"), tiff);
-  const seg = cat(new Uint8Array([0xff, 0xe1, (app1.length + 2) >> 8, (app1.length + 2) & 255]), app1);
-  const scan = new Uint8Array([0xff, 0xda, 0, 4, 1, 2, 3, 4, 5, 0xff, 0xd9]);
-  return cat(new Uint8Array([0xff, 0xd8]), seg, scan);
+  const tiff = cat(enc("II"), le16(42), le32(8), write(ifd0, ifd0At), write(exif, exifAt), ...(gps ? [write(gpsIfd, gpsAt)] : []));
+  return appSegment(0xe1, cat(enc("Exif\0\0"), tiff));
 }

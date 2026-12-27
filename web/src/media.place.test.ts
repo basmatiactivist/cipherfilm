@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { readMeta } from "./media";
-import { jpeg } from "./places/testFiles";
-import { heifMetaReachable, imageFormat, mayHoldXmp, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
+import { appSegment, exifSegment, jpeg } from "./places/testFiles";
+import { gpsFromTags, heifMetaReachable, imageFormat, mayHoldXmp, scanFile, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
 import { origFor } from "./crypto/share";
 
 // Whether a web upload's file was read for a place (`gps_read`), which decides whether a share without places may give
@@ -59,6 +59,36 @@ describe("an XMP packet in the file", () => {
   it("a file too large to look through, or shorter than it says, counts as holding one", async () => {
     expect(await mayHoldXmp(XMP_SCAN_MAX + 1, async () => new Uint8Array(0))).toBe(true);
     expect(await mayHoldXmp(100, async () => new Uint8Array(0))).toBe(true);
+  });
+});
+
+describe("the EXIF blocks in the file", () => {
+  const reader = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+  const infe = (version: 2 | 3, type: string) => box("infe", cat(new Uint8Array([version, 0, 0, 0]), version === 2 ? new Uint8Array([0, 1]) : be32(1), new Uint8Array([0, 0]), enc(type)));
+  it("counts a JPEG's EXIF segments and a HEIF's EXIF items, wherever they are, also across pieces", async () => {
+    expect((await scanFile(jpeg().length, reader(jpeg()))).exifBlocks).toBe(1);
+    const two = jpeg({}, { after: [exifSegment({}, { lat: 47.37, lon: 8.54 })] });
+    expect((await scanFile(two.length, reader(two))).exifBlocks).toBe(2);
+    // a further image after the first one's end (a multi-picture file), with its own EXIF
+    const more = cat(jpeg(), jpeg());
+    expect((await scanFile(more.length, reader(more))).exifBlocks).toBe(2);
+    const heif = cat(ftyp(), box("meta", box("iinf", cat(infe(2, "hvc1"), infe(2, "Exif"), infe(3, "Exif")))));
+    expect((await scanFile(heif.length, reader(heif))).exifBlocks).toBe(2);
+    expect((await scanFile(png().length, reader(png()))).exifBlocks).toBe(0);
+    // every way the pieces can cut it, counted once each
+    for (const piece of [1, 2, 3, 5, 7, 11, 64]) {
+      expect((await scanFile(two.length, reader(two), piece)).exifBlocks, `pieces of ${piece}`).toBe(2);
+      expect((await scanFile(heif.length, reader(heif), piece)).exifBlocks, `pieces of ${piece}`).toBe(2);
+    }
+  });
+
+  it("the place from the GPS tags: south and west negative, nothing for a malformed one", () => {
+    expect(gpsFromTags({ GPSLatitude: [47, 22, 12], GPSLatitudeRef: "N", GPSLongitude: [8, 32, 24], GPSLongitudeRef: "E" })).toEqual({ lat: 47 + 22 / 60 + 12 / 3600, lon: 8 + 32 / 60 + 24 / 3600 });
+    expect(gpsFromTags({ GPSLatitude: [33, 52, 0], GPSLatitudeRef: "S", GPSLongitude: 151.2, GPSLongitudeRef: "W" })).toEqual({ lat: -(33 + 52 / 60), lon: -151.2 });
+    expect(gpsFromTags({ GPSLatitude: [47, 22, 12], GPSLatitudeRef: "N" })).toBeUndefined();
+    expect(gpsFromTags({ GPSLatitude: ["x"], GPSLongitude: [1] })).toBeUndefined();
+    expect(gpsFromTags({ GPSLatitude: [95], GPSLongitude: [1] })).toBeUndefined();
+    expect(gpsFromTags(undefined)).toBeUndefined();
   });
 });
 
@@ -126,6 +156,26 @@ describe("a web upload's place", () => {
     }
     // a JPEG named .webp is still a JPEG: what the bytes say counts
     expect((await readMeta(file(jpeg(), "a.webp", "image/webp"))).gps_read).toBe(true);
+  });
+
+  it("a JPEG's place is read, also when its EXIF comes after large segments (past exifr's first chunk)", async () => {
+    const zurich = { lat: 47.37, lon: 8.54 };
+    for (const before of [[], [appSegment(0xe2, new Uint8Array(30000)), appSegment(0xe2, new Uint8Array(30000)), appSegment(0xe2, new Uint8Array(30000))]]) {
+      const m = await readMeta(file(jpeg({ DateTimeOriginal: "2024:05:01 14:03:09" }, { gps: zurich, before }), "a.jpg", "image/jpeg"));
+      expect(m.gps?.lat).toBeCloseTo(zurich.lat, 4);
+      expect(m.gps?.lon).toBeCloseTo(zurich.lon, 4);
+      expect(origFor(m, false, "image")).toBe(0);
+      expect(m.capture_ts).toBe(Date.UTC(2024, 4, 1, 14, 3, 9) + new Date(2024, 4, 1, 14, 3, 9).getTimezoneOffset() * 60_000);
+    }
+  });
+
+  it("a JPEG with more than one EXIF block (a place in a later one isn't read): not noted as read", async () => {
+    for (const j of [jpeg({}, { after: [exifSegment({}, { lat: 47.37, lon: 8.54 })] }), cat(jpeg(), jpeg({}, { gps: { lat: 47.37, lon: 8.54 } }))]) {
+      const m = await readMeta(file(j, "a.jpg", "image/jpeg"));
+      expect(m.gps).toBeUndefined();
+      expect(m.gps_read).toBeUndefined();
+      expect(origFor(m, false, "image")).toBe(0);
+    }
   });
 
   it("a HEIC whose box walk would never end is not given to exifr: the upload goes on, without EXIF and not noted as read", async () => {

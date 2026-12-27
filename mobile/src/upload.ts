@@ -261,9 +261,9 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       gpsRead = g !== undefined;
     }
     // a photo: Android's EXIF reader opened it (exif is there), its bytes are a format whose place that reader finds
-    // (@places/fileLocation) and hold no XMP packet (a place there it doesn't read); without that a share without
-    // places gives members only its preview
-    if (kind === "image" && info.exif && !xmp.found) {
+    // (@places/fileLocation) and hold no XMP packet (a place there it doesn't read) and at most one EXIF block (it
+    // reads only the main image's); without that a share without places gives members only its preview
+    if (kind === "image" && info.exif && !xmp.found && xmp.exifBlocks <= 1) {
       const head = await bounded(N.readRange(f.uri, 0, Math.min(HEAD_BYTES, f.size)), READ_MS).catch(() => null);
       gpsRead = !!head && ANDROID_READS.has(imageFormat(head));
     }

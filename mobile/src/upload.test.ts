@@ -116,6 +116,14 @@ describe("whether a photo's file was read for a place (gps_read)", () => {
     expect((await read(new Uint8Array([...jpg, ...new TextEncoder().encode("http://ns.adobe.com/")]), { exif: {} })).gps_read).toBe(true); // not XMP's namespace
   });
 
+  it("not for a file with more than one EXIF block (a second segment, a further image's): the reader reads one", async () => {
+    const exif = [0xff, 0xe1, 0, 10, ...new TextEncoder().encode("Exif\0\0"), 0, 0];
+    const one = new Uint8Array([0xff, 0xd8, ...exif, 0xff, 0xd9]);
+    expect((await read(one, { exif: {} })).gps_read).toBe(true);
+    expect((await read(new Uint8Array([0xff, 0xd8, ...exif, ...exif, 0xff, 0xd9]), { exif: {} })).gps_read).toBeUndefined();
+    expect((await read(new Uint8Array([...one, ...one]), { exif: {} })).gps_read).toBeUndefined();
+  });
+
   it("not when the reader didn't open it, nor for a format whose place it may miss (PNG): shared without places, no original", async () => {
     expect((await read(jpg, {})).gps_read).toBeUndefined();
     expect((await read(pngFile, { exif: {} })).gps_read).toBeUndefined();

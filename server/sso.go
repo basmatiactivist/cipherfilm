@@ -478,6 +478,7 @@ type ssoResult struct {
 	admin             *bool // in the admin groups; nil when none are set
 	app, appChallenge string
 	claimed           bool   // its code was exchanged for a token (ssoClaim)
+	conf              string // the settings it was decided under (ssoConfKey): used only while they are in force
 	source            string // whose callback made it (challengeSource): its share of the store is capped
 	expires           time.Time
 }
@@ -547,6 +548,13 @@ func putHeld[T ssoHeld](m map[string]T, k string, v T, max, perSource, perSubjec
 	}
 	m[k] = v
 	return true
+}
+
+// ssoConfKey sums up the settings an SSO result is decided under (who may sign in, who is an administrator, whether
+// sign-up is open): a result made under other settings is not used (ssoBeforeSession, ssoSignup).
+func ssoConfKey(c *ssoConfig) string {
+	b, _ := json.Marshal([]any{c.Issuer, c.ClientID, c.GroupsClaim, c.AllowedGroups, c.AdminGroups, c.Signup, c.Mode, c.SecondStep})
+	return sha256hex(string(b))
 }
 
 type ssoIntent struct {
@@ -1010,7 +1018,7 @@ func (a *App) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res := &ssoResult{issuer: id.issuer, subject: id.subject, app: f.app, appChallenge: f.appChallenge,
-		source: challengeSource(ip), expires: a.now().Add(ssoResultTTL)}
+		conf: ssoConfKey(c), source: challengeSource(ip), expires: a.now().Add(ssoResultTTL)}
 	if len(c.AdminGroups) > 0 {
 		in := anyIn(id.groups, c.AdminGroups)
 		res.admin = &in
@@ -1170,11 +1178,21 @@ func (a *App) ssoTake(token string, u *user) *ssoResult {
 
 // ssoBeforeSession runs right before an SSO sign-in's session starts (the password, and the second step where it was
 // asked for, were right): a link by e-mail is made now. False (and answered) when it can't be.
+//
+// The result was decided at the callback (the groups, the link it signs in by): it is used only while the settings it
+// was decided under are still in force and, for a sign-in, the account is still linked to that IdP account. So an
+// administrator who narrows the allowed or admin groups, or removes the link, also ends the round trips under way.
 func (a *App) ssoBeforeSession(w http.ResponseWriter, u *user, res *ssoResult) bool {
 	c, _ := a.ssoActive()
-	if c == nil || c.Issuer != res.issuer {
+	if c == nil || c.Issuer != res.issuer || ssoConfKey(c) != res.conf {
 		writeJSON(w, 401, map[string]string{"error": "single sign-on was turned off or changed meanwhile", "code": "sso_expired"})
 		return false
+	}
+	if res.kind == "signin" {
+		if iss, sub, _ := a.ssoLinkOf(u.ID); iss != res.issuer || sub != res.subject {
+			writeJSON(w, 401, map[string]string{"error": "single sign-on was turned off or changed meanwhile", "code": "sso_expired"})
+			return false
+		}
 	}
 	if res.kind != "link" {
 		return true
@@ -1243,7 +1261,7 @@ func (a *App) ssoSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	res := a.ssoState.takeResult(sha256hex(req.Token), a.now(), func(x *ssoResult) bool { return x.claimed && x.kind == "signup" })
 	c, _ := a.ssoActive()
-	if res == nil || c == nil || !c.Signup || c.Issuer != res.issuer {
+	if res == nil || c == nil || !c.Signup || c.Issuer != res.issuer || ssoConfKey(c) != res.conf {
 		a.loginIP.fail(ip)
 		writeJSON(w, 401, map[string]string{"error": "this single sign-on expired; start again", "code": "sso_expired"})
 		return

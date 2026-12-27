@@ -199,6 +199,7 @@ export const deSharing: Record<string, string> = {
   "Add to shared album": "Zu geteiltem Album hinzufügen",
   "Yours": "Ihres",
   "No shared albums you can add to yet.": "Noch keine geteilten Alben, zu denen Sie hinzufügen können.",
+  "It's in “{name}” already.": "Es ist schon in „{name}“.",
   "Share one of your albums": "Eines Ihrer Alben teilen",
   "The album and everything in it is shared. You invite people next.": "Das Album wird mit allem darin geteilt. Danach laden Sie Leute ein.",
   // Verify encryption (app/verify.tsx, VerifyButton.tsx)

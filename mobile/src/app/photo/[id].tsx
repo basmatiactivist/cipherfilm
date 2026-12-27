@@ -23,6 +23,7 @@ import { AlbumPicker } from "../../Gallery";
 import { LinkDialog } from "../../LinkDialog";
 import { ShareAddDialog } from "../../ShareAddDialog";
 import { SharedAlbumPicker, ShareChoices, type ShareChoice } from "../../ShareFromViewer";
+import { holdsAlready } from "../../shareTargets";
 import { sharingAllowed } from "../../sigkey";
 import type { Share } from "../../shares";
 import { Icon, type IconName } from "../../icons";
@@ -170,7 +171,7 @@ export default function Viewer() {
   const [shareMenu, setShareMenu] = useState(false);
   const [sharePicker, setSharePicker] = useState(false);
   const [linkFor, setLinkFor] = useState<Item[] | null>(null);
-  const [toShare, setToShare] = useState<{ share: Share; items: Item[] } | null>(null);
+  const [toShare, setToShare] = useState<{ share: Share; items: Item[]; inShare?: Set<string> } | null>(null);
   const sharing = !inShared && !inLocked && !!current && !current.broken && sharingAllowed(me);
   const pickShare = (c: ShareChoice) => {
     setShareMenu(false);
@@ -182,7 +183,10 @@ export default function Viewer() {
     setSharePicker(false);
     // the owner's own album holds it too (as Add to album does for a shared album)
     if (sh.state === "owner") { await addToAlbum(sh.id, [current.id]); refreshAlbums(); }
-    setToShare({ share: sh, items: [current] });
+    // already in the shared album: nothing to add (it was sent again and reported as added)
+    const inside = shareItemsNow(sh.id) ?? await refreshShareItems(sh.id).catch(() => null);
+    if (holdsAlready(inside, current.id)) return t("It's in “{name}” already.", { name: sh.name });
+    setToShare({ share: sh, items: [current], inShare: new Set((inside ?? []).map((i) => i.id)) });
   });
   // one's own album, not shared yet: the photo goes in, then the album's People screen shares it (the existing flow)
   const shareOwnAlbum = (a: Album) => run(t("Adding to the album"), async () => {
@@ -352,7 +356,7 @@ export default function Viewer() {
         <ShareChoices visible={shareMenu} sharing={sharing} onDismiss={() => setShareMenu(false)} onPick={pickShare} />
         <SharedAlbumPicker visible={sharePicker} onDismiss={() => setSharePicker(false)} onShare={intoShared} onAlbum={shareOwnAlbum} />
         <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => setLinkFor(null)} onNote={(m) => setNote({ text: m })} />
-        <ShareAddDialog visible={!!toShare} share={toShare?.share ?? null} items={toShare?.items ?? []} onDismiss={() => setToShare(null)}
+        <ShareAddDialog visible={!!toShare} share={toShare?.share ?? null} items={toShare?.items ?? []} inShare={toShare?.inShare} onDismiss={() => setToShare(null)}
           onDone={(m) => { setToShare(null); setNote({ text: m }); }} />
         <Dialog visible={askDelete} onDismiss={() => setAskDelete(false)}>
           <Dialog.Title>{t("Delete this item forever?")}</Dialog.Title>

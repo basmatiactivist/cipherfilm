@@ -27,12 +27,17 @@ export function ContextMenu(p: { x: number; y: number; title?: string; items: Me
     document.addEventListener("pointerdown", away, true);
     window.addEventListener("blur", close);
     window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
+    // Closes when the person scrolls, not when the page moves by itself (a thumbnail or the memories row loading
+    // shifts the layout, and the browser's scroll anchoring then fires a scroll event of its own).
+    const scrolled = (e: Event) => { if (!ref.current?.contains(e.target as Node)) p.onClose(); };
+    window.addEventListener("wheel", scrolled, { capture: true, passive: true });
+    window.addEventListener("touchmove", scrolled, { capture: true, passive: true });
     return () => {
       document.removeEventListener("pointerdown", away, true);
       window.removeEventListener("blur", close);
       window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("wheel", scrolled, true);
+      window.removeEventListener("touchmove", scrolled, true);
     };
   }, []);
 

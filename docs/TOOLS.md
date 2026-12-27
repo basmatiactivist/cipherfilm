@@ -134,9 +134,13 @@ of its own under `Shared/`: `Shared/<album name>/`, a shared library as `Shared/
 copy to read: the tool never adds, removes or changes anything in a share.
 
 - A share is exported only when it checks out as the apps check it (docs/SHARING.md §2.7): the owner's identity
-  statement and signed roster verify, the roster names you with your own key, and the owner's key is the one this
-  export folder saw first (trust on first use, kept in `.cipherfilm-export/shared.json`; a changed key is refused and
-  reported, as the apps ask you to Verify encryption again). Every photo must open under the share's key.
+  statement and signed roster verify, the roster names you with your own key, and the owner's key is the one your
+  account pinned (its encrypted contacts list, §2.6, which your apps keep: an owner you never accepted a share from
+  in an app is refused, and so is a key other than the pinned one or one removed since; a changed key is reported, as
+  the apps ask you to Verify encryption again). The roster is never older than the newest your apps or this export
+  folder saw. A contacts list that doesn't open, is older than one this folder saw, or is missing (an account with
+  shares always has one) stops the shared export. This folder also keeps its own copy of the owners' keys and the
+  rosters' numbers in `.cipherfilm-export/shared.json`, as a further check. Every photo must open under the share's key.
 - Originals where the share hands them out; where it doesn't (a photo with a place shared without places, a video
   shared as a still), the preview, as `<name>.jpg`. Dates and places are the share's copy of the details, never more.
 - Your own photos in a share are skipped: they are in `Library/` already.

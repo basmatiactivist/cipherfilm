@@ -333,6 +333,9 @@ type contact struct {
 type contactsDoc struct {
 	V int64              `json:"v"`
 	C map[string]contact `json:"c"`
+	// the highest roster seq seen per share id, and the removed pins (user id -> key -> when), both optional
+	R map[string]uint64           `json:"r,omitempty"`
+	D map[string]map[string]int64 `json:"d,omitempty"`
 }
 
 // decryptContacts opens the account's contacts document; one older than seenV is refused (rollback).

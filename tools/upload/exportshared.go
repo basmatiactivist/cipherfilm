@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -81,9 +82,10 @@ type sharedPin struct {
 }
 
 type sharedState struct {
-	Pins map[string]sharedPin `json:"pins"` // owner user id → the key first seen
-	Seq  map[string]uint64    `json:"seq"`  // share id → highest roster seq accepted
-	Dirs map[string]string    `json:"dirs"` // share id → its folder, relative to --out
+	Pins      map[string]sharedPin `json:"pins"`                 // owner user id → the key first seen
+	Seq       map[string]uint64    `json:"seq"`                  // share id → highest roster seq accepted
+	Dirs      map[string]string    `json:"dirs"`                 // share id → its folder, relative to --out
+	ContactsV int64                `json:"contacts_v,omitempty"` // the highest version of the account's contacts seen
 }
 
 var errSharedState = errors.New("the export's notes on shared albums (" + privDirName + "/" + sharedStateName +
@@ -191,6 +193,56 @@ func (s *sharedState) checkOwnerPin(userID, email string, sigPubkey []byte, now 
 	return nil
 }
 
+// loadContacts opens the account's contacts document. One that doesn't open, or is older than one this export folder
+// saw, stops the shared export (as the apps stop sharing). A missing one is nil: then no joined share is trusted
+// (an account that accepted a share always has one, the apps write it first), so a server that withholds it gets no
+// fresh first use here either.
+func (x *exporter) loadContacts(ctx context.Context, master []byte, selfID string, st *sharedState) (*contactsDoc, error) {
+	var blob struct {
+		DataEnc string `json:"data_enc"`
+	}
+	err := x.c.do(ctx, "GET", "/api/me/blobs/contacts", nil, &blob)
+	var he *httpError
+	if errors.As(err, &he) && he.Status == http.StatusNotFound {
+		if st.ContactsV > 0 {
+			return nil, errors.New("the account's list of pinned keys (its contacts) is missing, though this export folder saw it before; nothing shared is exported")
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	raw, err := b64.DecodeString(blob.DataEnc)
+	if err != nil || len(raw) > 64<<20 {
+		return nil, errors.New("the account's list of pinned keys (its contacts) doesn't open; nothing shared is exported")
+	}
+	d, err := decryptContacts(raw, master, selfID, st.ContactsV)
+	if err != nil {
+		return nil, fmt.Errorf("the account's list of pinned keys (its contacts) doesn't open (%v); nothing shared is exported", err)
+	}
+	st.ContactsV = max(st.ContactsV, d.V)
+	return d, nil
+}
+
+// checkContactPin: the owner is pinned in the account's contacts, with this key, and the key wasn't removed since.
+func checkContactPin(contacts *contactsDoc, userID string, sigPubkey []byte) error {
+	if contacts == nil {
+		return errors.New("the account's list of pinned keys (its contacts) is missing; open your shared albums in the app once")
+	}
+	k := b64.EncodeToString(sigPubkey)
+	c, ok := contacts.C[userID]
+	if !ok {
+		if _, removed := contacts.D[userID][k]; removed {
+			return errors.New(errKeyChanged)
+		}
+		return errors.New("not among the people your account pinned; open the shared album in the app first")
+	}
+	if c.K != k {
+		return errors.New(errKeyChanged)
+	}
+	return nil
+}
+
 // ownSigPubkey computes the account's signing key from its master key (docs/SHARING.md section 2.2): a device never
 // takes its own key from the server.
 func ownSigPubkey(master []byte) ([]byte, error) {
@@ -272,6 +324,17 @@ func (x *exporter) exportShared(ctx context.Context, parallel int, master []byte
 	}
 
 	fmt.Fprintln(x.log, "Reading what is shared with you…")
+	// the account's own pins (its contacts document, docs/SHARING.md section 2.6): the keys of the people it shares with,
+	// as the apps pinned and verified them, and the newest roster seen per share
+	contacts, err := x.loadContacts(ctx, master, selfID, st)
+	if err != nil {
+		if errors.Is(err, errSignIn) {
+			res.fatal = err
+		} else {
+			fail("shared albums", err.Error())
+		}
+		return res
+	}
 	var list struct {
 		Shares []shareEntry `json:"shares"`
 	}
@@ -313,7 +376,7 @@ func (x *exporter) exportShared(ctx context.Context, parallel int, master []byte
 			continue
 		}
 		seenShare[e.ID] = true
-		s, err := openShare(e, st, selfID, selfFP, xk, time.Now())
+		s, err := openShare(e, st, contacts, selfID, selfFP, xk, time.Now())
 		// a new pin and the roster's seq are kept at once, so a later run compares with them
 		if serr := st.save(x.priv); serr != nil {
 			if s != nil {
@@ -482,7 +545,7 @@ func (x *exporter) exportShared(ctx context.Context, parallel int, master []byte
 }
 
 // openShare checks a share as a member's device does (docs/SHARING.md section 2.7) and opens its key.
-func openShare(e shareEntry, st *sharedState, selfID string, selfFP []byte, xk *xwingKey, now time.Time) (*openedShare, error) {
+func openShare(e shareEntry, st *sharedState, contacts *contactsDoc, selfID string, selfFP []byte, xk *xwingKey, now time.Time) (*openedShare, error) {
 	if e.Epoch < 1 || e.Epoch > maxEpoch {
 		return nil, errors.New("unexpected epoch")
 	}
@@ -506,12 +569,19 @@ func openShare(e shareEntry, st *sharedState, selfID string, selfFP []byte, xk *
 	if err != nil || !verifySig(sigPK, sigLabelID, p, idSig) {
 		return nil, errors.New("the owner's identity statement doesn't verify")
 	}
+	// the account's pin: an app pinned the owner when it accepted the share (an owner the account never pinned is not
+	// one it accepted a share from), and a key other than the pinned one, or one removed since, is a changed key
+	if err := checkContactPin(contacts, o.UserID, sigPK); err != nil {
+		return nil, fmt.Errorf("owner %s: %w", normEmail(o.Email), err)
+	}
 	if err := st.checkOwnerPin(o.UserID, o.Email, sigPK, now); err != nil {
 		return nil, fmt.Errorf("owner %s: %w", normEmail(o.Email), err)
 	}
-	// 2. the roster, signed with the pinned key, not older than seen, naming this account with its key and grant
+	// 2. the roster, signed with the pinned key, not older than seen (here or by the account's apps), naming this
+	// account with its key and grant
 	roster, sig, grant, nameEnc := dec(e.Roster), dec(e.RosterSig), dec(e.Key), dec(e.NameEnc)
-	r, _, err := checkShareRoster(roster, sig, sigPK, e.ID, o.UserID, epoch, st.Seq[e.ID], selfID, selfFP, grant, nameEnc)
+	floor := max(st.Seq[e.ID], contacts.R[e.ID])
+	r, _, err := checkShareRoster(roster, sig, sigPK, e.ID, o.UserID, epoch, floor, selfID, selfFP, grant, nameEnc)
 	if err != nil {
 		return nil, fmt.Errorf("its signed list of members doesn't check out: %v", err)
 	}
@@ -519,8 +589,8 @@ func openShare(e shareEntry, st *sharedState, selfID string, selfFP []byte, xk *
 	if r.Kind != want {
 		return nil, errors.New("its signed list of members is for another kind of share")
 	}
-	if r.Seq > st.Seq[e.ID] {
-		st.Seq[e.ID] = r.Seq
+	if r.Seq > st.Seq[e.ID] || floor > st.Seq[e.ID] {
+		st.Seq[e.ID] = max(r.Seq, floor)
 	}
 	// 3. the grant: for this account, this share and this epoch
 	k, err := openGrant(grant, xk, e.ID, selfID, epoch)

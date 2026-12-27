@@ -129,6 +129,23 @@ type sharedFixture struct {
 	shares  []*fakeShare
 	gets    int // segment and preview downloads of shared photos
 	listed  int // GET /api/shares
+	// the account's contacts document (docs/SHARING.md section 2.6), as its apps keep it: an owner is pinned when a
+	// share of theirs is added (as an app pins at accepting); noContacts: none (404), contactsBlob: this instead
+	pins         map[string]contact
+	removed      map[string]map[string]int64
+	seqs         map[string]uint64
+	contactsV    int64
+	noContacts   bool
+	contactsBlob string
+}
+
+func (f *sharedFixture) contactsDoc() string {
+	if f.contactsBlob != "" {
+		return f.contactsBlob
+	}
+	d := contactsDoc{V: f.contactsV, C: f.pins, R: f.seqs, D: f.removed}
+	js, _ := json.Marshal(d)
+	return b64.EncodeToString(seal(pad(js, 1024), kdfDerive(f.e.fake.master, "CONTACTS", 0), "blob/contacts", f.e.fake.userID))
 }
 
 func newSharedFixture(t *testing.T) *sharedFixture {
@@ -140,7 +157,7 @@ func newSharedFixture(t *testing.T) *sharedFixture {
 	}
 	fp, _ := sigFingerprint(pk)
 	xk, _ := newXWingKey(kemSeed(e.fake.master))
-	f := &sharedFixture{t: t, e: e, selfFP: fp, selfKEM: xk.publicKey()}
+	f := &sharedFixture{t: t, e: e, selfFP: fp, selfKEM: xk.publicKey(), pins: map[string]contact{}, contactsV: 1}
 	e.fake.extra = f.serve
 	return f
 }
@@ -148,6 +165,10 @@ func newSharedFixture(t *testing.T) *sharedFixture {
 func (f *sharedFixture) share(o *testOwner, kind, state, name string) *fakeShare {
 	s := &fakeShare{id: hex.EncodeToString(randBytes(16)), kind: kind, state: state, owner: o, epoch: 1, seq: 1, ks: randBytes(32), name: name}
 	f.shares = append(f.shares, s)
+	if _, ok := f.pins[o.id]; !ok {
+		f.pins[o.id] = contact{E: o.email, K: b64.EncodeToString(o.sigPK), At: 1}
+		f.contactsV++
+	}
 	f.sign(s)
 	return s
 }
@@ -220,6 +241,14 @@ func (f *sharedFixture) serve(w http.ResponseWriter, r *http.Request) bool {
 		json.NewEncoder(w).Encode(v)
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if r.Method == "GET" && r.URL.Path == "/api/me/blobs/contacts" {
+		if f.noContacts {
+			reply(404, map[string]string{"error": "not found"})
+		} else {
+			reply(200, map[string]any{"data_enc": f.contactsDoc(), "version": f.contactsV})
+		}
+		return true
+	}
 	if r.Method != "GET" || len(parts) < 2 || parts[1] != "shares" {
 		return false
 	}
@@ -543,6 +572,62 @@ func TestExportSharedRefusesWhatDoesNotCheckOut(t *testing.T) {
 		f.photo(p, "b.jpg", randBytes(10), d1, true)
 		p.kind = "album" // what the list says; the signed roster says partner
 		refusedRun(t, f, "another kind of share", "anna@example.org library")
+	})
+	t.Run("a new export folder: the account's pins count, not a fresh first use", func(t *testing.T) {
+		f, o, s := newOne(t)
+		evil := newTestOwner(t, o.id, o.email) // the server swaps the owner's keys before the folder's first run
+		s.owner = evil
+		f.sign(s)
+		refusedRun(t, f, "the sharing key changed; verify encryption in the app", "Trip")
+	})
+	t.Run("an owner the account never pinned", func(t *testing.T) {
+		f, o, _ := newOne(t)
+		delete(f.pins, o.id)
+		refusedRun(t, f, "not among the people your account pinned", "Trip")
+	})
+	t.Run("a removed key", func(t *testing.T) {
+		f, o, _ := newOne(t)
+		f.removed = map[string]map[string]int64{o.id: {f.pins[o.id].K: 5}}
+		delete(f.pins, o.id)
+		refusedRun(t, f, "the sharing key changed", "Trip")
+	})
+	t.Run("the account's contacts withheld", func(t *testing.T) {
+		f, _, _ := newOne(t)
+		f.noContacts = true
+		refusedRun(t, f, "list of pinned keys (its contacts) is missing", "Trip")
+		// once seen, withholding it stops the shared export altogether
+		f.noContacts = false
+		if code, _ := f.run(); code != 0 {
+			t.Fatal("with contacts")
+		}
+		f.noContacts = true
+		code, log := f.run()
+		if code != 1 || !strings.Contains(log, "though this export folder saw it before") {
+			t.Fatalf("%d %s", code, log)
+		}
+	})
+	t.Run("the account's contacts rolled back or unreadable", func(t *testing.T) {
+		f, _, _ := newOne(t)
+		f.contactsV = 7
+		if code, _ := f.run(); code != 0 {
+			t.Fatal("first run")
+		}
+		f.contactsV = 3
+		code, log := f.run()
+		if code != 1 || !strings.Contains(log, "rolled back") {
+			t.Fatalf("rollback: %d %s", code, log)
+		}
+		f.contactsV = 7
+		f.contactsBlob = b64.EncodeToString(randBytes(200))
+		code, log = f.run()
+		if code != 1 || !strings.Contains(log, "doesn't open") {
+			t.Fatalf("unreadable: %d %s", code, log)
+		}
+	})
+	t.Run("a roster older than the account's apps saw", func(t *testing.T) {
+		f, _, s := newOne(t)
+		f.seqs = map[string]uint64{s.id: 3}
+		refusedRun(t, f, "roster rolled back (seq 1, seen 3)", "Trip")
 	})
 	t.Run("unreadable pins", func(t *testing.T) {
 		f, _, _ := newOne(t)

@@ -5,8 +5,8 @@ import { Button, Portal, Text } from "react-native-paper";
 import type { PairLink } from "@crypto/pair";
 import { codeGroups } from "@crypto/pair";
 import { Column, Dialog, Lead, Problem, Screen, Title, useAppTheme } from "../ui";
-import { declineBiometric, enableBiometric, offerBiometric, pairIO, signInPaired, useSession } from "../session";
-import { hostOfOrigin, join, onAddress, PairFailed, readCode, takeAddress, type Joined } from "../pair";
+import { declineBiometric, enableBiometric, offerBiometric, pairIO, pairReplaces, signInPaired, useSession } from "../session";
+import { hostOfOrigin, join, onAddress, PairFailed, readCode, takeAddress, type Joined, type Offered } from "../pair";
 import { QrScanner } from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { Loading } from "../Loader";
@@ -14,8 +14,9 @@ import { radius, space, text } from "../tokens";
 import { t } from "../i18n";
 
 // Scan code from the web (pair.ts): the camera reads the QR code from Account › Connect a phone, the person confirms the
-// server, both screens show the same code, and once it is allowed on the web this phone is signed in and unlocked,
-// as after a sign-in with the password.
+// server, both screens show the same code, and once it is allowed on the web the phone asks "Sign in as <e-mail> on
+// <host>?" with the account the web sealed for; only then is this phone signed in and unlocked, as after a sign-in with
+// the password.
 
 type Step =
   | { at: "camera" }
@@ -23,6 +24,7 @@ type Step =
   | { at: "confirm"; link: PairLink }
   | { at: "joining"; link: PairLink }
   | { at: "waiting"; link: PairLink; joined: Joined }
+  | { at: "account"; link: PairLink; email: string; replaces: boolean }
   | { at: "signing" }
   | { at: "failed"; message: string }
   | { at: "signedIn" };
@@ -34,9 +36,12 @@ export default function PairScreen() {
   const [notCode, setNotCode] = useState(false);
   const [offerBio, setOfferBio] = useState(false);
   const joinedRef = useRef<Joined | null>(null);
+  // the answer to "Sign in as ...?" while it is asked (no answer when the screen goes: no)
+  const answerRef = useRef<((yes: boolean) => void) | null>(null);
+  const answer = (yes: boolean) => { const f = answerRef.current; answerRef.current = null; f?.(yes); };
   const reading = useRef(false);
-  // leaving the screen while it waits: the one-time key goes
-  useEffect(() => () => joinedRef.current?.cancel(), []);
+  // leaving the screen while it waits or asks: the one-time key goes, nothing is claimed
+  useEffect(() => () => { answer(false); joinedRef.current?.cancel(); }, []);
 
   // opened by the phone's camera app with the code's address, also while this screen already shows: straight to the
   // question, unless a connection is under way (then the address is dropped: its secret isn't kept)
@@ -81,7 +86,15 @@ export default function PairScreen() {
       const joined = await join(link, pairIO(link.origin));
       joinedRef.current = joined;
       setStep({ at: "waiting", link, joined });
-      const { me, masterKey } = await joined.finish();
+      // the account the web sealed for, before anything is claimed: a code from someone else's screen names theirs
+      const ask = async (who: Offered) => {
+        const replaces = await pairReplaces(link.origin, who.userId).catch(() => false);
+        return new Promise<boolean>((resolve) => {
+          answerRef.current = resolve;
+          setStep({ at: "account", link, email: who.email, replaces });
+        });
+      };
+      const { me, masterKey } = await joined.finish(ask);
       setStep({ at: "signing" });
       await signInPaired(link.origin, me, masterKey);
       joinedRef.current = null;
@@ -94,8 +107,8 @@ export default function PairScreen() {
     }
   };
 
-  const again = () => { joinedRef.current?.cancel(); joinedRef.current = null; setNotCode(false); setStep({ at: "camera" }); };
-  const leave = () => { joinedRef.current?.cancel(); joinedRef.current = null; router.canGoBack() ? router.back() : router.replace("/"); };
+  const again = () => { answer(false); joinedRef.current?.cancel(); joinedRef.current = null; setNotCode(false); setStep({ at: "camera" }); };
+  const leave = () => { answer(false); joinedRef.current?.cancel(); joinedRef.current = null; router.canGoBack() ? router.back() : router.replace("/"); };
   // this screen was opened on top of the sign-in or address screen: the whole stack goes, or Back would show that
   // screen again while the library is open
   const fresh = (to: "/library" | "/") => { if (router.canDismiss()) router.dismissAll(); router.replace(to); };
@@ -164,6 +177,15 @@ export default function PairScreen() {
               accessibilityLabel={t("Code {digits}", { digits: step.joined.code.split("").join(" ") })}>{codeGroups(step.joined.code)}</Text>
             <Loading inline label={t("Waiting for the web…")} />
             <Button mode="text" onPress={again} style={{ marginTop: 16 }}>{t("Cancel")}</Button>
+          </>
+        )}
+        {step.at === "account" && (
+          <>
+            <Title>{t("Sign in as {email} on {host}?", { email: step.email, host: hostOfOrigin(step.link.origin) })}</Title>
+            <Lead>{t("This is the account that showed the code. If it isn't yours, cancel: this phone would back up to it.")}</Lead>
+            {step.replaces ? <Lead>{t("This phone was used with another account or server. What it kept for that one is deleted from this phone.")}</Lead> : null}
+            <Button mode="contained" onPress={() => { setStep({ at: "signing" }); answer(true); }} contentStyle={{ height: 48 }}>{t("Sign in")}</Button>
+            <Button mode="text" onPress={() => answer(false)} style={{ marginTop: 8 }}>{t("Cancel")}</Button>
           </>
         )}
         {(step.at === "signing" || step.at === "signedIn") && <Loading label={t("Unlocking…")} />}

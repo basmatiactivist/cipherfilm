@@ -3,6 +3,7 @@ import { mem } from "./state";
 import { getSodium, b64, unb64 } from "./crypto/sodium";
 import { Sha256 } from "./crypto/sha256";
 import { KEM_PK_LEN } from "./crypto/sealed";
+import { normEmail } from "./crypto/account";
 import { joinMacOk, pairCode, pairLink, sealHandover, PAIR_CLAIM_LEN } from "./crypto/pair";
 import type { Proof } from "./passkeys";
 
@@ -74,7 +75,7 @@ export async function check(shown: Shown): Promise<Polled> {
   return { state: "asking", phone: { name, code: pairCode(s, shown.secret, shown.id, pk), pk, expiresAt: v.expires_at } };
 }
 
-/** Allow: the master key, a fresh claim and the user id sealed to the phone's key, bound to the secret; the server
+/** Allow: the master key, a fresh claim, the user id and the e-mail sealed to the phone's key, bound to the secret; the server
  *  gets the box and the claim's SHA-256, with the password proof and the second step. */
 export async function allow(shown: Shown, phone: Asking, proof: Proof): Promise<void> {
   const s = await getSodium();
@@ -84,7 +85,7 @@ export async function allow(shown: Shown, phone: Asking, proof: Proof): Promise<
   const master = new Uint8Array(mem.masterKey);
   const claim = s.randombytes_buf(PAIR_CLAIM_LEN);
   try {
-    const box = sealHandover(s, shown.secret, shown.id, phone.pk, { masterKey: master, claim, userId: me.user.id });
+    const box = sealHandover(s, shown.secret, shown.id, phone.pk, { masterKey: master, claim, userId: me.user.id, email: normEmail(me.user.email) });
     await api("POST", `/api/pair/${shown.id}/approve`, { ...proof, box: b64(s, box), claim_hash: b64(s, new Sha256().update(claim).digest()) });
   } finally {
     s.memzero(master);

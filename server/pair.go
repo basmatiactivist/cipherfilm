@@ -32,8 +32,9 @@ const (
 	pairMax     = 10000 // open pairings on the server at once
 	pairMacLen  = 32
 	pairClaim   = 32
-	// the sealed hand-over: version 3 sealed format (1161 bytes) around u8 version, master key, claim, user id
-	pairBoxLen = 1 + 1120 + 24 + 16 + 1 + 32 + pairClaim + 16
+	// the sealed hand-over: version 3 sealed format (1161 bytes) around u8 version, master key, claim, user id, and the
+	// account's e-mail (u8 length, up to 254 bytes, zero-padded: web/src/crypto/pair.ts)
+	pairBoxLen = 1 + 1120 + 24 + 16 + 1 + 32 + pairClaim + 16 + 1 + 254
 
 	pairStartsPerSession = 10  // QR codes per session per 15 minutes
 	pairJoinsPerSource   = 30  // join requests per source per 15 minutes

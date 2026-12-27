@@ -69,20 +69,24 @@ describe("the hand-over", () => {
   test("opens on the phone with its key and the pairing's secret, and only there", () => {
     const secret = s.randombytes_buf(32);
     const phone = handoffKeyPair(s);
-    const h = { masterKey: s.randombytes_buf(32), claim: s.randombytes_buf(32), userId: USER };
+    const h = { masterKey: s.randombytes_buf(32), claim: s.randombytes_buf(32), userId: USER, email: "anna@example.org" };
     const box = sealHandover(s, secret, ID, phone.pk, h);
     expect(box.length).toBe(PAIR_BOX_LEN);
-    expect(box.length).toBe(1242);
+    expect(box.length).toBe(1497);
+    // every e-mail gives the same size
+    expect(sealHandover(s, secret, ID, phone.pk, { ...h, email: "a@b" + "c".repeat(250) }).length).toBe(1497);
     const got = openHandover(s, secret, ID, phone, box)!;
     expect(hex(got.masterKey)).toBe(hex(h.masterKey));
     expect(hex(got.claim)).toBe(hex(h.claim));
     expect(got.userId).toBe(USER);
+    expect(got.email).toBe("anna@example.org");
+    expect(openHandover(s, secret, ID, phone, sealHandover(s, secret, ID, phone.pk, { ...h, email: "zoë@example.org" }))!.email).toBe("zoë@example.org");
     // another phone's key, another secret, another pairing
     expect(openHandover(s, secret, ID, handoffKeyPair(s), box)).toBeNull();
     expect(openHandover(s, s.randombytes_buf(32), ID, phone, box)).toBeNull();
     expect(openHandover(s, secret, "1" + ID.slice(1), phone, box)).toBeNull();
     // any flipped bit, a cut box
-    for (const at of [0, 1, 600, 1121, 1144, 1200, box.length - 1]) {
+    for (const at of [0, 1, 600, 1121, 1144, 1200, 1300, box.length - 1]) {
       const bad = new Uint8Array(box);
       bad[at] ^= 1;
       expect(openHandover(s, secret, ID, phone, bad), String(at)).toBeNull();
@@ -94,7 +98,7 @@ describe("the hand-over", () => {
     const secret = s.randombytes_buf(32);
     const phone = handoffKeyPair(s);
     // its own master key, sealed to the phone's key with a secret it made up
-    const forged = sealHandover(s, s.randombytes_buf(32), ID, phone.pk, { masterKey: s.randombytes_buf(32), claim: s.randombytes_buf(32), userId: USER });
+    const forged = sealHandover(s, s.randombytes_buf(32), ID, phone.pk, { masterKey: s.randombytes_buf(32), claim: s.randombytes_buf(32), userId: USER, email: "anna@example.org" });
     expect(openHandover(s, secret, ID, phone, forged)).toBeNull();
   });
 
@@ -113,8 +117,12 @@ describe("the hand-over", () => {
   test("refuses what isn't a hand-over", () => {
     const secret = s.randombytes_buf(32);
     const phone = handoffKeyPair(s);
-    const h = { masterKey: s.randombytes_buf(32), claim: s.randombytes_buf(32), userId: USER };
+    const h = { masterKey: s.randombytes_buf(32), claim: s.randombytes_buf(32), userId: USER, email: "anna@example.org" };
     expect(() => sealHandover(s, secret, ID, phone.pk, { ...h, userId: "x" })).toThrow();
+    // the e-mail: normalised, 3 to 254 bytes, no control characters
+    for (const email of ["Anna@Example.org", " anna@example.org", "a@", "a@b" + "c".repeat(252), "an\u0007na@example.org", ""]) {
+      expect(() => sealHandover(s, secret, ID, phone.pk, { ...h, email }), email).toThrow();
+    }
     expect(() => sealHandover(s, secret, ID, phone.pk, { ...h, masterKey: s.randombytes_buf(31) })).toThrow();
     expect(() => sealHandover(s, secret, ID, phone.pk.subarray(1), h)).toThrow();
     expect(() => sealHandover(s, secret, "nope", phone.pk, h)).toThrow();
@@ -125,7 +133,7 @@ describe("the hand-over", () => {
     const phone = s.crypto_kem_xwing_seed_keypair(seq(32, 100));
     const kp = { pk: phone.publicKey, sk: phone.privateKey };
     const fixed = { encSeed: seq(64, 200), nonce: seq(24, 50) };
-    const h = { masterKey: seq(32, 7), claim: seq(32, 77), userId: USER };
+    const h = { masterKey: seq(32, 7), claim: seq(32, 77), userId: USER, email: "anna@example.org" };
     const mac = joinMac(s, secret, ID, kp.pk, NAME);
     const code = pairCode(s, secret, ID, kp.pk);
     const box = sealHandover(s, secret, ID, kp.pk, h, fixed);
@@ -138,6 +146,35 @@ describe("the hand-over", () => {
     }).toEqual(VECTOR);
     expect(hex(openHandover(s, secret, ID, kp, box)!.masterKey)).toBe(hex(h.masterKey));
   });
+
+  test("a box whose e-mail part isn't well formed doesn't open, even sealed with the right secret", async () => {
+    // sealed by hand around a damaged plaintext (what a broken or old web would send)
+    const { sealV3Ad } = await import("./sealed");
+    const { CTX, subkey } = await import("./kdf");
+    const secret = s.randombytes_buf(32);
+    const phone = handoffKeyPair(s);
+    const enc = new TextEncoder();
+    const bindKey = subkey(s, secret, CTX.pairSeal, 1);
+    const cat = (...p: Uint8Array[]) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+    const z = Uint8Array.of(0);
+    const bind = s.crypto_generichash(32, cat(enc.encode("cipherfilm/pair/seal/v1"), z, enc.encode(ID), z, phone.pk), bindKey);
+    const ad = cat(enc.encode("sealed/pair"), z, enc.encode(ID), z, bind);
+    const body = (version: number, n: number, email: Uint8Array, tail = 254 - email.length) =>
+      cat(Uint8Array.of(version), s.randombytes_buf(32), s.randombytes_buf(32), s.from_hex(USER), Uint8Array.of(n), email, new Uint8Array(Math.max(0, tail)));
+    const good = enc.encode("anna@example.org");
+    expect(openHandover(s, secret, ID, phone, sealV3Ad(s, body(2, good.length, good), phone.pk, ad))?.email).toBe("anna@example.org");
+    const junkTail = body(2, good.length, good);
+    junkTail[junkTail.length - 1] = 1;
+    for (const bad of [
+      body(1, good.length, good), // the old version
+      body(2, good.length - 1, good), // the length doesn't cover the address
+      body(2, 255, good),
+      junkTail, // not zero after the address
+      body(2, 2, enc.encode("ab")),
+      body(2, 3, Uint8Array.of(0xc3, 0x28, 0x40)), // not UTF-8
+      body(2, 16, enc.encode("Anna@Example.org")), // not normalised
+    ]) expect(openHandover(s, secret, ID, phone, sealV3Ad(s, bad, phone.pk, ad))).toBeNull();
+  });
 });
 
 // The MAC and the code were checked against a separate implementation (Python's hashlib BLAKE2b, with the KDF as
@@ -147,8 +184,8 @@ const VECTOR = {
   pk: "fce9e53d149a67e8915aaee35ada00eedc65f32f2df0881ee36d893904544979",
   mac: "b3c26f1c0a1a7e58ec316267df88423aedd1a848b0c7f0c1a5dd033b6cc4db08",
   code: "218793",
-  box: "1f648c3ad01a94dd23d1292b351e3efd01b3594e1d4b98e6783044f7b834f8bc",
-  boxTail: "e83e3c0b9fae2c7bd2b79d894db3504fd4e16f0e00c3b626",
+  box: "3fb0386f49a8d5da3b16754486603ff35902dfe9b56631b8e02e6a165b171447",
+  boxTail: "29f3f10db2caa351a46b69cd28de8dedc6886df78574e1e7",
 };
 
 describe("the QR code's address", () => {

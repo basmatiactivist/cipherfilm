@@ -1325,8 +1325,17 @@ export function PasskeyHandoff() {
   if (ret) {
     return (
       <Card title={L.backTitle} sealed>
-        <p class="lead">{ret.includes("#error=") ? L.cancelled : L.done} {L.goBack(L.onPhone)}</p>
+        <p class="lead">{ret.includes("error=" + pk.UPDATE_APP) ? L.update : /[#&]error=/.test(ret) ? L.cancelled : L.done} {L.goBack(L.onPhone)}</p>
         <div class="row"><a class="btn" href={ret}>{L.backTitle}</a></div>
+      </Card>
+    );
+  }
+  // an app of 2.15.0 or older (an X25519 key only): no passkey is asked for, the app is told to update
+  if (h.tooOld) {
+    return (
+      <Card title={L.updateTitle} sealed>
+        <p class="lead">{L.update}</p>
+        <div class="row"><button class="btn" onClick={() => back(null, pk.UPDATE_APP)}>{L.backTitle}</button></div>
       </Card>
     );
   }
@@ -1348,15 +1357,15 @@ export function PasskeyHandoff() {
 }
 
 /** An unlock for an app (passkey unlock): the passkey's answer, and its secret for the PRF salt sealed to the app's
- *  one-time public key (crypto/handoff.ts: X-Wing, or X25519 for an app from before), so it never travels in the clear
- *  in the address back to the app. The answer itself carries no extension results (credentialJSON); the app takes
- *  "sealed_prf3" (and "sealed_prf") off before it goes to the server. */
+ *  one-time X-Wing key (crypto/handoff.ts), so it never travels in the clear in the address back to the app. The
+ *  answer itself carries no extension results (credentialJSON); the app takes "sealed_prf3" off before it goes to the
+ *  server. */
 async function unlockAnswer(options: Record<string, unknown>, h: pk.Handoff): Promise<Record<string, unknown>> {
   const { getSodium, unb64 } = await import("./crypto/sodium");
   const { prfSalt } = await import("./crypto/account");
   const { handoffSeal } = await import("./crypto/handoff");
   const s = await getSodium();
-  const keys = { ...(h.xpk ? { xpk: unb64(s, h.xpk) } : {}), ...(h.pk ? { pk: unb64(s, h.pk) } : {}) };
+  const keys = h.xpk ? { xpk: unb64(s, h.xpk) } : {};
   const { answer, secret } = await pk.getPasskeyWithSecret(options, prfSalt(s));
   if (!secret) throw new Error(pk.NO_SECRET);
   try {
@@ -1378,6 +1387,8 @@ const PASSKEY_PAGE = {
     unlocks: "This signs the app in and unlocks your photos there, without your password. If you didn't just tap \"Use a passkey\" or turn on unlocking in the Cipherfilm app, cancel.",
     signsIn: "This can sign the app in to your account. If you didn't just sign in or confirm a change in the Cipherfilm app, cancel.",
     creates: "This saves a new passkey for this server, which can take the place of one you saved for it before. If you didn't just add a passkey in the Cipherfilm app, cancel.",
+    updateTitle: "Update the app",
+    update: "The Cipherfilm app on your phone is too old for passkeys through the browser. Update it, then try again. Until then, sign in with your password.",
   },
   de: {
     nothing: "Die Cipherfilm-App auf Ihrem Handy öffnet diese Seite, wenn sie einen Passkey braucht. Hier gibt es nichts zu tun.",
@@ -1388,6 +1399,8 @@ const PASSKEY_PAGE = {
     unlocks: "Damit wird die App angemeldet und Ihre Fotos dort entsperrt, ohne Ihr Passwort. Wenn Sie nicht gerade in der Cipherfilm-App «Passkey verwenden» gewählt oder das Entsperren eingeschaltet haben, brechen Sie ab.",
     signsIn: "Damit kann die App bei Ihrem Konto angemeldet werden. Wenn Sie sich nicht gerade in der Cipherfilm-App angemeldet oder dort eine Änderung bestätigt haben, brechen Sie ab.",
     creates: "Damit wird ein neuer Passkey für diesen Server gespeichert, der einen früher dafür gespeicherten ersetzen kann. Wenn Sie nicht gerade in der Cipherfilm-App einen Passkey hinzugefügt haben, brechen Sie ab.",
+    updateTitle: "App aktualisieren",
+    update: "Die Cipherfilm-App auf Ihrem Handy ist zu alt für Passkeys über den Browser. Aktualisieren Sie sie und versuchen Sie es dann noch einmal. Bis dahin melden Sie sich mit Ihrem Passwort an.",
   },
 };
 const L = (typeof navigator !== "undefined" && /^de\b/i.test(navigator.language ?? "")) ? PASSKEY_PAGE.de : PASSKEY_PAGE.en;

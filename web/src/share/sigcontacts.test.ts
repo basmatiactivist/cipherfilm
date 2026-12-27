@@ -244,6 +244,22 @@ describe("a list of pins the server withholds or can't be read (§2.6)", () => {
     expect(contactsBlocked()).toBe("missing");
   });
 
+  it("starting a new list after the server handed out an older copy doesn't take that copy's pins", async () => {
+    srv.as(a);
+    await pinContact((await checkIdentity(b.pub))!.id);
+    const first = srv.blobs.get(a.id)!; // pins b, as before
+    await markContactCompared((await checkIdentity(b.pub))!.id);
+    signOut(); // this browser's copy goes, the marker stays
+    srv.blobs.set(a.id, { ...first, version: 9 }); // the server rolls back to the first document
+    await expect(loadContacts()).rejects.toThrow(ContactsBlocked);
+    expect(contactsBlocked()).toBe("missing");
+    await startContactsAgain();
+    expect(contactsBlocked()).toBeNull();
+    expect(contactList()).toEqual([]); // not the rolled-back pin, written above every version seen
+    signOut();
+    expect((await loadContacts()).c).toEqual({});
+  });
+
   it("a device copy opened under another user id the server reports stops sharing", async () => {
     srv.as(a);
     await pinContact((await checkIdentity(b.pub))!.id);

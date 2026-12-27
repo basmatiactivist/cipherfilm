@@ -166,11 +166,18 @@ const RETURN: Record<HandoffApp, string> = {
 /** What an app hands to /passkey in the address's fragment (never sent to the server): what to do, the options, which
  *  app it is, and a random state its answer must carry back, so the app takes only the answer to its
  *  own request. */
-export interface Handoff { op: "get" | "create"; options: J; app: HandoffApp; state?: string; pk?: string; xpk?: string }
+export interface Handoff {
+  op: "get" | "create"; options: J; app: HandoffApp; state?: string; xpk?: string;
+  /** an unlock from an app of 2.15.0 or older: only an X25519 key, no X-Wing key. Not answered: the page asks the person
+   *  to update the app, and returns UPDATE_APP. */
+  tooOld?: true;
+}
+/** The error the page returns to an app too old for the hand-off (no X-Wing key). */
+export const UPDATE_APP = "update_app";
 /** A one-time X-Wing public key in base64url (crypto/handoff.ts HANDOFF_XPK_B64_LEN). */
 const XPK = /^[A-Za-z0-9_-]{1622}$/;
 /** Whether the hand-off asks for an unlock: the passkey's secret, sealed to the app's one-time key. */
-export const unlocks = (h: Handoff): boolean => !!(h.pk || h.xpk);
+export const unlocks = (h: Handoff): boolean => !!h.xpk;
 
 const own = (o: unknown, k: string) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
 /** The account name a passkey made through the hand-off gets in the password manager: always this, never a name from
@@ -205,18 +212,19 @@ export function readHandoff(hash: string): Handoff | null {
     const app: unknown = h.app;
     if (typeof app !== "string" || !own(RETURN, app)) return null;
     if (h.state !== undefined && !(typeof h.state === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(h.state))) return null;
-    // an unlock (passkey unlock): the app's one-time public keys, which the passkey's secret is sealed to. xpk, X-Wing
-    // (crypto/handoff.ts), from this version's apps; pk, X25519, from 2.15.0 and older (this version's apps send both,
-    // for a server from before), answered only when there is no xpk
+    // an unlock (passkey unlock): the app's one-time X-Wing public key, which the passkey's secret is sealed to
+    // (crypto/handoff.ts). pk, an X25519 key, is what apps of 2.15.0 and older send (2.16 apps send it next to xpk): it
+    // is never used; with no xpk the app is too old and is told to update
     if (h.pk !== undefined && !(h.op === "get" && typeof h.pk === "string" && /^[A-Za-z0-9_-]{43}$/.test(h.pk))) return null;
     if (h.xpk !== undefined && !(h.op === "get" && typeof h.xpk === "string" && XPK.test(h.xpk))) return null;
+    if (h.pk && !h.xpk) return { op: "get", options: pickOptions("get", h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), tooOld: true };
     // a sign-in by passkey alone (no passkeys named: any of the person's) only for an app that sent its one-time key: the
     // answer then signs in and unlocks, and a link made by someone else must not be able to ask for it bare
     const named = Array.isArray(h.options.allowCredentials) && h.options.allowCredentials.length > 0;
-    if (h.op === "get" && !named && !h.pk && !h.xpk) return null;
+    if (h.op === "get" && !named && !h.xpk) return null;
     // a passkey is made only for a user handle of the server's form (the name the link gives is never used)
     if (h.op === "create" && !(h.options.user && typeof h.options.user === "object" && userHandleOK(h.options.user.id))) return null;
-    return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), ...(h.pk ? { pk: h.pk } : {}), ...(h.xpk ? { xpk: h.xpk } : {}) };
+    return { op: h.op, options: pickOptions(h.op, h.options), app: app as HandoffApp, ...(h.state ? { state: h.state } : {}), ...(h.xpk ? { xpk: h.xpk } : {}) };
   } catch { /* not a hand-off */ }
   return null;
 }

@@ -77,28 +77,28 @@ export async function newState(): Promise<string> {
   return s.to_hex(s.randombytes_buf(16)); // 32 hex characters
 }
 
-/** The /passkey page's address with what to do, the options and the request's state in the fragment. */
-/** An unlock's one-time public keys (base64url): X-Wing (xpk), and X25519 (pk) for a server whose page is from before
- *  (2.15.0 and older), which knows only that one. A page of this version seals to xpk whenever it is there. */
-export interface HandoffKeys { pk: string; xpk: string }
+/** An unlock's one-time X-Wing public key (base64url), which the page seals the passkey's secret to. Since 2.17 no
+ *  X25519 key is sent: a server whose page is from 2.15.0 or before can't answer an unlock (it needs an update). */
+export interface HandoffKeys { xpk: string }
 
+/** The /passkey page's address with what to do, the options and the request's state in the fragment. */
 export function handoffUrl(server: string, op: "get" | "create", options: J, state: string, keys?: HandoffKeys): string {
   const base = server.replace(/\/+$/, "");
   if (!/^https:\/\//i.test(base)) throw new Error(t("Passkeys need the server's https address. Use a code instead."));
   // keys: an unlock (a sign-in passkey): the one-time public keys the page seals the passkey's secret to
-  return `${base}/passkey#${b64u(JSON.stringify({ op, options, app: appName(), state, ...(keys ? { pk: keys.pk, xpk: keys.xpk } : {}) }))}`;
+  return `${base}/passkey#${b64u(JSON.stringify({ op, options, app: appName(), state, ...(keys ? { xpk: keys.xpk } : {}) }))}`;
 }
 
 /** Whether an address that opened the app is the /passkey page's answer. */
 export const isPasskeyReturn = (url: string): boolean => url.toLowerCase().startsWith(`${scheme()}://passkey`);
 
 /** The answer in such an address ("s=<state>&a=<answer>" or "s=<state>&error=…"): its state, and the passkey's JSON
- *  or null when it was cancelled or failed. */
-export function readReturn(url: string): { state: string; answer: J | null } {
+ *  or null when it was cancelled or failed (then the page's reason, as "update_app": this app is too old for it). */
+export function readReturn(url: string): { state: string; answer: J | null; error?: string } {
   const frag = url.split("#")[1] ?? "";
-  const m = /^s=([A-Za-z0-9_-]+)&(?:a=([A-Za-z0-9_-]+)|error=.*)$/.exec(frag);
+  const m = /^s=([A-Za-z0-9_-]+)&(?:a=([A-Za-z0-9_-]+)|error=([a-z_]*).*)$/.exec(frag);
   if (!m) return { state: "", answer: null };
-  if (!m[2]) return { state: m[1], answer: null };
+  if (!m[2]) return { state: m[1], answer: null, ...(m[3] ? { error: m[3] } : {}) };
   try {
     const v = JSON.parse(unb64u(m[2]));
     return { state: m[1], answer: v && typeof v === "object" && !Array.isArray(v) ? (v as J) : null };
@@ -176,8 +176,10 @@ export async function viaBrowserPasskey(server: string, op: "get" | "create", op
       waiting = null;
       clearTimeout(timer);
       sub.remove();
-      const answer = u ? readReturn(u).answer : null;
-      if (answer && !answerFor(answer, server, op, options)) reject(new Error(t("its answer was made for another site, not for this server")));
+      const got = u ? readReturn(u) : null;
+      const answer = got?.answer ?? null;
+      if (!answer && got?.error === "update_app") reject(Object.assign(new Error(t("This app is too old for passkeys through the browser. Update Cipherfilm, then try again.")), { code: "ERR_UPDATE_APP" }));
+      else if (answer && !answerFor(answer, server, op, options)) reject(new Error(t("its answer was made for another site, not for this server")));
       else if (answer) resolve(answer); else reject(Object.assign(new Error(t("No passkey was used. Try again, or use a code instead.")), { code: "ERR_PASSKEY_CANCELLED" }));
     };
     const me = { state, done: finish };

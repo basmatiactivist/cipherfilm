@@ -50,11 +50,12 @@ describe("passkeys through the browser", () => {
     const json = JSON.parse(atob(frag.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((frag.length + 3) % 4)));
     expect(json).toEqual({ op: "get", options: { challenge: "abc", rpId: "photos.example.org" }, app: "android", state: "0123456789abcdef0123456789abcdef" });
     expect(() => h.handoffUrl("http://photos.example.org", "get", {}, "x")).toThrow();
-    // an unlock adds the one-time public key the page seals the passkey's secret to
-    const k = { pk: "A".repeat(43), xpk: "B".repeat(1622) };
+    // an unlock adds the one-time X-Wing key the page seals the passkey's secret to, and no X25519 key
+    const k = { xpk: "B".repeat(1622) };
     const f2 = h.handoffUrl("https://photos.example.org", "get", { challenge: "abc" }, "0123456789abcdef0123456789abcdef", k).split("#")[1];
     const j2 = JSON.parse(atob(f2.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((f2.length + 3) % 4)));
-    expect([j2.pk, j2.xpk]).toEqual([k.pk, k.xpk]);
+    expect(j2.xpk).toBe(k.xpk);
+    expect("pk" in j2).toBe(false);
   });
 
   it("takes only its own return address, and reads the state and the answer from it", () => {
@@ -64,7 +65,8 @@ describe("passkeys through the browser", () => {
     expect(h.isPasskeyReturn(`other-app://passkey#${b}`)).toBe(false);
     expect(h.isPasskeyReturn("cipherfilm://expo-sharing")).toBe(false);
     expect(h.readReturn(`cipherfilm://passkey#s=abc&a=${b}`)).toEqual({ state: "abc", answer: ans });
-    expect(h.readReturn("cipherfilm://passkey#s=abc&error=cancelled")).toEqual({ state: "abc", answer: null });
+    expect(h.readReturn("cipherfilm://passkey#s=abc&error=cancelled")).toEqual({ state: "abc", answer: null, error: "cancelled" });
+    expect(h.readReturn("cipherfilm://passkey#s=abc&error=update_app")).toEqual({ state: "abc", answer: null, error: "update_app" });
     expect(h.readReturn(`cipherfilm://passkey#${b}`)).toEqual({ state: "", answer: null }); // no state: never taken
     expect(h.readReturn("cipherfilm://passkey#s=abc&a=not-json")).toEqual({ state: "abc", answer: null });
   });
@@ -113,6 +115,17 @@ describe("passkeys through the browser", () => {
     expect(h.originOf("https://[fd00::1]:8443")).toBe("https://[fd00::1]:8443");
     expect(h.originOf("http://photos.example.org")).toBe("");
     expect(h.originOf("https://user@photos.example.org")).toBe("");
+  });
+
+  it("says to update the app when the server's page answers that this app is too old for it", async () => {
+    const opened: string[] = [];
+    const platform = { openURL: async (u: string) => { opened.push(u); }, onAppState: () => ({ remove() {} }), away() {} };
+    const p = h.viaBrowserPasskey("https://nas.local", "get", { challenge: "Y2hhbGxlbmdl" }, platform);
+    await new Promise((r) => setTimeout(r, 50));
+    const frag = opened[0].split("#")[1];
+    const state = JSON.parse(atob(frag.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((frag.length + 3) % 4))).state as string;
+    h.passkeyReturned(`cipherfilm://passkey#s=${state}&error=update_app`);
+    await expect(p).rejects.toMatchObject({ code: "ERR_UPDATE_APP", message: expect.stringMatching(/Update Cipherfilm/) });
   });
 
   it("refuses an answer for another server even with the right state", async () => {

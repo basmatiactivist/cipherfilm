@@ -20,6 +20,8 @@ export const passkeysSupported = (): boolean => { try { return N.passkeysSupport
 
 /** The passkey's trouble in plain words. */
 export function passkeyError(e: unknown): Error {
+  // the server's /passkey page says this app is too old for it: its own words
+  if (e instanceof Error && (e as { code?: unknown }).code === "ERR_UPDATE_APP") return e;
   switch (passkeyTrouble(e)) {
     case "cancelled": return new Error(t("No passkey was used. Try again, or use a code instead."));
     case "none": return new Error(t("This phone has no passkey for this server. Use a code instead."));
@@ -149,16 +151,13 @@ let askBrowser: AskBrowser = askOnPhone;
 /** For the unit tests: what the question answers. */
 export function setAskBrowser(f: AskBrowser | null) { askBrowser = f ?? askOnPhone; }
 
-/** The passkey's secret as the /passkey page sealed it to this request's one-time keys (crypto/handoff.ts): X-Wing
- *  (sealed_prf3) from a page of this version, X25519 (sealed_prf) only from a server whose page is from before and
- *  doesn't know X-Wing. That page is the server's, which sees the secret anyway on this path (docs/THREAT_MODEL.md),
- *  so taking its older form gives nobody else anything. Null when neither opens. */
-export function openHandoffSecret(s: Sodium, got: { sealed?: unknown; sealed3?: unknown }, kp: { publicKey: Uint8Array; privateKey: Uint8Array }, xw: KemPair): Uint8Array | null {
-  const raw = (v: string) => s.from_base64(v, s.base64_variants.URLSAFE_NO_PADDING);
+/** The passkey's secret as the /passkey page sealed it to this request's one-time X-Wing key (crypto/handoff.ts,
+ *  sealed_prf3). Nothing else is taken: the X25519 form of pages from 2.15.0 and older is gone. Null when it doesn't
+ *  open. */
+export function openHandoffSecret(s: Sodium, got: { sealed3?: unknown }, xw: KemPair): Uint8Array | null {
   let secret: Uint8Array | null = null;
   try {
-    if (typeof got.sealed3 === "string") secret = openPrf(s, raw(got.sealed3), xw.sk);
-    else if (typeof got.sealed === "string") secret = s.crypto_box_seal_open(raw(got.sealed), kp.publicKey, kp.privateKey);
+    if (typeof got.sealed3 === "string") secret = openPrf(s, s.from_base64(got.sealed3, s.base64_variants.URLSAFE_NO_PADDING), xw.sk);
   } catch { secret = null; }
   return secret && secret.length === 32 ? secret : null;
 }
@@ -173,15 +172,12 @@ export async function passkeyWithSecret(options: J): Promise<{ answer: J; secret
   const opts: J = { ...requestOnly(options), extensions: { prf: { eval: { first: b64uOf(s, prfSalt(s)) } } } };
   const srv = server();
   const viaPage = async (): Promise<{ answer: J; secret: Uint8Array | null }> => {
-    // one-time keys for this request: X-Wing, and X25519 for a server whose page is from before (it knows only that)
-    const kp = s.crypto_box_keypair();
+    // a one-time X-Wing key for this request
     const xw = handoffKeyPair(s);
     try {
-      const { sealed_prf: sealed, sealed_prf3: sealed3, ...answer } =
-        await viaBrowserPasskey(srv, "get", options, undefined, { pk: b64uOf(s, kp.publicKey), xpk: b64uOf(s, xw.pk) });
-      return { answer, secret: openHandoffSecret(s, { sealed, sealed3 }, kp, xw) };
+      const { sealed_prf: _old, sealed_prf3: sealed3, ...answer } = await viaBrowserPasskey(srv, "get", options, undefined, { xpk: b64uOf(s, xw.pk) });
+      return { answer, secret: openHandoffSecret(s, { sealed3 }, xw) };
     } finally {
-      s.memzero(kp.privateKey);
       s.memzero(xw.sk);
     }
   };

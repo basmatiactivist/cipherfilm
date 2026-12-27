@@ -23,6 +23,10 @@ export const dePair: Record<string, string> = {
   "What came back wasn't made by your browser, so this phone didn't use it. Show a new code on the web and try again.": "Was zurückkam, stammt nicht von Ihrem Browser, deshalb hat dieses Handy es nicht verwendet. Lassen Sie sich im Web einen neuen Code zeigen und versuchen Sie es noch einmal.",
   "Nothing was allowed on the web in time. Show a new code and try again.": "Im Web wurde nichts rechtzeitig erlaubt. Lassen Sie sich einen neuen Code zeigen und versuchen Sie es noch einmal.",
   "The keys from the web didn't fit your account. Sign in with your password instead.": "Die Schlüssel aus dem Web passten nicht zu Ihrem Konto. Melden Sie sich stattdessen mit Ihrem Passwort an.",
+  "You didn't sign in. Nothing was changed on this phone.": "Sie haben sich nicht angemeldet. An diesem Handy wurde nichts geändert.",
+  "Sign in as {email} on {host}?": "Als {email} bei {host} anmelden?",
+  "This is the account that showed the code. If it isn't yours, cancel: this phone would back up to it.": "Das ist das Konto, das den Code gezeigt hat. Wenn es nicht Ihres ist, brechen Sie ab: Dieses Handy würde dorthin sichern.",
+  "This phone was used with another account or server. What it kept for that one is deleted from this phone.": "Dieses Handy wurde mit einem anderen Konto oder Server benutzt. Was es dafür gespeichert hat, wird von diesem Handy gelöscht.",
   // the activity log (admin.ts)
   "{who} connected {device} with a code": "{who}: {device} mit einem Code verbunden",
   "{who} connected a phone with a code": "{who}: ein Handy mit einem Code verbunden",

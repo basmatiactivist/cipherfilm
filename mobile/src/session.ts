@@ -590,13 +590,29 @@ export function pairIO(origin: string): PairIO {
     call: (method, path, body) => api(method, path, body, to), name: deviceName(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     // another server (or none before): what the phone kept for that one goes, as when the address is changed, before
     // the claim sets this session's cookie (signing out clears the phone's cookies, the new one too if done after)
-    beforeClaim: async () => { if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); } },
+    // another account on the same server (its session ended, its data stayed): its keys and what the phone kept go
+    beforeClaim: async (userId) => {
+      const last = await lastUser();
+      if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); }
+      else if (last && last !== userId) { await dropKeys(last, true); wipe("ended"); await forgetAccount(); }
+    },
   };
 }
 
+/** Whether a pairing onto this server and account replaces what the phone kept for another one: another server than
+ *  the saved one, or another account than the last one signed in here (its session ended, its data stayed). The
+ *  question before signing in says so; signInPaired then deletes it. */
+export async function pairReplaces(origin: string, userId: string): Promise<boolean> {
+  const saved = await savedServer().catch(() => "");
+  if (saved && origin !== saved) return true;
+  const last = await lastUser();
+  return !!last && last !== userId;
+}
+
 /** Takes the session a pairing started, with the master key the web sealed to this phone: as after a sign-in with the
- *  password, on the QR code's server (what the phone kept for another server went before the claim: pairIO). The key
- *  is accepted only if it opens the account's private key; otherwise the session ends. */
+ *  password, on the QR code's server. Another server than before, or another account than the last one here: what the
+ *  phone kept for that one went before the claim (pairIO), so nothing of the two mixes. The key is accepted only if it
+ *  opens the account's private key; otherwise the session ends. */
 export const signInPaired = (origin: string, me: Me, key: Uint8Array): Promise<void> => unlocking(async () => {
   const s = await getSodium();
   if (!(await checkKey(me, key))) {

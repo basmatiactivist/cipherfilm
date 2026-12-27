@@ -77,6 +77,7 @@ describe("connecting a phone from the web", () => {
     const h = openHandover(s, phone.l.secret, phone.l.id, phone.kp, unb64(s, sent.body.box))!;
     expect(s.to_hex(h.masterKey)).toBe(s.to_hex(mem.masterKey!));
     expect(h.userId).toBe(USER);
+    expect(h.email).toBe("a@x.org"); // what the phone asks to sign in as
     expect(b64(s, new Sha256().update(h.claim).digest())).toBe(sent.body.claim_hash);
     // nothing in the clear: not the master key, not the claim
     expect(JSON.stringify(sent.body)).not.toContain(b64(s, mem.masterKey!));

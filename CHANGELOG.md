@@ -7,6 +7,13 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- **Single sign-on (OpenID Connect).** Sign in with your identity provider on the web and Android; its groups decide
+  who may use the server, who may create an account without an invite and, optionally, who is an administrator. The
+  password still unlocks the library: neither the identity provider nor the server can open it. Optional or required,
+  set up under Admin › Sign-in with SSO or with `SSO_*` settings in `.env`; `cipherfilm sso-unlink` and `sso-off` on the
+  server as the way back in ([docs/SSO.md](docs/SSO.md)).
+
 ## [2.17.0] - 2026-12-27
 
 **Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at

@@ -36,6 +36,8 @@ as "server console".
 | `sign-out EMAIL [--wipe]` | Signs out all devices of the account. With `--wipe` the devices also delete what they keep of the library when they next reach the server (for a lost phone). |
 | `invite EMAIL [--quota GB] [--url URL]` | Makes an invite link, valid for 7 days. `--url` is your Cipherfilm address; without it the server uses `PUBLIC_HOSTS`, or prints the path to put after your address. |
 | `reset-password EMAIL` | Explains why this isn't possible, and what to do instead (below). |
+| `sso-unlink EMAIL` | Removes the account's single sign-on link: it signs in with its password again (also when SSO is required). The password still unlocks it, as always ([docs/SSO.md](SSO.md), "Break glass"). |
+| `sso-off` | Turns single sign-on off as Admin set it: everyone signs in with their password. When `SSO_ENABLED` is set in `.env`, set it to `0` there and restart instead. |
 | `backup` | Writes a consistent snapshot of the database to `/data/backup` (before an update). |
 | `backup-report ok` / `backup-report failed snapshot\|upload` | Records your backup tool's result, shown under Admin › Server: a warning when the last run failed or none succeeded for 36 hours. Only these fixed words are stored. |
 | `check` | Checks the database and that every stored file is there. |

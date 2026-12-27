@@ -91,6 +91,9 @@ stores nothing readable, but keep it updated. Hardening the host: [SERVER-HARDEN
 
 ## Inviting people
 
+With single sign-on ([docs/SSO.md](SSO.md)) people in your identity provider's allowed groups can also create their
+own account without an invite, when you turn sign-up on; each still chooses a password and gets a recovery key.
+
 Open **Admin → Invite someone**, enter their e-mail (and optionally a storage limit) and copy the link. Send it
 yourself (message, in person). It works once and expires after 7 days. They choose a password; their browser creates
 their keys and shows their recovery key. The admin area also lets you disable, enable or delete accounts, see each
@@ -181,6 +184,8 @@ lost device, turn off someone's two-step sign-in, make an invite link, status). 
 | `MAP_STYLE` | `.env` | empty (OpenFreeMap, VersaTiles as fallback) | the map tab's base map: `off`, or `LIGHT_STYLE_URL DARK_STYLE_URL` (your own MapLibre styles over https); photo locations never leave the devices, the tile server only sees which map areas are viewed ([docs/MAP.md](MAP.md); your own map server: [Your own map tiles](MAP.md#your-own-map-tiles)) |
 | `ANDROID_APP_CERTS` | `.env` | the official app's release key | SHA-256 fingerprints of the Android app signing certificates whose passkey requests are accepted (as `keytool -list -v` or Play Console › App integrity show them, with or without colons; comma-separated), and listed in `/.well-known/assetlinks.json`; `none` for no app. Add your own key for a self-built app, or the debug key of a test build |
 | `ANDROID_APP_PACKAGES` | `.env` | `app.cipherfilm` | the Android packages listed in `/.well-known/assetlinks.json` (`app.cipherfilm.test` for a test build) |
+| `SSO_ENABLED`, `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET` (or `SSO_CLIENT_SECRET_FILE`), `SSO_SCOPES`, `SSO_DISPLAY_NAME`, `SSO_GROUPS_CLAIM`, `SSO_ALLOWED_GROUPS`, `SSO_ADMIN_GROUPS`, `SSO_SIGNUP`, `SSO_MODE`, `SSO_SECOND_STEP` | `.env` | empty (as set in Admin › Sign-in with SSO; off) | single sign-on with your identity provider; each one set here wins over Admin and shows there as locked; the password still unlocks the library ([docs/SSO.md](SSO.md)) |
+| `SSO_ALLOW_HTTP` | app env | `0` | `1` allows an `http://` single sign-on issuer on `localhost`, a loopback address or a dotless container name: for tests only ([docs/SSO.md](SSO.md)) |
 | `APP_PORT` | `.env` | `8080` | port your proxy connects to |
 | `APP_BIND` | `.env` | `127.0.0.1` | address the app listens on; the Docker bridge's address for a proxy in a container (see Deploy) |
 | `DATA_VOLUME` | `.env` | `cipherfilm_data` | Docker volume for database and files |
@@ -235,6 +240,11 @@ only on the server your administrator runs.
 ## Admin area
 
 **Admin** (visible to administrators only) shows who is on the server and how much they use, last sign-in per person, open invites (revocable), a default storage limit for new people, per-person limits, role changes (make someone an administrator or a regular user), server status (disk, data size, signed-in devices, last backup), sharing switches, reports and an activity log. The log shows every administrator the last administrative events (invites, limit and role changes, disabling, deleting, people joining or deleting their own account) and, apart from those, the changes people made to their own sign-in: signing out a device (with that device's label) or all other or unused devices, turning two-step sign-in on or off, adding or removing an authenticator app or a passkey, making new recovery codes; each with the time and the e-mail addresses involved. None of it exposes photos, album names or file names.
+
+**Sign-in with SSO** sets up single sign-on with your identity provider (OpenID Connect): issuer, client, groups,
+sign-up, optional or required, and a Test connection button; settings from the server's environment show as locked,
+and the client secret is never shown again once saved ([docs/SSO.md](SSO.md)). Admin › Users marks linked accounts
+and removes a link.
 
 **Sharing** (shared albums and share links, [docs/SHARING.md](SHARING.md)) is on by default. Admin › Server turns
 it off for the whole server, Admin › Users for one account; albums shared before stay readable but can't grow.

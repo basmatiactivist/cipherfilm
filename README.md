@@ -103,6 +103,9 @@ too.
   unlocks your photos without the password, on the web and Android. Whoever can use the passkey can open
   the library, so a synced passkey is as safe as the account it syncs with
   ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
+- **Single sign-on.** Optional: sign in with your own identity provider (OpenID Connect, e.g. Keycloak, Authentik,
+  Entra ID), which decides by its groups who may use the server and sign up; the password still unlocks the photos, so
+  neither the identity provider nor the server can open them ([docs/SSO.md](docs/SSO.md)).
 - **Connect a phone with a code.** Signed in on the web, show a QR code under Account and scan it with the Android
   app: after Allow in the browser (with the password) the phone is signed in and unlocked, without typing the
   password; the key travels sealed to the phone, and the server can't swap in its own.

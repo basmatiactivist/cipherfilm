@@ -7,6 +7,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-12-27
+
+**Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at
+2.17.0. Passkeys through the browser now need Android 2.16.0 or later; older apps are asked to update.
+
 ### Added
 - Connect a phone with a QR code: on the web, Account › Connect a phone shows a code; on Android, "Scan code from the
   web" on the sign-in screen (or the phone's camera app) reads it, both show the same 6-digit code, and after Allow on

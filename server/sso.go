@@ -43,6 +43,8 @@ const (
 	ssoResultTTL   = 10 * time.Minute
 	ssoIntentTTL   = 5 * time.Minute
 	ssoEntriesMax  = 10000 // round trips, results and link intents held at once, each
+	ssoPerSource   = 20    // round trips, and results, held for one source (challengeSource) at once, each
+	ssoPerSubject  = 3     // results held for one account of the IdP at once
 	ssoHTTPTimeout = 10 * time.Second
 	ssoBodyMax     = 1 << 20 // the IdP's discovery document, keys, token and user info answers
 	ssoIATSkew     = 2 * time.Minute
@@ -462,17 +464,89 @@ type ssoFlow struct {
 	issuer, clientID                string // the configuration it was started with
 	app, appState, appChallenge     string // the Android app's request: which app, its state, its challenge
 	linkUser                        string // a link asked for under Account (ssoLinkStart)
+	source                          string // who started it (challengeSource): its share of the store is capped
 	expires                         time.Time
 }
 
+func (f *ssoFlow) heldBy() (string, string) { return f.source, "" }
+func (f *ssoFlow) expiry() time.Time        { return f.expires }
+
 type ssoResult struct {
-	kind                   string // "signin", "link" (an account with this verified e-mail, not linked yet), "signup"
-	userID, email          string
-	issuer, subject        string
-	admin                  *bool // in the admin groups; nil when none are set
-	app, appChallenge      string
-	claimed                bool // its code was exchanged for a token (ssoClaim)
-	expires                time.Time
+	kind              string // "signin", "link" (an account with this verified e-mail, not linked yet), "signup"
+	userID, email     string
+	issuer, subject   string
+	admin             *bool // in the admin groups; nil when none are set
+	app, appChallenge string
+	claimed           bool   // its code was exchanged for a token (ssoClaim)
+	source            string // whose callback made it (challengeSource): its share of the store is capped
+	expires           time.Time
+}
+
+func (r *ssoResult) heldBy() (string, string) { return r.source, r.issuer + "\x00" + r.subject }
+func (r *ssoResult) expiry() time.Time        { return r.expires }
+
+// ssoHeld is what the round-trip and result stores hold: whose it is (a source, and for a result the IdP's account)
+// and until when.
+type ssoHeld interface {
+	heldBy() (source, subject string)
+	expiry() time.Time
+}
+
+// putHeld stores v under k in m (swept already), as challengeStore.putFrom does: a source holds at most perSource
+// entries and an IdP account at most perSubject (0: no such cap), a newer one replacing its oldest. When m holds max,
+// the new one takes the place of the oldest of the source that holds the most, as long as that is more than the new
+// one's source holds: so many sources filling the store never shut out another source, they only end up with equal
+// shares. False only when no source holds more than the new one's.
+func putHeld[T ssoHeld](m map[string]T, k string, v T, max, perSource, perSubject int) bool {
+	src, sub := v.heldBy()
+	oldest := func(match func(T) bool) (string, int) {
+		o, n := "", 0
+		for key, x := range m {
+			if match(x) {
+				if n++; n == 1 || x.expiry().Before(m[o].expiry()) {
+					o = key
+				}
+			}
+		}
+		return o, n
+	}
+	bySource := func(s string) func(T) bool { return func(x T) bool { xs, _ := x.heldBy(); return xs == s } }
+	if sub != "" && perSubject > 0 {
+		for {
+			o, n := oldest(func(x T) bool { _, xs := x.heldBy(); return xs == sub })
+			if n < perSubject {
+				break
+			}
+			delete(m, o)
+		}
+	}
+	for {
+		o, n := oldest(bySource(src))
+		if n < perSource {
+			break
+		}
+		delete(m, o)
+	}
+	if len(m) >= max {
+		counts := map[string]int{}
+		for _, x := range m {
+			s, _ := x.heldBy()
+			counts[s]++
+		}
+		heavy, most := "", -1
+		for s, n := range counts {
+			if n > most || (n == most && s < heavy) {
+				heavy, most = s, n
+			}
+		}
+		if most <= counts[src] {
+			return false
+		}
+		o, _ := oldest(bySource(heavy))
+		delete(m, o)
+	}
+	m[k] = v
+	return true
 }
 
 type ssoIntent struct {
@@ -509,11 +583,7 @@ func (s *ssoStore) addFlow(k string, f *ssoFlow, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweep(now)
-	if len(s.flows) >= ssoEntriesMax {
-		return false
-	}
-	s.flows[k] = f
-	return true
+	return putHeld(s.flows, k, f, ssoEntriesMax, ssoPerSource, 0)
 }
 
 // takeFlow: single use, whatever comes of it.
@@ -532,11 +602,7 @@ func (s *ssoStore) addResult(k string, r *ssoResult, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweep(now)
-	if len(s.results) >= ssoEntriesMax {
-		return false
-	}
-	s.results[k] = r
-	return true
+	return putHeld(s.results, k, r, ssoEntriesMax, ssoPerSource, ssoPerSubject)
 }
 
 // takeResult removes and returns the result under k when ok says it is the one asked for; otherwise it stays.
@@ -697,7 +763,8 @@ func (a *App) ssoStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	back := func(err string) { ssoBack(w, r, app, appState, err, "") }
-	if !a.ssoStarts.take("start|" + limiterIP(a.clientIP(r))) {
+	ip := limiterIP(a.clientIP(r))
+	if !a.ssoStarts.take("start|" + ip) {
 		back(ssoErrBusy)
 		return
 	}
@@ -708,7 +775,7 @@ func (a *App) ssoStart(w http.ResponseWriter, r *http.Request) {
 	}
 	f := &ssoFlow{nonce: randToken(), verifier: oauth2.GenerateVerifier(), redirect: ssoRedirectURI(r.Host),
 		issuer: c.Issuer, clientID: c.ClientID, app: app, appState: appState, appChallenge: appChallenge,
-		expires: a.now().Add(ssoFlowTTL)}
+		source: challengeSource(ip), expires: a.now().Add(ssoFlowTTL)}
 	if l := q.Get("link"); l != "" {
 		// only in the browser session that asked for it under Account, a moment ago (its session cookie, Strict, comes
 		// with this same-site navigation)
@@ -869,7 +936,8 @@ func (a *App) ssoExchange(ctx context.Context, c *ssoConfig, secret string, f *s
 func (a *App) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	clearSSOCookie(w)
-	if !a.ssoStarts.take("cb|" + limiterIP(a.clientIP(r))) {
+	ip := limiterIP(a.clientIP(r))
+	if !a.ssoStarts.take("cb|" + ip) {
 		ssoBack(w, r, "", "", ssoErrBusy, "")
 		return
 	}
@@ -942,7 +1010,7 @@ func (a *App) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res := &ssoResult{issuer: id.issuer, subject: id.subject, app: f.app, appChallenge: f.appChallenge,
-		expires: a.now().Add(ssoResultTTL)}
+		source: challengeSource(ip), expires: a.now().Add(ssoResultTTL)}
 	if len(c.AdminGroups) > 0 {
 		in := anyIn(id.groups, c.AdminGroups)
 		res.admin = &in

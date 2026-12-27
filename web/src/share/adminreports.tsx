@@ -9,7 +9,7 @@ import { REPORT_REASONS, type ReportReason } from "./safety";
 
 interface Person { id: string; email: string; sharing_off: boolean }
 export interface AdminReport {
-  id: string; at: number; reason: ReportReason; text: string; share_id: string; share_owner: string;
+  id: string; at: number; reason: ReportReason; text: string; share_id: string; share_owner: string; comment_id?: string;
   state: "open" | "dismissed" | "sharing_off"; handled_by: string; handled_at: number; reporter: Person; reported: Person;
 }
 
@@ -40,7 +40,7 @@ export function AdminReports() {
           {r.reported.sharing_off && <span class="pill disabled">sharing off</span>}
           <span class="small">{new Date(r.at * 1000).toLocaleString()}</span>
         </span>
-        <span class="small">Reported by <span class="email">{r.reporter.email}</span>{r.share_id ? <>, about an album of <span class="email">{r.share_owner || "an account that stopped sharing it"}</span> (<span class="mono">{r.share_id.slice(0, 8)}</span>)</> : null}</span>
+        <span class="small">Reported by <span class="email">{r.reporter.email}</span>{r.share_id ? <>, about an album of <span class="email">{r.share_owner || "an account that stopped sharing it"}</span> (<span class="mono">{r.share_id.slice(0, 8)}</span>)</> : null}{r.comment_id ? <>, about a comment in it (<span class="mono">{r.comment_id.slice(0, 8)}</span>; encrypted, only the note says what it was)</> : null}</span>
         {r.text && <p class="reporttext" dir="auto">{r.text}</p>}
         {r.state !== "open" && <span class="small">{stateText(r)}, {new Date(r.handled_at * 1000).toLocaleDateString()}</span>}
       </div>

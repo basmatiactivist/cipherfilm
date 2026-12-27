@@ -818,6 +818,20 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .safetybox p:first-child { margin-top: 0; }
 .safetybox textarea { width: 100%; }
 .safetybox fieldset { margin: var(--space-2) 0; }
+/* comments and hearts in a shared album (share/comments.tsx) */
+.commentlist { display: grid; gap: var(--space-3); margin: 0 0 var(--space-3); padding: 0; list-style: none; }
+.comment { padding-bottom: var(--space-3); border-bottom: 1px solid var(--rule); }
+.commentmeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin: 0; }
+.commenttext { margin: var(--space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment.unchecked .commenttext { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); }
+.commentacts { margin-top: var(--space-1); }
+.composer { display: grid; gap: var(--space-1); }
+.composer textarea { width: 100%; resize: vertical; }
+.infocomments { margin-top: var(--space-5); padding-top: var(--space-3); border-top: 1px solid var(--rule); }
+.infocomments h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); font-size: var(--text-body); }
+.lbbtn .lbcountnum { font-size: var(--text-small); font-variant-numeric: tabular-nums; }
+.lbbtn:has(.lbcountnum) { width: auto; padding: 0 var(--space-2); }
+
 /* an open Block or Report form gets the row's whole width: the actions move under it, the form reaches under the avatar */
 .people .person:has(.pmain > .safetybox) { grid-template-columns: auto minmax(0, 1fr); }
 .people .person:has(.pmain > .safetybox) > .pactions { grid-column: 2 / -1; justify-content: flex-start; }

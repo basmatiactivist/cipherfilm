@@ -1,3 +1,4 @@
+// @ts-nocheck (uses Node APIs; only ever runs under vitest, never in the browser build)
 // Comments in shared albums (crypto/comment.ts): round trips, every refusal, and the vectors
 // (tools/decrypt/testdata/comments.json) byte for byte, but the hedged ML-DSA halves, which are verified.
 import { readFileSync } from "node:fs";

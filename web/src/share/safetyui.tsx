@@ -74,20 +74,22 @@ function AfterBlockOffer(p: { after: AfterBlock; onClose: () => void }) {
 
 /** The report: a reason, an optional note, and "also block". Only these, the two accounts and the album's id go to the
  *  server's administrators. */
-export function ReportForm(p: { userId: string; email: string; shareId?: string; blocked?: boolean; onDone: (alsoBlocked: boolean) => void; onCancel: () => void }) {
+export function ReportForm(p: { userId: string; email: string; shareId?: string; commentId?: string; blocked?: boolean; onDone: (alsoBlocked: boolean) => void; onCancel: () => void }) {
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [text, setText] = useState("");
   const [alsoBlock, setAlsoBlock] = useState(false);
   const { busy, error, run } = useAction();
-  const id = `report-${p.userId}`;
+  const id = `report-${p.commentId ?? p.userId}`;
   return (
     <form class="choice safetybox" aria-label={`Report ${p.email}`} onSubmit={(e) => { e.preventDefault(); if (!reason) return; run(async () => {
-      await report({ userId: p.userId, shareId: p.shareId, reason, text });
+      await report({ userId: p.userId, shareId: p.shareId, commentId: p.commentId, reason, text });
       if (alsoBlock) await block(p.userId);
       p.onDone(alsoBlock);
     }); }}>
-      <p><strong>Report {p.email}{p.shareId ? " and this album" : ""}</strong></p>
-      <p class="small">Your report goes to the administrators of this server: your e-mail, theirs, {p.shareId ? "this album, " : ""}the reason and your note. Photos stay encrypted; the administrators can't see them.</p>
+      <p><strong>Report {p.email}{p.commentId ? "'s comment" : p.shareId ? " and this album" : ""}</strong></p>
+      <p class="small">{p.commentId
+        ? "Your report goes to the administrators of this server: your e-mail, theirs, this album, which comment it is, the reason and your note. The comment stays encrypted; the administrators can't read it, so say in your note what it was about."
+        : `Your report goes to the administrators of this server: your e-mail, theirs, ${p.shareId ? "this album, " : ""}the reason and your note. Photos stay encrypted; the administrators can't see them.`}</p>
       <fieldset class="idle">
         <legend>Reason</legend>
         {REPORT_REASONS.map((r) => (

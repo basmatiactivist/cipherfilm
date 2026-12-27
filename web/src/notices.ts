@@ -11,8 +11,9 @@ import { api } from "./api";
 /** The changes to two-step sign-in that the account's other devices hear about. */
 const TWO_FACTOR = ["totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off"] as const;
 /** Sharing (docs/SHARING.md §6.3): an invitation to this account, and to the owner someone joining or leaving; to a
- *  member, being removed. They name the other person (actor, their e-mail as the server knows it). */
-const SHARING = ["share_invited", "share_joined", "share_left", "share_removed"] as const;
+ *  member, being removed. They name the other person (actor, their e-mail as the server knows it). A new comment in a
+ *  shared album (share_comment, section 18) names nobody and no album: one until it's dismissed. */
+const SHARING = ["share_invited", "share_joined", "share_left", "share_removed", "share_comment"] as const;
 export type Kind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | (typeof TWO_FACTOR)[number] | (typeof SHARING)[number];
 export interface Notice { id: number; kind: Kind; device: string; at: number; actor?: string }
 
@@ -44,6 +45,7 @@ export function noticeText(n: Notice): string {
     case "share_joined": return `${who} joined your shared album (${when(n.at)}).`;
     case "share_left": return `${who} left your shared album (${when(n.at)}).`;
     case "share_removed": return `${who} removed you from a shared album (${when(n.at)}). The photos you added are still in your library.`;
+    case "share_comment": return `New comment in a shared album (${when(n.at)}).`;
     case "totp_added": return `An authenticator app was added to two-step sign-in ${on}. Not you?`;
     case "totp_removed": return `The authenticator app was removed from two-step sign-in ${on}. Not you?`;
     case "passkey_added": return `A passkey was added to two-step sign-in ${on}. Not you?`;

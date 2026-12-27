@@ -101,6 +101,8 @@ describe("moving to a folder", () => {
     const meta = decryptMeta<any>(s, unb64(s, server.puts[1].body.meta_enc), keys[0], ids[0]);
     expect(meta).toMatchObject({ locked: true, mv: 2 });
     expect(meta.gps).toBeUndefined(); // the other device's change stays
+    // the server lists what was written (an older copy would now be stale: items.version.test.ts)
+    server.list = [{ ...server.list[0], meta_enc: server.puts[1].body.meta_enc }];
     // refused again: given up, not written over
     server.refuse = 2; server.puts = [];
     const now = (await items.loadItems()).items;

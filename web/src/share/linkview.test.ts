@@ -100,7 +100,7 @@ describe("opening and showing a link", () => {
       srv.blobs.set(iid, { kind: "image", size: plain.length, segment_count: 1, segments: [encryptSegment(s, key, iid, 0, 1, plain.length, plain)],
         thumb: encryptThumb(s, new Uint8Array([i]), key, iid), preview: encryptPreview(s, new Uint8Array([i, i]), key, iid) });
       return { id: iid, kind: "image", size: plain.length, segment_count: 1, created_at: 1, has_thumb: true, has_preview: true, itemKey: key,
-        meta: { name: `p${i}.jpg`, mime: "image/jpeg", size: plain.length, lastModified: 1, capture_ts: 1 } };
+        meta: { name: `p${i}.jpg`, mime: "image/jpeg", size: plain.length, lastModified: 1, capture_ts: 1, gps_read: true } };
     });
     const r = await createSelectionLink(items as any, "Holiday", { days: 7, password });
     // from here on, this is someone else's browser: no account, no master key

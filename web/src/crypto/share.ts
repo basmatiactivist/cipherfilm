@@ -229,15 +229,18 @@ export function fileHasPlace(meta: { gps?: unknown; orig?: unknown } | null | un
  * atom) and the capture date, thumbnails and previews don't. "Remove place" and a changed date or place change only
  * the metadata, so the file still holds the values from before: a photo or video whose place or date the person
  * changed or removed (`orig.gps` with a place, `orig.capture_ts`) never goes with its original, "Include places" or
- * not. A video without a place in its metadata whose file was never read for one (`gps_read`, set at upload since
- * this version; older videos may hold a location that only relocation finds) counts as one that may have a place.
- * 1: yes; 0: no, members get the preview (an image with a place, places not included; anything edited as above);
- * "ask": a video that has or may have a place, places not included (its preview is a still): the person decides.
+ * not. Without places, an image or video without a place in its metadata goes with its original only when its file
+ * was read for one at upload and none was found (`gps_read`: videos since 2.6.1; images since 2.17, only in a format
+ * whose place the reader finds, places/fileLocation.ts). Any other may hold a place nobody read (a format the reader
+ * doesn't cover, such as WebP or PNG, a read that failed, an older upload): it counts as one that may have a place.
+ * 1: yes; 0: no, members get the preview (an image that has or may have a place, places not included; anything edited
+ * as above); "ask": a video that has or may have a place, places not included (its preview is a still): the person
+ * decides.
  */
 export function origFor(meta: { gps?: unknown; orig?: unknown; gps_read?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
   if (editedInFile(meta)) return 0;
-  if (fileHasPlace(meta)) return includePlaces ? 1 : kind === "video" ? "ask" : 0;
-  if (kind === "video" && !includePlaces && meta.gps_read !== true) return "ask";
+  const mayHavePlace = fileHasPlace(meta) || ((kind === "image" || kind === "video") && meta.gps_read !== true);
+  if (mayHavePlace && !includePlaces) return kind === "video" ? "ask" : 0;
   return 1;
 }
 

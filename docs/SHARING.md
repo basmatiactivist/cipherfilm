@@ -471,10 +471,15 @@ asserts this. So:
   place, or `orig.capture_ts`, in its metadata), gets `orig = 0` whatever "Include places" says: the file still holds
   the place or date from before, which the person replaced. Members get the preview (a video its still).
 - Otherwise `orig = 1` (members may fetch the original's segments) when places are included, or the item's metadata
-  has no `gps`.
-- An **image** with `gps` and places not included gets `orig = 0`: members see and download the preview (up to the
-  preview's size), not the original. The dialog says so: "3 photos with a place are shared without their original
-  file."
+  has no `gps` and says its file was read for one (`gps_read: true`, below).
+- An **image** with `gps`, or one whose file wasn't read for a place, and places not included gets `orig = 0`: members
+  see and download the preview (up to the preview's size), not the original. The dialog says so: "3 photos are shared
+  without their original file, since a place is or may be written in them." An image's file counts as read when the
+  app read it at upload with a reader that finds the place in its format, told by the file's first bytes
+  (`web/src/places/fileLocation.ts`): on the web exifr for JPEG, TIFF, HEIC and AVIF; on Android ExifInterface for
+  JPEG, WebP and HEIC. Anything else (WebP on the web, PNG, a read that failed, a crafted file the reader isn't given,
+  an image uploaded before 2.17 or by the command-line tool) may hold a place nobody read, so it goes without its
+  original unless places are included.
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
   may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set

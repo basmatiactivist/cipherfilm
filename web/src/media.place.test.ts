@@ -1,0 +1,88 @@
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { readMeta } from "./media";
+import { jpeg } from "./places/testFiles";
+import { heifMetaReachable, imageFormat } from "./places/fileLocation";
+import { origFor } from "./crypto/share";
+
+// Whether a web upload's file was read for a place (`gps_read`), which decides whether a share without places may give
+// members the original (crypto/share.ts origFor); and a crafted HEIC that would loop exifr for ever is not given to it.
+const file = (b: Uint8Array, name: string, type: string) => new File([new Uint8Array(b)], name, { type, lastModified: 1 });
+const enc = (s: string) => new TextEncoder().encode(s);
+const be32 = (n: number) => new Uint8Array([(n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
+const cat = (...p: Uint8Array[]) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+const box = (kind: string, body: Uint8Array, len = 8 + body.length) => cat(be32(len), enc(kind), body);
+const ftyp = (major = "heic", ...compat: string[]) => box("ftyp", cat(enc(major), be32(0), ...compat.map(enc)));
+const webp = () => cat(enc("RIFF"), new Uint8Array([30, 0, 0, 0]), enc("WEBP"), enc("EXIF"), new Uint8Array([14, 0, 0, 0]), jpeg().subarray(10, 24));
+const png = () => cat(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), be32(13), enc("IHDR"), be32(1), be32(1), new Uint8Array([8, 2, 0, 0, 0]), be32(0), be32(0), enc("IEND"), be32(0));
+
+describe("the file's format, from its first bytes", () => {
+  it("tells JPEG, PNG, WebP, TIFF, HEIC and AVIF apart, whatever the name says", () => {
+    expect(imageFormat(jpeg())).toBe("jpeg");
+    expect(imageFormat(png())).toBe("png");
+    expect(imageFormat(webp())).toBe("webp");
+    expect(imageFormat(cat(enc("II"), new Uint8Array([42, 0]), be32(8)))).toBe("tiff");
+    expect(imageFormat(ftyp("heic", "mif1", "heic"))).toBe("heic");
+    expect(imageFormat(ftyp("avif", "mif1", "avif"))).toBe("avif");
+    expect(imageFormat(ftyp("mif1", "mif1", "avif"))).toBe("avif");
+    expect(imageFormat(ftyp("mif1", "mif1", "heic"))).toBe("heic");
+    expect(imageFormat(ftyp("isom", "mp41"))).toBe("other");
+    expect(imageFormat(new Uint8Array([1, 2, 3]))).toBe("other");
+  });
+});
+
+describe("exifr's HEIF box walk, checked first", () => {
+  const reader = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+  it("reaches the meta box of a well-formed file, also past other boxes and a 64-bit length", async () => {
+    const f = cat(ftyp(), box("meta", new Uint8Array(8)));
+    expect(await heifMetaReachable(f.length, reader(f))).toBe(true);
+    const big = cat(be32(1), enc("free"), be32(0), be32(24), new Uint8Array(8));
+    const g = cat(ftyp(), box("free", new Uint8Array(4)), big, box("meta", new Uint8Array(8)));
+    expect(await heifMetaReachable(g.length, reader(g))).toBe(true);
+  });
+
+  it("refuses a box of length 0 (exifr would loop for ever), a walk past the end and an endless chain", async () => {
+    const zero = cat(ftyp(), box("free", new Uint8Array(8), 0), box("meta", new Uint8Array(8)));
+    expect(await heifMetaReachable(zero.length, reader(zero))).toBe(false);
+    const short = cat(ftyp(), box("free", new Uint8Array(8), 4));
+    expect(await heifMetaReachable(short.length, reader(short))).toBe(false);
+    const none = cat(ftyp(), box("free", new Uint8Array(8)));
+    expect(await heifMetaReachable(none.length, reader(none))).toBe(false);
+    const many = cat(ftyp(), ...Array.from({ length: 300 }, () => box("free", new Uint8Array(8))), box("meta", new Uint8Array(8)));
+    expect(await heifMetaReachable(many.length, reader(many))).toBe(false);
+  });
+});
+
+describe("a web upload's place", () => {
+  // exifr reads a File through FileReader, which node lacks: the browser's behaviour, from Blob.arrayBuffer
+  beforeAll(() => {
+    vi.stubGlobal("FileReader", class {
+      result: ArrayBuffer | null = null; onload?: (e: unknown) => void; onloadend?: (e: unknown) => void; onerror?: (e: unknown) => void;
+      readAsArrayBuffer(b: Blob) { b.arrayBuffer().then((r) => { this.result = r; this.onload?.({ target: this }); this.onloadend?.({ target: this }); }, (e) => this.onerror?.(e)); }
+    });
+  });
+
+  it("a JPEG read to the end without a place: noted as read, so a share without places may give its original", async () => {
+    const m = await readMeta(file(jpeg({ DateTimeOriginal: "2024:05:01 14:03:09" }), "a.jpg", "image/jpeg"));
+    expect(m.gps).toBeUndefined();
+    expect(m.gps_read).toBe(true);
+    expect(origFor(m, false, "image")).toBe(1);
+  });
+
+  it("WebP and PNG aren't read for a place here: not noted, so without places they go without their original", async () => {
+    for (const [b, name, type] of [[webp(), "a.webp", "image/webp"], [png(), "a.png", "image/png"]] as const) {
+      const m = await readMeta(file(b, name, type));
+      expect(m.gps_read, name).toBeUndefined();
+      expect(origFor(m, false, "image"), name).toBe(0);
+      expect(origFor(m, true, "image"), name).toBe(1);
+    }
+    // a JPEG named .webp is still a JPEG: what the bytes say counts
+    expect((await readMeta(file(jpeg(), "a.webp", "image/webp"))).gps_read).toBe(true);
+  });
+
+  it("a HEIC whose box walk would never end is not given to exifr: the upload goes on, without EXIF and not noted as read", async () => {
+    const crafted = cat(ftyp("heic", "mif1", "heic"), box("free", new Uint8Array(8), 0), box("meta", new Uint8Array(8)));
+    const m = await readMeta(file(crafted, "x.heic", "image/heic"));
+    expect(m.gps_read).toBeUndefined();
+    expect(m.make).toBeUndefined();
+  }, 5000);
+});

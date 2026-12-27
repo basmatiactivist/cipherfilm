@@ -43,7 +43,9 @@ only for this.
 
 **Older apps** (up to 2.1.3) still ask their server, `GET /api/models/{name}`, and follow no redirect: the server
 fetches the pinned URL and passes the file through (a `Range` header goes along, so a download resumes), with the same
-rules as when it had the files: a signed-in session, 404 for anything not in the list. The LAION files are passed
+rules as when it had the files: a signed-in session, 404 for anything not in the list. Each account gets one at a
+time and 20 an hour (429 after that; one turned away because the server is busy doesn't count), and the server passes
+two through at once. The LAION files are passed
 through to everyone, also under the names those apps knew (`nsfw-laion-b32-vision.onnx`, `nsfw-laion-b32-text.onnx`);
 MobileCLIP's files are not passed through any more (below), so such an app can't set up search until it is updated.
 

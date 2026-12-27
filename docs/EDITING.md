@@ -129,7 +129,9 @@ is unlocked, as before: an app has to read it to know an item is locked.
 
 **Albums.** Moving an item into the locked folder doesn't change any album: album views just don't show or count it,
 and moving it out shows it there again. (Taking it out of the albums would lose where it was, and the album list would
-tell the server which items changed.)
+tell the server which items changed.) The same holds for a shared album: a photo moved into the locked folder stays in
+the share, so its members still see it, but the Android app leaves it out of the album's screen and its viewer on the
+account's own phone.
 
 **Deleting from the locked folder** is for good, after a question: the item goes to the trash and out of it at once,
 since the trash doesn't show locked items. A locked item trashed by an app that doesn't know the folder is listed in

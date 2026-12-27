@@ -173,8 +173,8 @@ export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: 
         <input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />
         <span><strong>Include places</strong><span class="small"> Where each photo was taken. Off: the album shows no places.</span></span>
       </label>
-      {!places && !p.uploads && plan.withoutOriginal > 0 && <p class="hint">{plural(plan.withoutOriginal, "photo")} with a place {plan.withoutOriginal === 1 ? "is" : "are"} shared without {plan.withoutOriginal === 1 ? "its" : "their"} original file: the place is written in the file itself. Members see and download a full-size copy without it.</p>}
-      {!places && p.uploads && <p class="hint">Photos with a place are shared without their original file, since the place is written in the file itself. Members see and download a full-size copy without it.</p>}
+      {!places && !p.uploads && plan.withoutOriginal > 0 && <p class="hint">{plural(plan.withoutOriginal, "photo")} {plan.withoutOriginal === 1 ? "is" : "are"} shared without {plan.withoutOriginal === 1 ? "its" : "their"} original file: a place is or may be written in the file itself. Members see and download a full-size copy without it.</p>}
+      {!places && p.uploads && <p class="hint">Photos whose file holds or may hold a place are shared without their original file, since the place is written in the file itself. Members see and download a full-size copy without it.</p>}
       {askVideos && (
         <fieldset class="choice">
           <legend>{p.uploads ? "Videos with a place" : `${plural(plan.videosWithPlace, "video")} that may hold a place`}</legend>

@@ -25,7 +25,7 @@ function photo(n: number, meta: Partial<ItemMeta> = {}, kind: Item["kind"] = "im
   const size = 1000;
   return {
     id: hexId(0x1000 + n), kind, size, segment_count: segmentCount(size), created_at: 1, has_thumb: true, has_preview: true,
-    itemKey: s.randombytes_buf(32), meta: { name: `p${n}.jpg`, mime: kind === "video" ? "video/mp4" : "image/jpeg", size, lastModified: 5, capture_ts: 1000 + n, ...meta } as ItemMeta,
+    itemKey: s.randombytes_buf(32), meta: { name: `p${n}.jpg`, mime: kind === "video" ? "video/mp4" : "image/jpeg", size, lastModified: 5, capture_ts: 1000 + n, ...(kind === "image" ? { gps_read: true } : {}), ...meta } as ItemMeta, // a JPEG read at upload
   } as Item;
 }
 

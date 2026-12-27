@@ -16,6 +16,7 @@ import { kindOf } from "./kind";
 import { progressText } from "./notifyText";
 import { videoLocationOf } from "./videoGps";
 import { uploadDate } from "./captureDate";
+import { ANDROID_READS, HEAD_BYTES, imageFormat } from "@places/fileLocation";
 
 export const THUMB_PX = 640;
 export const PREVIEW_PX = 2048;
@@ -139,6 +140,9 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
   if (typeof id !== "string" || !ITEM_ID.test(id)) throw new Error(t("The server sent an invalid item id."));
   const itemKey = newItemKey(s);
   const wrapped = b64(s, wrap(itemKey, id));
+  // set once the upload is over (done, failed, stopped) and right before the item key is zeroed: the thumbnails,
+  // decoded alongside and not waited for when a part fails, are then never encrypted (with a zeroed key) nor sent
+  let over = false;
   try {
     // thumbnails while the parts upload; a file Android can't decode still uploads, without a thumbnail
     let dims: { width?: number; height?: number } = {};
@@ -146,9 +150,10 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       if (kind === "other") return;
       try {
         const [th, p] = await Promise.all([bounded(N.jpeg(f.uri, kind === "video", THUMB_PX, 82), DECODE_MS), bounded(N.jpeg(f.uri, kind === "video", PREVIEW_PX, 85), DECODE_MS)]);
-        if (!th || !p) return;
+        if (!th || !p || over) return;
         dims = { width: p.width, height: p.height };
         mine();
+        // (encrypted in this same step, so the key is still the live one)
         await Promise.all([putBytes(`/api/items/${id}/thumb`, encryptThumb(s, th.bytes, itemKey, id), to), putBytes(`/api/items/${id}/preview`, encryptPreview(s, p.bytes, itemKey, id), to)]);
       } catch (e) {
         if (e instanceof SignedOut) throw e;
@@ -191,6 +196,12 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       if (g) Object.assign(info, g);
       gpsRead = g !== undefined;
     }
+    // a photo: Android's EXIF reader opened it (exif is there) and its bytes are a format whose place that reader
+    // finds (@places/fileLocation); without that a share without places gives members only its preview
+    if (kind === "image" && info.exif) {
+      const head = await bounded(N.readRange(f.uri, 0, Math.min(HEAD_BYTES, f.size)), READ_MS).catch(() => null);
+      gpsRead = !!head && ANDROID_READS.has(imageFormat(head));
+    }
     const now = Date.now();
     // the file's own date, else what the phone's media library knows, else now (captureDate.ts); lastModified stays
     // the upload time, so a date that fell back to it can be told later (redate.ts)
@@ -211,6 +222,7 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     api("DELETE", `/api/items/${id}`, undefined, to).catch(() => {});
     throw e;
   } finally {
+    over = true;
     s.memzero(itemKey);
   }
 }

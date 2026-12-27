@@ -1,5 +1,10 @@
 // German for two-step sign-in, the device list and the notices (see ../i18n.ts).
 export const deSecurity: Record<string, string> = {
+  // wrong passwords checked on the phone (guesses.ts)
+  "Too many wrong passwords. Try again in {n} second.": "Zu viele falsche Passwörter. Versuchen Sie es in {n} Sekunde noch einmal.",
+  "Too many wrong passwords. Try again in {n} seconds.": "Zu viele falsche Passwörter. Versuchen Sie es in {n} Sekunden noch einmal.",
+  "Too many wrong passwords. Try again in {n} minute.": "Zu viele falsche Passwörter. Versuchen Sie es in {n} Minute noch einmal.",
+  "Too many wrong passwords. Try again in {n} minutes.": "Zu viele falsche Passwörter. Versuchen Sie es in {n} Minuten noch einmal.",
   // sign-in
   "This sign-in expired. Enter your password again.": "Diese Anmeldung ist abgelaufen. Geben Sie Ihr Passwort noch einmal ein.",
   "That code isn't right. Try again.": "Dieser Code stimmt nicht. Versuchen Sie es noch einmal.",

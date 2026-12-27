@@ -48,6 +48,12 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web: the Name field of a new link to selected photos had no field styling.
 - Android: Verify encryption closes when the app locks or signs out, also when a link opened it, and forgets whom it
   showed.
+- Web: a crafted HEIC file no longer freezes the page during upload; it uploads without its EXIF details.
+- Android: a sharing notice no longer takes down the notification of a sign-in or two-step notice that was only
+  pushed out of the list, not dismissed.
+- Android: a shared album no longer shows your own photos that you moved into the locked folder; they stay in the
+  album for its members.
+- Web and Android: a place you set on a photo without one and then removed is no longer added back from the file.
 
 ### Security
 - Web and Android: a key you replaced by verifying a person's new key no longer comes back from another device's older
@@ -58,6 +64,18 @@ version into the GitHub release notes, so a release cannot be published without 
 - Connect a phone: after Allow on the web, the phone asks "Sign in as <e-mail> on <host>?" before it signs in, so a
   code from someone else's screen shows their account. Connecting to another server or account than the one before
   deletes what the phone kept for that one first, so nothing of the two mixes.
+- Sharing without places: a photo now goes with its original file only when the app read the file for a place at
+  upload and found none. A WebP or PNG, a photo whose file couldn't be read, or one uploaded before this version is
+  shared as its full-size preview instead, since its file may hold where it was taken.
+- Android: wrong passwords typed into the locked app (unlocking, the locked folder, Account) now wait after 5 tries:
+  30 seconds, doubling up to an hour, also after restarting the app.
+- Android: an upload that fails partway no longer sends a thumbnail encrypted with a wiped key.
+- Android: a video can no longer play segments decrypted for another video listed under the same id.
+- Web and Android: after a change on this device, an older copy of the photo's details the server lists again is
+  no longer shown as current.
+- Server: model downloads passed through to older apps are limited to 20 per account per hour; a sign-in try
+  refunded after its 15-minute window no longer gives the next window an extra try; and a browser signed out while
+  its own sign-out request ran no longer stays a known browser.
 
 ### Removed
 - The sharing rules screen, on the web and Android: sharing, inviting, accepting and links no longer ask you to agree

@@ -72,12 +72,17 @@ func (a *App) refreshDevice(w http.ResponseWriter, r *http.Request, u *user, s *
 }
 
 // forgetDevices moves the account's device epoch on, after devices were signed out from another one: their device
-// cookies no longer count. The calling browser, still signed in, gets a current cookie.
-func (a *App) forgetDevices(w http.ResponseWriter, userID string) {
+// cookies no longer count. The calling browser gets a current cookie if it is still signed in, checked in the same
+// statement that reads the epoch, as refreshDevice does: another device may have signed this one out while the
+// request ran (deleting its session, then moving the epoch on), and must not leave it a cookie for the new epoch.
+func (a *App) forgetDevices(w http.ResponseWriter, userID string, s *session) {
 	a.moveEpoch(userID)
-	if u, err := a.userByID(userID); err == nil {
-		a.setDevice(w, u)
+	cur := user{ID: userID}
+	if a.db.QueryRow(`SELECT auth_hash, device_epoch FROM users WHERE id=? AND status='active'
+		AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=users.id)`, userID, s.IDHash).Scan(&cur.AuthHash, &cur.DeviceEpoch) != nil {
+		return
 	}
+	a.setDevice(w, &cur)
 }
 
 // moveEpoch moves the account's device epoch on (forgetDevices without a browser to give a current cookie): for

@@ -73,7 +73,7 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
               {withPw ? <Field label={t("Password for the link")} value={pw} onChangeText={setPw} password autoComplete="off" /> : null}
               {selection ? (
                 <>
-                  <SwitchItem title={t("Include places")} description={t("Off: places stay private, and photos with a place are shared without their original file.")}
+                  <SwitchItem title={t("Include places")} description={t("Off: places stay private, and photos whose file holds or may hold a place are shared without their original file.")}
                     value={places} onValueChange={(v) => { setPlaces(v); setIncludePlacesPref(v); }} style={{ paddingHorizontal: 0 }} />
                   {plan ? planLines(plan).map((l) => <Text key={l} variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{l}</Text>) : null}
                   {plan?.ask.length ? (

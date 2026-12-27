@@ -86,6 +86,34 @@ describe("thumbnails of an upload that fails", () => {
   });
 });
 
+describe("whether a photo's file was read for a place (gps_read)", () => {
+  const read = async (bytes: Uint8Array, info: Record<string, unknown>) => {
+    const s = await getSodium();
+    srv.id = "6c".repeat(16); phoneFile.info = info; phoneFile.bytes = bytes;
+    let key = new Uint8Array(0);
+    try {
+      await uploadFile({ ...file, size: bytes.length }, s, (k) => { key = k.slice(); return new Uint8Array(8); }, () => {}, () => {});
+    } finally { phoneFile.info = {}; phoneFile.bytes = null; }
+    const body = srv.bodies.get(`POST /api/items/${srv.id}/finalize`);
+    return decryptMeta<{ gps_read?: true; gps?: unknown }>(s, unb64(s, body.meta_enc), key, srv.id as string);
+  };
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 8, 1, 2, 3, 4, 5, 6]);
+  const webpFile = new Uint8Array([...new TextEncoder().encode("RIFF"), 4, 0, 0, 0, ...new TextEncoder().encode("WEBPVP8X")]);
+  const pngFile = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  it("a JPEG or WebP Android's EXIF reader opened: read, with or without a place", async () => {
+    expect((await read(jpg, { exif: {} })).gps_read).toBe(true);
+    expect((await read(webpFile, { exif: {} })).gps_read).toBe(true);
+    expect(await read(jpg, { exif: {}, lat: 1, lon: 2 })).toMatchObject({ gps_read: true, gps: { lat: 1, lon: 2 } });
+  });
+
+  it("not when the reader didn't open it, nor for a format whose place it may miss (PNG): shared without places, no original", async () => {
+    expect((await read(jpg, {})).gps_read).toBeUndefined();
+    expect((await read(pngFile, { exif: {} })).gps_read).toBeUndefined();
+    expect((await read(new Uint8Array([1, 2, 3, 4]), { exif: {} })).gps_read).toBeUndefined();
+  });
+});
+
 describe("the date an upload gets (captureDate.ts)", () => {
   const SAVED = Date.UTC(2023, 8, 14, 9, 30, 0), TAKEN = Date.UTC(2023, 8, 1), ADDED = Date.UTC(2026, 11, 27);
   const upload = async (f: typeof file, info: Record<string, unknown>, bytes: Uint8Array | null = null) => {

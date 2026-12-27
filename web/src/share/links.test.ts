@@ -61,7 +61,7 @@ function item(kind: Item["kind"] = "image", extra: Record<string, unknown> = {})
   });
   return {
     id, kind, size: plain.length, segment_count: 1, created_at: 1, has_thumb: true, has_preview: true, itemKey: key,
-    meta: { name: `${id.slice(-3)}.jpg`, mime: kind === "video" ? "video/mp4" : "image/jpeg", size: plain.length, lastModified: 1, capture_ts: 1000, make: "Camera", ...extra },
+    meta: { name: `${id.slice(-3)}.jpg`, mime: kind === "video" ? "video/mp4" : "image/jpeg", size: plain.length, lastModified: 1, capture_ts: 1000, make: "Camera", ...(kind === "image" ? { gps_read: true } : {}), ...extra }, // a JPEG read at upload
   } as Item;
 }
 

@@ -13,7 +13,7 @@ import { t, tn } from "./i18n";
 /** The words of the plan: what is withheld, what is left out. */
 export function planLines(p: { withheld: number; skipped: number }): string[] {
   const out: string[] = [];
-  if (p.withheld) out.push(tn(p.withheld, "{n} photo with a place is shared without its original file. Members get a smaller copy.", "{n} photos with a place are shared without their original file. Members get a smaller copy."));
+  if (p.withheld) out.push(tn(p.withheld, "{n} photo is shared without its original file, since a place is or may be written in it. Members get a smaller copy.", "{n} photos are shared without their original file, since a place is or may be written in them. Members get a smaller copy."));
   if (p.skipped) out.push(tn(p.skipped, "{n} item can't be added (not yours, in the locked folder, or already in the album).", "{n} items can't be added (not yours, in the locked folder, or already in the album)."));
   return out;
 }
@@ -57,7 +57,7 @@ export function ShareAddDialog({ share, items, inShare, visible, onDismiss, onDo
         {step === "plan" ? (
           <>
             <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("Everyone in this album sees what you add. Your photos stay in your library.")}</Text>
-            <SwitchItem title={t("Include places")} description={t("Members see where the photos were taken. Off: places stay private, and photos with a place are shared without their original file.")}
+            <SwitchItem title={t("Include places")} description={t("Members see where the photos were taken. Off: places stay private, and photos whose file holds or may hold a place are shared without their original file.")}
               value={places} onValueChange={(v) => { setPlaces(v); setIncludePlacesPref(v); }} disabled={busy !== null} style={{ paddingHorizontal: 0 }} />
             {planLines(plan).map((l) => <Text key={l} variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 6 }}>{l}</Text>)}
           </>

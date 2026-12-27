@@ -16,6 +16,7 @@ import { kindOf } from "./kind";
 import { progressText } from "./notifyText";
 import { videoLocationOf } from "./videoGps";
 import { uploadDate } from "./captureDate";
+import { ANDROID_READS, HEAD_BYTES, imageFormat } from "@places/fileLocation";
 
 export const THUMB_PX = 640;
 export const PREVIEW_PX = 2048;
@@ -194,6 +195,12 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       const g = await videoLocationOf(f.uri, f.size);
       if (g) Object.assign(info, g);
       gpsRead = g !== undefined;
+    }
+    // a photo: Android's EXIF reader opened it (exif is there) and its bytes are a format whose place that reader
+    // finds (@places/fileLocation); without that a share without places gives members only its preview
+    if (kind === "image" && info.exif) {
+      const head = await bounded(N.readRange(f.uri, 0, Math.min(HEAD_BYTES, f.size)), READ_MS).catch(() => null);
+      gpsRead = !!head && ANDROID_READS.has(imageFormat(head));
     }
     const now = Date.now();
     // the file's own date, else what the phone's media library knows, else now (captureDate.ts); lastModified stays

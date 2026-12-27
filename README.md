@@ -66,7 +66,7 @@ too.
   people who have no account, with an optional expiry and password; the key is only in the link, so the server can't
   open them. Places stay private unless you include them (a photo with a place then goes without its original). Keys
   go to members sealed with X-Wing, every change is signed by the album's owner with Ed25519 and ML-DSA-44 together,
-  and each person's key is pinned at first contact, with a safety code to compare. Removing someone or revoking an
+  and each person's key is pinned at first contact, with Verify encryption to check it in person (a QR code to scan or a 60-digit number to compare). Removing someone or revoking an
   album link gives the album a new key. Block a person, or report a person or an album to your server's
   administrators, who can turn sharing off for the server or for one account. On the web and Android
   ([docs/SHARING.md](docs/SHARING.md)).
@@ -184,7 +184,7 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   removing someone or revoking a link can't take back what they already saw or downloaded. The server learns who
   shares with whom (every administrator sees it in the activity log), how many photos and when, and that an e-mail
   has an account here; not names, photos or places. A key the server swaps at the very first contact is caught only
-  if the two of you compare the safety code; a member working together with the server can read the full details and
+  if the two of you verify encryption in person (QR code or safety number); a member working together with the server can read the full details and
   originals of what is shared with them. A link page is the app's JavaScript from your server, like everything else.
   Sharing works only between people on the same server, both with this version's apps.
 - Two-step sign-in uses authenticator-app codes (TOTP), which the server must be able to

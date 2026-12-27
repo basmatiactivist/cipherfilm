@@ -179,7 +179,10 @@ signing key   sig_pubkey = 0x01 || Ed25519 pk(32) || ML-DSA-44 pk(1312)         
 signature     sig = 0x01 || Ed25519(M)(64) || ML-DSA-44(M, context "cipherfilm")(2420), M = label || 0x00 || payload
               valid only if both halves verify; labels "cipherfilm/identity/v1", "cipherfilm/roster/v1"
 fingerprint   fp = H("cipherfilm/fp/v1" || sig_pubkey)
-safety code   H("cipherfilm/pair/v1" || min(fpA, fpB) || max(fpA, fpB)), first 30 bytes as 6 x (u40 mod 100000)
+safety no.    BLAKE2b-512("cipherfilm/pair/v2" || min(fpA, fpB) || max(fpA, fpB)), first 60 bytes as 12 x (u40 mod 100000):
+              60 digits, ~199 bits (Verify encryption; until 2.16: pair/v1, 32 bytes, 6 groups)
+verify QR     "cfverify:" || base64url(0x01 || id16(lo) || fp(lo) || id16(hi) || fp(hi)), lo < hi by user id, 97 B;
+              a scan matches only with both user ids and both fingerprints equal (web/src/crypto/verify.ts)
 identity      P = id16(user_id) || u16(len) || e-mail (normalised) || sig_pubkey || pubkey(32) || kem_pubkey(1216)
 
 share key     K_S = 32 random bytes per share and epoch (epochs 1 to 2^31 - 1)

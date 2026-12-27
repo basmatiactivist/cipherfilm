@@ -33,7 +33,7 @@ characters (16 random bytes). `id16(x)` means the 16 raw bytes of such an id.
 | Private albums | Nothing changes until the owner shares one. Sharing adds rows; it rewrites nothing that exists. |
 | Delivering `K_S` | Sealed to the member's X-Wing key (`users.kem_pubkey`). The associated data binds share id, recipient id and epoch. |
 | Who wrote what | Each account gets a **signing key pair** (Ed25519 + ML-DSA-44), derived from the master key. Its public half is published with an **identity statement** signed by it, which binds the account's user id, e-mail, X25519 key and X-Wing key. The owner signs a **roster** (members, their keys, the hash of each member's sealed key, the links) at every change. |
-| Trusting public keys | Pinned per contact on first use (TOFU), kept in an encrypted per-account document; a **safety code** per pair of people to compare out of band; a changed key stops everything with that person until they compare again. |
+| Trusting public keys | Pinned per contact on first use (TOFU), kept in an encrypted per-account document; **Verify encryption** per pair of people (a QR code to scan or a 60-digit safety number to compare out of band, §2.6); a changed key stops everything with that person until they compare again. |
 | Accepting | An invitation is only a proposal. Nothing of the album is shown or downloaded before the person accepts, after their device checked the owner's signature. |
 | Members' rights | Two roles (§16): "can view" or "can view and add", in the signed roster. Only the owner invites, removes, renames, changes roles, makes links and stops sharing. |
 | Quota | An item always belongs to whoever uploaded it and counts toward their storage. The share's row for an item (key wrap and shared metadata) counts toward the item's owner too. |
@@ -173,7 +173,7 @@ grant made for another person, share or epoch fails to open.
 Anyone can seal to a public key, the server included. A grant alone therefore proves nothing about who made it. That
 is what the roster signature is for.
 
-### 2.6 Contacts, pinning, safety code
+### 2.6 Contacts, pinning, Verify encryption
 
 **Contacts document.** One encrypted per-account document, like the people list:
 `wrap(sodium_pad(JSON, 1024), KDF(masterKey, "CONTACTS", 0), "blob/contacts", user_id)`, stored with
@@ -187,7 +187,11 @@ its own, see §6.4). JSON:
 `v` goes up by one at every write; each device remembers the highest `v` it has seen (as for `mv`, docs/CRYPTO.md §4)
 and refuses an older document, so the server can't roll a pin back to "never seen". Each device also keeps its own
 copy of the pins in its private storage, so a server that withholds the document gets no fresh first use either. `ok`
-is true once the person said they compared the safety code.
+is true once the person verified this key (Verify encryption: a matching scan, or "They match" on the safety number).
+Two optional fields (since 2.17): `oa`, when that was (unix seconds), and `x`, when the account first saw another key
+for this person than the pinned one. Both only feed the status shown on Verify encryption; an app before 2.17 ignores
+them and drops them when it writes the document (the status then shows no date; "verified" stays). A changed key that
+is verified is a new entry: neither `ok`, `oa` nor `x` of the old key carries over.
 
 **When there is no usable document.** A device loads the pins by one rule (`contactsProblem` in
 `web/src/crypto/contacts.ts`, the same on Android) and stops sharing (no lookup, no invite, no accept, no share opened;
@@ -211,7 +215,7 @@ Account › Sharing offers "Start a new list" after a warning: a document with `
 saw, so no device of the account takes an older copy over it. It keeps the pins and roster marks of every copy that
 still opens (when only the server's is missing or unreadable, the device's; when only the device's is unreadable, the
 server's), and is empty only when none opens; a device of the account that still has its copy brings its pins back
-when it merges. Afterwards the person compares the safety codes again.
+when it merges. Afterwards the person verifies encryption again with the people they share with.
 
 **Roster high-water marks.** The document also carries `"r": {"<share_id>": seq}`, the highest roster `seq` the
 account's devices accepted per share (§2.7 point 2). A device notes each roster it accepted or signed there too (one
@@ -234,24 +238,56 @@ next to it and pins that `sig_pubkey` with the e-mail and user id.
 **When a pinned key differs.** It never should: the key is derived from the master key, which never changes. So a
 different key means a different account under the same e-mail (deleted and created again) or a server lying. The apps
 then stop everything with that person (no invite, no accept, their roster entries count as unverified) and show:
-"Anna's sharing key has changed. Compare your safety code with Anna before you go on." Only after the person compares
-the new code and confirms is the new key pinned.
+"Anna's sharing key has changed. Verify encryption with Anna before you go on." Only after the person verifies the new
+key (a matching scan, or the safety number compared and confirmed) is it pinned. The time the device first saw the
+other key is noted once in the document (`x`), so Verify encryption can say "Key changed on <date>".
 
 Pins are looked up by user id **and** by e-mail: an identity whose user id was never pinned but whose e-mail is pinned
 under another user id counts as changed too (the same stop, the same comparison), never as new. Otherwise a server
 could hand out a new user id with its own keys under a pinned person's e-mail and be pinned silently. Confirming
 after the comparison pins the new account and drops the old pin under that e-mail.
 
-**Safety code.** For two people A and B:
+**Verify encryption.** One screen per person (web: a dialog, a sheet on phones; Android: a screen), opened from the
+person in an album's People, the owner's row, an invitation, the invite form and Account › Sharing (the list of
+pinned people). It replaces the 30-digit safety code of 2.16 and has three parts. All derivations are in
+`web/src/crypto/verify.ts`, shared with Android (`@crypto/verify`); the vector is `sign.pair` in
+`tools/decrypt/testdata/sharing.json`, checked by both test suites.
 
-```
-code = H("cipherfilm/pair/v1" ‖ min(fpA, fpB) ‖ max(fpA, fpB))
-shown: the first 30 bytes as 6 groups of 5 digits, each group = u40 big-endian of 5 bytes mod 100000
-```
+1. *Status*, worked out on the device, claiming only what it checks (`verifyStatus`):
+   - "Verified in person" (with the date `oa` where known): `ok` is set for the key pinned now.
+   - "Key unchanged since <date>": the identity statement verifies, the key is the one pinned at `at`, not verified.
+     The text says plainly that this shows nothing changed since, not that the first key was theirs (TOFU).
+   - "Key changed on <date>, verify again" (date `x` where noted): not the pinned key, or a new user id under a
+     pinned e-mail. The stop above stays (no invite, no accept, no new epoch's grant to them) until verified.
+   - "Key can't be checked": the statement doesn't verify, nothing is pinned yet, or the pins can't be used.
+2. *QR code*, the same text on both screens:
 
-About 100 bits. Both see the same code; they compare it in person or on a call. Shown on the person's contact card
-(web and Android), with "Mark as compared". Comparing is optional: TOFU alone already stops a server that swaps keys
-later; comparing also stops one that swapped them before the first contact.
+   ```
+   payload = 0x01 ‖ id16(lo.user_id) ‖ lo.fp(32) ‖ id16(hi.user_id) ‖ hi.fp(32)     97 bytes, lo < hi by user id
+   text    = "cfverify:" ‖ base64url(payload)                                         139 characters, QR version 7 (M)
+   ```
+
+   "Scan their code" reads the other screen's code: on Android with the camera (CameraX, decoded on the phone with
+   ZXing, offline, nothing kept; the CAMERA permission is asked only then), on the web only where the browser has both
+   a camera API and its own QR reader (`BarcodeDetector`; the server's Permissions-Policy allows the camera for its own
+   origin). Elsewhere the web shows only its own code. The scanned text is parsed strictly (prefix, length, version,
+   canonical order) and compared as a whole: the same two user ids with the same two fingerprints this device sees is
+   a match, which marks the person verified (as "They match"); the same two user ids with another fingerprint on
+   either side is a mismatch (someone in between, or a new key): a warning, nothing changes; a code of other people
+   or not a verification code changes nothing either.
+3. *Safety number*:
+
+   ```
+   h      = BLAKE2b-512("cipherfilm/pair/v2" ‖ min(fpA, fpB) ‖ max(fpA, fpB))           (crypto_generichash, 64 bytes)
+   shown  = h[0..60) as 12 groups of 5 digits, group i = u40 big-endian of h[5i..5i+5) mod 100000
+   ```
+
+   60 digits, about 199 bits (the bias of 2^40 mod 100000 is below 10^-7 per group). Both see the same number; they
+   compare it in person or on a call; "They match" marks the person verified. The label is new (v2), so a 2.16
+   device's 30-digit code can't be mistaken for the first half of this one.
+
+Verifying is optional: TOFU alone already stops a server that swaps keys later; verifying also stops one that swapped
+them before the first contact. The result is in the contacts document, so the account's other devices see it.
 
 ### 2.7 The roster (signed by the owner)
 
@@ -335,7 +371,7 @@ On the owner's device (web, or Android later): album › Share › enter an e-ma
 1. `GET /api/users/lookup?email=` returns the account's id, e-mail and public keys with the identity statement, or 404
    (no such account, or one that has never unlocked an app of this version and so has no signing key: "This person
    needs to open Cipherfilm once on an updated app first").
-2. The device verifies the identity statement, pins or checks the pin (§2.6) and shows the safety code with "Compare
+2. The device verifies the identity statement, pins or checks the pin (§2.6) and shows Verify encryption ("Compare
    with Anna (optional)".
 3. If the album isn't shared yet: make `K_S` (epoch 1), the share name, the owner copy, and the wraps of every item key
    of the album; `POST /api/shares` (roster with only the owner's links, none yet, and no members, `seq` 1), then
@@ -352,7 +388,7 @@ Albums › Invitations. Opening it:
 
 1. Loads the share (`GET /api/shares`, state `invited`), pins or checks the owner, verifies the roster (§2.7), opens the
    grant and decrypts the name, and shows: name, owner's e-mail, member e-mails, number of photos, whether links exist,
-   the safety code with the owner, and "Accept" / "Decline".
+   Verify encryption with the owner, and "Accept" / "Decline".
 2. A failed check shows "This invitation couldn't be verified" and offers only Decline.
 3. Accept: `POST /api/shares/{id}/accept`. Only from then on does the server list the photos and serve their files to
    that person. Decline: `DELETE /api/shares/{id}/members/{own id}`.
@@ -859,7 +895,7 @@ newest 100 entries. Never names, never counts of photos.
 New files:
 
 - `sign.ts`: `signingKeys(s, master)`, `sign(s, keys, label, payload)`, `verify(s, sigPubkey, label, payload, sig)`,
-  `fingerprint`, `safetyCode`, `identityPayload`, constants and lengths.
+  `fingerprint`, `identityPayload`, constants and lengths (the safety number and QR code: `web/src/crypto/verify.ts`, since 2.17).
 - `share.ts`: `newShareKey`, `wrapOwnShareKey`/`openOwnShareKey`, `sealGrant`/`openGrant`, `wrapShareItemKey`/
   `unwrapShareItemKey`, `encryptShareName`/`decryptShareName`, `encryptSharedMeta`/`decryptSharedMeta` (with the
   allow-list of §3.6), `encodeRoster`/`decodeRoster`/`checkRoster` (all checks of §2.7, returning what to show).
@@ -1150,7 +1186,7 @@ verifies one or two signatures.
 
 Made by `web/src/crypto/vectors.gen.test.ts` (fixed seeds, fixed nonces and the deterministic X-Wing encapsulation as
 for `xwing.json`). Contents: a master key → `sig_pubkey` and `fp`; an identity payload and signature; a roster payload
-(bytes) and signature; a safety code for two fingerprints; a grant; an owner copy; an item key wrap; a share name; a
+(bytes) and signature; a safety number and QR code for two fingerprints (since 2.17, `sign.pair`); a grant; an owner copy; an item key wrap; a share name; a
 shared metadata blob; link values for one `f` without and with a password (small fixed Argon2 settings within range for
 the test) → lookup, `K_L`, access, wrapped key, owner copy in both forms (`f`, `f ‖ K_L`). Checked by web (vitest, byte-exact), Go (`tools/decrypt`
 and `tools/upload` tests: verify both signature halves with `crypto/ed25519` and `crypto/mldsa`, open grant with Go's

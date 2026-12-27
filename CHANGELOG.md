@@ -8,6 +8,10 @@ version into the GitHub release notes, so a release cannot be published without 
 ## [Unreleased]
 
 ### Added
+- Verify encryption, on the web and Android, replaces the safety code: per person, a status that says what your device
+  can tell (verified in person, key unchanged since, key changed, can't be checked), a QR code to scan from the other
+  person's screen (Android, and browsers with a camera that read QR codes), and a 60-digit number to compare. Opens
+  from an album's People, an invitation and Account › Sharing, which now lists the people you share with.
 - Share straight from a photo, on the web and Android: Share in the viewer offers Share by link… for that photo and
   Add to shared album… (a shared album you may add to, or one of your albums, which is then shared). On Android the
   same menu still sends a copy to another app.

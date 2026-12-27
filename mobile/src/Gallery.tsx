@@ -397,7 +397,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
             <List.Item title={t("Move to locked folder")} description={t("Shown only in the locked folder, after your fingerprint or screen lock. Nothing of it is kept on this phone.")} descriptionNumberOfLines={5} onPress={() => move("locked")}
               left={() => <View style={st.moreIcon}><Icon name="lock" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
             {sharingAllowed(session().me) ? (
-              <List.Item title={t("Make a link")} description={t("Anyone with the link can view these photos, without an account. End-to-end encrypted.")} descriptionNumberOfLines={4}
+              <List.Item title={t("Make a link")} description={tn(selected.size, "Anyone with the link can view this item, without an account. End-to-end encrypted.", "Anyone with the link can view these {n} items, without an account. End-to-end encrypted.")} descriptionNumberOfLines={4}
                 onPress={() => { setMore(false); setLinkFor(picked()); }}
                 left={() => <View style={st.moreIcon}><Icon name="share" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
             ) : null}

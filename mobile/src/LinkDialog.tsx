@@ -37,6 +37,7 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
   const [error, setError] = useState<string>();
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => { if (visible) { setExpiry("7d"); setWithPw(false); setPw(""); setName(""); setPlaces(includePlacesPref()); setVideos(false); setBusy(false); setError(undefined); setUrl(null); } }, [visible]);
+  const count = selection?.length ?? 0;
   const plan = selection ? planAdd(selection, places, () => true) : null;
   const make = async () => {
     setBusy(true); setError(undefined);
@@ -51,19 +52,23 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
   const close = () => { setUrl(null); onDismiss(); };
   return (
     <Dialog visible={visible} onDismiss={busy ? undefined : close} dismissable={!busy} style={{ maxHeight: "85%" }}>
-      <Dialog.Title>{url ? t("Link ready") : albumShare ? t("Link to this album") : tn(selection?.length ?? 0, "Link to {n} item", "Link to {n} items")}</Dialog.Title>
+      <Dialog.Title>{url ? t("Link ready") : albumShare ? t("Link to this album") : tn(count, "Link to {n} item", "Link to {n} items")}</Dialog.Title>
       <Dialog.ScrollArea style={{ paddingHorizontal: 24 }}>
         <ScrollView keyboardShouldPersistTaps="handled">
           <Problem>{error}</Problem>
           {url ? (
             <Text variant="bodyMedium" style={{ marginVertical: 8 }}>
-              {withPw
-                ? t("Send it with the share sheet. Anyone who has it and the password can view these photos. The key is in the link, after the #: the server never sees it.")
-                : t("Send it with the share sheet. Anyone who has it can view these photos. The key is in the link, after the #: the server never sees it.")}
+              {albumShare
+                ? withPw
+                  ? t("Send it with the share sheet. Anyone who has it and the password can view this album. The key is in the link, after the #: the server never sees it.")
+                  : t("Send it with the share sheet. Anyone who has it can view this album. The key is in the link, after the #: the server never sees it.")
+                : withPw
+                  ? tn(count, "Send it with the share sheet. Anyone who has it and the password can view this item. The key is in the link, after the #: the server never sees it.", "Send it with the share sheet. Anyone who has it and the password can view these {n} items. The key is in the link, after the #: the server never sees it.")
+                  : tn(count, "Send it with the share sheet. Anyone who has it can view this item. The key is in the link, after the #: the server never sees it.", "Send it with the share sheet. Anyone who has it can view these {n} items. The key is in the link, after the #: the server never sees it.")}
             </Text>
           ) : (
             <>
-              <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 8 }}>{albumShare ? t("The link shows the album as it is now, photos added later too.") : t("The link shows only these photos. It isn't added to anyone's albums.")}</Text>
+              <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 8 }}>{albumShare ? t("The link shows the album as it is now, photos added later too.") : tn(count, "The link shows only this item. It isn't added to anyone's albums.", "The link shows only these {n} items. It isn't added to anyone's albums.")}</Text>
               {selection ? <Field label={t("Name (optional)")} value={name} onChangeText={setName} maxLength={100} style={{ marginTop: 8 }} /> : null}
               <Text variant="labelLarge" style={{ marginTop: 16 }}>{t("Expires after")}</Text>
               <RadioButton.Group onValueChange={(v) => setExpiry(v as Expiry)} value={expiry}>

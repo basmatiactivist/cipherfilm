@@ -1046,7 +1046,7 @@ function Storage({ u, onSaved }: { u: AdminUser; onSaved: () => void }) {
 }
 interface AdminInvite { id: string; email: string; expires_at: number; quota_bytes: number }
 interface AuditEntry { at: number; actor: string; action: string; target: string; detail: string }
-interface ServerStatus extends BackupReport { disk_free_bytes: number; disk_total_bytes: number; data_bytes: number; active_sessions: number; last_backup_at: number; uptime_seconds: number; version?: string }
+interface ServerStatus extends BackupReport { data_bytes: number; active_sessions: number; last_backup_at: number; uptime_seconds: number; version?: string }
 
 
 // ---- Activity: the audit log as sentences, grouped by day ----
@@ -1274,9 +1274,7 @@ export function Admin({ section }: { section: "users" | "reports" | "storage" | 
         <h2 id="srv-h"><Icon name="cloud" />Server</h2>
         {status ? (
           <>
-            {status.disk_total_bytes > 0 && <div class="meterbar big" role="img" aria-label={`Disk ${fmtGB(status.disk_total_bytes - status.disk_free_bytes)} of ${fmtGB(status.disk_total_bytes)} used`}><div style={{ width: `${Math.round(((status.disk_total_bytes - status.disk_free_bytes) / status.disk_total_bytes) * 100)}%` }} /></div>}
             <dl class="facts">
-              <dt>Disk free</dt><dd>{fmtGB(status.disk_free_bytes)} of {fmtGB(status.disk_total_bytes)}</dd>
               <dt>Cipherfilm data</dt><dd>{fmtGB(status.data_bytes)}</dd>
               <dt>Signed-in devices</dt><dd>{status.active_sessions}</dd>
               <dt>Version</dt><dd>{status.version ?? "unknown"}</dd>

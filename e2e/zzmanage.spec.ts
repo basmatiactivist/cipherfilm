@@ -172,7 +172,8 @@ test.describe.serial("manage", () => {
     await openMenuItem(page, "Admin");
     await page.getByRole("button", { name: "Server" }).click();
     await expect(page.getByRole("heading", { name: "Server", level: 2 })).toBeVisible();
-    await expect(page.getByText("Disk free")).toBeVisible();
+    await expect(page.getByText("Cipherfilm data")).toBeVisible();
+    await expect(page.getByText("Disk free")).toHaveCount(0); // the disk's free space is shown under Storage only
     await expect(page.getByText(/Nothing reported\. Your backup tool can report/)).toBeVisible(); // nothing reported on this stack
     await page.getByRole("button", { name: "Defaults" }).click();
     await expect(page.getByRole("heading", { name: "Default storage limit" })).toBeVisible();

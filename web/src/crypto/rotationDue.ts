@@ -45,6 +45,23 @@ export type DueMarks = Record<string, number>;
 /** A note is due while the share's epoch isn't above it. */
 export const markedDue = (marks: DueMarks, id: string, epoch: number): boolean => (marks[id] ?? 0) >= epoch && epoch > 0;
 
+/**
+ * The notes with every one dropped that a checked share's epoch is above. Only shares whose roster, owner copy or
+ * grant and name checked out at that epoch may be passed: the epoch of a share that failed its checks is the server's
+ * unchecked word, and a made-up higher one must not erase the reason for a new key.
+ */
+export function dropPassed(marks: DueMarks, checked: Iterable<{ id: string; epoch: number }>): { marks: DueMarks; changed: boolean } {
+  let next = marks, changed = false;
+  for (const sh of checked) {
+    if ((next[sh.id] ?? 0) > 0 && next[sh.id] < sh.epoch) {
+      if (!changed) next = { ...next };
+      delete next[sh.id];
+      changed = true;
+    }
+  }
+  return { marks: next, changed };
+}
+
 /** The notes as stored (JSON), only well-formed entries kept. */
 export function parseDueMarks(text: string | null | undefined): DueMarks {
   const out: DueMarks = {};
@@ -59,13 +76,13 @@ export function parseDueMarks(text: string | null | undefined): DueMarks {
 
 /**
  * Whether the owner's album needs a new key now, and the notes after this look (a note made for what the load found,
- * an old one dropped once the epoch is above it). `hint`: the server's needs_rotation or next_epoch.
+ * an old one dropped once the epoch is above it). `hint`: the server's needs_rotation or next_epoch. Only for a share
+ * that checked out at `sh.epoch` (see dropPassed).
  */
 export function keyDue(
   marks: DueMarks, sh: { id: string; kind: string; epoch: number; hint: boolean; roster?: Pick<Roster, "members" | "links"> | null; listedMembers: Iterable<string>; listedLinks: Iterable<string> }, now: number,
 ): { due: boolean; marks: DueMarks; changed: boolean } {
-  let next = marks, changed = false;
-  if ((marks[sh.id] ?? 0) > 0 && marks[sh.id] < sh.epoch) { next = { ...marks }; delete next[sh.id]; changed = true; }
+  let { marks: next, changed } = dropPassed(marks, [sh]);
   if (sh.kind !== "album" || !sh.roster) return { due: sh.hint, marks: next, changed };
   if (anyLost(lostAccess(sh.roster, { members: sh.listedMembers, links: sh.listedLinks }, now)) && !markedDue(next, sh.id, sh.epoch)) {
     next = { ...next, [sh.id]: sh.epoch };

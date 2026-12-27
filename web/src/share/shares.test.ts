@@ -573,6 +573,27 @@ describe("a new key without the server's word (§3.8)", () => {
     expect([fake.epoch, shareById(ALBUM)!.keyDue]).toEqual([2, false]);
   });
 
+  it("a made-up higher epoch from the server doesn't clear the note; back at the real epoch the new key is still due", async () => {
+    await sharedWithMember(ROLE.add);
+    srv.quiet = true;
+    srv.as(owner);
+    await loadShares();
+    const fetch0 = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) =>
+      String(path).endsWith("/rotate") ? new Response(JSON.stringify({ error: "offline" }), { status: 503, headers: { "Content-Type": "application/json" } }) : fetch0(path, init));
+    await expect(removeMember(shareById(ALBUM)!, member.id)).rejects.toThrow();
+    vi.stubGlobal("fetch", fetch0);
+    const fake = srv.shares.get(ALBUM)!;
+    expect(fake.epoch).toBe(1);
+    fake.epoch = 2; // listed once at an epoch nothing was signed for: the share fails its checks
+    await loadShares();
+    expect(shareById(ALBUM)!.problem).toBeTruthy();
+    fake.epoch = 1; // then the real epoch again, without needs_rotation
+    await loadShares();
+    expect(shareById(ALBUM)!.problem).toBeUndefined();
+    expect(shareById(ALBUM)!.keyDue).toBe(true);
+  });
+
   it("a member the server stops listing (still in the album there): a new key, which they don't get; the next roster can't erase it", async () => {
     await sharedWithMember(ROLE.add);
     const k = (await checkIdentity(srv.published.get(other.id)!))!;

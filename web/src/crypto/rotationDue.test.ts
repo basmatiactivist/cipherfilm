@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyLost, expired, keyDue, lostAccess, markedDue, parseDueMarks } from "./rotationDue";
+import { anyLost, dropPassed, expired, keyDue, lostAccess, markedDue, parseDueMarks } from "./rotationDue";
 
 // The rule both apps use for an album's new key (docs/SHARING.md section 3.8): the owner's device decides, from its
 // own notes and the roster it signed, never from the server's needs_rotation alone.
@@ -45,6 +45,14 @@ describe("rotationDue", () => {
     expect(keyDue({ [S]: 3 }, share(), 100).changed).toBe(false);
     expect(keyDue({ [S]: 3 }, share({ epoch: 4 }), 100)).toEqual({ due: false, marks: {}, changed: true });
     expect([markedDue({ [S]: 3 }, S, 3), markedDue({ [S]: 3 }, S, 4), markedDue({}, S, 1)]).toEqual([true, false, false]);
+  });
+
+  it("dropPassed: only the shares passed in drop their notes, and only once their epoch is above", () => {
+    const m = { [S]: 3, [A]: 5 };
+    expect(dropPassed(m, [])).toEqual({ marks: m, changed: false });
+    expect(dropPassed(m, [{ id: S, epoch: 3 }, { id: A, epoch: 2 }])).toEqual({ marks: m, changed: false });
+    expect(dropPassed(m, [{ id: S, epoch: 4 }])).toEqual({ marks: { [A]: 5 }, changed: true });
+    expect(m).toEqual({ [S]: 3, [A]: 5 }); // never in place
   });
 
   it("a selection: only the server's hint (it never grows, and has no members)", () => {

@@ -26,7 +26,7 @@ import { onOwnSignOut, onWipe } from "./session";
 import { currentUnlock, type Unlock } from "./unlock";
 import { ownSigning } from "./sigkey";
 import { rosterSeqOf } from "@crypto/contacts";
-import { anyLost, lostAccess, markedDue, parseDueMarks, type DueMarks } from "@crypto/rotationDue";
+import { anyLost, dropPassed, lostAccess, markedDue, parseDueMarks, type DueMarks } from "@crypto/rotationDue";
 import { ensureContacts, loadContacts, notedRosterSeq, noteRosterSeqsInContacts, personOf, pinNew, type Identity, type Person, type PublicKeys } from "./contacts";
 import type { ContactsDoc } from "@crypto/contacts";
 import { t } from "./i18n";
@@ -249,10 +249,11 @@ export function markKeyDue(id: string, epoch: number) {
   due = { ...due, m: { ...due.m, [id]: epoch } };
   writeDue();
 }
-function dropOldDue(list: { id: string; epoch: number; state: string }[]) {
-  let m = due.m, changed = false;
-  for (const sh of list) if (sh.state === "owner" && (m[sh.id] ?? 0) > 0 && m[sh.id] < sh.epoch) { if (!changed) m = { ...m }; delete m[sh.id]; changed = true; }
-  if (changed) { due = { ...due, m }; writeDue(); }
+/** Drops the notes a checked owner's share is now above: only shares that checked out count (no problem, the roster
+ *  verified at that epoch), never the epoch of one that didn't, which is the server's unchecked word. */
+function dropOldDue(list: Pick<Share, "id" | "epoch" | "state" | "problem" | "roster">[]) {
+  const d = dropPassed(due.m, list.filter((sh) => sh.state === "owner" && !sh.problem && !!sh.roster));
+  if (d.changed) { due = { ...due, m: d.marks }; writeDue(); }
 }
 
 /** The seq the owner signs next: one above the roster's and above every mark this phone or the account keeps for the

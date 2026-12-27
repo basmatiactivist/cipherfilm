@@ -350,6 +350,24 @@ describe("a new key without the server's word (section 3.8)", () => {
     expect(fake.epoch).toBe(2);
   });
 
+  it("a made-up higher epoch from the server doesn't clear the note; back at the real epoch the new key is still due", async () => {
+    row(1);
+    await removeMember(SHARE, member.id);
+    const handle = fake.handle.bind(fake);
+    fake.handle = async (m, p, b) => { if (p.endsWith("/rotate") && m === "POST") throw err(503, "offline"); return handle(m, p, b); };
+    await expect(rotate(SHARE)).rejects.toThrow();
+    fake.handle = handle;
+    expect(keyDueMarks()[SHARE]).toBe(1);
+    fake.epoch = 2; // listed once at an epoch nothing was signed for: the share fails its checks
+    const [bad] = await loadShares();
+    expect(bad.problem).toBe("unverified");
+    expect(keyDueMarks()[SHARE]).toBe(1);
+    fake.epoch = 1; // then the real epoch again, without needs_rotation
+    const [ok] = await loadShares();
+    expect(ok.problem).toBeUndefined();
+    expect(ok.keyDue).toBe(true);
+  });
+
   it("revoking an album link makes epoch 2; the other link gets the new key, the revoked one nothing", async () => {
     row(1);
     await makeLink(SHARE, "7d");

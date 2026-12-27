@@ -219,7 +219,9 @@ const sameGps = (a: Gps | null | undefined, b: Gps | null | undefined) => (!a &&
 function tidy<M extends EditableMeta>(m: M): M {
   const o = normOrig(m.orig);
   if (o && "capture_ts" in o && o.capture_ts === m.capture_ts) delete o.capture_ts;
-  if (o && "gps" in o && sameGps(o.gps, m.gps)) delete o.gps;
+  // the place back where it was: no change any more. A place set on an item without one and then removed stays
+  // recorded (orig.gps null, no gps): the person said "no place", and relocation must not add the file's back
+  if (o && "gps" in o && o.gps && sameGps(o.gps, m.gps)) delete o.gps;
   if (o && ("capture_ts" in o || "gps" in o)) m.orig = o; else delete m.orig;
   return m;
 }

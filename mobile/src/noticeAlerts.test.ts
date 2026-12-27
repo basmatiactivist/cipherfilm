@@ -36,6 +36,20 @@ describe("which notices become notifications", () => {
     expect(plan(twenty, seen, S, NOW, false).cancel).toEqual([]);
   });
 
+  it("per group: a security notice pushed out of its 20 stays up although an older sharing notice is still listed", () => {
+    // 5 (a sign-in) was shown; 20 newer sign-ins pushed it out of the security 20; sharing notice 3 is still listed
+    const seen = remember(null, S, [3, 5]);
+    const list = [n(3, NOW - 60, "share_joined", ""), ...Array.from({ length: 20 }, (_, i) => n(10 + i))];
+    expect(plan(list, seen, S, NOW, false).cancel).toEqual([]);
+    // the other way round: a sharing notice pushed out of its 20, an older security notice listed
+    const shares = [n(3), ...Array.from({ length: 20 }, (_, i) => n(10 + i, NOW - 60, "share_left", ""))];
+    expect(plan(shares, seen, S, NOW, false).cancel).toEqual([]);
+    // one above the oldest of every full group, and not listed: dismissed
+    expect(plan(list, remember(null, S, [3, 5, 31]), S, NOW, false).cancel).toEqual([31]);
+    // neither group full: any known one not listed was dismissed
+    expect(plan([n(3, NOW - 60, "share_joined", ""), n(12)], seen, S, NOW, false).cancel).toEqual([5]);
+  });
+
   it("starts over for another server (its ids are its own)", () => {
     const seen = remember(null, "https://other.example", [7]);
     expect(plan([n(7)], seen, S, NOW, false).show.map((x) => x.id)).toEqual([7]);

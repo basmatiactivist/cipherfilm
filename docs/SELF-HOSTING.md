@@ -133,10 +133,12 @@ every session (an older backup would revive revoked ones), so invites made from 
 after the backup is taken over from the replaced data: devices signed out since, changed passwords and recovery keys,
 two-step sign-in turned on or off, passkeys and new recovery codes (and the notices for the devices), the sign-outs
 owed to devices left unused and the idle limit each person chose,
-roles, storage limits (and the default one for new people), explicit search, and disabled or deleted accounts (those stay disabled; their e-mail addresses are printed).
+roles, storage limits (and the default one for new people), explicit search, single sign-on links made or removed and
+the single sign-on settings (docs/SSO.md), and disabled or deleted accounts (those stay disabled; their e-mail addresses are printed).
 Sharing that was taken away since stays so: shares stopped, members removed or gone, links revoked or expired and
 photos taken out of a share (those albums get a new key at the owner's next unlock), and sharing turned off or on for the
-server or an account, and sharing keys people replaced. This applies only
+server or an account, and sharing keys people replaced; each account's list of pinned keys (contacts) and what its
+shared library shares (start date, people, places) are the replaced data's, with their versions. This applies only
 when the replaced data is from the same server (the same `secret`).
 
 If the last step (`after-restore`) fails, the script stops with the app stopped: the replaced data stays in

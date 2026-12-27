@@ -55,7 +55,11 @@ the photo is still finalized, without `motion`. The server sees two items, as fo
 **Linked** means: the photo's `motion.id` names the video, the video's `motion_of` names the photo, both are in the
 same list (the library, the trash, or a shared album), the photo is an image and the video a video (as their
 metadata says). Only a linked pair counts. A video whose photo is missing, unreadable or doesn't name it back is an
-ordinary video, shown like any other, so nothing can disappear by a field alone.
+ordinary video, shown like any other, so nothing can disappear by a field alone. So is a pair of which only one is in
+the locked folder (moved by an app that didn't know the link, or a move that went through for one of them only): each
+stays where it is, so a locked video never goes along unseen with an open photo (into a shared album, the viewer), and
+an open video never hides behind a locked photo. Adding a photo to a shared album never takes along a video in the
+locked folder.
 
 ## What the apps do with a linked pair
 

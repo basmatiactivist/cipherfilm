@@ -170,6 +170,18 @@ recovery key, also for a linked account (which then signs in through the IdP wit
   issuers (http only for tests, behind `SSO_ALLOW_HTTP`).
 - Starting a round trip and coming back are limited to 60 per source address per 15 minutes; claiming a result and
   signing up like the other sign-in routes; the password step after SSO is the normal sign-in with all its limits.
+  The server holds at most 10,000 open round trips and 10,000 results, of which one source (an address; an IPv6
+  address counts by its /48) holds at most 20 of each and one account of the IdP at most 3 results, a newer one
+  replacing its oldest; when a store is full, a new one takes the place of the oldest of the source that holds the
+  most. So many addresses, or one IdP account from many, can't keep other people from signing in with SSO.
+- A result (who may sign in, whether as an administrator) is decided when the IdP sends the browser back, and is used
+  only while the settings it was decided under are in force: changing them in Admin (allowed or admin groups, sign-up,
+  the mode, the second step) ends the round trips under way, and so does removing or changing the account's link.
+- A sign-in where the IdP's sign-in counted as the second step doesn't raise the password hash's settings for an
+  account with two-step sign-in on: that stores a new proof of the password, which needs the account's own second
+  step (as a password change does); the next sign-in with it does it.
+- A restore from a backup (docs/SELF-HOSTING.md) keeps the links and the SSO settings as they were before it: a link
+  removed since stays removed, settings narrowed since stay narrowed.
 - The strict Content Security Policy stays as it is: the browser is only navigated to the IdP, nothing is fetched
   from it in the page.
 - No token, code or secret is logged. The activity log records SSO sign-ins, sign-ups, links, unlinks, refusals because

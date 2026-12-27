@@ -82,10 +82,32 @@ version into the GitHub release notes, so a release cannot be published without 
   sideways on phones; the selection bar stays one row on tablets, with readable album buttons on phones; long dialogs
   keep their title in view; Report a problem and Custom reviews open as sheets on phones; the server facts stack on
   phones; "Show on the map" lines up with the details; a long file name no longer wraps in the editor's title.
+- A "password used" notice that appears a while after a newer notice was read now counts as unread on the bell, on
+  the web and Android.
+- Android: a photo whose name starts with spaces and dots is shared and saved under a proper file name.
 
 ### Security
 - Cipherfilm's post-quantum encryption (X-Wing) is now checked against the official test vectors of the
   X-Wing specification (draft-connolly-cfrg-xwing-kem-11) on the web, Android and the command-line tools; it matches.
+- Single sign-on: many addresses, or one account of the identity provider from many addresses, can no longer fill
+  the server's store of sign-ins under way and keep other people from signing in with single sign-on.
+- Single sign-on: changing the allowed or admin groups (or other SSO settings) in Admin, or removing an account's
+  link, now also ends the single sign-ons under way, so none of them can still sign in or make an administrator.
+- Single sign-on: when "SSO counts as the second step" is on, such a sign-in no longer strengthens the password hash
+  of an account with two-step sign-in, which would store a new password proof without the account's own second step.
+- Restoring a backup (after-restore) now keeps single sign-on links and settings as they were before it, and each
+  account's pinned keys and shared-library settings, so a restore can't bring back a removed link or older sharing
+  choices.
+- Web upload: a photo's place is read from the whole file (it was missed when the EXIF came after a large first
+  part), and on the web and Android a photo with more than one EXIF block counts as one that may hold a place, so a
+  share without places gives only its preview.
+- Motion photos: a photo and its video of which only one is in the locked folder are no longer linked, so adding the
+  photo to a shared album never takes the locked video along.
+- Web: a collage or animation being made from photos in the locked folder closes when the folder closes.
+- `cipherfilm export --shared` checks each owner against your account's own pinned keys, as the apps do, instead of
+  trusting a new export folder's first sight.
+- The command-line tools and web downloads treat names like "NUL .jpg" as the Windows device names they are.
+- Updates of the single sign-on libraries (go-oidc, go-jose, x/oauth2) no longer merge by themselves.
 
 ## [2.17.0] - 2026-12-27
 

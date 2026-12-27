@@ -155,6 +155,7 @@ browser image in `compose.e2e.yaml` takes its version from `@playwright/test` in
 full CI is green (`.github/workflows/dependabot.yml`); major versions wait for a person (and a grouped pull request
 that a refresh turns into a major update has its auto-merge turned off again), and so does any update of a crypto,
 storage or sign-in library (libsodium and its bindings, x/crypto, BLAKE2b, JNA, SQLite, go-webauthn and its parsers,
+go-oidc, go-jose and x/oauth2 for single sign-on,
 androidx.credentials), however small the version step. GitHub shows whether it accepted `.github/dependabot.yml` only on
 Insights › Dependency graph › Dependabot: a rejected file stops every update without any other sign. What it doesn't do:
 

@@ -163,10 +163,8 @@ export default function ShareScreen() {
     refreshLibrary();
     if (toShare && uploaded.current.length) setPendingAdd(toShare, uploaded.current);
     setFinished(true);
-    // picked here: straight to Android's own confirmation (one for all, with previews), only for files that are safely
-    // on the server and that Android lets us remove; failed ones always stay. A share waits for Remove from phone.
-    const removable = list.filter((j) => results.get(j.file.uri) && j.file.deletable).map((j) => j.file.uri);
-    if (from === "picker" && removable.length) await removeFromPhone(removable);
+    // the originals stay on the phone unless the person asks: Remove from phone (below) opens Android's own
+    // confirmation, only for files that are safely on the server; failed ones always stay
   }
 
   const upload = async () => {

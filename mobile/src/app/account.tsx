@@ -201,7 +201,7 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />
         <List.Item title={t("Passkeys")} description={t("Sign in without your password, or as a second step")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
-        <List.Item title={t("Change password")} description={t("Also gives you a new recovery key, and signs out your other devices")}
+        <List.Item title={t("Change password")} description={t("Also makes a new recovery key and signs out other devices")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => router.push("/password")} style={st.item} />
         {ssoState && (ssoState.available || ssoState.linked) ? (
           <List.Item title={t("Single sign-on")}
@@ -215,7 +215,7 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/devices")} style={st.item} />
         <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />
         <Text variant="bodySmall" style={[st.note, { color: th.colors.onSurfaceVariant }]}>
-          {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. To make a new recovery key without changing your password, use Cipherfilm in the browser.")}
+          {t("To make a new recovery key without changing your password, use Cipherfilm in the browser.")}
         </Text>
 
         <Divider />

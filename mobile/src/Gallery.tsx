@@ -107,7 +107,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   const inset = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<{ label: string; progress: number } | null>(null);
+  const [busy, setBusy] = useState<{ label: string; progress: number; copies?: boolean } | null>(null);
   const [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null);
   const [asking, setAsking] = useState<ExtraAction | null>(null);
   const [more, setMore] = useState(false);
@@ -208,10 +208,11 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   const picked = () => (items ?? []).filter((i) => selected.has(i.id) && !i.broken);
   // the selected items as a slideshow, in the grid's order (app/slideshow.tsx); the selection ends
   const slideshow = () => { const l = picked(); setSelected(new Set()); startSlideshow(l, { within: locked ? "locked" : undefined, shared }); };
-  const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>) => {
-    setBusy({ label, progress: 0 });
+  // copies: the task makes copies that leave the app (Share, Save), so the wait says once that those aren't encrypted
+  const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>, copies?: boolean) => {
+    setBusy({ label, progress: 0, copies });
     try {
-      const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0 }));
+      const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0, copies }));
       if (msg) setNote({ text: msg });
     } catch (e) {
       setNote({ text: e instanceof Error ? e.message : t("That didn't work.") });
@@ -222,7 +223,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
 
   const sendCopy = async () => {
     let ready: { send: () => Promise<boolean> } | undefined;
-    await run(t("Preparing to share"), async (p) => { ready = await prepareShare(picked(), p); });
+    await run(t("Preparing to share"), async (p) => { ready = await prepareShare(picked(), p); }, true);
     if (ready) { await ready.send(); setSelected(new Set()); }
   };
   // Share means the same as in the viewer: a copy to another app, or a link (ShareFromViewer.tsx); in a shared album
@@ -244,7 +245,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
     if (!videos) return tn(list.length, "Saved {n} item to Pictures › Cipherfilm.", "Saved {n} items to Pictures › Cipherfilm.");
     if (videos === list.length) return tn(list.length, "Saved {n} video to Movies › Cipherfilm.", "Saved {n} videos to Movies › Cipherfilm.");
     return tn(list.length, "Saved {n} item to Pictures and Movies › Cipherfilm.", "Saved {n} items to Pictures and Movies › Cipherfilm.");
-  });
+  }, true);
   const trash = () => run(t("Moving to the trash"), async () => {
     const picked = [...selected];
     // a motion photo's video goes and comes back with it (motionParts.ts); the note counts what was picked
@@ -413,7 +414,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
           <Dialog.Content>
             <Text variant="bodyLarge" style={{ marginBottom: 12 }}>{busy?.label}…</Text>
             <ProgressBar progress={busy?.progress ?? 0} indeterminate={!busy?.progress} color={th.colors.primary} style={{ height: 5, borderRadius: 3, backgroundColor: th.colors.outlineVariant }} />
-            <Text variant="bodySmall" style={{ marginTop: 12, color: th.colors.onSurfaceVariant }}>{t("Photos are decrypted on this phone. Shared and saved copies are not encrypted.")}</Text>
+            {busy?.copies ? <Text variant="bodySmall" style={{ marginTop: 12, color: th.colors.onSurfaceVariant }}>{t("Copies that leave the app are not encrypted.")}</Text> : null}
           </Dialog.Content>
         </Dialog>
         {albumAdd.element}

@@ -116,7 +116,7 @@ function Empty() {
       <View style={[st.disc, { backgroundColor: th.colors.primaryContainer }]}><Icon name="photos" size={30} color={th.colors.primary} /></View>
       <Text variant="headlineSmall" style={{ textAlign: "center", marginBottom: 8 }}>{t("Nothing here yet")}</Text>
       <Text variant="bodyMedium" style={{ textAlign: "center", color: th.colors.onSurfaceVariant, maxWidth: 320 }}>
-        {t("Tap Upload, or share photos to Cipherfilm from your gallery. They are encrypted on this phone before upload.")}
+        {t("Tap Upload, or share photos to Cipherfilm from your gallery.")}
       </Text>
       <Button mode="text" onPress={() => refreshLibrary()} style={{ marginTop: 16 }}>{t("Check again")}</Button>
     </View>

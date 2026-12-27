@@ -47,3 +47,19 @@ describe("one Passkeys page", () => {
     expect(p).toMatch(/const proving = adding \|\| alsoStep \|\| \(removing && goes !== "signin"\)/);
   });
 });
+
+describe("asked once, said once", () => {
+  it("offers removing uploaded photos from the phone only when asked, never after every upload", () => {
+    expect(src("./app/share.tsx")).not.toMatch(/from === "picker" && removable/);
+  });
+  it("lets Android's own confirmation be the only one in Free up space", () => {
+    expect(src("./app/free-space.tsx")).not.toMatch(/setAsking/);
+  });
+  it("has one help entry in search", () => {
+    expect(src("./app/search.tsx")).not.toMatch(/t\("Search tips"\)/);
+  });
+  it("keeps the rare actions under More: Save to phone leaves the library's selection bar and the viewer's bottom bar", () => {
+    expect(src("./Gallery.tsx").match(/<Action icon="download"/g)).toHaveLength(2); // shared album and locked folder
+    expect(src("./app/photo/[id].tsx").match(/<Action icon="download"/g)).toHaveLength(1); // locked folder only
+  });
+});

@@ -139,9 +139,6 @@ export default function Search() {
         ) : null}
         <Heading title={t("Your photos")} />
         <View style={st.chips}>
-          <Shortcut icon="heart" label={t("Favorites")} onPress={() => router.push("/favorites")} />
-          <Shortcut icon="archive" label={t("Archive")} onPress={() => router.push("/archive")} />
-          <Shortcut icon="lock" label={t("Locked folder")} onPress={() => router.push("/locked")} />
           <Shortcut icon="video" label={t("Videos")} onPress={() => setQ("videos")} />
           <Shortcut icon="phone" label={t("Screenshots")} onPress={() => setQ("screenshots")} />
           <Shortcut icon="photos" label={String(new Date().getFullYear() - 1)} onPress={() => setQ(String(new Date().getFullYear() - 1))} />
@@ -150,11 +147,8 @@ export default function Search() {
           <>
             <Heading title={t("Try")} />
             <View style={st.chips}>
-              {SUGGESTIONS.map((s) => <Chip key={s} onPress={() => setQ(s)} style={{ backgroundColor: th.colors.surfaceVariant }} compact>{s}</Chip>)}
+              {SUGGESTIONS.slice(0, 6).map((s) => <Chip key={s} onPress={() => setQ(s)} style={{ backgroundColor: th.colors.surfaceVariant }} compact>{s}</Chip>)}
             </View>
-            <Text variant="bodySmall" style={[st.hint, { color: th.colors.onSurfaceVariant }]}>
-              {t("Search in English for what's in a photo, or by names, dates (\"july 2023\"), file names and cameras.")}
-            </Text>
           </>
         ) : null}
         <Button mode="text" icon="help" onPress={() => setTips(true)} style={st.tipsButton} accessibilityHint={t("Explains what you can search for")}>{t("How search works")}</Button>
@@ -229,7 +223,7 @@ function NoResults({ ready, on, onTips }: { ready: boolean; on: boolean; onTips:
       <Text variant="bodyMedium" style={{ textAlign: "center", color: th.colors.onSurfaceVariant, maxWidth: 320 }}>
         {!on ? t("Turn on search to find photos by what's in them. Names, dates and file names work without it.") : !ready ? t("Search is still getting ready.") : t("Try other English words, like \"dog\" or \"mountains\".")}
       </Text>
-      <Button mode="text" icon="help" onPress={onTips} style={{ marginTop: 8 }}>{t("Search tips")}</Button>
+      <Button mode="text" icon="help" onPress={onTips} style={{ marginTop: 8 }}>{t("How search works")}</Button>
     </View>
   );
 }

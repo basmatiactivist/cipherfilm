@@ -190,7 +190,7 @@ export default function MapScreen() {
               <Icon name="map" size={28} color={th.colors.onPrimaryContainer} />
             </View>
             <Text variant="headlineSmall" accessibilityRole="header">{t("Show your photos on a map?")}</Text>
-            <Text variant="bodyLarge">{t("The map images come from {who}. That service sees this phone's IP address and which areas you look at. When you open a photo's details, a small map of its area is loaded too, so the service can tell roughly where that photo was taken. The map opens on the region with most of your photos, so the service sees that region too.", { who: mapProviderLong() })}</Text>
+            <Text variant="bodyLarge">{t("The map images come from {who}. That service sees this phone's IP address and the areas you look at: the region with most of your photos, where the map opens, and a photo's area when you open its details.", { who: mapProviderLong() })}</Text>
             <Text variant="bodyLarge">{t("Your photos, and the list of where they were taken, stay encrypted and are drawn on this phone.")}</Text>
             <Text variant="bodyMedium" style={{ color: th.colors.onSurfaceVariant }}>
               {t("You can turn the map off again under Account › Map.")}{" "}

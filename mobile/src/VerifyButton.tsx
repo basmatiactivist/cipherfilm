@@ -17,7 +17,7 @@ export function VerifyButton({ person, email, onVerified, beforeOpen }: { person
   const changed = st.kind === "changed" || person.pin === "changed";
   const line = changed ? t("{email}'s sharing key has changed. Verify encryption with {email} before you go on.", { email })
     : st.kind === "verified" ? t("Verified in person.")
-    : t("Not verified yet. Verifying is optional, but it's the only way to be sure the key is theirs.");
+    : t("Not verified yet: optional, but the only way to be sure the key is theirs.");
   return (
     <View style={{ gap: 4 }}>
       {changed ? <Problem>{line}</Problem> : <Text variant="bodySmall" style={{ color: st.kind === "verified" ? th.cf.ok : th.colors.onSurfaceVariant }}>{line}</Text>}

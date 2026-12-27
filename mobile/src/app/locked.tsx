@@ -68,7 +68,7 @@ export default function Locked() {
             <View style={[st.disc, { backgroundColor: th.colors.primaryContainer }]}><Icon name="lock" size={30} color={th.colors.primary} /></View>
             <Text variant="headlineSmall" style={{ textAlign: "center", marginBottom: 8 }}>{t("The locked folder is empty")}</Text>
             <Text variant="bodyMedium" style={{ textAlign: "center", color: th.colors.onSurfaceVariant, maxWidth: 320 }}>
-              {t("Select photos, then More › Move to locked folder. They are then shown only here, after your fingerprint or screen lock, and not in the photos grid, albums, search, people or the map.")}
+              {t("Select photos, then More › Move to locked folder: they show only here, nowhere else.")}
             </Text>
           </View>
         }

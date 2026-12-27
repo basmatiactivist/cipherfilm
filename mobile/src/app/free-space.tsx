@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState, ScrollView, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
-import { Appbar, Button, Dialog, Divider, List, Portal, RadioButton, Text } from "react-native-paper";
+import { Appbar, Button, Divider, List, RadioButton, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N, { type PhoneMedia } from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
@@ -36,7 +36,6 @@ export default function FreeSpace() {
   const [age, setAge] = useState("0");
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [matched, setMatched] = useState<PhoneMedia[] | null>(null);
-  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ n: number; bytes: number } | null>(null);
   const [error, setError] = useState<string>();
@@ -90,7 +89,7 @@ export default function FreeSpace() {
   };
 
   const free = async () => {
-    setAsking(false); setBusy(true); setError(undefined);
+    setBusy(true); setError(undefined);
     try {
       let n = 0, b = 0;
       // Android shows one confirmation per request; large selections go in a few
@@ -143,7 +142,7 @@ export default function FreeSpace() {
                 </>
               ) : null}
               {!canTrash ? <Text variant="bodySmall" style={{ marginTop: 8 }}>{t("Removing needs Android 11 or newer. Delete them in your gallery app instead.")}</Text> : null}
-              <Button mode="contained" icon={busy ? busyIcon : "trash"} disabled={!chosen.length || busy || !canTrash} onPress={() => setAsking(true)} style={st.button}>{t("Remove from this phone")}</Button>
+              <Button mode="contained" icon={busy ? busyIcon : "trash"} disabled={!chosen.length || busy || !canTrash} onPress={free} style={st.button}>{t("Remove from this phone")}</Button>
             </View>
             {done ? <Text variant="bodyMedium" style={st.hint}>{tn(done.n, "Moved {n} ({size}) to the phone's trash. You can restore it in your gallery app for 30 days.", "Moved {n} ({size}) to the phone's trash. You can restore them in your gallery app for 30 days.", { size: gb(done.bytes) })}</Text> : null}
             <View style={{ paddingHorizontal: 16 }}><Problem>{error}</Problem></View>
@@ -173,16 +172,6 @@ export default function FreeSpace() {
         )}
       </ScrollView>
       {disclosure.dialog}
-      <Portal>
-        <Dialog visible={asking} onDismiss={() => setAsking(false)}>
-          <Dialog.Title>{t("Remove {n} from this phone?", { n: chosen.length.toLocaleString(locale()) })}</Dialog.Title>
-          <Dialog.Content><Text variant="bodyMedium">{t("They stay in Cipherfilm. Android asks you to confirm, then moves them to the phone's trash.")}</Text></Dialog.Content>
-          <Dialog.Actions>
-            <Button onPress={() => setAsking(false)}>{t("Cancel")}</Button>
-            <Button onPress={free}>{t("Remove {size}", { size: gb(bytes) })}</Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
     </View>
   );
 }

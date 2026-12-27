@@ -144,7 +144,7 @@ export default function Verify() {
 }
 
 const HOW = (): [string, string][] => [
-  [t("The status at the top"), t("Your phone keeps the key it first saw for each person and checks that the key is signed by their account. If the key ever changes, it says so, and sharing with them stops until you verify again. That can't tell whether the first key was really theirs.")],
+  [t("The status at the top"), t("Your phone remembers the key it first saw for each person and stops sharing if it changes, but it can't tell whether that first key was really theirs.")],
   [t("The QR code"), t("Made from both of your keys. When one of you scans the other's code and it matches, each of you has the other's real key, and no one is in between.")],
   [t("The 60-digit number"), t("The same check without a camera: read it out in person or on a call. If all 60 digits are the same on both screens, tap They match.")],
 ];
@@ -162,7 +162,7 @@ function statusText(st: VerifyStatus, email: string, why?: "bad" | "new"): { tit
     case "unchanged":
       return {
         title: t("Key unchanged since {date}", { date: day(st.since) }),
-        body: t("Your phone has seen the same key for {email} since then, signed by their account. That shows nothing changed since, not that the key was theirs to begin with. Verify in person to be sure.", { email }),
+        body: t("The key for {email} hasn't changed since, but only verifying in person shows it was theirs to begin with.", { email }),
       };
     case "changed":
       return {

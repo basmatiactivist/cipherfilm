@@ -28,7 +28,7 @@ export default function Reviews() {
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 24 }}>
         <View style={st.block}>
           <Text variant="bodyMedium" style={{ color: th.colors.onSurfaceVariant }}>
-            {t("A search you save plays as a story, daily, weekly or monthly, with different photos each time. Synced with your other devices, end-to-end encrypted: the server never learns what a review is about.")}
+            {t("A saved search that plays as a story, daily, weekly or monthly; the server never learns what it is about.")}
           </Text>
           <Problem>{error}</Problem>
           {needsModel ? (

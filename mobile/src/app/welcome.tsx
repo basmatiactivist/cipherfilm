@@ -12,7 +12,7 @@ import { t } from "../i18n";
  *  Back goes to the page before. Shown once after the first sign-in on this phone (library.tsx), and from Account. */
 const pages = (): { icon: IconName; title: string; body: string }[] => [
   { icon: "lock", title: t("Encrypted on this phone"),
-    body: t("Photos and videos are encrypted here before they leave the phone. The server only stores encrypted data; only your devices can open it. Make a recovery key in Cipherfilm in the browser: without it, nobody can bring your photos back if you forget your password.") },
+    body: t("Photos are encrypted here before they leave the phone; only your devices can open them. Make a recovery key in Cipherfilm in the browser: without it, a forgotten password means lost photos.") },
   { icon: "cloud", title: t("Back up and upload"),
     body: t("Turn on Backup in Account, and new photos from the folders you choose are backed up on their own. Or tap Upload, or share photos to Cipherfilm from any app. Once they are safe, Free up space removes them from this phone if you like.") },
   { icon: "search", title: t("Search and people"),

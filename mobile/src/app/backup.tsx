@@ -202,14 +202,11 @@ export default function Backup() {
           text={background === "unrestricted" ? t("Allowed, without battery limits")
             : background === "restricted" ? t("Android stops the backup when the app is closed. In the app settings, open Battery and allow background usage.")
             : xiaomi ? t("On this phone: app settings › Battery saver › No restrictions. This box stays unticked, because Android can't see that setting.")
-            : t("Allowed. Android may wait a little with a backup while the phone is idle.")}
+            : t("Allowed. If backups stop, choose Unrestricted under Battery in the app settings.")}
           action={background === "restricted" || (background === "allowed" && xiaomi) ? [t("Open"), appSettings] : undefined} />
         <Check ok={device.notifications} icon="upload" title={t("Notifications")}
           text={device.notifications ? t("Shows backup progress") : t("Shows progress and tells you when to sign in again")}
           action={device.notifications ? undefined : [t("Allow"), askNotifications]} />
-        <Text variant="bodySmall" style={[st.hint, { color: theme.colors.onSurfaceVariant }]}>
-          {t("Some phone makers have their own battery rules: in the app settings, open Battery and choose \"Unrestricted\" or \"Allow background activity\".")}
-        </Text>
         <Button mode="text" style={{ alignSelf: "flex-start", marginLeft: 8 }} onPress={appSettings}>{t("Open app settings")}</Button>
         {device.powerSave ? <Text variant="bodySmall" style={[st.hint, { color: theme.colors.error }]}>{t("Battery saver is on. Android delays the backup until it's off.")}</Text> : null}
 
@@ -248,7 +245,7 @@ export default function Backup() {
 
         <Divider style={{ marginTop: 8 }} />
         <Text variant="bodySmall" style={[st.hint, { color: theme.colors.onSurfaceVariant, marginTop: 12 }]}>
-          {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. The background backup only holds your public key: it can add photos but can't open any. It runs a few seconds after you take a photo, about every 15 minutes when Android allows, and when you open the app.")}
+          {t("The background backup holds only your public key, so it can add photos but never open them. It runs shortly after a new photo, about every 15 minutes, and when you open the app.")}
         </Text>
       </ScrollView>
     </View>

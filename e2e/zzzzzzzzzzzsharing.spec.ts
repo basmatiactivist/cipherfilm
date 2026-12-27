@@ -134,7 +134,7 @@ test.describe.serial("shared albums", () => {
     await sam.page.getByRole("button", { name: "Albums", exact: true }).click();
     await sam.page.getByRole("button", { name: new RegExp(ALBUM) }).click();
     await sam.page.getByRole("button", { name: "Share…" }).click();
-    await sam.page.getByRole("button", { name: "Add" }).click(); // the album's photos, places off
+    await sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByRole("button", { name: "Share", exact: true }).click(); // the album's photos, places off
     await expect(sam.page.getByText("Shared, no one invited yet")).toBeVisible({ timeout: 30_000 });
     await sam.page.getByRole("button", { name: "People" }).click();
     for (const [who, role] of [[TESS, "View and add photos"], [UMA, "View"]] as const) {

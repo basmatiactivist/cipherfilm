@@ -159,7 +159,7 @@ export function SharedWithMe(p: { shares: Share[]; onOpen: (id: string) => void 
 
 /** The question before own photos go into a shared album (§3.6): places off by default (remembered in this browser),
  *  what that means for the originals, and for videos whose file holds a place, share or leave out. */
-export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: boolean }; onDone: (r: { plan: AddPlan; places: boolean; videos: "share" | "leave" }) => Promise<void>; onClose: () => void }) {
+export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: boolean }; sharing?: boolean; onDone: (r: { plan: AddPlan; places: boolean; videos: "share" | "leave" }) => Promise<void>; onClose: () => void }) {
   const [places, setPlaces] = useState(placesDefault);
   const [videos, setVideos] = useState<"share" | "leave">("leave");
   const plan = useMemo(() => planAdd(p.items, places, videos), [p.items, places, videos]);
@@ -167,8 +167,8 @@ export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: 
   const n = p.uploads ? 0 : plan.add.length;
   const askVideos = !places && (p.uploads ? p.uploads.videos : plan.videosWithPlace > 0);
   return (
-    <Dialog title={`Add to “${p.share.name}”`} onClose={p.onClose}>
-      <p>{p.uploads ? "New photos are encrypted here, added to your library, and then to this album." : `${plural(n, "photo")} will be added.`} Everyone in the album can see them.</p>
+    <Dialog title={p.sharing ? `Share “${p.share.name}”` : `Add to “${p.share.name}”`} onClose={p.onClose}>
+      <p>{p.uploads ? "New photos are encrypted here, added to your library, and then to this album." : `${plural(n, "photo")} will be ${p.sharing ? "shared" : "added"}.`} Everyone in the album can see them.</p>
       <label class="check">
         <input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />
         <span><strong>Include places</strong><span class="small"> Where each photo was taken. Off: the album shows no places.</span></span>
@@ -186,7 +186,7 @@ export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: 
       {!p.uploads && plan.skipped > 0 && <p class="small">{plural(plan.skipped, "item")} can't be added: locked, unreadable, or not yours.</p>}
       <ErrorLine text={error} />
       <div class="row">
-        <button class="btn" disabled={busy || (!p.uploads && n === 0)} onClick={() => run(async () => { rememberPlaces(places); await p.onDone({ plan, places, videos }); })}>{busy ? "Adding…" : p.uploads ? "Choose files" : "Add"}</button>
+        <button class="btn" disabled={busy || (!p.uploads && n === 0)} onClick={() => run(async () => { rememberPlaces(places); await p.onDone({ plan, places, videos }); })}>{busy ? (p.sharing ? "Sharing…" : "Adding…") : p.uploads ? "Choose files" : p.sharing ? "Share" : "Add"}</button>
         <button class="btn secondary" onClick={p.onClose}>Cancel</button>
       </div>
     </Dialog>
@@ -637,7 +637,7 @@ export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds
   return (
     <>
       <button class="btn secondary small" disabled={busy} onClick={() => { if (inAlbum.length) setAsking(true); else void start(); }}><Icon name="users" size={18} />{busy ? "Sharing…" : "Share…"}</button>
-      {asking && <AddDialog share={draft} items={inAlbum} onClose={() => setAsking(false)} onDone={async ({ plan, places }) => { await start(plan, places); }} />}
+      {asking && <AddDialog share={draft} items={inAlbum} sharing onClose={() => setAsking(false)} onDone={async ({ plan, places }) => { await start(plan, places); }} />}
     </>
   );
 }

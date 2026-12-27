@@ -1178,7 +1178,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onAlbum={(a) => void shareOwnAlbum(a, shareTarget)} />
       )}
       {shareOwn && (
-        <AddDialog share={{ id: shareOwn.album.id, name: shareOwn.album.name } as Share} items={shareOwn.items} onClose={() => setShareOwn(null)}
+        <AddDialog share={{ id: shareOwn.album.id, name: shareOwn.album.name } as Share} items={shareOwn.items} sharing onClose={() => setShareOwn(null)}
           onDone={async ({ plan, places }) => {
             const sh = await shareAlbumNow(shareOwn.album, plan, places);
             setShareOwn(null); closeLb(); await refreshAlbums();

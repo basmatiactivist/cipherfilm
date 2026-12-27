@@ -83,6 +83,23 @@ included, could add an item of that kind. The apps show such items too.
 `make upload-test` runs the unit tests (also the hostile-server cases), `make cli-e2e` imports and exports end to end
 against a throwaway local server (Docker only), `make upload-e2e` tests the import on a Mac with real HEIC and video.
 
+## Motion photos and Live Photos
+
+How the apps store them is in docs/MOTION.md; the tools follow it:
+
+- `cipherfilm import` looks in every JPEG and HEIC for an appended video (Google's and Samsung's motion photos). One
+  that checks out as an MP4 is taken out and uploaded as its own video item, `<photo name>.mp4`, linked to the photo;
+  the photo itself is uploaded unchanged, video and all. An Apple Live Photo's photo and MOV, both in the folder, are
+  uploaded as two linked items: matched by Apple's content identifier, else by the same base name in the same folder
+  with capture times at most 1 second apart (a video longer than 15 seconds never counts). If the video can't be
+  uploaded, the photo is uploaded without the link (a failed MOV is listed and retried on the next run). A run that
+  stops halfway continues without sending either part twice.
+- `cipherfilm export` writes a Live Photo's MOV next to its photo under the photo's name (`IMG_1234.HEIC`,
+  `IMG_1234.MOV`), as an iPhone exports them. A motion photo's extracted video is not written: it is inside the photo's
+  file. A video whose photo isn't in the export, or doesn't name it, is exported like any other.
+- `cipherfilm-decrypt` restores every item, the extracted videos too, and puts a Live Photo's MOV next to its photo
+  under the photo's name like the export.
+
 ## Shared albums and share links
 
 Both tools export what is **your own**, as before sharing existed (docs/SHARING.md §7.4):

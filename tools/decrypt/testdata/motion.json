@@ -1,0 +1,25 @@
+{
+  "comment": "Motion photo and Live Photo metadata for items of vectors.json; see tools/decrypt/motion_test.go",
+  "items": [
+    {
+      "file": 1,
+      "name": "IMG_0001.HEIC",
+      "meta_enc": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAUuKc7ouVGb-uy71a9aUpZTpjmrwvq5kmHsgN65dZ71uWMOZVGsnLJDQ2m9rrYDHaDv1S9t3e0vBl2gRnCkB4NrNxYgYUCXYAUpcieghFKFERf5KIhG_8xITdWDseHRCNyxPZrHRrV3nJn-Mtd865ySmP699FFFsxNr-VzA8rF4P8fTYZQXceomN36i4NT5UoxVNOJosf97NEwUGSei7a9TPqynBRl2D__wBUa5FymM8vtZMnwDgmMSJLotgvTqN"
+    },
+    {
+      "file": 2,
+      "name": "clip.MOV",
+      "meta_enc": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAUdJGIJqn2fKM7ADr8GqEF8nplkTYUssCAlTJqAEPUZCTje16sbsgmxOZXcRdusotzc20WUbaV04-YPA7sHJjJuy4aF-l-qZhsBzXbry_7nB008unaRRyrn2VAKAc-AXRWCSPImKG64wsoeXTtjmcdHjeYDv98RDhHIJseOXO6xr7pnZqbLx-qz2UmKTm-Izimn4Joil5Sab4ooKreBhVWvDYHDARPB1EIMU62bjvCsh_4piVWsfmTh0W9_rd9tASg"
+    },
+    {
+      "file": 3,
+      "name": "PXL_1.jpg",
+      "meta_enc": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAYnYyV1f_DvO5oF_gRd4lsv4yhkh1TmSp-TSJhvMlqbW6XVGfJd8s11pVctxSjHbr2sn6zg_ALmCyPgAwGuXVmfxvnpAnRx6IdLPKvu0z01YkstESR7Bg9u952gQ1t-Du7dWcYoV8RV5m4SLp7s6t1Nnn8tqI2J8WcS7JgE4GQZfhmU6csnpeK6hPiKm6OXKQASDFB38HCTfAppRsG3lM8msrZc3wNsLG8xvuNkzgGJGEV54oxkUJzQgYoWT8tJhoA"
+    },
+    {
+      "file": 0,
+      "name": "PXL_1.mp4",
+      "meta_enc": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBARkCOqkrv4oTyqzOoRKM_7YY1im-VhrLkJ1z-WR9Wji_QOG_Qt-I5muEFqrlCqTIigMBjstQbGfXZJjmZiIWdyzcY01bzF2SVXacnfEK8hCtpVfWk94bibG6b85qHValmuV-qS-DrDITuFbylcH6LvcCVrc7fRLTBA8n5Ry6aeX2f9doaNWkdKzzGabIbBdGilTY4o_I-pNj9F0c6yb8qIE62HmIkRlS-g"
+    }
+  ]
+}

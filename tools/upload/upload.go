@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,6 +29,9 @@ type uploader struct {
 	log      io.Writer
 	tty      bool // log is a terminal: messages first clear the progress line
 
+	failMu sync.Mutex
+	failed []string // "file: why" of every file that failed in this run
+
 	dupMu sync.Mutex
 	dups  map[string]bool // name NUL size NUL capture_ts of everything in the library (and claimed in this run)
 
@@ -36,6 +40,7 @@ type uploader struct {
 
 type stats struct {
 	total, done, skipped, dup, failed atomic.Int64
+	motion                            atomic.Int64 // videos taken out of motion photos in this run
 	bytesTotal, bytesDone             atomic.Int64 // plaintext bytes of the files still to upload in this run
 }
 
@@ -82,7 +87,11 @@ func (u *uploader) loadLibrary(ctx context.Context) (n int, quotaLeft int64, unl
 			if err != nil {
 				continue
 			}
-			var m itemMeta
+			var m struct { // only what the duplicate check needs: a field it doesn't use, of whatever shape, never hides an item
+				Name      string `json:"name"`
+				Size      int64  `json:"size"`
+				CaptureTS int64  `json:"capture_ts"`
+			}
 			if json.Unmarshal(raw, &m) == nil {
 				u.dups[dupKey(m.Name, m.Size, m.CaptureTS)] = true
 				n++
@@ -130,36 +139,229 @@ type uploadState struct {
 	HasPrev  bool    `json:"has_preview"`
 }
 
-// uploadOne encrypts and uploads one file; safe to repeat after an interruption.
-func (u *uploader) uploadOne(ctx context.Context, f *localFile) (err error) {
-	key := f.key()
-	if e, ok := u.st.get(key); ok && e.Done {
-		u.stats.skipped.Add(1)
-		u.stats.bytesTotal.Add(-f.Size)
-		return nil
+// pending is an upload whose item exists on the server (created now or in an earlier run) and is not finished yet.
+type pending struct {
+	f                    *localFile
+	key                  string
+	info                 *fileInfo
+	counted              bool // one of the files of the folder (not the video taken out of a motion photo)
+	count                int64
+	id, wrapped          string
+	itemKey              []byte
+	received             map[int64]bool
+	hasThumb, hasPreview bool
+	claimed              string // the duplicate-check key reserved for it
+}
+
+// abandon gives up an upload begun but not finished in this run (it continues in the next one).
+func (u *uploader) abandon(p *pending) {
+	if p.claimed != "" {
+		u.unclaim(p.claimed)
 	}
-	info := readInfo(f)
-	resume, hasResume := u.st.get(key)
-	if !u.allowDup && !hasResume {
-		claimed, isNew := u.claim(info)
-		if !isNew {
-			u.stats.dup.Add(1)
-			u.stats.bytesTotal.Add(-f.Size)
+	clear(p.itemKey)
+}
+
+func (u *uploader) skipped(f *localFile, counted bool) {
+	if counted {
+		u.stats.skipped.Add(1)
+	}
+	u.stats.bytesTotal.Add(-f.Size)
+}
+
+// settle handles the outcome of one file: nil, a failure that is noted and counted (the run goes on), or an error that
+// ends the run, which is returned.
+func (u *uploader) settle(ctx context.Context, f *localFile, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, errQuota) || errors.Is(err, errSignIn):
+		return err
+	}
+	u.stats.failed.Add(1)
+	u.failMu.Lock()
+	u.failed = append(u.failed, fmt.Sprintf("%s: %v", f.Rel, err))
+	u.failMu.Unlock()
+	u.note("failed: %s: %v", f.Rel, err)
+	return nil
+}
+
+// uploadOne uploads one file on its own; safe to repeat after an interruption.
+func (u *uploader) uploadOne(ctx context.Context, f *localFile) error {
+	return u.uploadUnit(ctx, unit{f: f})
+}
+
+// uploadUnit uploads a file, with the moving part of a motion photo (taken out of the photo's file) or the MOV of a
+// Live Photo: both items are created first, the video is finished first (naming its photo), then the photo (naming the
+// video). If the video fails, the photo is still finished, without the link. It returns only errors that end the run;
+// other failures are noted and counted. Safe to repeat after an interruption: a part finished earlier is not sent again.
+func (u *uploader) uploadUnit(ctx context.Context, un unit) error {
+	f, mov := un.f, un.mov
+	alone := func() error { // the MOV of a photo that is not uploaded now
+		if mov == nil {
 			return nil
 		}
-		defer func() {
-			if err != nil {
-				u.unclaim(claimed) // let a copy elsewhere in the folder try instead
-			}
-		}()
+		_, _, err := u.uploadPart(ctx, mov, mov.key(), "", true, true)
+		return u.settle(ctx, mov, err)
 	}
-	count := segmentCount(f.Size)
-	var id string
-	var itemKey []byte
-	var wrapped string
-	received := map[int64]bool{}
-	var hasThumb, hasPreview bool
+	key := f.key()
+	if e, ok := u.st.get(key); ok && e.Done {
+		u.skipped(f, true)
+		return alone() // its photo was finished earlier: linked then, or not at all
+	}
+	p, err := u.begin(ctx, f, key, readInfo(f), true, true)
+	if err != nil {
+		if fatal := u.settle(ctx, f, err); fatal != nil {
+			return fatal
+		}
+		if mov != nil {
+			return u.settle(ctx, mov, errors.New("not uploaded, as its photo failed; run again to retry both"))
+		}
+		return nil
+	}
+	if p == nil { // finished earlier, or already in the library
+		return alone()
+	}
+	var link *motionRef
+	var vid string
+	var linked bool
+	if mov != nil {
+		vid, linked, err = u.uploadPart(ctx, mov, mov.key(), p.id, true, true)
+		if ctx.Err() != nil {
+			u.abandon(p)
+			return ctx.Err()
+		}
+		if errors.Is(err, errQuota) || errors.Is(err, errSignIn) {
+			u.abandon(p)
+			return err
+		}
+		if err != nil {
+			u.settle(ctx, mov, err)
+			u.note("note: %s is uploaded without its Live Photo video", f.Rel)
+		}
+		if linked {
+			link = &motionRef{ID: vid, From: "pair"}
+		}
+	} else if f.Kind == "image" && isLivePhotoStill(f) {
+		vid, linked, err = u.uploadEmbedded(ctx, f, p.id)
+		if ctx.Err() != nil {
+			u.abandon(p)
+			return ctx.Err()
+		}
+		if errors.Is(err, errQuota) || errors.Is(err, errSignIn) {
+			u.abandon(p)
+			return err
+		}
+		if err != nil {
+			u.note("note: the motion photo video of %s could not be uploaded (%v); the photo is uploaded without it", f.Rel, err)
+		}
+		if linked {
+			link = &motionRef{ID: vid, From: "file"}
+		}
+	}
+	return u.settle(ctx, f, u.finish(ctx, p, "", link))
+}
 
+// uploadEmbedded takes the video out of a motion photo's file, if it holds one, and uploads it as its own item that
+// names the photo. It returns the video's item id and whether it is linked to the photo.
+func (u *uploader) uploadEmbedded(ctx context.Context, f *localFile, photoID string) (string, bool, error) {
+	key := f.key() + "\x00motion"
+	if e, ok := u.st.get(key); ok && e.Done {
+		return e.ID, idRe.MatchString(e.ID) && e.Of == photoID, nil
+	}
+	h, err := os.Open(f.Path)
+	if err != nil {
+		return "", false, nil
+	}
+	start, end, ok := safeEmbedded(h, f.Size)
+	if !ok {
+		h.Close()
+		return "", false, nil
+	}
+	dir, err := os.MkdirTemp(u.tmp, "m-")
+	if err != nil {
+		h.Close()
+		return "", false, err
+	}
+	defer os.RemoveAll(dir)
+	name := strings.TrimSuffix(f.Name, filepath.Ext(f.Name)) + ".mp4"
+	path := filepath.Join(dir, "motion.mp4")
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = io.Copy(out, io.NewSectionReader(h, start, end-start))
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+	}
+	h.Close()
+	if err != nil {
+		return "", false, err
+	}
+	os.Chtimes(path, f.MTime, f.MTime)
+	vf := &localFile{Path: path, Rel: f.Rel + " (motion photo video)", Name: name, Size: end - start, MTime: f.MTime, Mime: "video/mp4", Kind: "video"}
+	u.stats.bytesTotal.Add(vf.Size)
+	id, linked, err := u.uploadPart(ctx, vf, key, photoID, false, false)
+	if err == nil && linked {
+		u.stats.motion.Add(1)
+	}
+	return id, linked, err
+}
+
+// safeEmbedded is findEmbeddedVideo for an untrusted file: a parser bug ends as "no motion photo".
+func safeEmbedded(r io.ReaderAt, size int64) (start, end int64, ok bool) {
+	defer func() {
+		if recover() != nil {
+			start, end, ok = 0, 0, false
+		}
+	}()
+	return findEmbeddedVideo(r, size)
+}
+
+// uploadPart uploads a file on its own (of == "") or as the moving part of the photo whose item id is of. It returns
+// the item's id and whether its metadata names that photo.
+func (u *uploader) uploadPart(ctx context.Context, f *localFile, key, of string, counted, checkDup bool) (string, bool, error) {
+	if e, ok := u.st.get(key); ok && e.Done {
+		u.skipped(f, counted)
+		return e.ID, of != "" && idRe.MatchString(e.ID) && e.Of == of, nil
+	}
+	p, err := u.begin(ctx, f, key, readInfo(f), counted, checkDup)
+	if err != nil || p == nil {
+		if p == nil && err == nil {
+			if e, ok := u.st.get(key); ok && e.Done { // finished in an earlier run that stopped before noting it
+				return e.ID, of != "" && idRe.MatchString(e.ID) && e.Of == of, nil
+			}
+		}
+		return "", false, err
+	}
+	id := p.id
+	if err := u.finish(ctx, p, of, nil); err != nil {
+		return "", false, err
+	}
+	return id, of != "", nil
+}
+
+// begin checks whether a file is to be uploaded (not finished earlier, not already in the library) and makes sure its
+// item exists: the one of an earlier, stopped run if the server still has it, else a new one. It returns nil when
+// there is nothing to upload.
+func (u *uploader) begin(ctx context.Context, f *localFile, key string, info *fileInfo, counted, checkDup bool) (*pending, error) {
+	resume, hasResume := u.st.get(key)
+	p := &pending{f: f, key: key, info: info, counted: counted, count: segmentCount(f.Size), received: map[int64]bool{}}
+	if checkDup && !u.allowDup && !hasResume {
+		claimed, isNew := u.claim(info)
+		if !isNew {
+			if counted {
+				u.stats.dup.Add(1)
+			}
+			u.stats.bytesTotal.Add(-f.Size)
+			return nil, nil
+		}
+		p.claimed = claimed
+	}
+	fail := func(err error) (*pending, error) {
+		u.abandon(p) // let a copy elsewhere in the folder try instead
+		return nil, err
+	}
 	if hasResume && idRe.MatchString(resume.ID) {
 		var us uploadState
 		err := u.c.do(ctx, "GET", "/api/items/"+resume.ID+"/upload", nil, &us)
@@ -167,56 +369,68 @@ func (u *uploader) uploadOne(ctx context.Context, f *localFile) (err error) {
 		switch {
 		case err == nil && us.State == "ready":
 			// finalized, but the run stopped before it noted that
-			u.st.put(stateEntry{Key: key, ID: resume.ID, Done: true})
-			u.stats.skipped.Add(1)
-			u.stats.bytesTotal.Add(-f.Size)
-			return nil
-		case err == nil && us.State == "uploading" && us.Size == f.Size && us.Count == count:
+			u.st.put(stateEntry{Key: key, ID: resume.ID, Done: true, Of: resume.Of})
+			u.skipped(f, counted)
+			return nil, nil
+		case err == nil && us.State == "uploading" && us.Size == f.Size && us.Count == p.count:
 			wk, err := b64.DecodeString(resume.Wrapped)
+			var ik []byte
 			if err == nil {
-				itemKey, err = unwrapItemKey(wk, u.master, resume.ID)
+				ik, err = unwrapItemKey(wk, u.master, resume.ID)
 			}
 			if err == nil {
-				id, wrapped = resume.ID, resume.Wrapped
+				p.id, p.wrapped, p.itemKey = resume.ID, resume.Wrapped, ik
 				for _, n := range us.Received {
-					received[n] = true
+					p.received[n] = true
 				}
-				hasThumb, hasPreview = us.HasThumb, us.HasPrev
+				p.hasThumb, p.hasPreview = us.HasThumb, us.HasPrev
 			}
 		case errors.As(err, &he) && he.Status == 404:
 			// the server dropped it (unfinished uploads are removed after two days): start over
 		case err != nil:
-			return err
+			return fail(err)
 		}
 	}
-	if id == "" {
+	if p.id == "" {
 		var created struct {
 			ID string `json:"id"`
 		}
-		if err := u.c.do(ctx, "POST", "/api/items", map[string]any{"kind": f.Kind, "size": f.Size, "segment_count": count}, &created); err != nil {
+		if err := u.c.do(ctx, "POST", "/api/items", map[string]any{"kind": f.Kind, "size": f.Size, "segment_count": p.count}, &created); err != nil {
 			var he *httpError
 			if errors.As(err, &he) && he.Status == 429 {
-				return errors.New("the server has too many unfinished uploads for this account; finish or cancel them in the web app (or wait two days), then run this again")
+				return fail(errors.New("the server has too many unfinished uploads for this account; finish or cancel them in the web app (or wait two days), then run this again"))
 			}
-			return err
+			return fail(err)
 		}
 		if !idRe.MatchString(created.ID) {
-			return errors.New("the server returned an unexpected item id")
+			return fail(errors.New("the server returned an unexpected item id"))
 		}
-		id = created.ID
-		itemKey = randBytes(32)
-		wrapped = b64.EncodeToString(wrapItemKey(itemKey, u.master, id))
-		if err := u.st.put(stateEntry{Key: key, ID: id, Wrapped: wrapped}); err != nil {
-			return fmt.Errorf("could not write the resume file: %w", err)
+		p.id = created.ID
+		p.itemKey = randBytes(32)
+		p.wrapped = b64.EncodeToString(wrapItemKey(p.itemKey, u.master, p.id))
+		if err := u.st.put(stateEntry{Key: key, ID: p.id, Wrapped: p.wrapped}); err != nil {
+			return fail(fmt.Errorf("could not write the resume file: %w", err))
 		}
 	}
+	return p, nil
+}
+
+// finish sends the thumbnails and the parts the server doesn't have yet and finalizes the item, with motion_of (of) or
+// motion (link) in its metadata when given.
+func (u *uploader) finish(ctx context.Context, p *pending, of string, link *motionRef) (err error) {
+	f, info, id, itemKey := p.f, p.info, p.id, p.itemKey
 	defer clear(itemKey)
+	defer func() {
+		if err != nil && p.claimed != "" {
+			u.unclaim(p.claimed) // let a copy elsewhere in the folder try instead
+		}
+	}()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var thumbErr error
 	var thumbWG sync.WaitGroup
-	if !hasThumb || !hasPreview {
+	if !p.hasThumb || !p.hasPreview {
 		thumbWG.Add(1)
 		go func() {
 			defer thumbWG.Done()
@@ -227,13 +441,13 @@ func (u *uploader) uploadOne(ctx context.Context, f *localFile) (err error) {
 				}
 				return
 			}
-			if !hasThumb {
+			if !p.hasThumb {
 				if err := u.c.do(ctx, "PUT", "/api/items/"+id+"/thumb", encryptThumb(t.thumb, itemKey, id), nil); err != nil {
 					thumbErr = err
 					return
 				}
 			}
-			if !hasPreview {
+			if !p.hasPreview {
 				thumbErr = u.c.do(ctx, "PUT", "/api/items/"+id+"/preview", encryptPreview(t.preview, itemKey, id), nil)
 			}
 		}()
@@ -257,7 +471,7 @@ func (u *uploader) uploadOne(ctx context.Context, f *localFile) (err error) {
 	// time and out of order, and a resumed upload skips the ones the server has
 	hashed := make(chan string, 1)
 	go func() { hashed <- fileSHA256(ctx, f.Path, f.Size) }()
-	if err := u.sendSegments(ctx, f, id, itemKey, count, received, &sentHere); err != nil {
+	if err := u.sendSegments(ctx, f, id, itemKey, p.count, p.received, &sentHere); err != nil {
 		cancel()
 		thumbWG.Wait()
 		return err
@@ -270,20 +484,29 @@ func (u *uploader) uploadOne(ctx context.Context, f *localFile) (err error) {
 		}
 		u.note("thumbnail upload failed for %s: %v", f.Rel, thumbErr)
 	}
+	info.Meta.MotionOf, info.Meta.Motion = of, link
 	metaJSON, err := json.Marshal(info.Meta)
 	if err != nil {
 		return err
 	}
+	if of != "" {
+		// noted before the finalize, so a run that stops right after it still knows which photo the video names
+		if err := u.st.put(stateEntry{Key: p.key, ID: id, Wrapped: p.wrapped, Of: of}); err != nil {
+			return fmt.Errorf("could not write the resume file: %w", err)
+		}
+	}
 	if err := u.c.do(ctx, "POST", "/api/items/"+id+"/finalize", map[string]string{
-		"wrapped_item_key": wrapped, "meta_enc": b64.EncodeToString(encryptMeta(metaJSON, itemKey, id)),
+		"wrapped_item_key": p.wrapped, "meta_enc": b64.EncodeToString(encryptMeta(metaJSON, itemKey, id)),
 	}, nil); err != nil {
 		var he *httpError
 		if !(errors.As(err, &he) && he.Status == 409 && strings.Contains(he.Msg, "already")) {
 			return err
 		}
 	}
-	u.st.put(stateEntry{Key: key, ID: id, Done: true})
-	u.stats.done.Add(1)
+	u.st.put(stateEntry{Key: p.key, ID: id, Done: true, Of: of})
+	if p.counted {
+		u.stats.done.Add(1)
+	}
 	return nil
 }
 

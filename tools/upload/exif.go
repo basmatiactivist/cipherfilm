@@ -21,6 +21,7 @@ type exifInfo struct {
 	Orientation int
 	HasGPS      bool
 	Lat, Lon    float64
+	ContentID   string // Apple's content identifier (MakerNote tag 0x0011), which links a Live Photo's still and MOV
 }
 
 // captureTime turns the EXIF date into a time. With an offset it is exact; without one it is read as local time on
@@ -441,6 +442,9 @@ func parseTIFF(r io.ReaderAt) (*exifInfo, error) {
 			if e.Offset == "" {
 				e.Offset = t.str(sub[0x9010])
 			}
+			if mn := sub[0x927C]; mn != nil && mn.typ == 7 {
+				e.ContentID = appleContentID(t.value(mn, 64<<10))
+			}
 		}
 	}
 	if p, ok := t.uint(ifd0[0x8825]); ok {
@@ -572,6 +576,7 @@ type videoInfo struct {
 	Duration      float64
 	HasGPS        bool
 	Lat, Lon      float64
+	ContentID     string // com.apple.quicktime.content.identifier (a Live Photo's MOV)
 }
 
 // readVideo reads the creation time, duration, display size and place from the movie header boxes.
@@ -633,5 +638,6 @@ func readVideo(r io.ReaderAt, size int64) (*videoInfo, error) {
 		break
 	}
 	v.Lat, v.Lon, v.HasGPS = videoGPS(r, inner)
+	v.ContentID = videoContentID(r, inner)
 	return v, nil
 }

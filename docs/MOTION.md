@@ -1,0 +1,106 @@
+# Motion photos and Live Photos
+
+A photo that moves for a moment when it opens: Android "Motion Photos" (a JPEG or HEIC with a short MP4 appended) and
+Apple "Live Photos" (a HEIC or JPEG and a short MOV taken together). Everything is found and taken apart on the device;
+the server stores the moving part as one more encrypted item like any other and learns nothing new about either.
+
+## The two kinds
+
+**Embedded (Android, Google and Samsung cameras).** The video is appended to the photo's own file. It is found by:
+
+- XMP `GCamera:MicroVideo="1"` with `GCamera:MicroVideoOffset="N"` (older Google cameras): the video is the last `N`
+  bytes of the file;
+- XMP `Camera:MotionPhoto="1"` (or `GCamera:MotionPhoto`) with a `Container:Directory`: the `Container:Item` with
+  `Item:Semantic="MotionPhoto"` gives `Item:Length`; the video starts that many bytes, plus the lengths of any items
+  listed after it, before the end of the file;
+- Samsung's trailer: the video follows the ASCII marker `MotionPhoto_Data` and ends where Samsung's `SEFT` block
+  starts.
+
+Whatever points at it, the bytes found must parse as an MP4 or QuickTime file: an `ftyp` box with a video brand (not
+a HEIF brand such as `heic` or `mif1`), then a walk of well-formed boxes that holds a `moov` box. Anything else is no
+motion photo. A file with motion markers but no offset that checks out is searched from the end for such a box chain
+(web/src/motion/motion.ts).
+
+**Paired (Apple Live Photos).** The photo and the MOV are separate files. They are paired at upload when they are
+chosen or found together (one web upload, one `cipherfilm import`, one share to the Android app, one run of the
+Android backup) and:
+
+- both carry the same Apple content identifier (the photo in Apple's MakerNote, tag `0x0011`; the MOV in its
+  QuickTime metadata, key `com.apple.quicktime.content.identifier`), or, failing that,
+- they have the same base name (`IMG_1234.HEIC` and `IMG_1234.MOV`, case ignored), neither has an identifier that
+  differs from the other's, both have a capture date and the two are at most 1 second apart.
+
+A video longer than 15 seconds is never a Live Photo's MOV. Each photo pairs with at most one video and the other way
+round (web/src/motion/pair.ts).
+
+## How it is stored
+
+The moving part is **its own item**: the extracted MP4 for an embedded one (named after the photo, `.mp4`), the MOV
+itself for a paired one. It is uploaded, encrypted and counted like any video. Two optional fields in the encrypted
+metadata (`meta_enc`, docs/CRYPTO.md) link the two:
+
+| item | field | value |
+| --- | --- | --- |
+| the photo | `motion` | `{ "id": "<the video's item id>", "from": "file" \| "pair" }` |
+| the video | `motion_of` | `"<the photo's item id>"` |
+
+`from: "file"`: extracted from the photo's own file (the photo's original still holds it); `"pair"`: a separate file
+uploaded with it. The video's metadata is otherwise that of any video (name, type, size, date, its own `gps` if its
+file holds a place, `gps_read` when its file was read to the end for one).
+
+The video is uploaded first, finalized with `motion_of`, then the photo is finalized with `motion`; both item ids
+exist from the start of the upload (`POST /api/items`), so neither needs a second write. If the video's upload fails,
+the photo is still finalized, without `motion`. The server sees two items, as for any photo and video.
+
+**Linked** means: the photo's `motion.id` names the video, the video's `motion_of` names the photo, both are in the
+same list (the library, the trash, or a shared album), the photo is an image and the video a video (as their
+metadata says). Only a linked pair counts. A video whose photo is missing, unreadable or doesn't name it back is an
+ordinary video, shown like any other, so nothing can disappear by a field alone.
+
+## What the apps do with a linked pair
+
+- The video is **left out** of the timeline, albums' grids, search, the map, memories, recaps, trips, people and the
+  duplicate finder. It is still counted in storage (Account › Storage lists it under videos).
+- Trash, restore, delete for good, move to the archive or the locked folder: whatever happens to the photo happens to
+  its video, in the same request.
+- Grid tiles of the photo show a small "Live" badge; the viewer shows it too. On open, the viewer plays the video once,
+  muted, over the photo (not when the device asks for reduced motion, and not when "Play motion photos" is off in the
+  settings). Web: hover over the photo or the play button plays it again; Android: press and hold.
+- Download / save of the photo gives the original file unchanged (for an embedded one, the video is still inside it).
+- `cipherfilm export` writes a paired MOV next to its photo under the same base name (`IMG_1234.HEIC`,
+  `IMG_1234.MOV`), as an iPhone exports them; an embedded one's extracted MP4 is not written (it is inside the photo).
+  `cipherfilm-decrypt` decrypts every item, the video included; its metadata names its photo.
+
+**Older uploads** (before this version) have no `motion` field. The viewer may still find the video in the photo's
+own file: for a JPEG or HEIC of at most two parts (8 MiB) it fetches and decrypts the original's last part after the
+photo has been shown for a moment and looks for an MP4 at the end, in memory only, never uploaded or written back.
+Embedded motion photos uploaded earlier play this way; an earlier Live Photo pair stays two items.
+
+## Sharing
+
+When a photo with a linked video is added to a shared album or a link, its video goes along, as its own row, with its
+own `orig` (docs/SHARING.md §3.6), never asked about and never with a place the person didn't include:
+
+- the photo's date or place was changed or removed (`orig.capture_ts`, `orig.gps`): the video stays out (its file
+  still holds the old values, as the photo's does);
+- otherwise the video goes with `orig = 1` when places are included, or when its own metadata has no `gps` and says
+  its file was read for one (`gps_read`); else it stays out. So with places off, a photo shared without its original
+  still moves for members when its video holds no place.
+
+The shared copy of the photo's metadata keeps `motion`, the video's keeps `motion_of` (both on the allow-list,
+web/src/crypto/share.ts). A video that stays out isn't in the share at all, so members see the photo still. Removing
+the photo from an album removes the video too; a later change of the photo's place or date that lowers its `orig`
+takes the video out as well.
+
+## Older apps
+
+An app before this version doesn't know the fields and shows the video as an ordinary video next to its photo, in the
+library and in shared albums (and an older `cipherfilm export` writes it as a file). Nothing breaks and nothing is
+lost; deleting or trashing there touches only what was picked. The web app is always served by the server, so only
+older Android apps and command-line tools see this.
+
+## Not done
+
+- No re-encoding: a video the browser or phone can't play (HEVC in some browsers) shows only the photo.
+- An older Live Photo pair is not linked afterwards; an older embedded one is played from its file (above), not
+  extracted into an item.

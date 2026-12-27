@@ -214,9 +214,9 @@ func bumpNoticeIDs(tx *sql.Tx, now time.Time) error {
 
 // carryAccounts takes over from the replaced database what happened to the accounts since the backup: a changed
 // password or recovery key (it wraps the same master key), two-step sign-in turned on or off, passkeys added or
-// removed and new recovery codes,
-// a changed role, storage limit (and the default one for new people) or explicit search, a disabled account, and
-// accounts deleted since stay disabled. A restore brings photos back, not
+// removed and new recovery codes, links to the single sign-on provider made or removed (and its settings),
+// a changed role, storage limit (and the default one for new people) or explicit search, a disabled account, the
+// pinned keys of other people and what a shared library shares, and accounts deleted since stay disabled. A restore brings photos back, not
 // access that was taken away (nor a second step that was added). The replaced activity log is kept too, invites that
 // were withdrawn or used since stay so, and the accounts' notices are the replaced database's (the newer ones; the
 // sign-in notices among them are not shown to the sessions after the restore, which all start later, an
@@ -302,12 +302,48 @@ func carryAccounts(tx *sql.Tx) error {
 		return err
 	}
 	if tables == 1 {
-		if _, err := tx.Exec(`DELETE FROM main.settings WHERE key=?1 AND NOT EXISTS (SELECT 1 FROM prev.settings WHERE key=?1)`, settingDefaultQuota); err != nil {
-			return err
+		// the default limit, and single sign-on as Admin set it since (a restore must not bring back groups that were
+		// narrowed, a second step that was asked for again, or SSO that was turned off)
+		for _, key := range []string{settingDefaultQuota, settingSSO, settingSSOSecret} {
+			if _, err := tx.Exec(`DELETE FROM main.settings WHERE key=?1 AND NOT EXISTS (SELECT 1 FROM prev.settings WHERE key=?1)`, key); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO main.settings(key,value) SELECT key,value FROM prev.settings WHERE key=?
+				ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(`INSERT INTO main.settings(key,value) SELECT key,value FROM prev.settings WHERE key=?
-			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, settingDefaultQuota); err != nil {
-			return err
+	}
+	// the links to the identity provider's accounts: a link removed since stays removed, one made since is kept
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='sso_links'`).Scan(&tables); err != nil {
+		return err
+	}
+	if tables == 1 {
+		for _, q := range []string{
+			`DELETE FROM main.sso_links`,
+			`INSERT INTO main.sso_links(user_id,issuer,subject,linked_at,last_used_at) SELECT user_id,issuer,subject,linked_at,last_used_at
+				FROM prev.sso_links WHERE user_id IN (SELECT id FROM main.users)`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+	}
+	// the account's documents that hold its sharing choices: the pinned keys and the newest roster seen per share
+	// (contacts), and what the shared library shares (partner: its start, the people chosen, places). The replaced
+	// database's, with their versions, so no device takes the backup's older copy for a newer one
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='user_blobs'`).Scan(&tables); err != nil {
+		return err
+	}
+	if tables == 1 {
+		for _, q := range []string{
+			`DELETE FROM main.user_blobs WHERE name IN ('contacts','partner') AND user_id IN (SELECT id FROM prev.users)`,
+			`INSERT INTO main.user_blobs(user_id,name,data_enc,version,updated_at) SELECT user_id,name,data_enc,version,updated_at
+				FROM prev.user_blobs WHERE name IN ('contacts','partner') AND user_id IN (SELECT id FROM main.users)`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
 		}
 	}
 	// two-step sign-in, only from a replaced database that knew it (an older one: as the backup has it)

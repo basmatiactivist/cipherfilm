@@ -12,12 +12,14 @@ import { asLocked, folderOf, mainGrid, type Folder } from "@edit/folders";
 import { movable, moveTo } from "../../moveFolder";
 import { deleteForever, lockedFolderItems, lockedThumbUri, mustLeaveFolder, useLockedFolder } from "../../lockedFolder";
 import { viewerList } from "../../viewerList";
+import { playable, prepareVideo } from "../../videoPlay";
+import { startSlideshow } from "../../slideshowStart";
 import { faceUri, facesIn, nameFace, type FaceInPhoto } from "../../search/people";
 import { NameDialog } from "../albums";
 import { photoText, searchReady } from "../../search/engine";
 import { refreshAlbums, useAlbums } from "../../albumsStore";
 import { addToAlbum, type Album } from "../../albums";
-import { api, server } from "../../api";
+import { api } from "../../api";
 import N, { ThumbView, VideoView } from "../../../modules/cf-native/src/CfNativeModule";
 import { AlbumPicker } from "../../Gallery";
 import { LinkDialog } from "../../LinkDialog";
@@ -310,6 +312,8 @@ export default function Viewer() {
         <IconButton icon="back" iconColor={stage.onStage} size={24} accessibilityLabel={t("Back")} onPress={() => router.back()} />
         <Text variant="titleSmall" numberOfLines={1} style={st.name}>{current?.meta?.name}</Text>
         <Text variant="labelMedium" style={st.count}>{t("{n} of {total}", { n: (Math.min(index, list.length - 1) + 1).toLocaleString(locale()), total: list.length.toLocaleString(locale()) })}</Text>
+        {list.length ? <IconButton icon="slideshow" iconColor={stage.onStage} size={24} accessibilityLabel={t("Slideshow")}
+          onPress={() => startSlideshow(list, { start: current?.id, within: inLocked ? "locked" : undefined, shared: shared || undefined })} /> : null}
         <IconButton icon="info" iconColor={stage.onStage} size={24} accessibilityLabel={t("Details")} onPress={() => setInfo(true)} />
         {current && movable(current) && !inLocked && !inShared ? (
           <Menu visible={menu} onDismiss={() => setMenu(false)}
@@ -399,14 +403,13 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
   const [uri, setUri] = useState<string>();
   // a video plays when its page is the one on screen; the player gets the item's key only for that
   // a shared video without its original (it has a place the person adding kept private): only its still
-  const play = active && item.kind === "video" && !!item.itemKey && item.segment_count > 0 && (!item.share || item.share.orig || item.share.own) && (!item.share || !!N.videoSourceShared);
+  const play = active && playable(item);
   const [ready, setReady] = useState(false);
   // until the player says it has the first part of the video
   const [buffering, setBuffering] = useState(true);
   useEffect(() => {
     if (!play) { setReady(false); return; }
-    if (item.share) N.videoSourceShared!(server(), item.share.id, item.id, item.itemKey!, item.size, item.segment_count);
-    else N.videoSource(server(), item.id, item.itemKey!, item.size, item.segment_count);
+    prepareVideo(item);
     setBuffering(true);
     setReady(true);
   }, [play, item.id]);

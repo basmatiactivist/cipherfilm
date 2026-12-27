@@ -12,12 +12,11 @@ import { useMapOn } from "../mapConsent";
 import { relocate } from "../relocate";
 import { redate } from "../redate";
 import { Gallery } from "../Gallery";
-import { MemoriesRow } from "../MemoriesRow";
+import { MemoryRow } from "../MemoryRow";
 import { FreeSpaceCard } from "../FreeSpaceCard";
-import { useMemories } from "../memories";
-import { RecapRow } from "../RecapRow";
-import { ReviewsRow, useReviewCards } from "../ReviewsRow";
-import { useRecapYears } from "../trips";
+import { useMemories, useMemoriesOn } from "../memories";
+import { useReviewCards } from "../ReviewsRow";
+import { useTrips } from "../trips";
 import { NAV_HEIGHT, NavBar } from "../NavBar";
 import { Icon } from "../icons";
 import { refreshLibrary, useLibrary } from "../libraryStore";
@@ -42,8 +41,9 @@ export default function Library() {
   const inset = useSafeAreaInsets();
   const { items, error, loading } = useLibrary();
   const memories = useMemories(items);
-  const years = useRecapYears(items);
   const reviews = useReviewCards(items);
+  const trips = useTrips(items);
+  const memOn = useMemoriesOn();
   // archived items stay in the shared list (albums, search, the map) but not in this grid (@edit/folders)
   const grid = useMemo(() => (items ? mainGrid(items) : null), [items]);
   useEffect(() => { if (!items) refreshLibrary(); }, []);
@@ -97,7 +97,8 @@ export default function Library() {
         }
         top={<>
           <FreeSpaceCard />
-          {memories.length || reviews.length || years.length ? <>{memories.length ? <MemoriesRow memories={memories} /> : null}<ReviewsRow cards={reviews} /><RecapRow years={years} items={items ?? []} /></> : null}
+          {/* one row of memory cards (On this day, reviews, trips, year recaps), hidden when there is none */}
+          {memOn ? <MemoryRow memories={memories} reviews={reviews} trips={trips} items={items} /> : null}
         </>}
         empty={<Empty />}
         fab={<FAB icon="upload" label={t("Upload")} onPress={pick} accessibilityLabel={t("Upload photos and videos from this phone")}

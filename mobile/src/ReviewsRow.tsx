@@ -1,20 +1,21 @@
-// "Your reviews" on Photos, above "Your years": the custom reviews (reviews.ts) as cards, due ones first, each with one
-// of its photos. A card plays the review (app/review/[id].tsx). Not there while Memories is off on this phone, nor for
-// a review whose search finds nothing here.
+// The custom reviews (reviews.ts) as cards in the memories row on Photos (MemoryRow.tsx), due ones first, each with
+// one of its photos. A card plays the review (app/review/[id].tsx). Not there while Memories is off on this phone, nor
+// for a review whose search finds nothing here.
 import { useEffect, useState } from "react";
 import { router } from "expo-router";
 import { isDue, reviewSlides } from "@memories/custom";
-import { CardRow, type Card } from "./CardRow";
+import type { Card } from "./CardRow";
 import type { Item } from "./library";
 import { useMemoriesOn } from "./memories";
 import { dueLabel, runReview, useReviews } from "./reviews";
 import { indexVersion } from "./search/engine";
-import { t } from "./i18n";
 
-export function useReviewCards(items: Item[] | null): Card[] {
+export type ReviewCard = Card & { due: boolean };
+
+export function useReviewCards(items: Item[] | null): ReviewCard[] {
   const on = useMemoriesOn();
   const { doc, shown } = useReviews();
-  const [cards, setCards] = useState<Card[]>([]);
+  const [cards, setCards] = useState<ReviewCard[]>([]);
   const index = indexVersion();
   useEffect(() => {
     if (!on || !items || !shown?.length) { setCards([]); return; }
@@ -37,11 +38,9 @@ export function useReviewCards(items: Item[] | null): Card[] {
       }
       // due first, otherwise in the order they were made
       out.sort((a, b) => Number(b.due) - Number(a.due));
-      if (live) setCards(out.map((x) => x.card));
+      if (live) setCards(out.map((x) => ({ ...x.card, due: x.due })));
     })();
     return () => { live = false; };
   }, [on, items, shown, doc, index]);
   return cards;
 }
-
-export const ReviewsRow = ({ cards }: { cards: Card[] }) => <CardRow title={t("Your reviews")} cards={cards} />;

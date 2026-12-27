@@ -212,8 +212,12 @@ export default requireNativeModule<CfNativeModule>("CfNative");
  *  them (or they hide on their own while it plays); `onBuffering` while it waits for the video. */
 export const VideoView = requireNativeView<ViewProps & {
   item: string | null; controlsInset?: [number, number]; controls?: boolean;
+  /** the slideshow: no sound, held where it is; onEnded when it has played to its end */
+  muted?: boolean; paused?: boolean;
   onControls?: (e: { nativeEvent: { visible: boolean } }) => void;
   onBuffering?: (e: { nativeEvent: { buffering: boolean } }) => void;
+  onEnded?: (e: { nativeEvent: Record<string, never> }) => void;
+  onError?: (e: { nativeEvent: { code: number } }) => void;
 }>("CfNative");
 
 /** One item's thumbnail, decrypted natively (Thumbs.kt); `onFailed` when there is none or it can't be verified. */

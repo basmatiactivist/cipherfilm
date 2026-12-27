@@ -91,6 +91,7 @@ export function Slideshow(p: { items: Item[]; start?: string; locked?: boolean; 
     const d = dlg.current!;
     const opener = document.activeElement as HTMLElement | null;
     d.showModal();
+    d.focus(); // the show itself, not its first button: Space plays and pauses, the bar can fade
     return () => { d.close(); setTimeout(() => opener?.isConnected && opener.focus()); };
   }, []);
 
@@ -164,7 +165,7 @@ export function Slideshow(p: { items: Item[]; start?: string; locked?: boolean; 
 
   const name = it?.meta?.name ?? "";
   return (
-    <dialog ref={dlg} class={"slideshow" + (idle ? " idle" : "") + (reduced ? " rm" : "")} aria-label="Slideshow" style={{ "--ss-fade": `${fade}ms` }}
+    <dialog ref={dlg} tabIndex={-1} class={"slideshow" + (idle ? " idle" : "") + (reduced ? " rm" : "")} aria-label="Slideshow" style={{ "--ss-fade": `${fade}ms` }}
       onCancel={(e) => { e.preventDefault(); if (tv) setTv(false); else close(); }} onKeyDown={onKey} onPointerMove={() => poke.current()} onPointerDown={() => poke.current()} onFocusIn={() => poke.current()}>
       {!it ? (
         <div class="ssempty"><p>Nothing to show here: a slideshow shows photos and videos.</p><button class="stbtn" onClick={close}>Close</button></div>

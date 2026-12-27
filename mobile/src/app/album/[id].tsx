@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { startSlideshow } from "../../slideshowStart";
 import { StyleSheet, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Appbar, Button, Dialog, Menu, Portal, Text } from "react-native-paper";
@@ -78,6 +79,7 @@ export default function AlbumScreen() {
           <Appbar.Header style={{ backgroundColor: th.colors.background }}>
             <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
             <Appbar.Content title={album?.name ?? ""} titleStyle={text.page} />
+            {shown?.length ? <Appbar.Action icon="slideshow" accessibilityLabel={t("Slideshow")} onPress={() => startSlideshow(shown)} /> : null}
             {share ? <Appbar.Action icon="users" accessibilityLabel={t("People and links")} onPress={() => router.push({ pathname: "/shared/people", params: { id } })} /> : null}
             {album && (
               <Menu visible={menu} onDismiss={() => setMenu(false)} anchor={<Appbar.Action icon="more" accessibilityLabel={t("Album options")} onPress={() => setMenu(true)} />}>

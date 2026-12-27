@@ -7,6 +7,13 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Fixed
+- Android: photos and videos without a date of their own (saved from social and messaging apps, screenshots, edited
+  exports) no longer land on the day the backup or an upload sent them, but on the date the phone knows for the file.
+  Those already uploaded from the phone move to that date by themselves (docs/EDITING.md).
+- Web and Android: a photo's date also comes from the EXIF CreateDate or DateTime when DateTimeOriginal is missing,
+  with its time offset; on the web, videos get the date they were filmed instead of the file's date.
+
 ## [2.16.0] - 2026-12-26
 
 **Before updating the server:** update every Android app of your accounts to 2.16.0 (at least 2.15.0). The server now

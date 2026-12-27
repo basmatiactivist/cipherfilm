@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { readMeta } from "./media";
 import { jpeg } from "./places/testFiles";
-import { heifMetaReachable, imageFormat } from "./places/fileLocation";
+import { heifMetaReachable, imageFormat, mayHoldXmp, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
 import { origFor } from "./crypto/share";
 
 // Whether a web upload's file was read for a place (`gps_read`), which decides whether a share without places may give
@@ -27,6 +27,38 @@ describe("the file's format, from its first bytes", () => {
     expect(imageFormat(ftyp("mif1", "mif1", "heic"))).toBe("heic");
     expect(imageFormat(ftyp("isom", "mp41"))).toBe("other");
     expect(imageFormat(new Uint8Array([1, 2, 3]))).toBe("other");
+  });
+});
+
+// an XMP packet in its own APP1 segment, right after SOI, with a place in it (neither reader finds one there)
+const xmpPacket = (ns = "http://ns.adobe.com/xap/1.0/\0") => enc(`${ns}<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description exif:GPSLatitude="47,22.5N" exif:GPSLongitude="8,32.4E"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`);
+const withXmp = (j: Uint8Array, packet = xmpPacket()) => cat(j.subarray(0, 2), new Uint8Array([0xff, 0xe1, (packet.length + 2) >> 8, (packet.length + 2) & 255]), packet, j.subarray(2));
+
+describe("an XMP packet in the file", () => {
+  const reader = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+  it("is found by any of its markers, also across two pieces, and not in a file without one", async () => {
+    const j = jpeg();
+    expect(await mayHoldXmp(j.length, reader(j))).toBe(false);
+    const x = withXmp(j);
+    expect(await mayHoldXmp(x.length, reader(x))).toBe(true);
+    for (const m of ["http://ns.adobe.com/xap/1.0/", "adobe:ns:meta/", "<x:xmpmeta", "<?xpacket"]) {
+      const f = cat(j, enc(m));
+      expect(await mayHoldXmp(f.length, reader(f)), m).toBe(true);
+      // every split of the marker between two pieces
+      for (let cut = 1; cut < m.length; cut++) {
+        const sc = new XmpScan();
+        sc.push(cat(j, enc(m.slice(0, cut))));
+        sc.push(enc(m.slice(cut)));
+        expect(sc.found, `${m} cut at ${cut}`).toBe(true);
+      }
+    }
+    // pieces of a few bytes
+    expect(await mayHoldXmp(x.length, reader(x), 3)).toBe(true);
+  });
+
+  it("a file too large to look through, or shorter than it says, counts as holding one", async () => {
+    expect(await mayHoldXmp(XMP_SCAN_MAX + 1, async () => new Uint8Array(0))).toBe(true);
+    expect(await mayHoldXmp(100, async () => new Uint8Array(0))).toBe(true);
   });
 });
 
@@ -66,6 +98,23 @@ describe("a web upload's place", () => {
     expect(m.gps).toBeUndefined();
     expect(m.gps_read).toBe(true);
     expect(origFor(m, false, "image")).toBe(1);
+  });
+
+  it("a JPEG with an XMP packet (a place there exifr doesn't read): not noted as read, so no original without places", async () => {
+    const j = jpeg({ DateTimeOriginal: "2024:05:01 14:03:09" });
+    const m = await readMeta(file(withXmp(j), "a.jpg", "image/jpeg"));
+    expect(m.gps).toBeUndefined();
+    expect(m.gps_read).toBeUndefined();
+    expect(m.capture_ts).toBe((await readMeta(file(j, "a.jpg", "image/jpeg"))).capture_ts); // its EXIF still read
+    expect(origFor(m, false, "image")).toBe(0);
+  });
+
+  it("a JPEG whose EXIF exifr couldn't read through (its errors are silent): not noted as read", async () => {
+    const j = jpeg();
+    j[2 + 4 + 6 + 8] = 0xff; j[2 + 4 + 6 + 9] = 0xff; // IFD0 says 65535 entries, past the segment's end
+    const m = await readMeta(file(j, "a.jpg", "image/jpeg"));
+    expect(m.gps_read).toBeUndefined();
+    expect(origFor(m, false, "image")).toBe(0);
   });
 
   it("WebP and PNG aren't read for a place here: not noted, so without places they go without their original", async () => {

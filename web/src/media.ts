@@ -2,7 +2,7 @@ import { stripJpegMeta } from "./jpegmeta";
 import type { Edit, Orig } from "./edit/edit";
 import { fileVideoLocation } from "./places/videoLocation";
 import { captureDate, exifCapture, videoDate } from "./places/captureDate";
-import { HEAD_BYTES, heifMetaReachable, imageFormat, WEB_READS } from "./places/fileLocation";
+import { HEAD_BYTES, heifMetaReachable, imageFormat, mayHoldXmp, WEB_READS } from "./places/fileLocation";
 
 export const THUMB_PX = 640; // sharp enough for a wide photo stretched across a row on a 2x screen
 export const PREVIEW_PX = 2048;
@@ -59,15 +59,18 @@ export async function readMeta(f: File, dims?: { width: number; height: number; 
     const readable = head.length < 2 || head[0] !== 0 || head[1] !== 0 || (await heifMetaReachable(f.size, read).catch(() => false));
     if (readable) try {
       // as written (no revived Dates): the offsets are applied here, the same way as on Android
-      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model"], reviveValues: false });
+      // the GPS tags too, so a GPS block exifr couldn't read shows in its (otherwise silent) errors
+      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model", "GPSLatitudeRef", "GPSLatitude", "GPSLongitudeRef", "GPSLongitude"], reviveValues: false });
       own = exifCapture(x);
       if (x?.Make) meta.make = String(x.Make);
       if (x?.Model) meta.model = String(x.Model);
       const g = await exifr.gps(f);
       if (g && Number.isFinite(g.latitude) && Number.isFinite(g.longitude)) meta.gps = { lat: g.latitude, lon: g.longitude };
-      // read for its place in a format exifr finds it in: without gps the file holds none (shares may then give the
-      // original without places; any other image doesn't go with its original then: crypto/share.ts origFor)
-      if (WEB_READS.has(imageFormat(head))) meta.gps_read = true;
+      // read for its place in a format exifr finds it in, without errors (exifr keeps them in `errors`), and no XMP
+      // packet (exifr doesn't read a place there): without gps the file holds none (shares may then give the original
+      // without places; any other image doesn't go with its original then: crypto/share.ts origFor)
+      const clean = !(Array.isArray(x?.errors) && x.errors.length > 0);
+      if (clean && WEB_READS.has(imageFormat(head)) && !(await mayHoldXmp(f.size, read))) meta.gps_read = true;
     } catch {
       /* no readable EXIF: the file's date stays */
     }

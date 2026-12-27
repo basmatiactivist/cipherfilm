@@ -231,8 +231,9 @@ export function fileHasPlace(meta: { gps?: unknown; orig?: unknown } | null | un
  * changed or removed (`orig.gps` with a place, `orig.capture_ts`) never goes with its original, "Include places" or
  * not. Without places, an image or video without a place in its metadata goes with its original only when its file
  * was read for one at upload and none was found (`gps_read`: videos since 2.6.1; images since 2.17, only in a format
- * whose place the reader finds, places/fileLocation.ts). Any other may hold a place nobody read (a format the reader
- * doesn't cover, such as WebP or PNG, a read that failed, an older upload): it counts as one that may have a place.
+ * whose place the reader finds, read without errors and without an XMP packet, places/fileLocation.ts). Any other may
+ * hold a place nobody read (a format the reader doesn't cover, such as WebP or PNG, a read that failed, a file with XMP,
+ * an older upload): it counts as one that may have a place.
  * 1: yes; 0: no, members get the preview (an image that has or may have a place, places not included; anything edited
  * as above); "ask": a video that has or may have a place, places not included (its preview is a still): the person
  * decides.

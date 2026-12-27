@@ -477,9 +477,11 @@ asserts this. So:
   without their original file, since a place is or may be written in them." An image's file counts as read when the
   app read it at upload with a reader that finds the place in its format, told by the file's first bytes
   (`web/src/places/fileLocation.ts`): on the web exifr for JPEG, TIFF, HEIC and AVIF; on Android ExifInterface for
-  JPEG, WebP and HEIC. Anything else (WebP on the web, PNG, a read that failed, a crafted file the reader isn't given,
-  an image uploaded before 2.17 or by the command-line tool) may hold a place nobody read, so it goes without its
-  original unless places are included.
+  JPEG, WebP and HEIC; and only when that read had no errors and the file holds no XMP packet (neither reader reads a
+  place stored in XMP; the app looks through the file's bytes for XMP's markers, on the web in files up to 256 MiB).
+  Anything else (WebP on the web, PNG, a read that failed or had errors, a file with XMP, a crafted file the reader
+  isn't given, an image uploaded before 2.17 or by the command-line tool) may hold a place nobody read, so it goes
+  without its original unless places are included.
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
   may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set

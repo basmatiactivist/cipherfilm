@@ -38,6 +38,52 @@ export const WEB_READS: ReadonlySet<ImageFormat> = new Set(["jpeg", "tiff", "hei
 /** Formats whose place Android's ExifInterface finds: JPEG, WebP and HEIC. Not PNG (as above), not AVIF. */
 export const ANDROID_READS: ReadonlySet<ImageFormat> = new Set(["jpeg", "webp", "heic"]);
 
+// Neither reader finds a place stored in XMP (exif:GPSLatitude in an XMP packet, which JPEG and HEIC may carry next
+// to or instead of EXIF): a file with an XMP packet is never noted as read. Its markers, as bytes: the XMP namespace,
+// the packet's wrapper and its root element (in UTF-8, the encoding JPEG and HEIF use for it).
+const XMP_MARKS = ["http://ns.adobe.com/xap/1.0/", "adobe:ns:meta/", "<x:xmpmeta", "<?xpacket"].map((m) => Uint8Array.from(m, (c) => c.charCodeAt(0)));
+const XMP_OVERLAP = Math.max(...XMP_MARKS.map((m) => m.length)) - 1;
+
+function holdsMark(b: Uint8Array): boolean {
+  for (const m of XMP_MARKS) {
+    for (let at = b.indexOf(m[0]); at !== -1 && at + m.length <= b.length; at = b.indexOf(m[0], at + 1)) {
+      let k = 1;
+      while (k < m.length && b[at + k] === m[k]) k++;
+      if (k === m.length) return true;
+    }
+  }
+  return false;
+}
+
+/** Looks for an XMP packet in a file fed to it in order, in pieces of any size (a marker across two pieces is found). */
+export class XmpScan {
+  private tail = new Uint8Array(0);
+  found = false;
+  push(chunk: Uint8Array): void {
+    if (this.found || chunk.length === 0) return;
+    const b = new Uint8Array(this.tail.length + chunk.length);
+    b.set(this.tail);
+    b.set(chunk, this.tail.length);
+    if (holdsMark(b)) { this.found = true; this.tail = new Uint8Array(0); return; }
+    this.tail = b.slice(Math.max(0, b.length - XMP_OVERLAP));
+  }
+}
+
+/** Files up to this size are looked through for XMP at upload on the web; a larger one counts as holding some. */
+export const XMP_SCAN_MAX = 256 * 1024 * 1024;
+
+/** Whether the file may hold an XMP packet: one is found anywhere in it, or it is too large to look through. */
+export async function mayHoldXmp(size: number, read: (offset: number, length: number) => Promise<Uint8Array>, piece = 4 << 20): Promise<boolean> {
+  if (size > XMP_SCAN_MAX) return true;
+  const scan = new XmpScan();
+  for (let at = 0; at < size && !scan.found; at += piece) {
+    const b = await read(at, Math.min(piece, size - at));
+    if (b.length === 0) return true; // shorter than it said: not known
+    scan.push(b);
+  }
+  return scan.found;
+}
+
 /**
  * Whether exifr's HEIF reader (exifr 7.1.3, HeifFileParser.parse) gets to the file's meta box: it walks the top-level
  * boxes until one is "meta", and a box of length 0 never moves it on, so it loops for ever and freezes the page. The

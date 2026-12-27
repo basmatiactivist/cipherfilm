@@ -107,6 +107,15 @@ describe("whether a photo's file was read for a place (gps_read)", () => {
     expect(await read(jpg, { exif: {}, lat: 1, lon: 2 })).toMatchObject({ gps_read: true, gps: { lat: 1, lon: 2 } });
   });
 
+  it("not for a file with an XMP packet (a place there Android's reader doesn't read), wherever in the file it is", async () => {
+    const xmp = new TextEncoder().encode('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description exif:GPSLatitude="47,22.5N"/></x:xmpmeta>');
+    expect((await read(new Uint8Array([...jpg, ...xmp]), { exif: {} })).gps_read).toBeUndefined();
+    for (const m of ["http://ns.adobe.com/xap/1.0/", "<?xpacket"]) {
+      expect((await read(new Uint8Array([...webpFile, ...new TextEncoder().encode(m)]), { exif: {} })).gps_read, m).toBeUndefined();
+    }
+    expect((await read(new Uint8Array([...jpg, ...new TextEncoder().encode("http://ns.adobe.com/")]), { exif: {} })).gps_read).toBe(true); // not XMP's namespace
+  });
+
   it("not when the reader didn't open it, nor for a format whose place it may miss (PNG): shared without places, no original", async () => {
     expect((await read(jpg, {})).gps_read).toBeUndefined();
     expect((await read(pngFile, { exif: {} })).gps_read).toBeUndefined();

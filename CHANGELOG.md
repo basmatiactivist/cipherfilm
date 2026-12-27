@@ -67,8 +67,8 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android: "Start a new list" under Account › Sharing no longer takes the keys of a server copy older than
   the one your device saw.
 - Sharing without places: a photo now goes with its original file only when the app read the file for a place at
-  upload and found none. A WebP or PNG, a photo whose file couldn't be read, or one uploaded before this version is
-  shared as its full-size preview instead, since its file may hold where it was taken.
+  upload and found none. A WebP or PNG, a photo whose file couldn't be read or holds XMP data, or one uploaded before
+  this version is shared as its full-size preview instead, since its file may hold where it was taken.
 - Android: wrong passwords typed into the locked app (unlocking, the locked folder, Account) now wait after 5 tries:
   30 seconds, doubling up to an hour, also after restarting the app or the phone; setting the clock forward doesn't
   skip it.

@@ -16,7 +16,7 @@ import { kindOf } from "./kind";
 import { progressText } from "./notifyText";
 import { videoLocationOf } from "./videoGps";
 import { uploadDate } from "./captureDate";
-import { ANDROID_READS, HEAD_BYTES, imageFormat } from "@places/fileLocation";
+import { ANDROID_READS, HEAD_BYTES, imageFormat, XmpScan } from "@places/fileLocation";
 
 export const THUMB_PX = 640;
 export const PREVIEW_PX = 2048;
@@ -164,6 +164,8 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     // the original's SHA-256 for the metadata (finding the same file again, docs/CRYPTO.md): from the parts as they
     // are read, in native code; without it (an older native build, an error) the field is simply left out
     let hash = sha256Start();
+    // a photo's bytes are looked through for an XMP packet on the way (Android's EXIF reader doesn't read a place there)
+    const xmp = new XmpScan();
 
     let done = 0;
     onProgress(0, f.size || 1);
@@ -174,6 +176,7 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       const len = f.size === 0 ? 0 : segmentPlainLen(f.size, i);
       const plain = len ? await bounded(N.readRange(f.uri, i * SEG_PLAIN, len), READ_MS) : new Uint8Array(0);
       hash = sha256Add(hash, plain);
+      if (kind === "image") xmp.push(plain);
       const ct = encryptSegment(s, itemKey, id, i, count, f.size, plain);
       plain.fill(0);
       if (ct.length !== cipherLen(len)) throw new Error("internal size error");
@@ -196,9 +199,10 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       if (g) Object.assign(info, g);
       gpsRead = g !== undefined;
     }
-    // a photo: Android's EXIF reader opened it (exif is there) and its bytes are a format whose place that reader
-    // finds (@places/fileLocation); without that a share without places gives members only its preview
-    if (kind === "image" && info.exif) {
+    // a photo: Android's EXIF reader opened it (exif is there), its bytes are a format whose place that reader finds
+    // (@places/fileLocation) and hold no XMP packet (a place there it doesn't read); without that a share without
+    // places gives members only its preview
+    if (kind === "image" && info.exif && !xmp.found) {
       const head = await bounded(N.readRange(f.uri, 0, Math.min(HEAD_BYTES, f.size)), READ_MS).catch(() => null);
       gpsRead = !!head && ANDROID_READS.has(imageFormat(head));
     }

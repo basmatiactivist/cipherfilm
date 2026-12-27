@@ -345,7 +345,8 @@ describe("whose key checks a comment", () => {
     st.doc = doc(gone);
     await refreshComments(SHARE);
     const v = commentsNow(SHARE)!.views!;
-    expect(v.map((x) => [x.authorId, x.status, x.text])).toEqual([[other.id, "unverified", null], [gone.id, "ok", "from before"]]);
+    // written in the same second: shown in id order, which is random here
+    expect(v.map((x) => [x.authorId, x.status, x.text]).sort()).toEqual([[other.id, "unverified", null], [gone.id, "ok", "from before"]].sort());
   });
 
   it("a comment written under an older key the chain doesn't reach shows as unreadable", () => {

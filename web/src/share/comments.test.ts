@@ -102,7 +102,7 @@ describe("comments", () => {
     expect(sh.epoch).toBe(epoch + 1);
     await postComment(sh, null, "after");
     const { views } = await commentsOf(sh);
-    expect(views.map((v) => [v.text, v.status])).toEqual([["before the new key", "ok"], ["after", "ok"]]);
+    expect(views.map((v) => [v.text, v.status]).sort()).toEqual([["after", "ok"], ["before the new key", "ok"]]); // maybe the same second
   });
 
   it("a comment from before a new key made without the chain (an older app) shows as unreadable, not as text", async () => {

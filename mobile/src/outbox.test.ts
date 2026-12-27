@@ -197,5 +197,8 @@ describe("file names handed to other apps", () => {
     expect(safeName("a⁦b⁩‏.jpg", "abcdef0123", used)).toBe("a_b__.jpg");
     expect(safeName("../x/y.jpg", "abcdef0123", used)).toBe("_x_y.jpg");
     expect(safeName("", "abcdef0123", used)).toBe("photo-abcdef01");
+    // dots after spaces: never "." or ".." (the folder itself or its parent), never a hidden name
+    for (const n of [" ..", "\u00a0.", " . . ", "\u2003..", ". .."]) expect(safeName(n, "abcdef0123", new Set()), JSON.stringify(n)).toBe("photo-abcdef01");
+    expect(safeName(" .hidden.jpg", "abcdef0123", new Set())).toBe("hidden.jpg");
   });
 });

@@ -1,5 +1,6 @@
 /** File names inside ZIPs and download headers. */
-const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+// Windows device names, whatever the extension, also with spaces or dots before it ("NUL .jpg"), which Windows drops
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])[ .]*(\..*)?$/i;
 
 export function safeName(n: unknown): string {
   // control characters, bidirectional marks and overrides (they can make "photo\u202Egpj.exe" read as a picture),

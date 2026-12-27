@@ -91,6 +91,36 @@
    "want": "lpt10.jpg"
   },
   {
+   "in": "NUL .jpg",
+   "fallback": "id",
+   "want": "_NUL .jpg"
+  },
+  {
+   "in": "com1 . .mp4",
+   "fallback": "id",
+   "want": "_com1 . .mp4"
+  },
+  {
+   "in": "Lpt9  .txt",
+   "fallback": "id",
+   "want": "_Lpt9  .txt"
+  },
+  {
+   "in": "con.txt",
+   "fallback": "id",
+   "want": "_con.txt"
+  },
+  {
+   "in": "nullish.jpg",
+   "fallback": "id",
+   "want": "nullish.jpg"
+  },
+  {
+   "in": "CON x.jpg",
+   "fallback": "id",
+   "want": "CON x.jpg"
+  },
+  {
    "in": "IMG_\u202egpj.exe",
    "fallback": "id",
    "want": "IMG_gpj.exe"

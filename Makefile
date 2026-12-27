@@ -42,7 +42,9 @@ export PLAYWRIGHT_VERSION := $(shell sed -n 's/.*"@playwright\/test": "\([0-9][0
 E2E = docker compose -f compose.e2e.yaml
 leakcheck: ## assert the e2e stack's data volume holds none of the plaintext markers the e2e uploaded
 	@test -s e2e/test-results/markers.txt || (echo "run make e2e first" && exit 1)
-	@docker run --rm -v cipherfilm-e2e_appdata:/data:ro -v "$(CURDIR)/e2e/test-results/markers.txt:/markers.txt:ro" alpine sh -c \
+	@# the data of the stack $(E2E) names (also another project, -p), through its app container
+	@c=$$($(E2E) ps -aq app); test -n "$$c" || { echo "no e2e app container: run make e2e first"; exit 1; }; \
+	docker run --rm --volumes-from "$$c:ro" -v "$(CURDIR)/e2e/test-results/markers.txt:/markers.txt:ro" alpine sh -c \
 	  'n=$$(find /data/blobs -type f | wc -l); [ "$$n" -ge 10 ] || { echo "only $$n blob files: nothing to check"; exit 1; }; \
 	   if grep -rlaF -f /markers.txt /data; then echo "LEAK: plaintext found on the server volume"; exit 1; else echo "leak check clean: $$n blob files and the database contain none of the markers"; fi'
 e2e:       ## fresh, self-contained stack (app + Caddy HTTPS) and Playwright; same as in CI

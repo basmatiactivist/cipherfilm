@@ -10,7 +10,8 @@ import {
   canvasSize, cellAt, cellRects, CENTER, FRAME_MS, layoutOf, layoutsFor, MAX_ZOOM, panBy, PAPER, placeImage, shapeFor, sharedPlace, swapped, THIN_GAP, zoomTo,
   type CreateKind, type LayoutId, type Shape, type View as CellView,
 } from "@edit/create";
-import { previewUri, type Item } from "./library";
+import { previewUri, thumbBytes, type Item } from "./library";
+import N from "../modules/cf-native/src/CfNativeModule";
 import { createItem } from "./create";
 import { loadPlaces, localLabel } from "./places";
 import { Problem, useAppTheme, Dialog } from "./ui";
@@ -20,6 +21,12 @@ import { t, tn } from "./i18n";
 const SHAPES: { s: Shape; label: string }[] = [{ s: "square", label: "Square" }, { s: "portrait", label: "Portrait" }, { s: "landscape", label: "Landscape" }];
 const LAYOUT_LABEL: Record<LayoutId, string> = { grid: "Grid", stack: "Stacked", bigtop: "Big on top", bigleft: "Big on the left" };
 const HOLD_MS = 350;
+/** The picture to show: the preview, or the thumbnail of a photo without one (as data: URIs, in memory only). */
+async function pictureUri(it: Item): Promise<string> {
+  if (it.has_preview) return previewUri(it);
+  const b = await thumbBytes(it);
+  try { return "data:image/jpeg;base64," + N.base64(b); } finally { b.fill(0); }
+}
 const secs = (ms: number) => t("{n} s", { n: (ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) });
 
 export function CreateSheet({ kind, items, onClose, onCreated }: { kind: CreateKind; items: Item[]; onClose: () => void; onCreated: (locked: boolean) => void }) {
@@ -32,7 +39,7 @@ export function CreateSheet({ kind, items, onClose, onCreated }: { kind: CreateK
   const [aspects, setAspects] = useState<(number | undefined)[]>(() => items.map(() => undefined));
   useEffect(() => {
     let alive = true;
-    items.forEach((it, i) => previewUri(it).then((u) => alive && setUris((x) => { const n = x.slice(); n[i] = u; return n; }), () => {}));
+    items.forEach((it, i) => pictureUri(it).then((u) => alive && setUris((x) => { const n = x.slice(); n[i] = u; return n; }), () => {}));
     return () => { alive = false; };
   }, []);
   const loaded = (i: number) => (e: { source: { width: number; height: number } }) => {
@@ -75,6 +82,8 @@ export function CreateSheet({ kind, items, onClose, onCreated }: { kind: CreateK
   live.current = { views, order, rects, aspects, layout };
   const g = useRef<{ k: number; start: CellView; held: boolean; moved: boolean; timer?: ReturnType<typeof setTimeout>; over: number; pinch?: { d: number; z: number } } | null>(null);
   const [lifted, setLifted] = useState<{ from: number; over: number } | null>(null);
+  // the page doesn't scroll while a finger is on the collage
+  const [touching, setTouching] = useState(false);
   const setView = (k: number, v: CellView) => setViews((vs) => { const n = vs.slice(); n[k] = v; return n; });
   const aspectOf = (k: number) => live.current.aspects[live.current.order[k]] ?? 1;
   const cellAspect = (k: number) => { const r = live.current.rects[k]; return r ? r.w / r.h : 1; };
@@ -95,6 +104,7 @@ export function CreateSheet({ kind, items, onClose, onCreated }: { kind: CreateK
       const k = at();
       if (k < 0) { g.current = null; return; }
       setSel(k);
+      setTouching(true);
       const cur = { k, start: live.current.views[k], held: false, moved: false, over: k } as NonNullable<typeof g.current>;
       cur.timer = setTimeout(() => { if (g.current === cur && !cur.moved && !cur.pinch) { cur.held = true; setLifted({ from: k, over: k }); } }, HOLD_MS);
       g.current = cur;
@@ -128,6 +138,7 @@ export function CreateSheet({ kind, items, onClose, onCreated }: { kind: CreateK
     if (cur?.held) swap(cur.k, cur.over);
     g.current = null;
     setLifted(null);
+    setTouching(false);
   };
   const chooseLayout = (id: LayoutId) => { setLayoutId(id); setViews(items.map(() => CENTER)); };
   const chooseShape = (s: Shape) => { setShape(s); setShapeTouched(true); setViews(items.map(() => CENTER)); };
@@ -180,7 +191,7 @@ export function CreateSheet({ kind, items, onClose, onCreated }: { kind: CreateK
           <Text variant="titleMedium" style={st.title} numberOfLines={1}>{kind === "collage" ? t("Collage") : t("Animation")}</Text>
           <Button mode="contained" onPress={make} disabled={!!busy || !ready}>{t("Make")}</Button>
         </View>
-        <ScrollView scrollEnabled={!lifted} contentContainerStyle={{ paddingBottom: inset.bottom + 32 }}>
+        <ScrollView scrollEnabled={!lifted && !touching} contentContainerStyle={{ paddingBottom: inset.bottom + 32 }}>
           <View style={[st.stage, { minHeight: dh + 32 }]}>
             {kind === "collage" ? (
               <View {...touch.panHandlers} style={{ width: dw, height: dh, backgroundColor: PAPER }}

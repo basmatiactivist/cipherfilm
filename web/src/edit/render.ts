@@ -31,7 +31,7 @@ export async function editedPicture(it: Item, maxPx: number, fromOriginal: boole
 const free = (c: HTMLCanvasElement) => { c.width = c.height = 0; };
 
 /** The collage as a JPEG: each photo drawn into its cell (one at a time, so only one original is in memory). */
-export async function drawCollage(p: { items: Item[]; rects: PxRect[]; views: View[]; w: number; h: number; gap: boolean; onStep?: (done: number, total: number) => void }): Promise<Uint8Array> {
+export async function drawCollage(p: { items: Item[]; rects: PxRect[]; views: View[]; w: number; h: number; onStep?: (done: number, total: number) => void }): Promise<Uint8Array> {
   const c = document.createElement("canvas");
   c.width = p.w; c.height = p.h;
   const ctx = c.getContext("2d")!;

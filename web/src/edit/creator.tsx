@@ -183,7 +183,7 @@ export function Creator(p: { kind: CreateKind; items: Item[]; onClose: () => voi
         setBusy("Drawing the collage…");
         const out = canvasSize(shape);
         const px = cellRects(layout.cells, out.w, out.h, gap ? Math.round(THIN_GAP * Math.min(out.w, out.h)) : 0);
-        const jpeg = await drawCollage({ items: ordered, rects: px, views, w: out.w, h: out.h, gap, onStep: (d, t) => setBusy(`Drawing the collage… ${d} of ${t}`) });
+        const jpeg = await drawCollage({ items: ordered, rects: px, views, w: out.w, h: out.h, onStep: (d, t) => setBusy(`Drawing the collage… ${d} of ${t}`) });
         file = new File([jpeg as BlobPart], resultName("collage", now, "jpg"), { type: "image/jpeg", lastModified: now });
       } else {
         setBusy("Preparing the photos…");

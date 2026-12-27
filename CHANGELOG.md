@@ -39,10 +39,24 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android: a photo's date also comes from the EXIF CreateDate or DateTime when DateTimeOriginal is missing,
   with its time offset; on the web, videos get the date they were filmed instead of the file's date.
 - Web: the Name field of a new link to selected photos had no field styling.
+- Android: Verify encryption closes when the app locks or signs out, also when a link opened it, and forgets whom it
+  showed.
+
+### Security
+- Web and Android: a key you replaced by verifying a person's new key no longer comes back from another device's older
+  copy of your trusted keys and shows as "Key unchanged". The list now remembers removed keys; apps before 2.17
+  ignore that and may show the old key until a 2.17 device has merged the list again.
+- Web and Android: "Start a new list" under Account › Sharing no longer takes the keys of a server copy older than
+  the one your device saw.
+- Connect a phone: after Allow on the web, the phone asks "Sign in as <e-mail> on <host>?" before it signs in, so a
+  code from someone else's screen shows their account. Connecting to another server or account than the one before
+  deletes what the phone kept for that one first, so nothing of the two mixes.
 
 ### Removed
 - The sharing rules screen, on the web and Android: sharing, inviting, accepting and links no longer ask you to agree
   to rules first. Blocking and reporting a person stay as they are.
+- Passkeys through the browser (Android, for a private server): the older one-time key of apps from 2.15.0 and
+  before is no longer answered; only the post-quantum (X-Wing) one is. Such an app is asked to update first.
 
 ## [2.16.0] - 2026-12-26
 

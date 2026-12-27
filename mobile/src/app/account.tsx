@@ -157,7 +157,7 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="similar" color={th.colors.primary} /></View>} onPress={() => router.push("/duplicates")} style={st.item} />
         <List.Item title={t("Free up space")} description={t("Remove photos from this phone that are already in Cipherfilm")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/free-space")} style={st.item} />
-        {serverShares(me) ? <List.Item title={t("Sharing")} description={sigState === "mismatch" ? t("Your sharing key needs attention") : t("Safety codes, people you share with, your links")}
+        {serverShares(me) ? <List.Item title={t("Sharing")} description={sigState === "mismatch" ? t("Your sharing key needs attention") : t("Verify encryption, people you share with, your links")}
           descriptionNumberOfLines={3} descriptionStyle={sigState === "mismatch" ? { color: th.colors.error } : undefined}
           left={() => <View style={st.icon}><Icon name="users" color={th.colors.primary} /></View>} onPress={() => router.push("/sharing")} style={st.item} /> : null}
 

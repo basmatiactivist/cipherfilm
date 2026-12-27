@@ -2,7 +2,7 @@
 // GET /api/shares lists them, checked here before anything of them is shown, and the owner's and members' changes.
 //
 // Every load checks, per share (section 2.7): the owner's identity statement and the key pinned for them (contacts.ts;
-// a changed key stops the share until the two compared their safety code), the roster the owner signed (the pinned
+// a changed key stops the share until the two verified it again), the roster the owner signed (the pinned
 // key, no rollback below the seq this phone saw, ids, kind, epoch, this account's own entry with its fingerprint and
 // the hash of the grant the server handed over, the name's hash), then opens the key: the owner's copy under the
 // master key, a member's grant with the X-Wing key computed from it. Members shown are exactly the signed ones.
@@ -269,7 +269,7 @@ onWipe(() => { for (const k of held) k.fill(0); held.clear(); });
 // ---- the roster of a change ----
 
 export class ShareNeedsCheck extends Error {
-  constructor(public person: Person, public email: string) { super(t("{email}'s sharing key has changed. Compare your safety code with {email} before you go on.", { email })); }
+  constructor(public person: Person, public email: string) { super(t("{email}'s sharing key has changed. Verify encryption with {email} before you go on.", { email })); }
 }
 
 const sortById = <T>(a: T[], id: (x: T) => string) => [...a].sort((x, y) => (id(x) < id(y) ? -1 : id(x) > id(y) ? 1 : 0));

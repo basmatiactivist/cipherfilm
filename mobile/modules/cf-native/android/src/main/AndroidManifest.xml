@@ -3,6 +3,10 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- the camera only to read the web's QR code when connecting the phone (CfQrScanner); a phone without one can still
+       install the app and sign in with the password -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
   <application>
     <service android:name="app.cipherfilm.cfnative.TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
     <receiver android:name="app.cipherfilm.cfnative.TransferService$Dismissed" android:exported="false" />

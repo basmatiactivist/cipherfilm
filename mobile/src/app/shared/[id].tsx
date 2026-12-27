@@ -11,7 +11,7 @@ import { busyIcon, Loading } from "../../Loader";
 import { t, tn } from "../../i18n";
 import { refreshShareItems, refreshShares, shareById, takePendingAdd, hasPendingAdd, useShareItems, useShares } from "../../sharesStore";
 import { accept, leave, takeOut, type Share } from "../../shares";
-import { SafetyCode } from "../../SafetyCode";
+import { VerifyButton } from "../../VerifyButton";
 import { ShareAddDialog } from "../../ShareAddDialog";
 import { libraryItems, refreshLibrary } from "../../libraryStore";
 import { pickToShare } from "../../sharePick";
@@ -22,7 +22,7 @@ import type { Item } from "../../library";
 const ID = /^[0-9a-f]{32}$/;
 
 /** A shared album as its members see it: everyone's photos, the add button where the role allows; or the invitation
- *  (who, what, the safety code with the owner, Accept / Decline). */
+ *  (who, what, Verify encryption with the owner, Accept / Decline). */
 export default function SharedAlbum() {
   const th = useAppTheme();
   const { id: param } = useLocalSearchParams<{ id: string }>();
@@ -157,7 +157,7 @@ export default function SharedAlbum() {
 function Banner({ sh }: { sh: Share }) {
   const th = useAppTheme();
   const lines: string[] = [];
-  if (sh.problem === "owner_changed") lines.push(t("The owner's sharing key has changed. Compare your safety code under People before you go on."));
+  if (sh.problem === "owner_changed") lines.push(t("The owner's sharing key has changed. Verify encryption with them under People before you go on."));
   else if (sh.problem) lines.push(t("This shared album couldn't be verified."));
   else {
     lines.push(sh.state === "owner"
@@ -212,12 +212,12 @@ function Invitation({ sh }: { sh: Share }) {
               {"\n"}{sh.role === "add" ? t("You can view and add photos.") : t("You can view the photos.")}
             </Text>
             {others.length ? <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Also invited: {people}", { people: others.map((m) => m.email).join(", ") })}</Text> : null}
-            <SafetyCode person={sh.owner} email={sh.ownerEmail} onChanged={() => refreshShares().catch(() => {})} />
+            <VerifyButton person={sh.owner} email={sh.ownerEmail} onVerified={() => refreshShares().catch(() => {})} />
           </>
         ) : sh.problem === "owner_changed" ? (
           <>
             <Text variant="bodyMedium">{t("{email} wants to share an album with you.", { email: sh.ownerEmail })}</Text>
-            <SafetyCode person={sh.owner} email={sh.ownerEmail} onChanged={() => refreshShares().catch(() => {})} />
+            <VerifyButton person={sh.owner} email={sh.ownerEmail} onVerified={() => refreshShares().catch(() => {})} />
           </>
         ) : (
           <Problem>{t("This invitation couldn't be verified. Decline it, or ask {email} to invite you again.", { email: sh.ownerEmail })}</Problem>

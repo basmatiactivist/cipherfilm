@@ -215,3 +215,11 @@ export const VideoView = requireNativeView<ViewProps & {
 
 /** One item's thumbnail, decrypted natively (Thumbs.kt); `onFailed` when there is none or it can't be verified. */
 export const ThumbView = requireNativeView<ViewProps & { item: string; fit?: "cover" | "contain"; software?: boolean; onFailed?: () => void; onShown?: () => void }>("CfNative", "CfThumbView");
+
+/** The camera reading QR codes (CfQrScanner.kt; offline, nothing kept): `onCode` with each code's text, `onError`
+ *  when the camera can't start (no permission, or none free). `active` false stops it. */
+export const QrScanner = requireNativeView<ViewProps & {
+  active?: boolean;
+  onCode?: (e: { nativeEvent: { text: string } }) => void;
+  onError?: (e: { nativeEvent: { why: "permission" | "camera" } }) => void;
+}>("CfNative", "CfQrScanner");

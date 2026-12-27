@@ -34,6 +34,7 @@ const paths = {
   folderPlus: <><Path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><Path d="M12 11v5M9.5 13.5h5" /></>,
   download: <><Path d="M12 4v12M7 11l5 5 5-5" /><Path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></>,
   plus: <Path d="M12 5v14M5 12h14" />,
+  qr: <><Rect x="3.5" y="3.5" width="6" height="6" rx="1" /><Rect x="14.5" y="3.5" width="6" height="6" rx="1" /><Rect x="3.5" y="14.5" width="6" height="6" rx="1" /><Path d="M14.5 14.5h2.5v2.5M20.5 14.5v.01M14.5 20.5h6v-3" /></>,
   shield: <Path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z" />,
   slash: <><Circle cx="12" cy="12" r="8" /><Path d="M6.3 6.3l11.4 11.4" /></>,
   flag: <><Path d="M5 21V4" /><Path d="M5 4.5h11.5l-2.2 4.2 2.2 4.3H5" /></>,

@@ -524,6 +524,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [shareTarget, setShareTarget] = useState<Item | null>(null);
   // An album just shared: its people panel opens at once for the first invitation.
   const [inviteNext, setInviteNext] = useState<string | null>(null);
+  // let go of once the person goes elsewhere (else the panel closing lets go of it, share/ui.tsx)
+  // (the album's own page counts as staying: it turns into the shared one once the shares list has it)
+  useEffect(() => { if (inviteNext && !((view.n === "shared" || view.n === "album") && view.id === inviteNext)) setInviteNext(null); }, [view]);
   const [shareOwn, setShareOwn] = useState<{ album: { id: string; name: string }; items: Item[] } | null>(null);
   const shareOwnAlbum = async (a: { id: string; name: string }, it: Item) => {
     setShareTarget(null);

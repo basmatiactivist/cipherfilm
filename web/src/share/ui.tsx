@@ -523,9 +523,13 @@ export function SharedAlbum(p: SharedAlbumProps) {
   const [lb, setLb] = useState<number | null>(null);
   // a slideshow from the viewer (slideshow.tsx); the viewer comes back on the photo it ended on
   const [show, setShow] = useState<string | null>(null);
-  // Just shared: the people panel opens at once, ready for the first invitation.
+  // Just shared: the people panel opens at once, ready for the first invitation; the request is let go of when the
+  // panel closes.
   const [people, setPeople] = useState(!!p.invite && owner);
-  useEffect(() => { if (p.invite) p.onInviteShown?.(); }, []);
+  // (the request can also come a moment after the page opened: the album's own page turns into this one as soon as
+  // the shares list has the new share, while its photos are still being added)
+  useEffect(() => { if (p.invite && owner) setPeople(true); }, [p.invite]);
+  const closePeople = () => { setPeople(false); if (p.invite) p.onInviteShown?.(); };
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState<{ items: Item[] } | { uploads: true } | null>(null);
   const [confirm, setConfirm] = useState<"leave" | "stop" | "delete" | null>(null);
@@ -673,7 +677,7 @@ export function SharedAlbum(p: SharedAlbumProps) {
           keep={{ can: (it) => keepable(it, self), run: async (it) => { await saveToLibrary(it); p.setNote("Saved to your library."); } }} />
       )}
       {show !== null && <Slideshow items={shown} start={show} onClose={(last) => { const i = shown.findIndex((x) => x.id === last); if (i >= 0 && lb !== null) setLb(i); setShow(null); }} />}
-      {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} onLeft={p.onLeft} invite={!!p.invite} />}
+      {people && <PeoplePanel share={share} items={items ?? []} onClose={closePeople} setNote={p.setNote} onLeft={p.onLeft} invite={!!p.invite} />}
       {picking && p.library && <LibraryPicker library={p.library} exclude={inShare} onClose={() => setPicking(false)} onPick={(list) => { setPicking(false); setAdding({ items: list }); }} />}
       {adding && "items" in adding && <AddDialog share={share} items={adding.items} onClose={() => setAdding(null)} onDone={async ({ plan, places }) => { await added(plan, places); setAdding(null); }} />}
       {adding && "uploads" in adding && <AddDialog share={share} items={[]} uploads={{ videos: true }} onClose={() => setAdding(null)} onDone={async ({ places, videos }) => { uploadChoice.current = { places, videos }; setAdding(null); fileInput.current?.click(); }} />}

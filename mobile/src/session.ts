@@ -8,7 +8,8 @@ import { open, LABEL } from "@crypto/wrap";
 import type { KdfParams } from "@crypto/kdf";
 import { api, ApiError, deviceName, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { PairFailed, type PairIO } from "./pair";
-import { t } from "./i18n";
+import { t, tn } from "./i18n";
+import { counted, readGuesses, waitMs } from "./guesses";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
 import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredId, signinAdd, signinBegin, signinCheck, type Proof } from "./passkeys";
 import { httpsMap } from "@places/mapHosts";
@@ -104,6 +105,7 @@ export const savedServer = async () => (await SecureStore.getItemAsync(SERVER)) 
 const keyName = (userId: string) => `cf.mk.${userId}`; // only letters, digits, ".", "-", "_" are allowed
 const bioName = (userId: string) => `cf.bio.${userId}`;
 const bioNoName = (userId: string) => `cf.bioNo.${userId}`; // "Not now" to fingerprint unlock: not offered again
+const guessName = (userId: string) => `cf.pwWrong.${userId}`; // wrong passwords checked on this phone (guesses.ts)
 /** Whose keys are on the phone: a session that ends before /api/me answered (the app's start, a background run) still
  *  knows which fingerprint key to delete. */
 const LAST_USER = "cf.user";
@@ -112,7 +114,7 @@ const lastUser = async () => (await SecureStore.getItemAsync(LAST_USER).catch(()
 async function dropKeys(userId: string, all: boolean) {
   if (!userId) return;
   // with all: also the map's yes (mapConsent.ts), whose name holds the account's id
-  for (const k of [keyName(userId), bioName(userId), ...(all ? [bioNoName(userId), `map_on_${userId}`] : [])]) await SecureStore.deleteItemAsync(k).catch(() => {});
+  for (const k of [keyName(userId), bioName(userId), ...(all ? [bioNoName(userId), `map_on_${userId}`, guessName(userId)] : [])]) await SecureStore.deleteItemAsync(k).catch(() => {});
   if (all && (await lastUser()) === userId) await SecureStore.deleteItemAsync(LAST_USER).catch(() => {});
 }
 const prompt = () => t("Unlock Cipherfilm");
@@ -165,11 +167,37 @@ async function unlocking<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * A password checked on this phone only (unlocking, passwordProof, deleting the account): waits as guesses.ts says
+ * after too many wrong ones, counted in the keystore before the check, so neither a restart of the app nor stopping it
+ * during the check gives more tries. A right password clears the count.
+ */
+async function checkedHere<T>(userId: string, check: () => Promise<T>): Promise<T> {
+  const name = guessName(userId);
+  const now = Date.now();
+  let g = readGuesses(await SecureStore.getItemAsync(name).catch(() => null));
+  if (g.at > now) g = { ...g, at: now }; // the clock was set back: the wait counts from now
+  const wait = waitMs(g, now);
+  if (wait > 0) {
+    await SecureStore.setItemAsync(name, JSON.stringify(g)).catch(() => {});
+    const s = Math.ceil(wait / 1000);
+    throw new Error(s < 60 ? tn(s, "Too many wrong passwords. Try again in {n} second.", "Too many wrong passwords. Try again in {n} seconds.")
+      : tn(Math.ceil(s / 60), "Too many wrong passwords. Try again in {n} minute.", "Too many wrong passwords. Try again in {n} minutes."));
+  }
+  // counted before the check; if the keystore can't take it, nothing is checked
+  await SecureStore.setItemAsync(name, JSON.stringify(counted(g, now)));
+  const out = await check();
+  clearGuesses(userId);
+  return out;
+}
+const clearGuesses = (userId: string) => { SecureStore.deleteItemAsync(guessName(userId)).catch(() => {}); };
+
 function adopt(me: Me, masterKey: Uint8Array | null) {
   if (state.me && state.me.user.id !== me.user.id) { wipe("ended"); handedOver(); }
   SecureStore.setItemAsync(LAST_USER, me.user.id).catch(() => {});
   setCsrf(me.csrf);
   set({ me, masterKey, phase: masterKey ? "unlocked" : "locked", notice: undefined, byHand: false });
+  if (masterKey) clearGuesses(me.user.id); // the right password, the fingerprint or a sign-in: the count starts over
   if (masterKey && lockPending) { lockPending = false; lock(); }
 }
 
@@ -405,14 +433,17 @@ const sameKdf = (a: KdfParams, b: KdfParams) => a?.salt === b?.salt && a?.ops ==
  *  (server/kdfupgrade.go), and the proof is made again with the new ones. */
 async function proofFor(s: Awaited<ReturnType<typeof getSodium>>, me: Me, password: string): Promise<string> {
   assertSaneKdf(me.kdf);
-  const { auth, kek } = await loginProof(s, password, me.kdf);
-  try {
-    s.memzero(unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw));
-  } catch {
-    throw new Error(t("That password isn't right."));
-  } finally {
-    s.memzero(kek);
-  }
+  const auth = await checkedHere(me.user.id, async () => {
+    const { auth, kek } = await loginProof(s, password, me.kdf);
+    try {
+      s.memzero(unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw));
+    } catch {
+      throw new Error(t("That password isn't right."));
+    } finally {
+      s.memzero(kek);
+    }
+    return auth;
+  });
   const fresh = await api<Me>("GET", "/api/me").catch(() => null);
   if (!fresh || fresh.user?.id !== me.user.id || !fresh.kdf || sameKdf(fresh.kdf, me.kdf) || state.me?.user.id !== me.user.id) return auth;
   assertSaneKdf(fresh.kdf);
@@ -436,15 +467,16 @@ async function unlockWithPasswordNow(password: string) {
   const s = await getSodium();
   const me = state.me!;
   assertSaneKdf(me.kdf);
-  const { kek } = await loginProof(s, password, me.kdf);
-  let key: Uint8Array;
-  try {
-    key = unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw);
-  } catch {
-    throw new Error(t("That password isn't right."));
-  } finally {
-    s.memzero(kek);
-  }
+  const key = await checkedHere(me.user.id, async () => {
+    const { kek } = await loginProof(s, password, me.kdf);
+    try {
+      return unlockMasterKey(s, me.user.email, kek, me.wrapped_master_pw);
+    } catch {
+      throw new Error(t("That password isn't right."));
+    } finally {
+      s.memzero(kek);
+    }
+  });
   adopt(me, key);
 }
 

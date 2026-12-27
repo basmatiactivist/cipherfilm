@@ -135,8 +135,9 @@ test.describe.serial("shared albums", () => {
     await sam.page.getByRole("button", { name: new RegExp(ALBUM) }).click();
     await sam.page.getByRole("button", { name: "Share…" }).click();
     await sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByRole("button", { name: "Share", exact: true }).click(); // the album's photos, places off
-    await expect(sam.page.getByText("Shared, no one invited yet")).toBeVisible({ timeout: 30_000 });
-    await sam.page.getByRole("button", { name: "People" }).click();
+    // Sharing goes straight on to inviting: the people panel opens by itself with the e-mail field ready.
+    await expect(sam.page.getByRole("dialog", { name: "People" })).toBeVisible({ timeout: 30_000 });
+    await expect(sam.page.getByLabel("Their e-mail")).toBeFocused();
     for (const [who, role] of [[TESS, "View and add photos"], [UMA, "View"]] as const) {
       await sam.page.getByLabel("Their e-mail").fill(who);
       await sam.page.getByLabel("They can").selectOption({ label: role });

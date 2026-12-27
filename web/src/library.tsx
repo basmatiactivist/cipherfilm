@@ -436,6 +436,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const addSelected = (a: Album) => addIdsToAlbum(a, [...selected]);
   // Share from the viewer: one photo into a shared album (or an own album shared then), or by link
   const [shareTarget, setShareTarget] = useState<Item | null>(null);
+  // An album just shared: its people panel opens at once for the first invitation.
+  const [inviteNext, setInviteNext] = useState<string | null>(null);
   const [shareOwn, setShareOwn] = useState<{ album: { id: string; name: string }; items: Item[] } | null>(null);
   const shareOwnAlbum = async (a: { id: string; name: string }, it: Item) => {
     setShareTarget(null);
@@ -1073,10 +1075,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
           {view.n === "shared" && !sharedNow && (shares === null ? <Loading label="Opening the album…" /> : <p>You're no longer in this album. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>)}
           {view.n === "shared" && sharedNow?.problem && (
-            <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Compare your safety code with them under Albums before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
+            <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Verify encryption with them under Account › Sharing before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
           )}
           {view.n === "shared" && sharedNow && !sharedNow.problem && sharedNow.state !== "invited" && (
             <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} locked={folders?.locked} album={albums.find((a) => a.id === sharedNow.id)} upload={(files, after) => add(files, after)}
+              invite={inviteNext === sharedNow.id} onInviteShown={() => setInviteNext(null)}
               onLeft={() => go({ n: "albums" })} onAlbumChanged={() => { refreshAlbums(); }} setNote={(text) => setNote({ text })} setError={setError} />
           )}
           {view.n === "album" && !album && !albumsLoaded && <Loading label="Opening the album…" />}
@@ -1084,7 +1087,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {view.n === "album" && album && (
             <>
               <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)} onLinks={() => setLinksFor({ kind: "album", album: { id: album.id, name: album.name }, items: shown })}
-                share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id }); }} />}
+                share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setInviteNext(sh.id); go({ n: "shared", id: sh.id }); }} />}
                 onRename={(n) => setAlbums((x) => x.map((a) => (a.id === album.id ? { ...a, name: n } : a)))}
                 onDeleted={() => { setAlbums((x) => x.filter((a) => a.id !== album.id)); go({ n: "albums" }); }} setError={setError} />
               {!items ? <Loading label="Opening the album…" /> : shown.length === 0 ? (
@@ -1182,7 +1185,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onDone={async ({ plan, places }) => {
             const sh = await shareAlbumNow(shareOwn.album, plan, places);
             setShareOwn(null); closeLb(); await refreshAlbums();
-            setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id });
+            setInviteNext(sh.id); go({ n: "shared", id: sh.id });
           }} />
       )}
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}

@@ -39,15 +39,13 @@ describe("the hand-off's one-time X-Wing key", () => {
     expect(() => sealPrf(s, s.randombytes_buf(16), kp.pk)).toThrow();
   });
 
-  test("the page seals with X-Wing whenever the app sent that key, with X25519 only for an app from before", () => {
+  test("the page seals with X-Wing only: an X25519 key alone (an app of 2.15.0 or older) gets nothing", () => {
     const secret = s.randombytes_buf(32);
     const x = handoffKeyPair(s), c = s.crypto_box_keypair();
-    const both = handoffSeal(s, secret, { pk: c.publicKey, xpk: x.pk });
+    const both = handoffSeal(s, secret, { pk: c.publicKey, xpk: x.pk } as any);
     expect(Object.keys(both)).toEqual(["sealed_prf3"]);
     expect(hex(openPrf(s, both.sealed_prf3, x.sk)!)).toBe(hex(secret));
-    const old = handoffSeal(s, secret, { pk: c.publicKey });
-    expect(Object.keys(old)).toEqual(["sealed_prf"]);
-    expect(hex(s.crypto_box_seal_open(old.sealed_prf, c.publicKey, c.privateKey))).toBe(hex(secret));
+    expect(() => handoffSeal(s, secret, { pk: c.publicKey } as any)).toThrow();
     expect(() => handoffSeal(s, secret, {})).toThrow();
   });
 

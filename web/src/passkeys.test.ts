@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { creationOptions, HANDOFF_USER_NAME, handoffFits, handoffReturn, handoffWarning, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u, unlocks } from "./passkeys";
+import { creationOptions, HANDOFF_USER_NAME, handoffFits, handoffReturn, handoffWarning, passkeyFailure, readHandoff, requestOptions, suggestName, toB64u, unlocks, UPDATE_APP } from "./passkeys";
 
 // The conversions between the server's WebAuthn JSON and what the browser takes, and the Android app's hand-off.
 /** a user handle as the server makes it: the account id (32 hex characters), base64url */
@@ -120,22 +120,41 @@ describe("the hand-off page and links made by someone else", () => {
     expect(handoffWarning(h)).toBe("creates");
   });
 
-  it("takes an unlock's one-time key only for a get, and only of the right form", () => {
+  it("an unlock with only the X25519 key (an app of 2.15.0 or older) is never answered: the app is told to update", () => {
     const key = "A".repeat(43);
-    const named = { challenge: "c", allowCredentials: [{ id: "k", type: "public-key" }] };
-    expect(readHandoff(frag({ op: "get", app: "android", pk: key, options: { challenge: "c" } }))?.pk).toBe(key);
+    const old = readHandoff(frag({ op: "get", app: "android", pk: key, state: "s".repeat(16), options: { challenge: "c" } }))!;
+    expect(old.tooOld).toBe(true);
+    expect(unlocks(old)).toBe(false);
+    expect(Object.keys(old)).not.toContain("pk");
+    expect(handoffReturn(null, UPDATE_APP, old.app, old.state)).toBe(`cipherfilm://passkey#s=${"s".repeat(16)}&error=update_app`);
+    // also with a passkey named (a second step): no older form is answered
+    expect(readHandoff(frag({ op: "get", app: "android", pk: key, options: { challenge: "c", allowCredentials: [{ id: "k", type: "public-key" }] } }))?.tooOld).toBe(true);
+    // the key's form is still checked; an unknown app or a create stays refused
     expect(readHandoff(frag({ op: "get", app: "mac", pk: key, options: { challenge: "c" } }))).toBeNull();
     expect(readHandoff(frag({ op: "create", app: "android", pk: key, options: { challenge: "c" } }))).toBeNull();
     expect(readHandoff(frag({ op: "get", app: "android", pk: "short", options: { challenge: "c" } }))).toBeNull();
-    expect(readHandoff(frag({ op: "get", app: "android", options: named }))?.pk).toBeUndefined();
   });
 
-  it("takes the one-time X-Wing key (xpk) only for a get and of the right length, with or without the older X25519 key", () => {
+  it("the page never seals to the X25519 key: only X-Wing remains", async () => {
+    const { getSodium } = await import("./crypto/sodium");
+    const { handoffSeal, handoffKeyPair, openPrf } = await import("./crypto/handoff");
+    const s = await getSodium();
+    const secret = s.randombytes_buf(32);
+    const x = handoffKeyPair(s);
+    const c = s.crypto_box_keypair();
+    expect(() => handoffSeal(s, secret, { pk: c.publicKey } as any)).toThrow();
+    const both = handoffSeal(s, secret, { pk: c.publicKey, xpk: x.pk } as any);
+    expect(Object.keys(both)).toEqual(["sealed_prf3"]);
+    expect(s.to_hex(openPrf(s, both.sealed_prf3, x.sk)!)).toBe(s.to_hex(secret));
+  });
+
+  it("takes the one-time X-Wing key (xpk) only for a get and of the right length, the X25519 key next to it ignored (2.16 apps)", () => {
     const xpk = "B".repeat(1622), key = "A".repeat(43);
     const named = { challenge: "c", allowCredentials: [{ id: "k", type: "public-key" }] };
     const both = readHandoff(frag({ op: "get", app: "android", pk: key, xpk, options: { challenge: "c" } }))!;
     expect(both.xpk).toBe(xpk);
-    expect(both.pk).toBe(key);
+    expect(Object.keys(both)).not.toContain("pk");
+    expect(both.tooOld).toBeUndefined();
     expect(unlocks(both)).toBe(true);
     // a sign-in by passkey alone with the X-Wing key alone (no older key) is an unlock as well
     const only = readHandoff(frag({ op: "get", app: "android", xpk, options: { challenge: "c" } }))!;
@@ -149,18 +168,18 @@ describe("the hand-off page and links made by someone else", () => {
   });
 
   it("runs a sign-in by passkey alone only for an app that sent its one-time key", () => {
-    const pk = "A".repeat(43);
+    const xpk = "B".repeat(1622);
     expect(readHandoff(frag({ op: "get", options: { challenge: "x", rpId: "photos.test" }, app: "android" }))).toBeNull();
     expect(readHandoff(frag({ op: "get", options: { challenge: "x", rpId: "photos.test", allowCredentials: [] }, app: "android" }))).toBeNull();
-    expect(readHandoff(frag({ op: "get", options: { challenge: "x", rpId: "photos.test" }, app: "android", pk }))?.pk).toBe(pk);
+    expect(readHandoff(frag({ op: "get", options: { challenge: "x", rpId: "photos.test" }, app: "android", xpk }))?.xpk).toBe(xpk);
   });
 
   it("warns on every get that its answer can sign the app in, also when the link names a passkey", () => {
-    const pk = "A".repeat(43);
+    const xpk = "B".repeat(1622);
     const named = { challenge: "x", rpId: "photos.test", allowCredentials: [{ id: "k", type: "public-key" }] };
     expect(handoffWarning(readHandoff(frag({ op: "get", options: named, app: "android" }))!)).toBe("signsIn");
     expect(handoffWarning(readHandoff(frag({ op: "get", options: named, app: "android", state: "s".repeat(16) }))!)).toBe("signsIn");
-    expect(handoffWarning(readHandoff(frag({ op: "get", options: { challenge: "x" }, app: "android", pk }))!)).toBe("unlocks");
+    expect(handoffWarning(readHandoff(frag({ op: "get", options: { challenge: "x" }, app: "android", xpk }))!)).toBe("unlocks");
     expect(handoffWarning(readHandoff(frag({ op: "create", options: { challenge: "x", user: { id: HANDLE } }, app: "android" }))!)).toBe("creates");
   });
 

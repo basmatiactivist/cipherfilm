@@ -196,7 +196,7 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
   password because it keeps its own copy of the key, opened by the passkey (PRF), so it needs a passkey provider that
   supports PRF. On Android passkeys need Android 14; for a server Google can't reach on the internet (it checks the
   server's assetlinks.json), such as one only in a tailnet or a home network, the app uses the server's passkey page
-  in the browser.
+  in the browser (an app before 2.16 is told to update first).
 - No server-side thumbnails or transcoding (the server can't see the content). iPhone HEVC videos don't play in every
   browser.
 - Post-quantum only as far as the app goes: HTTPS (TLS) is up to your reverse proxy (the `cipherfilm` command-line

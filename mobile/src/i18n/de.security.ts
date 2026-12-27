@@ -166,6 +166,7 @@ export const deSecurity: Record<string, string> = {
   "Unread": "Ungelesen",
   "Passkeys need the server's https address. Use a code instead.": "Passkeys brauchen die https-Adresse des Servers. Verwenden Sie stattdessen einen Code.",
   "its answer was made for another site, not for this server": "seine Antwort wurde für eine andere Website erstellt, nicht für diesen Server",
+  "This app is too old for passkeys through the browser. Update Cipherfilm, then try again.": "Diese App ist zu alt für Passkeys über den Browser. Aktualisieren Sie Cipherfilm und versuchen Sie es dann noch einmal.",
   "The passkey didn't work ({reason}). Try again, or use a code instead.": "Der Passkey hat nicht funktioniert ({reason}). Versuchen Sie es noch einmal oder verwenden Sie einen Code.",
   "The passkey didn't work. Try again, or use a code instead.": "Der Passkey hat nicht funktioniert. Versuchen Sie es noch einmal oder verwenden Sie einen Code.",
   "{browser} on {os}": "{browser} auf {os}",

@@ -7,6 +7,12 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-27
+
+**Update the phones with the server:** comments, partner sharing, single sign-on, motion photos, the one Passkeys page
+and Save to my library need the server and the Android app at 2.18.0. Older apps keep working for photos and sharing;
+they don't show the new features. The stronger password hash is applied at the next sign-in with the password.
+
 ### Added
 - Android: change your password under Account › Change password. Like on the web, it gives you a new recovery key,
   shown first with Copy and Share; once you save, the old recovery key stops working (docs/CRYPTO.md).

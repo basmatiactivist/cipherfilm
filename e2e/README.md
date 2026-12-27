@@ -30,5 +30,6 @@ repository is a usable credential.
 | `cleo@example.org` | One photo; a share link opened in cleo's signed-in browser left it alone |
 | `tess@example.org` | Was a member of "Summer" and was removed; their photos stayed in their library |
 | `uma@example.org` | A view-only member of "Summer" |
+| `dora@example.org` | Made through single sign-on with the test identity provider of `zzzzzzzzzzzzsso.spec.ts` (linked to it); an empty library |
 
 Every `make e2e` run resets its stack. Never point the suite at an instance that holds real data.

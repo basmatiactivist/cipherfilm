@@ -37,7 +37,7 @@ export function startUrl(server: string, state: string, challenge: string): stri
 }
 
 /** Whether an address that opened the app is single sign-on's answer (cipherfilm://sso#…). */
-export const isSsoReturn = (url: string): boolean => new RegExp(`^${scheme().replace(/[-.]/g, "\\$&")}://sso(?:[/?#]|$)`, "i").test(url);
+export const isSsoReturn = (url: string): boolean => new RegExp(`^${scheme().replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&")}://sso(?:[/?#]|$)`, "i").test(url);
 
 export type SsoAnswer = { state: string; code: string } | { state: string; error: string } | null;
 

@@ -16,13 +16,13 @@ const notes = vi.hoisted(() => ({ only: true, shown: [] as [string, string, numb
 // the native SHA-256 state stands in as everything fed so far; reading the file gives bytes 0, 1, 2, ... at each offset
 const hashing = vi.hoisted(() => ({ on: true, fed: [] as number[] }));
 // what Android reads of the file (mediaInfo), and the file's bytes when a test gives them (else 0, 1, 2, ...)
-const phoneFile = vi.hoisted(() => ({ info: {} as Record<string, unknown>, bytes: null as Uint8Array | null }));
+const phoneFile = vi.hoisted(() => ({ info: {} as Record<string, unknown>, bytes: null as Uint8Array | null, jpeg: null as null | (() => Promise<unknown>), readFails: false }));
 vi.mock("./keepAlive", () => ({ keepRunning: () => false, letGo: () => {}, onlyHolder: () => notes.only }));
 vi.mock("../modules/cf-native/src/CfNativeModule", async () => {
   const { Sha256 } = await import("@crypto/sha256");
   return { default: {
-    jpeg: async () => null, mediaInfo: async () => phoneFile.info,
-    readRange: async (_u: string, o: number, n: number) => phoneFile.bytes ? phoneFile.bytes.slice(o, o + n) : Uint8Array.from({ length: n }, (_, k) => (o + k) & 255),
+    jpeg: async () => (phoneFile.jpeg ? phoneFile.jpeg() : null), mediaInfo: async () => phoneFile.info,
+    readRange: async (_u: string, o: number, n: number) => phoneFile.readFails ? Promise.reject(new Error("ERR_SHORT_READ")) : phoneFile.bytes ? phoneFile.bytes.slice(o, o + n) : Uint8Array.from({ length: n }, (_, k) => (o + k) & 255),
     get sha256_init() { return hashing.on ? () => new Uint8Array(0) : undefined; },
     sha256_update: (st: Uint8Array, m: Uint8Array) => { hashing.fed.push(m.length); const out = new Uint8Array(st.length + m.length); out.set(st); out.set(m, st.length); return out; },
     sha256_final: (st: Uint8Array) => new Sha256().update(st).digest(),
@@ -56,6 +56,33 @@ describe("uploadFile", () => {
     expect(await uploadFile(file, await getSodium(), wrap, () => {}, () => {})).toBe(srv.id);
     expect(wrap).toHaveBeenCalledWith(expect.any(Uint8Array), srv.id);
     expect(srv.calls).toEqual(["POST /api/items", `PUT /api/items/${srv.id}/segments/0`, `POST /api/items/${srv.id}/finalize`]);
+  });
+});
+
+describe("thumbnails of an upload that fails", () => {
+  it("are never encrypted with the zeroed item key nor sent, when they are decoded after a part failed", async () => {
+    srv.id = "5a".repeat(16); srv.calls = [];
+    let decoded!: () => void;
+    const gate = new Promise<void>((r) => { decoded = r; });
+    phoneFile.jpeg = async () => { await gate; return { bytes: new Uint8Array([1, 2, 3]), width: 4, height: 3 }; };
+    phoneFile.readFails = true;
+    let key = new Uint8Array(0);
+    try {
+      await expect(uploadFile(file, await getSodium(), (k) => { key = k; return new Uint8Array(8); }, () => {}, () => {})).rejects.toThrow(/SHORT_READ/);
+      expect(key.every((b) => b === 0)).toBe(true); // zeroed by the failed upload
+      decoded(); // the decode finishes only now
+      await new Promise((r) => setTimeout(r, 10));
+      expect(srv.calls.filter((c) => /thumb|preview/.test(c))).toEqual([]);
+    } finally { phoneFile.jpeg = null; phoneFile.readFails = false; }
+  });
+
+  it("are sent with an upload that succeeds", async () => {
+    srv.id = "5b".repeat(16); srv.calls = [];
+    phoneFile.jpeg = async () => ({ bytes: new Uint8Array([1, 2, 3]), width: 4, height: 3 });
+    try {
+      await uploadFile(file, await getSodium(), () => new Uint8Array(8), () => {}, () => {});
+    } finally { phoneFile.jpeg = null; }
+    expect(srv.calls.filter((c) => /thumb|preview/.test(c)).sort()).toEqual([`PUT /api/items/${srv.id}/preview`, `PUT /api/items/${srv.id}/thumb`]);
   });
 });
 

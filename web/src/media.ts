@@ -38,6 +38,10 @@ export interface ItemMeta {
   archived?: true;
   /** in the locked folder only (edit/folders.ts); written only as `true` */
   locked?: true;
+  /** a motion photo's or Live Photo's video, its own item (docs/MOTION.md, motion/link.ts) */
+  motion?: { id: string; from: "file" | "pair" };
+  /** on that video: the photo it moves */
+  motion_of?: string;
 }
 
 export const isHeic = (f: Pick<File, "type" | "name">): boolean => /^image\/hei[cf]/.test(f.type) || /\.(heic|heif)$/i.test(f.name);

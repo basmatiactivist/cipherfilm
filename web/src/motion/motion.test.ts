@@ -157,3 +157,25 @@ describe("sharing", () => {
     expect(sharedMetaOf({ name: "v", motion_of: V }, false).motion_of).toBe(V);
   });
 });
+
+describe("pairs in a batch", () => {
+  it("reads content identifiers and dates and pairs", async () => {
+    const { findLivePairs } = await import("./pair");
+    const ID = "0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9";
+    const f = (name: string, mime: string, b: Uint8Array, ts?: number) => ({ name, mime, size: b.length, read: reader(b), date: async () => ts });
+    const t = 1_700_000_000_000;
+    const files = [
+      f("x.jpg", "image/jpeg", jpeg()),
+      f("IMG_9.HEIC", "image/heic", jpeg(appleExif(ID))),
+      f("clip.mov", "video/quicktime", appleMov(ID)),
+      f("IMG_7.JPG", "image/jpeg", jpeg(), t),
+      f("IMG_7.MOV", "video/quicktime", appleMov("FFFF-0000-1111"), t + 400),
+      f("other.mp4", "video/mp4", mp4()),
+    ];
+    expect(await findLivePairs(files)).toEqual([[1, 2], [3, 4]]);
+    // no movie in the batch: nothing read at all
+    let reads = 0;
+    expect(await findLivePairs([{ name: "a.heic", mime: "image/heic", size: 10, read: async () => { reads++; return new Uint8Array(10); }, date: async () => 1 }])).toEqual([]);
+    expect(reads).toBe(0);
+  });
+});

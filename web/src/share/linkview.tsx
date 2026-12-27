@@ -5,7 +5,7 @@
 // stays signed in, with their library untouched. linkview.test.ts checks the storage part.
 import "../styles.css";
 import { render } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { getSodium } from "../crypto/sodium";
 import { parseLinkFragment } from "../crypto/link";
 import { Icon, Logo } from "../icons";
@@ -17,6 +17,8 @@ import {
 } from "./linkclient";
 import { BLOB_LIMIT, clearStreams, downloadAll, downloadOne, forgetStream, prepareStream, streamingAvailable } from "./linkmedia";
 import { playMime } from "../sw-range";
+import { linkMotion, motionRef } from "../motion/link";
+import { MotionImage } from "../motion/ui";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 
@@ -181,7 +183,10 @@ function Shared(p: { link: OpenedLink; items: LinkItem[] | null; onEnded: () => 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const thumbs = useThumbs(p.link);
-  const items = p.items;
+  // a motion photo's video (docs/MOTION.md) isn't listed on its own: it plays in its photo
+  const linked = useMemo(() => linkMotion(p.items ?? []), [p.items]);
+  const items = p.items ? linked.shown : null;
+  const parts = linked.parts;
   const shown = (items ?? []).filter((i) => !i.broken);
   const broken = (items ?? []).length - shown.length;
   const onError = (e: unknown) => {
@@ -190,11 +195,13 @@ function Shared(p: { link: OpenedLink; items: LinkItem[] | null; onEnded: () => 
   };
   const all = async () => {
     setBusy(true); setError("");
-    try { await downloadAll(p.link, shown, p.link.name); } catch (e) { onError(e); } finally { setBusy(false); }
+    // a Live Photo's MOV is downloaded with its photo (an embedded one's video is inside the photo's file)
+    const movs = shown.flatMap((i) => { const v = parts.get(i.id); return v && motionRef(i.meta)?.from === "pair" ? [v] : []; });
+    try { await downloadAll(p.link, [...shown, ...movs], p.link.name); } catch (e) { onError(e); } finally { setBusy(false); }
   };
   const expires = p.link.expiresAt ? new Intl.DateTimeFormat("en", { day: "numeric", month: "long", year: "numeric" }).format(p.link.expiresAt * 1000) : "";
   if (items && singleView(shown)) {
-    return <Viewer single={expires ? `Link works until ${expires}` : "Shared with you"} link={p.link} items={shown} index={0} thumbs={thumbs} onIndex={() => {}} onClose={() => {}} onEnded={p.onEnded} />;
+    return <Viewer single={expires ? `Link works until ${expires}` : "Shared with you"} link={p.link} items={shown} parts={parts} index={0} thumbs={thumbs} onIndex={() => {}} onClose={() => {}} onEnded={p.onEnded} />;
   }
   return (
     <>
@@ -226,7 +233,7 @@ function Shared(p: { link: OpenedLink; items: LinkItem[] | null; onEnded: () => 
         </ul>
       )}
       {open !== null && shown[open] && (
-        <Viewer link={p.link} items={shown} index={open} thumbs={thumbs} onIndex={setOpen} onClose={() => setOpen(null)} onEnded={p.onEnded} />
+        <Viewer link={p.link} items={shown} parts={parts} index={open} thumbs={thumbs} onIndex={setOpen} onClose={() => setOpen(null)} onEnded={p.onEnded} />
       )}
     </>
   );
@@ -279,7 +286,7 @@ function Thumb({ item, thumbs }: { item: LinkItem; thumbs: Thumbs }) {
 
 /** single: the link's only photo, shown as the page itself (no way back to a grid, no previous or next); the text is
  *  what stands under the name instead of "1 of 1". */
-function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs: Thumbs; onIndex: (i: number) => void; onClose: () => void; onEnded: () => void; single?: string }) {
+function Viewer(p: { link: OpenedLink; items: LinkItem[]; parts: Map<string, LinkItem>; index: number; thumbs: Thumbs; onIndex: (i: number) => void; onClose: () => void; onEnded: () => void; single?: string }) {
   const dlg = useRef<HTMLDialogElement>(null);
   const startX = useRef<number | null>(null);
   const it = p.items[p.index];
@@ -344,6 +351,8 @@ function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs:
         {!p.single && <button class="nav prev" onClick={() => go(-1)} disabled={p.index === 0} aria-label="Previous"><Icon name="back" size={24} /></button>}
         {err ? <p class="lbmsg">{err}</p> : it.kind === "video" && it.orig ? (
           <LinkVideo key={it.id} link={p.link} item={it} poster={p.thumbs.cached(it.id)} onEnded={p.onEnded} />
+        ) : url && it.kind === "image" && p.parts.get(it.id)?.orig ? (
+          <LinkMotion key={it.id} link={p.link} part={p.parts.get(it.id)!} url={url} name={name} />
         ) : url ? (
           <img src={url} alt={name} draggable={false} />
         ) : it.has_preview || it.has_thumb ? (
@@ -359,6 +368,19 @@ function Viewer(p: { link: OpenedLink; items: LinkItem[]; index: number; thumbs:
         {p.single && <p class="small lbnote">Shared privately with Cipherfilm. The server can't see this {it.kind === "video" ? "video" : "photo"}.</p>}
       </div>
     </dialog>
+  );
+}
+
+/** A shared motion photo: its video plays in it (motion/ui.tsx). */
+function LinkMotion(p: { link: OpenedLink; part: LinkItem; url: string; name: string }) {
+  return (
+    <MotionImage url={p.url} name={p.name} load={async (keep) => {
+      if (await streamingAvailable()) { keep(() => forgetStream(p.part.id)); return prepareStream(p.link, p.part); }
+      if (p.part.size > BLOB_LIMIT) return null;
+      const u = URL.createObjectURL(new Blob((await originalBytes(p.link, p.part)) as BlobPart[], { type: playMime(p.part.meta?.mime ?? "", p.part.meta?.name ?? "") }));
+      keep(() => URL.revokeObjectURL(u));
+      return u;
+    }} />
   );
 }
 

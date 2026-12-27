@@ -6,6 +6,7 @@ import * as auth from "./auth";
 import { mem } from "./state";
 import { mapProvider, mapProviderLong, PRIVACY_URL, setMapOn, useMapOn } from "./map/consent";
 import { setMemoriesOn, useMemoriesOn } from "./memories/setting";
+import { setMotionAutoplay, useMotionAutoplay } from "./motion/web";
 import { keepOn, onKeepChange } from "./keep";
 import { openReviewsMenu } from "./memories/reviews";
 import { browserAlertsPossible, setBrowserAlerts, useBrowserAlerts } from "./noticeAlerts";
@@ -202,6 +203,7 @@ export function Account({ open }: { open?: string }) {
       <h2 class="sethead">Photos</h2>
       <SearchPanel />
       <MemoriesPanel />
+      <MotionPanel />
       {mem.me!.map && <MapPanel />}
       <SharedLinksPanel />
       <h2 class="sethead">Security</h2>
@@ -244,6 +246,17 @@ function MemoriesPanel() {
       <h3>Custom reviews</h3>
       <p class="hint">A search you save, played as a story daily, weekly or monthly, with other photos each time. Shared by your devices, encrypted so the server can't read it.</p>
       <div class="row"><button class="btn secondary" onClick={openReviewsMenu}>Custom reviews…</button></div>
+    </Acc>
+  );
+}
+
+/** Motion photos and Live Photos (docs/MOTION.md): whether they play once when opened. For this browser only. */
+function MotionPanel() {
+  const on = useMotionAutoplay();
+  return (
+    <Acc icon="live" title="Motion photos" sub={on ? "Play when opened" : "Play only when asked"}>
+      <label class="check"><input type="checkbox" checked={on} onChange={(e) => setMotionAutoplay((e.target as HTMLInputElement).checked)} /> Play motion photos once when they open</label>
+      <p class="hint">Photos marked Live move for a moment. Otherwise they play when you point at them or choose Live. Nothing plays by itself when your device asks for less motion.</p>
     </Acc>
   );
 }

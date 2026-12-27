@@ -173,3 +173,41 @@ export function pairLive(files: Candidate[]): [number, number][] {
   }
   return out.sort((a, b) => a[0] - b[0]);
 }
+
+/** One file of an upload batch, as findLivePairs reads it. */
+export interface BatchFile {
+  name: string;
+  mime: string;
+  size: number;
+  read: Read;
+  /** the capture time, ms since epoch, as the upload would set it from the file's own date; asked only for files whose
+   *  base name is shared with a file of the other kind */
+  date: () => Promise<number | undefined>;
+  /** seconds, when known without reading (Android's media library) */
+  duration?: number;
+}
+
+/**
+ * The Live Photo pairs in one batch (one web upload, one share to the Android app, one backup run): [photo index,
+ * video index] each. Reads only HEIC/JPEG photos and QuickTime movies (up to MOV_MAX), and only when the batch has
+ * both: content identifiers from each, dates only where base names meet. A file that can't be read just doesn't pair.
+ */
+export async function findLivePairs(files: BatchFile[]): Promise<[number, number][]> {
+  const photos = files.map((f, i) => ({ f, i })).filter(({ f }) => f.size > 0 && livePhotoKind(f.name, f.mime));
+  const videos = files.map((f, i) => ({ f, i })).filter(({ f }) => f.size > 0 && f.size <= MOV_MAX && liveMovieKind(f.name, f.mime));
+  if (!photos.length || !videos.length) return [];
+  const cands: (Candidate & { index: number })[] = [];
+  const safe = async <T>(p: () => Promise<T>): Promise<T | undefined> => { try { return await p(); } catch { return undefined; } };
+  const videoNames = new Set(videos.map(({ f }) => baseName(f.name))), photoNames = new Set(photos.map(({ f }) => baseName(f.name)));
+  for (const { f, i } of photos) {
+    const contentId = await safe(() => photoContentId(f.size, f.read));
+    const ts = videoNames.has(baseName(f.name)) ? await safe(f.date) : undefined;
+    cands.push({ index: i, kind: "image", name: f.name, contentId, ts });
+  }
+  for (const { f, i } of videos) {
+    const contentId = await safe(() => movieContentId(f.size, f.read));
+    const ts = photoNames.has(baseName(f.name)) ? await safe(f.date) : undefined;
+    cands.push({ index: i, kind: "video", name: f.name, contentId, ts, duration: f.duration });
+  }
+  return pairLive(cands).map(([p, v]) => [cands[p].index, cands[v].index] as [number, number]);
+}

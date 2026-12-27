@@ -16,6 +16,8 @@ const paths = {
   next: <path d="M9 5l7 7-7 7" />,
   pause: <path d="M9 5.5v13M15 5.5v13" />,
   play: <path d="M8 5.5v13l10.5-6.5z" />,
+  /** a motion photo: a dot in a broken ring */
+  live: <><circle cx="12" cy="12" r="2.6" /><path d="M12 5.5a6.5 6.5 0 0 1 6.5 6.5M18.5 12a6.5 6.5 0 0 1-6.5 6.5M12 18.5A6.5 6.5 0 0 1 5.5 12M5.5 12A6.5 6.5 0 0 1 12 5.5" stroke-dasharray="7 3" /></>,
   logout: <><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4" /><path d="M16 8l4 4-4 4M20 12H9" /></>,
   key: <><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M16 7l3 3" /></>,
   lock: <><rect x="4" y="10" width="16" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,

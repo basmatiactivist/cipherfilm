@@ -116,10 +116,17 @@ The QR code holds the server's address, a pairing id and a 32-byte secret `s` th
   are kept in memory only, so a server restart ends them all. Start, join, poll and claim are rate-limited per session
   or source address; nothing logs `s`, the box or the claim.
 - **The phone** contacts the server named in the code only after asking "Connect to <host>?" and only over https; it
-  accepts the key only if the account's private key opens with it and the session's account is the one in the box.
-  A page that can make the person scan a code of the attacker's account (or a link to one) could sign the phone in to
-  that account (login CSRF); the question names the server and the person must also confirm a code on a screen that
-  isn't theirs, so this needs the person's help. The phone shows nothing of its own library before.
+  accepts the key only if the account's private key opens with it and the session's account (user id and e-mail) is
+  the one in the box. A page that can make the person scan a code of the attacker's account (or a link to one) could
+  try to sign the phone in to that account (login CSRF): the attacker allows it in their own browser, so the code on
+  the web proves nothing to the phone. So after the box opens, and before it claims a session, the phone asks "Sign
+  in as <e-mail> on <host>?" with the account's e-mail sealed in the box by the web (bound with the rest; the server
+  can't change it), and Cancel claims nothing. A foreign account then shows by name; this still relies on the person
+  reading it. Another server than the saved one, or another account than the last one on the phone, deletes what the
+  phone kept for the one before (backup settings and the like) before the new session is taken, so photos meant for
+  one account never go to another unasked. The phone shows nothing of its own library before. Tests:
+  `mobile/src/pair.test.ts` (declined, wrong e-mail), `mobile/src/session.test.ts` (another account),
+  `web/src/crypto/pair.test.ts` (the e-mail in the box).
 - **The limit stays the one above**: the browser's JavaScript comes from the server, and a server that serves hostile
   JavaScript to an unlocked tab has the key anyway ("The hard limit: malicious JavaScript"). Pairing adds no new way
   to reach the key beyond that.

@@ -90,6 +90,61 @@ describe("ending or locking a session", () => {
   });
 });
 
+describe("connecting with the web's QR code onto another account or server", () => {
+  beforeEach(() => { store.clear(); store.set("cf.server", "https://example.test"); });
+
+  async function paired(user: string) {
+    const { getSodium, b64 } = await import("@crypto/sodium");
+    const { seal, LABEL } = await import("@crypto/wrap");
+    const s = await getSodium();
+    const key = s.randombytes_buf(32);
+    const me = { user: { id: user, email: `${user}@x.org`, role: "user" }, csrf: "c", wrapped_privkey: b64(s, seal(s, s.randombytes_buf(32), key, LABEL.privkey, `${user}@x.org`)) } as any;
+    return { me, key };
+  }
+
+  it("says when it replaces what the phone kept: another server, or another account than the last one here", async () => {
+    vi.resetModules();
+    const session = await import("./session");
+    expect(await session.pairReplaces("https://example.test", "alice")).toBe(false); // nobody signed in here before
+    store.set("cf.user", "alice");
+    expect(await session.pairReplaces("https://example.test", "alice")).toBe(false);
+    expect(await session.pairReplaces("https://example.test", "bob")).toBe(true);
+    expect(await session.pairReplaces("https://other.test", "alice")).toBe(true);
+  });
+
+  it("another account on the same server: the one before's keys and what the phone kept for it go first", async () => {
+    vi.resetModules();
+    store.set("cf.user", "alice"); // alice's session ended; her data stayed
+    store.set("cf.mk.alice", "fingerprint key");
+    store.set("cf.bio.alice", "1");
+    const session = await import("./session");
+    let forgot = 0;
+    session.onSignOut(() => { forgot++; });
+    const { me, key } = await paired("bob");
+    await session.signInPaired("https://example.test", me, key);
+    expect(forgot).toBe(1);
+    expect(store.has("cf.mk.alice")).toBe(false);
+    expect(store.has("cf.bio.alice")).toBe(false);
+    expect(store.get("cf.user")).toBe("bob");
+    expect(session.session().me?.user.id).toBe("bob");
+    expect(session.session().phase).toBe("unlocked");
+  });
+
+  it("the same account again keeps what the phone has for it", async () => {
+    vi.resetModules();
+    store.set("cf.user", "alice");
+    store.set("cf.bio.alice", "1");
+    const session = await import("./session");
+    let forgot = 0;
+    session.onSignOut(() => { forgot++; });
+    const { me, key } = await paired("alice");
+    await session.signInPaired("https://example.test", me, key);
+    expect(forgot).toBe(0);
+    expect(store.get("cf.bio.alice")).toBe("1");
+    expect(session.session().biometric).toBe(true);
+  });
+});
+
 describe("password-hashing settings from the server", () => {
   const good = { alg: "argon2id13" as const, v: 1 as const, ops: 3, mem: 256 * 1024 * 1024, salt: "AAAAAAAAAAAAAAAAAAAAAA" };
 

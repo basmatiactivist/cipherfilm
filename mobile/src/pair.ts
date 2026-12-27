@@ -1,15 +1,17 @@
 // Connecting this phone with the QR code the web shows (Account › Connect a phone; server/pair.go, docs/CRYPTO.md
 // section 5). The phone makes a one-time X-Wing key pair, sends its public half and its name with a MAC keyed from the
 // code's secret, shows the code both screens show, waits for Allow on the web, opens what the web sealed to its key
-// (the master key, a claim and the user id, bound to the secret), and claims its session with the claim. The session
-// is started on this phone's own request, as at a sign-in with the password; session.ts then takes it like one.
+// (the master key, a claim, the user id and the account's e-mail, bound to the secret), asks "Sign in as <e-mail> on
+// <host>?", and only then claims its session with the claim. The session is started on this phone's own request, as at
+// a sign-in with the password; session.ts then takes it like one.
 import { getSodium, b64, unb64 } from "@crypto/sodium";
+import { normEmail } from "@crypto/account";
 import { handoffKeyPair } from "@crypto/handoff";
 import { joinMac, openHandover, pairCode, parsePairLink, type PairLink } from "@crypto/pair";
 import type { KemPair } from "@crypto/sealed";
 import { t } from "./i18n";
 
-export type PairWhy = "gone" | "denied" | "forged" | "timeout" | "account";
+export type PairWhy = "gone" | "denied" | "forged" | "timeout" | "account" | "declined";
 
 /** Why a pairing didn't go through, in words for the person. */
 export class PairFailed extends Error {
@@ -25,6 +27,7 @@ export function pairText(why: PairWhy): string {
     case "forged": return t("What came back wasn't made by your browser, so this phone didn't use it. Show a new code on the web and try again.");
     case "timeout": return t("Nothing was allowed on the web in time. Show a new code and try again.");
     case "account": return t("The keys from the web didn't fit your account. Sign in with your password instead.");
+    case "declined": return t("You didn't sign in. Nothing was changed on this phone.");
   }
 }
 
@@ -51,12 +54,16 @@ const WAIT_MS = 150_000;
 const status = (e: unknown) => (e as { status?: number })?.status ?? 0;
 const code = (e: unknown) => (e as { code?: string })?.code ?? "";
 
+/** The account the web sealed for, as the phone asks about it before it claims anything. */
+export interface Offered { email: string; userId: string }
+
 export interface Joined {
   /** the 6 digits the web shows too */
   code: string;
-  /** Waits for Allow on the web, opens the box and claims the session: the account's bundle (with this phone's
-   *  session) and the master key. Throws PairFailed. */
-  finish(): Promise<{ me: any; masterKey: Uint8Array }>;
+  /** Waits for Allow on the web, opens the box, asks `confirm` with the account the box names (the person says
+   *  whether to sign in as it), and only on yes claims the session: the account's bundle (with this phone's session)
+   *  and the master key. Throws PairFailed ("declined" on no: nothing was claimed). */
+  finish(confirm: (who: Offered) => Promise<boolean>): Promise<{ me: any; masterKey: Uint8Array }>;
   /** Stops waiting; the one-time key is wiped. */
   cancel(): void;
 }
@@ -78,7 +85,7 @@ export async function join(link: PairLink, io: PairIO): Promise<Joined> {
   return {
     code: shown,
     cancel: wipe,
-    async finish() {
+    async finish(confirm) {
       try {
         const until = Date.now() + WAIT_MS;
         let box: string | null = null;
@@ -104,14 +111,22 @@ export async function join(link: PairLink, io: PairIO): Promise<Joined> {
         const h = openHandover(s, secret, link.id, kp, raw);
         if (!h) throw new PairFailed("forged");
         try {
+          // the person sees whose account this is before this phone is signed in to it (a code from someone else's
+          // screen names their account)
+          let yes = false;
+          try { yes = await confirm({ email: h.email, userId: h.userId }); } catch { yes = false; }
+          if (done) { s.memzero(h.masterKey); throw new PairFailed("gone"); }
+          if (!yes) { s.memzero(h.masterKey); throw new PairFailed("declined"); }
           let me: any;
           try {
             me = await io.call("POST", `/api/pair/${link.id}/claim`, { claim: b64(s, h.claim) });
           } catch (e) {
+            s.memzero(h.masterKey);
             throw status(e) === 404 ? new PairFailed("gone") : e;
           }
-          // the session must be the account the web sealed for (session.ts checks the key opens its private key)
-          if (me?.user?.id !== h.userId) {
+          // the session must be the account the web sealed for and the person said yes to (session.ts checks the key
+          // opens its private key)
+          if (me?.user?.id !== h.userId || typeof me?.user?.email !== "string" || normEmail(me.user.email) !== h.email) {
             s.memzero(h.masterKey);
             throw new PairFailed("account");
           }

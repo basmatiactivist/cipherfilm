@@ -1,5 +1,6 @@
 import type { Sodium } from "./sodium";
 import { CTX, subkey } from "./kdf";
+import { normEmail } from "./account";
 import { KEM_PK_LEN, openV3Ad, sealV3Ad, SEALED_LABEL, SEALED_V3_OVERHEAD, type Fixed, type KemPair } from "./sealed";
 
 // Connecting a phone with a QR code (docs/CRYPTO.md section 5, "Connecting a phone"). The web, signed in and unlocked,
@@ -14,8 +15,11 @@ import { KEM_PK_LEN, openV3Ad, sealV3Ad, SEALED_LABEL, SEALED_V3_OVERHEAD, type 
 //             big-endian u40 mod 1 000 000, 6 digits
 //   bind      BLAKE2b-256(key = KDF(s, "PAIRSEAL", 1), "cipherfilm/pair/seal/v1" 0 id 0 pk)
 //   box       version 3 sealed blob to pk, ad = "sealed/pair" 0 id 0 bind,
-//             plaintext = u8(1) master key(32) claim(32) user id(16 raw bytes)          1242 bytes
+//             plaintext = u8(2) master key(32) claim(32) user id(16 raw bytes) u8(n) e-mail(n bytes of UTF-8,
+//             normalised) zeros(254 - n)                                                1497 bytes
 //
+// The e-mail is the account's, sealed with the rest, so the phone can ask "Sign in as <e-mail> on <host>?" before it
+// claims the session, and checks the session it gets is that account (an attacker's own code names the attacker's).
 // The claim is 32 random bytes the web makes: the server keeps only its SHA-256, and starts the phone's session for
 // whoever shows the claim itself, which only the holder of the phone's one-time secret key can read.
 
@@ -29,8 +33,10 @@ export const PAIR_NAME_MAX = 100;
 export const PAIR_TTL_S = 120;
 
 const LABEL = { join: "cipherfilm/pair/join/v1", code: "cipherfilm/pair/code/v1", seal: "cipherfilm/pair/seal/v1" } as const;
-const BOX_VERSION = 1;
-const PLAIN_LEN = 1 + 32 + PAIR_CLAIM_LEN + 16;
+const BOX_VERSION = 2;
+/** An e-mail is at most this many bytes (server/util.go normEmail). */
+const EMAIL_MAX = 254;
+const PLAIN_LEN = 1 + 32 + PAIR_CLAIM_LEN + 16 + 1 + EMAIL_MAX;
 export const PAIR_BOX_LEN = SEALED_V3_OVERHEAD + PLAIN_LEN;
 
 const utf8 = new TextEncoder();
@@ -99,16 +105,24 @@ function boxAd(s: Sodium, secret: Uint8Array, id: string, pk: Uint8Array): Uint8
   return concat(utf8.encode(SEALED_LABEL.pair), zero, utf8.encode(id), zero, bind);
 }
 
-export interface Handover { masterKey: Uint8Array; claim: Uint8Array; userId: string }
+export interface Handover { masterKey: Uint8Array; claim: Uint8Array; userId: string; /** the account's e-mail, normalised */ email: string }
 
 const ID16 = /^[0-9a-f]{32}$/;
 
-/** The web: the master key, the claim and the user id sealed to the phone's one-time key, bound to the pairing and the
- *  QR code's secret. */
+/** An e-mail as it goes in the box: normalised, 3 to 254 bytes, no control characters. */
+function emailBytes(email: string): Uint8Array | null {
+  if (email !== normEmail(email) || /[\u0000-\u001f\u007f-\u009f]/.test(email)) return null;
+  const b = utf8.encode(email);
+  return b.length >= 3 && b.length <= EMAIL_MAX ? b : null;
+}
+
+/** The web: the master key, the claim, the user id and the account's e-mail sealed to the phone's one-time key, bound
+ *  to the pairing and the QR code's secret. */
 export function sealHandover(s: Sodium, secret: Uint8Array, id: string, pk: Uint8Array, h: Handover, fixed?: Fixed): Uint8Array {
   check(secret, id, pk);
-  if (h.masterKey.length !== 32 || h.claim.length !== PAIR_CLAIM_LEN || !ID16.test(h.userId)) throw new Error("bad hand-over");
-  const plain = concat(Uint8Array.of(BOX_VERSION), h.masterKey, h.claim, s.from_hex(h.userId));
+  const e = emailBytes(h.email);
+  if (h.masterKey.length !== 32 || h.claim.length !== PAIR_CLAIM_LEN || !ID16.test(h.userId) || !e) throw new Error("bad hand-over");
+  const plain = concat(Uint8Array.of(BOX_VERSION), h.masterKey, h.claim, s.from_hex(h.userId), Uint8Array.of(e.length), e, new Uint8Array(EMAIL_MAX - e.length));
   try {
     return sealV3Ad(s, plain, pk, boxAd(s, secret, id, pk), fixed);
   } finally {
@@ -129,7 +143,15 @@ export function openHandover(s: Sodium, secret: Uint8Array, id: string, kp: KemP
   }
   try {
     if (plain.length !== PLAIN_LEN || plain[0] !== BOX_VERSION) return null;
-    return { masterKey: plain.slice(1, 33), claim: plain.slice(33, 65), userId: s.to_hex(plain.subarray(65, 81)) };
+    const n = plain[81];
+    if (n < 3 || n > EMAIL_MAX || plain.subarray(82 + n).some((b) => b !== 0)) return null;
+    const raw = plain.subarray(82, 82 + n);
+    let email: string;
+    try { email = s.to_string(raw); } catch { return null; }
+    // valid UTF-8 only: it must give the same bytes back
+    const again = emailBytes(email);
+    if (!again || again.length !== n || again.some((b, i) => b !== raw[i])) return null;
+    return { masterKey: plain.slice(1, 33), claim: plain.slice(33, 65), userId: s.to_hex(plain.subarray(65, 81)), email };
   } finally {
     s.memzero(plain);
   }

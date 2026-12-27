@@ -16,7 +16,7 @@ function setup() {
 }
 
 /** The server, and the browser behind it holding the QR code's secret. */
-function world(secret: Uint8Array, o: { deny?: boolean; forge?: boolean; otherUser?: boolean; polls?: number; flaky?: number } = {}) {
+function world(secret: Uint8Array, o: { deny?: boolean; forge?: boolean; otherUser?: boolean; otherEmail?: boolean; polls?: number; flaky?: number } = {}) {
   const calls: { method: string; path: string; body?: any }[] = [];
   let joined: { pubkey: string; device_name: string; mac: string } | null = null;
   let box = "", claimHash = "";
@@ -36,7 +36,7 @@ function world(secret: Uint8Array, o: { deny?: boolean; forge?: boolean; otherUs
         const claim = s.randombytes_buf(32);
         claimHash = s.to_hex(claim);
         const key = o.forge ? s.randombytes_buf(32) : secret; // a server making its own box knows no secret
-        box = b64(s, sealHandover(s, key, ID, pk, { masterKey: master, claim, userId: USER }));
+        box = b64(s, sealHandover(s, key, ID, pk, { masterKey: master, claim, userId: USER, email: "a@x.org" }));
         return { expires_at: 1 };
       }
       if (path.endsWith("/box")) {
@@ -47,13 +47,16 @@ function world(secret: Uint8Array, o: { deny?: boolean; forge?: boolean; otherUs
       }
       if (path.endsWith("/claim")) {
         expect(s.to_hex(unb64(s, (body as any).claim))).toBe(claimHash);
-        return { user: { id: o.otherUser ? "00000000000000000000000000000000" : USER, email: "a@x.org" }, csrf: "c" };
+        return { user: { id: o.otherUser ? "00000000000000000000000000000000" : USER, email: o.otherEmail ? "b@x.org" : "A@x.org" }, csrf: "c" };
       }
       throw new Error("unexpected " + path);
     },
   };
   return { io, calls, master, joined: () => joined };
 }
+
+/** The person's answer to "Sign in as <e-mail> on <host>?", with what it was asked about. */
+const yes = (asked: { email: string; userId: string }[] = []) => async (who: { email: string; userId: string }) => { asked.push(who); return true; };
 
 describe("connecting the phone with the web's QR code", () => {
   it("joins with a fresh key, shows the web's code, and gets the master key once allowed", async () => {
@@ -65,7 +68,10 @@ describe("connecting the phone with the web's QR code", () => {
     expect(w.joined()!.device_name).toBe("Test phone (Android app)");
     // the secret never goes to the server
     expect(JSON.stringify(w.calls)).not.toContain(b64(s, secret));
-    const { me, masterKey } = await j.finish();
+    const asked: { email: string; userId: string }[] = [];
+    const { me, masterKey } = await j.finish(yes(asked));
+    // asked with the account the web sealed for, before the claim
+    expect(asked).toEqual([{ email: "a@x.org", userId: USER }]);
     expect(me.user.id).toBe(USER);
     expect(s.to_hex(masterKey)).toBe(s.to_hex(w.master));
     expect(w.calls.map((c) => c.path.split("/").pop())).toEqual(["join", "box", "box", "box", "claim"]);
@@ -77,14 +83,14 @@ describe("connecting the phone with the web's QR code", () => {
     const { secret, link } = setup();
     const w = world(secret, { forge: true });
     const j = await join(await link, w.io);
-    await expect(j.finish()).rejects.toMatchObject({ why: "forged" });
+    await expect(j.finish(yes())).rejects.toMatchObject({ why: "forged" });
     expect(w.calls.some((c) => c.path.endsWith("/claim"))).toBe(false);
   });
 
   it("says when it was declined, used or expired", async () => {
     const { secret, link } = setup();
     const denied = world(secret, { deny: true });
-    await expect((await join(await link, denied.io)).finish()).rejects.toMatchObject({ why: "denied" });
+    await expect((await join(await link, denied.io)).finish(yes())).rejects.toMatchObject({ why: "denied" });
     const gone: PairIO = { name: "P", sleep: async () => {}, call: async () => { throw Object.assign(new Error("x"), { status: 404, code: "pair_gone" }); } };
     const e = await join(await link, gone).catch((x) => x);
     expect(e).toBeInstanceOf(PairFailed);
@@ -95,7 +101,7 @@ describe("connecting the phone with the web's QR code", () => {
   it("waits through a dropped connection, and gives up after the server's time", async () => {
     const { secret, link } = setup();
     const w = world(secret, { flaky: 3 });
-    const { me } = await (await join(await link, w.io)).finish();
+    const { me } = await (await join(await link, w.io)).finish(yes());
     expect(me.user.id).toBe(USER);
 
     const slow = world(secret, { polls: 1e9 });
@@ -103,7 +109,7 @@ describe("connecting the phone with the web's QR code", () => {
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
     slow.io.sleep = async () => { now += 10_000; };
     try {
-      await expect((await join(await link, slow.io)).finish()).rejects.toMatchObject({ why: "timeout" });
+      await expect((await join(await link, slow.io)).finish(yes())).rejects.toMatchObject({ why: "timeout" });
     } finally {
       clock.mockRestore();
     }
@@ -112,7 +118,36 @@ describe("connecting the phone with the web's QR code", () => {
   it("refuses a session of another account than the one the web sealed for", async () => {
     const { secret, link } = setup();
     const w = world(secret, { otherUser: true });
-    await expect((await join(await link, w.io)).finish()).rejects.toMatchObject({ why: "account" });
+    await expect((await join(await link, w.io)).finish(yes())).rejects.toMatchObject({ why: "account" });
+  });
+
+  it("claims nothing when the person says no to the account it names (a code from someone else's screen)", async () => {
+    const { secret, link } = setup();
+    const w = world(secret);
+    const j = await join(await link, w.io);
+    const e = await j.finish(async () => false).catch((x) => x);
+    expect(e).toBeInstanceOf(PairFailed);
+    expect(e.why).toBe("declined");
+    expect(e.message).toMatch(/didn't sign in/);
+    expect(w.calls.some((c) => c.path.endsWith("/claim"))).toBe(false);
+    // a question that fails counts as no
+    const w2 = world(secret);
+    await expect((await join(await link, w2.io)).finish(async () => { throw new Error("gone"); })).rejects.toMatchObject({ why: "declined" });
+    expect(w2.calls.some((c) => c.path.endsWith("/claim"))).toBe(false);
+  });
+
+  it("claims nothing when the screen was left while it asked", async () => {
+    const { secret, link } = setup();
+    const w = world(secret);
+    const j = await join(await link, w.io);
+    await expect(j.finish(async () => { j.cancel(); return true; })).rejects.toMatchObject({ why: "gone" });
+    expect(w.calls.some((c) => c.path.endsWith("/claim"))).toBe(false);
+  });
+
+  it("refuses a session whose e-mail isn't the one the person said yes to", async () => {
+    const { secret, link } = setup();
+    const w = world(secret, { otherEmail: true });
+    await expect((await join(await link, w.io)).finish(yes())).rejects.toMatchObject({ why: "account" });
   });
 
   it("stops when cancelled", async () => {
@@ -120,7 +155,7 @@ describe("connecting the phone with the web's QR code", () => {
     const w = world(secret, { polls: 5 });
     const j = await join(await link, w.io);
     j.cancel();
-    await expect(j.finish()).rejects.toMatchObject({ why: "gone" });
+    await expect(j.finish(yes())).rejects.toMatchObject({ why: "gone" });
     expect(w.calls.some((c) => c.path.endsWith("/claim"))).toBe(false);
   });
 

@@ -286,12 +286,16 @@ session; it never sees the master key and can't put its own key in unnoticed.
    on any difference; it shows the device name and the code, the app shows the same code.
 4. **Allow.** With the password proof and, with two-step sign-in, the second step (as for adding a sign-in passkey),
    the browser seals the hand-over to the phone's key and sends `POST /api/pair/{id}/approve {current_auth, code |
-   passkey, box (1242 B), claim_hash = SHA-256(claim)}`. Deny is `DELETE /api/pair/{id}`.
-5. **Hand-over.** The app polls `GET /api/pair/{id}/box`, opens the box, checks the binding, then sends
-   `POST /api/pair/{id}/claim {claim}`. The server compares SHA-256, deletes the pairing (right or wrong), checks the
+   passkey, box (1497 B), claim_hash = SHA-256(claim)}`. Deny is `DELETE /api/pair/{id}`.
+5. **Hand-over.** The app polls `GET /api/pair/{id}/box`, opens the box and checks the binding. Before it claims
+   anything it asks "Sign in as <e-mail> on <host>?", with the account's e-mail from the box (so a code from someone
+   else's screen names their account, not the person's own); only Sign in sends `POST /api/pair/{id}/claim {claim}`,
+   and Cancel leaves the pairing unclaimed (it expires). The server compares SHA-256, deletes the pairing (right or wrong), checks the
    account is still active and the starting session still live, and starts the phone's session as a password
    sign-in does (device record, sign-in notice, idle limits, the usual bundle). The app accepts the master key only
-   if the bundle is the user id from the box and the key opens `wrapped_privkey`.
+   if the bundle is the user id and the e-mail from the box and the key opens `wrapped_privkey`. Another server than
+   the one the app had, or another account than the last one on the phone, deletes what the phone kept for the one
+   before (as signing out of it does) before the new session is taken, so nothing of the two mixes.
 
 ```
 join mac   = BLAKE2b-256(key = KDF(s, "PAIRJOIN", 1),
@@ -299,12 +303,14 @@ join mac   = BLAKE2b-256(key = KDF(s, "PAIRJOIN", 1),
 code       = BLAKE2b-256(key = KDF(s, "PAIRCODE", 1), "cipherfilm/pair/code/v1" 0x00 id 0x00 pk)
              first 5 bytes as big-endian integer mod 10^6, 6 digits ("123 456")
 bind       = BLAKE2b-256(key = KDF(s, "PAIRSEAL", 1), "cipherfilm/pair/seal/v1" 0x00 id 0x00 pk)
-box        = 0x03 || ct(1120) || nonce(24) || AEAD(0x01 || masterKey(32) || claim(32) || user id16,
-             ad = "sealed/pair" 0x00 id 0x00 bind, key = KDF(ss, "SEALEDV3", 1))        1242 B
+box        = 0x03 || ct(1120) || nonce(24) || AEAD(0x02 || masterKey(32) || claim(32) || user id16
+                                               || u8(n) || e-mail(n) || zeros(254 - n),
+             ad = "sealed/pair" 0x00 id 0x00 bind, key = KDF(ss, "SEALEDV3", 1))        1497 B
 ```
 
 `id` is the 32 hex characters as text, `pk` the phone's X-Wing public key, `claim` 32 random bytes made by the
-browser. Only the holder of `s` can make a MAC the browser accepts or a box the phone accepts, so a server that swaps
+browser, the e-mail the account's normalised address in UTF-8 (3 to 254 bytes, zero-padded so every box has the same
+size). Only the holder of `s` can make a MAC the browser accepts or a box the phone accepts, so a server that swaps
 the phone's key is caught by the browser, and one that makes its own box is caught by the phone; the code (≈ 20 bits)
 is an extra check by eye and catches a second phone that photographed the QR code. The session token goes only to the
 request that presents the claim, which only the holder of the phone's secret key can open. Pairings are in memory

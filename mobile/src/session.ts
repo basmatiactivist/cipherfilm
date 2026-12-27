@@ -589,9 +589,20 @@ export function pairIO(origin: string): PairIO {
   return { call: (method, path, body) => api(method, path, body, to), name: deviceName(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 }
 
+/** Whether a pairing onto this server and account replaces what the phone kept for another one: another server than
+ *  the saved one, or another account than the last one signed in here (its session ended, its data stayed). The
+ *  question before signing in says so; signInPaired then deletes it. */
+export async function pairReplaces(origin: string, userId: string): Promise<boolean> {
+  const saved = await savedServer().catch(() => "");
+  if (saved && origin !== saved) return true;
+  const last = await lastUser();
+  return !!last && last !== userId;
+}
+
 /** Takes the session a pairing started, with the master key the web sealed to this phone: as after a sign-in with the
- *  password, on the QR code's server (another server than before: what the phone kept for that one goes, as when the
- *  address is changed). The key is accepted only if it opens the account's private key; otherwise the session ends. */
+ *  password, on the QR code's server. Another server than before, or another account than the last one here: what the
+ *  phone kept for that one goes first (as when the address is changed, or as at that account's sign-out), so nothing
+ *  of the two mixes. The key is accepted only if it opens the account's private key; otherwise the session ends. */
 export const signInPaired = (origin: string, me: Me, key: Uint8Array): Promise<void> => unlocking(async () => {
   const s = await getSodium();
   if (!(await checkKey(me, key))) {
@@ -599,7 +610,14 @@ export const signInPaired = (origin: string, me: Me, key: Uint8Array): Promise<v
     await api("POST", "/api/auth/logout", {}, { ...remote(origin), csrf: me.csrf }).catch(() => {});
     throw new PairFailed("account");
   }
+  const last = await lastUser();
   if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); }
+  else if (last && last !== me.user.id) {
+    // the same server, another account: the one before's keys and what the phone kept for it go
+    await dropKeys(last, true);
+    wipe("ended");
+    await forgetAccount();
+  }
   handedOver(); // the cookie is this account's now
   wipe("ended");
   setServer(origin);

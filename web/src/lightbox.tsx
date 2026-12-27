@@ -14,6 +14,7 @@ import type { Group } from "./people/people";
 import { PhotoPeople } from "./people/ui";
 import { Loading } from "./loader";
 import { ContextMenu, type MenuItem } from "./ctxmenu";
+import { loops } from "./edit/create";
 
 const fmtBytes = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 
@@ -47,7 +48,9 @@ function VideoPlayer({ item }: { item: Item }) {
   if (err) return <p class="lbmsg">{err}</p>;
   if (!src) return <Loading stage label={status} />;
   return (
+    // an animation made from photos (edit/create.ts) plays in a loop, by itself and silent like a moving picture
     <video key={src} src={src} controls playsInline preload="metadata" poster={cachedThumb(item)} aria-label={item.meta?.name}
+      loop={loops(item.meta)} autoPlay={loops(item.meta)} muted={loops(item.meta)}
       onError={() => setErr("This video can't be played here. This browser may not support its format (videos from phones often use HEVC), or it couldn't be verified. Download the original instead.")} />
   );
 }

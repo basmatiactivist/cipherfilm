@@ -4,6 +4,7 @@ import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
 import { Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile } from "./items";
 import { archived, mainGrid, splitLocked, type Folder } from "./edit/folders";
+import { LIMITS, refusal, type CreateKind } from "./edit/create";
 import { LockedGate } from "./lockedgate";
 import { clearPlayer } from "./player";
 import { ApiError } from "./api";
@@ -57,6 +58,7 @@ const Admin = lazy(() => import("./screens").then((m) => m.Admin));
 const Story = lazy(() => import("./memories/storyplayer").then((m) => m.Story), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.ReviewStory), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const Duplicates = lazy(() => import("./cleanup/ui").then((m) => m.Duplicates));
+const Creator = lazy(() => import("./edit/creator").then((m) => m.Creator), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 // share links (docs/SHARING.md section 4): the owner's dialog, for an album or the selection
 const LinksDialog = lazy(() => import("./share/links").then((m) => m.LinksDialog), () => null);
 
@@ -380,6 +382,21 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [moving, setMoving] = useState("");
   // the selection bar's further actions (archive, locked folder): a menu, so the bar stays one row on a phone
   const [selMore, setSelMore] = useState<{ x: number; y: number } | null>(null);
+  // a collage or animation from the selection (edit/creator.tsx): only photos that qualify, never from the trash
+  const [creating, setCreating] = useState<{ kind: CreateKind; items: Item[] } | null>(null);
+  const [createMenu, setCreateMenu] = useState<{ x: number; y: number } | null>(null);
+  const startCreate = (kind: CreateKind) => {
+    const list = pickedItems();
+    const why = refusal(list, kind);
+    const { min, max } = LIMITS[kind];
+    if (why === "unusable") setNote({ text: `Only photos can go into ${kind === "collage" ? "a collage" : "an animation"}. Videos, and items that couldn't be verified, can't.` });
+    else if (why) setNote({ text: `Choose ${min} to ${max} photos for ${kind === "collage" ? "a collage" : "an animation"}.` });
+    else setCreating({ kind, items: list });
+  };
+  const createItems: MenuItem[] = [
+    { label: "Make a collage…", icon: "collage", run: () => startCreate("collage") },
+    { label: "Make an animation…", icon: "video", run: () => startCreate("animation") },
+  ];
   const [linksFor, setLinksFor] = useState<LinkTarget | null>(null);
   const move = (ids: string[], to: Folder, undo = true) => guard(async () => {
     const list = ids.map((id) => allById.get(id)).filter((i): i is Item => !!i);
@@ -1134,6 +1151,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setSelMore({ x: r.left, y: r.top - 8 }); }}><Icon name="more" size={18} /><span class="lbl">More</span><span class="lbls">More</span></button>}
           {view.n === "locked" && <button class="btn small" aria-label="Move out of locked folder" disabled={selected.size === 0 || !!moving} onClick={() => move([...selected], "library")}><Icon name="lock" size={18} /><span class="lbl">Move out of locked folder</span><span class="lbls">Move out</span></button>}
           {view.n === "locked" && <button class="btn secondary small" aria-label="Download as ZIP" disabled={selected.size === 0} onClick={() => zip(pickedItems(), "Cipherfilm")}><Icon name="download" size={18} /><span class="lbl">Download</span><span class="lbls">ZIP</span></button>}
+          {view.n === "locked" && <button class="btn secondary small" aria-label="Make a collage or animation" aria-haspopup="menu" disabled={selected.size < 2}
+            onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setCreateMenu({ x: r.left, y: r.top - 8 }); }}><Icon name="collage" size={18} /><span class="lbl">Make…</span><span class="lbls">Make</span></button>}
           {view.n === "locked" && (confirmPurge === "selected" && selected.size > 0 ? (
             <span class="moremenu"><span class="small">Delete {selected.size} forever?</span><button class="btn danger small" onClick={() => deleteLocked([...selected])}>Delete forever</button><KeepButton label="Keep" onClick={() => setConfirmPurge(null)} /></span>
           ) : (
@@ -1159,7 +1178,16 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
         // on a phone the bar has no room for Download as well: it is here then
         ...(narrow ? [{ label: "Download as ZIP", icon: "download", run: () => zip(pickedItems(), "Cipherfilm") } as MenuItem] : []),
         { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "selection", items: pickedItems() }) },
+        ...createItems,
       ]} />}
+      {createMenu && selectMode && view.n === "locked" && <ContextMenu x={createMenu.x} y={createMenu.y} title="Make" onClose={() => setCreateMenu(null)} items={createItems} />}
+      {creating && <Creator kind={creating.kind} items={creating.items} onClose={() => setCreating(null)}
+        onCreated={async (_id, locked) => {
+          endSelect();
+          await refreshItems(); refreshUsage();
+          const what = creating.kind === "collage" ? "Collage" : "Animation";
+          setNote({ text: locked ? `${what} added to the locked folder.` : `${what} added to your library.` });
+        }} />}
       {linksFor && <LinksDialog target={linksFor} onClose={() => setLinksFor(null)} />}
       {ctx && libraryView && <ContextMenu x={ctx.x} y={ctx.y} title={ctx.kind === "album" ? "Album actions" : "Photo actions"} items={ctxItems()} onClose={() => setCtx(null)} />}
       {addShared && (

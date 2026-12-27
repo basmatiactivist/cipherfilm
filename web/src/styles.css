@@ -724,6 +724,21 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .edpanel .pickmap { height: 240px; }
 .edactions { margin-top: var(--space-5); }
 .edrevert { display: block; margin: var(--space-4) 0 var(--space-2); }
+/* collages and animations (edit/creator.tsx): the canvas with its cells, each clipping its photo */
+.crcanvas { position: relative; overflow: hidden; user-select: none; touch-action: none; }
+.crcell { position: absolute; overflow: hidden; cursor: grab; touch-action: none; }
+.crcell img { position: absolute; max-width: none; pointer-events: none; }
+.crcell.sel { outline: 2px solid var(--on-stage); outline-offset: -2px; }
+.crcell:focus-visible { outline: 3px solid var(--teal); outline-offset: -3px; }
+.crcell.lifted { opacity: 0.6; cursor: grabbing; }
+.crcell.target { outline: 3px dashed var(--on-stage); outline-offset: -3px; }
+.crframe { display: block; width: 100%; height: 100%; object-fit: cover; }
+.crstrip { display: flex; gap: var(--space-2); overflow-x: auto; max-width: 100%; padding: var(--space-1); }
+.crthumb { flex: none; width: 52px; height: 52px; padding: 0; border: 2px solid transparent; border-radius: var(--radius-control); overflow: hidden; background: none; cursor: pointer; }
+.crthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.crthumb.sel { border-color: var(--on-stage); }
+.edpanel .fieldlabel { display: block; margin-bottom: var(--space-1); font-weight: 600; }
+.edpanel input[type="range"] { width: 100%; accent-color: var(--teal); }
 @media (max-width: 860px) {
   .lightbox.editor[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(200px, 1fr) auto auto; overflow: auto; }
   .editor .edpanel { position: static; grid-column: 1; grid-row: auto; width: auto; }

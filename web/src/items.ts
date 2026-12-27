@@ -3,6 +3,7 @@ import { getSodium, b64, unb64, Sodium } from "./crypto/sodium";
 import { cipherLen, decryptSegment, encryptSegment, segmentCount, segmentPlainLen, SEG_PLAIN } from "./crypto/file";
 import { accountKeyPair, decryptMeta, encryptMeta, encryptPreview, encryptThumb, kemKeyPair, newItemKey, unwrapAnyItemKey, unwrapItemKey, wrapItemKey, type KemPair, type KeyPair } from "./crypto/item";
 import { normEmail } from "./crypto/account";
+import { normCreatedIn } from "./edit/create";
 import { decodeImage, decodeVideoFrame, ItemMeta, kindOf, kindOfMeta, PREVIEW_PX, readMeta, THUMB_PX, thumbsInWorker, toJpeg } from "./media";
 import { mem } from "./state";
 import { ListSync, type Page } from "./sync";
@@ -118,6 +119,7 @@ export function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
   if (m.sha256 !== undefined && !(typeof m.sha256 === "string" && SHA256_HEX.test(m.sha256))) delete m.sha256;
   if (m.mv !== undefined && metaVersion(m) !== m.mv) delete m.mv;
   normFolders(m); // archived / locked: only `true` counts (edit/folders.ts)
+  normCreatedIn(m); // a collage's or animation's sources (edit/create.ts)
   return m;
 }
 
@@ -363,11 +365,15 @@ const savePending = (owner: string, f: File, p: Pending | null) => {
   try { p ? localStorage.setItem(pendingKey(owner, f), JSON.stringify(p)) : localStorage.removeItem(pendingKey(owner, f)); } catch { /* storage unavailable: resume across reloads is simply off */ }
 };
 
+/** For a file made here (edit/create.ts): its metadata changed before it is encrypted (the date and place of its
+ *  sources, the locked folder), and no note to resume it after a reload (it is made again instead). */
+export interface UploadOpts { meta?: (m: ItemMeta) => ItemMeta; resume?: false }
+
 /**
  * Encrypts a file in the browser and uploads it segment by segment. Safe to call again for the same
  * file after a failure or a reload: segments the server already has are skipped.
  */
-export async function uploadFile(f: File, onProgress: (done: number, total: number) => void, stop?: { cancelled: boolean }): Promise<string> {
+export async function uploadFile(f: File, onProgress: (done: number, total: number) => void, stop?: { cancelled: boolean }, opts?: UploadOpts): Promise<string> {
   const s = await getSodium();
   const master = need();
   // bound to the session that started it: after a sign-out (and maybe someone else's sign-in in this tab) it stops.
@@ -389,7 +395,8 @@ export async function uploadFile(f: File, onProgress: (done: number, total: numb
   let received = new Set<number>();
   let hasThumb = false;
 
-  const prev = readPending(owner, f);
+  const resumable = opts?.resume !== false;
+  const prev = resumable ? readPending(owner, f) : null;
   let resumed = false;
   if (prev) {
     try {
@@ -411,66 +418,73 @@ export async function uploadFile(f: File, onProgress: (done: number, total: numb
     if (!isItemId(id)) throw new Error("The server sent an unexpected item id. The upload was stopped.");
     itemKey = newItemKey(s);
     wrapped = b64(s, wrapItemKey(s, itemKey, master, id));
-    savePending(owner, f, { id, wrapped });
+    if (resumable) savePending(owner, f, { id, wrapped });
   }
   id = id!; itemKey = itemKey!; wrapped = wrapped!;
+  try {
 
-  // Thumbnails are made while the segments upload: the two do not depend on each other. A file the browser
-  // cannot decode still uploads, just without a thumbnail.
-  let dims: { width: number; height: number; duration?: number } | undefined;
-  const thumbWork = (async () => {
-    if ((kind !== "image" && kind !== "video") || hasThumb) return;
-    try {
-      const made = await thumbsInWorker(f);
-      if (made) {
-        dims = { width: made.width, height: made.height };
+    // Thumbnails are made while the segments upload: the two do not depend on each other. A file the browser
+    // cannot decode still uploads, just without a thumbnail.
+    let dims: { width: number; height: number; duration?: number } | undefined;
+    const thumbWork = (async () => {
+      if ((kind !== "image" && kind !== "video") || hasThumb) return;
+      try {
+        const made = await thumbsInWorker(f);
+        if (made) {
+          dims = { width: made.width, height: made.height };
+          mine();
+          await Promise.all([putBytes(`/api/items/${id}/thumb`, encryptThumb(s, made.thumb, itemKey, id)), putBytes(`/api/items/${id}/preview`, encryptPreview(s, made.preview, itemKey, id))]);
+          return;
+        }
+        const d = kind === "video" ? await decodeVideoFrame(f) : await decodeImage(f);
+        dims = { width: d.width, height: d.height, duration: d.duration };
+        const thumb = encryptThumb(s, await toJpeg(d, THUMB_PX, 0.82), itemKey, id);
+        const preview = encryptPreview(s, await toJpeg(d, PREVIEW_PX, 0.85), itemKey, id);
+        d.close();
         mine();
-        await Promise.all([putBytes(`/api/items/${id}/thumb`, encryptThumb(s, made.thumb, itemKey, id)), putBytes(`/api/items/${id}/preview`, encryptPreview(s, made.preview, itemKey, id))]);
-        return;
-      }
-      const d = kind === "video" ? await decodeVideoFrame(f) : await decodeImage(f);
-      dims = { width: d.width, height: d.height, duration: d.duration };
-      const thumb = encryptThumb(s, await toJpeg(d, THUMB_PX, 0.82), itemKey, id);
-      const preview = encryptPreview(s, await toJpeg(d, PREVIEW_PX, 0.85), itemKey, id);
-      d.close();
-      mine();
-      await Promise.all([putBytes(`/api/items/${id}/thumb`, thumb), putBytes(`/api/items/${id}/preview`, preview)]);
-    } catch (e) { console.warn("thumbnail failed:", e); }
-  })();
+        await Promise.all([putBytes(`/api/items/${id}/thumb`, thumb), putBytes(`/api/items/${id}/preview`, preview)]);
+      } catch (e) { console.warn("thumbnail failed:", e); }
+    })();
 
-  const total = f.size || 1;
-  let done = received.size ? Math.min(f.size, received.size * SEG_PLAIN) : 0;
-  onProgress(done, total);
-  // a few segments in flight at once: one round trip per 4 MiB part is what limits a single stream
-  const inflight = new Set<Promise<void>>();
-  let failure: unknown;
-  // the original's SHA-256 for the metadata (finding the same file again, docs/CRYPTO.md): from the parts as they are
-  // read; the parts the server already has (a resumed upload) are read for it alone
-  const hash = new Sha256();
-  for (let i = 0; i < count && failure === undefined; i++) {
-    const len = f.size === 0 ? 0 : segmentPlainLen(f.size, i);
-    const plain = new Uint8Array(await f.slice(i * SEG_PLAIN, i * SEG_PLAIN + len).arrayBuffer());
-    if (plain.length !== len) throw new Error("The file changed while it was being read.");
-    hash.update(plain);
-    if (received.has(i)) continue;
+    const total = f.size || 1;
+    let done = received.size ? Math.min(f.size, received.size * SEG_PLAIN) : 0;
+    onProgress(done, total);
+    // a few segments in flight at once: one round trip per 4 MiB part is what limits a single stream
+    const inflight = new Set<Promise<void>>();
+    let failure: unknown;
+    // the original's SHA-256 for the metadata (finding the same file again, docs/CRYPTO.md): from the parts as they are
+    // read; the parts the server already has (a resumed upload) are read for it alone
+    const hash = new Sha256();
+    for (let i = 0; i < count && failure === undefined; i++) {
+      const len = f.size === 0 ? 0 : segmentPlainLen(f.size, i);
+      const plain = new Uint8Array(await f.slice(i * SEG_PLAIN, i * SEG_PLAIN + len).arrayBuffer());
+      if (plain.length !== len) throw new Error("The file changed while it was being read.");
+      hash.update(plain);
+      if (received.has(i)) continue;
+      mine();
+      const ct = encryptSegment(s, itemKey, id, i, count, f.size, plain);
+      if (ct.length !== cipherLen(len)) throw new Error("internal size error");
+      const put: Promise<void> = putBytes(`/api/items/${id}/segments/${i}`, ct)
+        .then(() => { done += len; onProgress(Math.min(done, total), total); }, (e) => { failure ??= e; })
+        .finally(() => { inflight.delete(put); });
+      inflight.add(put);
+      if (inflight.size >= SEGMENTS_IN_FLIGHT) await Promise.race(inflight);
+    }
+    await Promise.all(inflight);
+    await thumbWork;
+    if (failure !== undefined) throw failure;
+    let meta = await readMeta(f, dims);
+    meta.sha256 = hash.hex();
+    if (opts?.meta) meta = opts.meta(meta);
     mine();
-    const ct = encryptSegment(s, itemKey, id, i, count, f.size, plain);
-    if (ct.length !== cipherLen(len)) throw new Error("internal size error");
-    const put: Promise<void> = putBytes(`/api/items/${id}/segments/${i}`, ct)
-      .then(() => { done += len; onProgress(Math.min(done, total), total); }, (e) => { failure ??= e; })
-      .finally(() => { inflight.delete(put); });
-    inflight.add(put);
-    if (inflight.size >= SEGMENTS_IN_FLIGHT) await Promise.race(inflight);
+    await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) });
+    savePending(owner, f, null);
+    return id;
+  } catch (e) {
+    // a file made here isn't resumed: what went up is thrown away at once
+    if (!resumable) api("DELETE", `/api/items/${id}`).catch(() => {});
+    throw e;
   }
-  await Promise.all(inflight);
-  await thumbWork;
-  if (failure !== undefined) throw failure;
-  const meta = await readMeta(f, dims);
-  meta.sha256 = hash.hex();
-  mine();
-  await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) });
-  savePending(owner, f, null);
-  return id;
 }
 
 /**

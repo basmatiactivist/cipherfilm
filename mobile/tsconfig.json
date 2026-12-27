@@ -43,6 +43,7 @@
     "../web/src/cleanup/duplicates.ts",
     "../web/src/edit/edit.ts",
     "../web/src/edit/exif.ts",
+    "../web/src/edit/create.ts",
     "../web/src/search/explicit.ts",
     "../web/src/search/rank.ts",
     "../web/src/search/parse.ts",

@@ -179,3 +179,35 @@ describe("the upload queue", () => {
     expect(idle).toHaveBeenCalledOnce();
   });
 });
+
+describe("a file made here (a collage or animation)", () => {
+  beforeEach(() => { store.clear(); server.calls = []; server.puts = []; server.resume = null; signIn("a"); });
+  const id = "3".repeat(32);
+
+  it("gets the metadata from its sources and leaves no resume note", async () => {
+    const asked = new Promise<void>((r) => { server.asked = r; });
+    const run = uploadFile(file(), () => {}, undefined, { resume: false, meta: (m) => ({ ...m, capture_ts: 1234, locked: true, created: { kind: "collage", from: ["a".repeat(32)] } }) });
+    await asked;
+    expect(keys()).toEqual([]); // nothing kept to resume it after a reload
+    server.created!(id);
+    await run;
+    const s = await getSodium();
+    const body = server.bodies.get(`POST /api/items/${id}/finalize`);
+    const key = unwrapItemKey(s, unb64(s, body.wrapped_item_key), mem.masterKey!, id);
+    const meta = decryptMeta<Record<string, unknown>>(s, unb64(s, body.meta_enc), key, id);
+    expect(meta).toMatchObject({ capture_ts: 1234, locked: true, created: { kind: "collage", from: ["a".repeat(32)] } });
+    expect(typeof meta.sha256).toBe("string");
+  });
+
+  it("is thrown away at once when it fails", async () => {
+    const asked = new Promise<void>((r) => { server.asked = r; });
+    const stop = { cancelled: false };
+    const run = uploadFile(file(), () => { stop.cancelled = true; }, stop, { resume: false });
+    run.catch(() => {});
+    await asked;
+    server.created!(id);
+    await expect(run).rejects.toThrow();
+    await Promise.resolve();
+    expect(server.calls).toContain(`DELETE /api/items/${id}`);
+  });
+});

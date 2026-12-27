@@ -7,6 +7,12 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Android: change your password under Account › Change password. Like on the web, it gives you a new recovery key,
+  shown first with Copy and Share; once you save, the old recovery key stops working (docs/CRYPTO.md).
+- Devices signed out by a password change or an account recovery elsewhere now say so ("Your password was changed on
+  another device, and a new recovery key replaced the old one") instead of only "signed out from another device".
+
 ## [2.17.0] - 2026-12-27
 
 **Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at

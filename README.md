@@ -112,6 +112,9 @@ too.
   so that they delete what they keep; a notice on your other devices when a new one signs in or two-step
   sign-in changes, collected under a bell with a count of unread ones, also as a notification on Android
   while the app is closed (no push service).
+- **New password, new recovery key.** Changing your password (web and Android) always gives you a new recovery key,
+  shown before anything is saved; once you save, the old recovery key stops working, and your other devices are
+  signed out and told why.
 - **Storage and backup overview.** How much your library takes on the server, split into photos, videos, other files,
   thumbnails and search data; under Devices, when each of your devices last uploaded, with a warning when a phone in use
   seems to have stopped backing up. Administrators see it for every account, with the server's free disk space (when another

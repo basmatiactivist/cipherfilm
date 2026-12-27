@@ -306,7 +306,12 @@ form.inline { max-width: 420px; }
 .iconbtn.tiny { width: 32px; height: 32px; flex-shrink: 0; color: var(--faint); }
 .iconbtn.tiny:hover { color: var(--ink); }
 /* a finger needs the full target: the small dismiss/cancel buttons grow to 44px on touch screens */
-@media (pointer: coarse) { .iconbtn.tiny { width: var(--touch); height: var(--touch); } }
+@media (pointer: coarse) {
+  .iconbtn.tiny { width: var(--touch); height: var(--touch); }
+  /* a finger needs the full 44px: a person's role menu and a notice's action link */
+  .selectwrap.small select { min-height: var(--touch); }
+  .noticelist button.link { min-height: var(--touch); }
+}
 .track { height: 6px; background: var(--rule); border-radius: var(--radius-tile); overflow: hidden; }
 .fill { height: 100%; background: var(--teal); border-radius: var(--radius-tile); }
 .fill.err { background: var(--danger); }

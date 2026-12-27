@@ -6,7 +6,7 @@ import type { PairLink } from "@crypto/pair";
 import { codeGroups } from "@crypto/pair";
 import { Column, Dialog, Lead, Problem, Screen, Title, useAppTheme } from "../ui";
 import { declineBiometric, enableBiometric, offerBiometric, pairIO, signInPaired, useSession } from "../session";
-import { hostOfOrigin, join, PairFailed, readCode, takeAddress, type Joined } from "../pair";
+import { hostOfOrigin, join, onAddress, PairFailed, readCode, takeAddress, type Joined } from "../pair";
 import { QrScanner } from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { Loading } from "../Loader";
@@ -38,10 +38,18 @@ export default function PairScreen() {
   // leaving the screen while it waits: the one-time key goes
   useEffect(() => () => joinedRef.current?.cancel(), []);
 
-  // opened by the phone's camera app with the code's address: straight to the question
+  // opened by the phone's camera app with the code's address, also while this screen already shows: straight to the
+  // question, unless a connection is under way (then the address is dropped: its secret isn't kept)
+  const busy = useRef(false);
+  busy.current = step.at === "joining" || step.at === "waiting" || step.at === "signing" || step.at === "signedIn";
   useEffect(() => {
-    const held = takeAddress();
-    if (held) readCode(held).then((l) => setStep(l ? { at: "confirm", link: l } : { at: "failed", message: t("That isn't a code from Cipherfilm on the web.") }));
+    const take = () => {
+      const held = takeAddress();
+      if (!held || busy.current) return;
+      readCode(held).then((l) => { if (!busy.current) { setNotCode(false); setStep(l ? { at: "confirm", link: l } : { at: "failed", message: t("That isn't a code from Cipherfilm on the web.") }); } });
+    };
+    take();
+    return onAddress(take);
   }, []);
 
   // the camera, asked for only here
@@ -79,7 +87,7 @@ export default function PairScreen() {
       joinedRef.current = null;
       setStep({ at: "signedIn" });
       if (await offerBiometric()) setOfferBio(true);
-      else router.replace("/library");
+      else done();
     } catch (e) {
       joinedRef.current = null;
       setStep({ at: "failed", message: e instanceof PairFailed || e instanceof Error ? e.message : t("Something went wrong.") });
@@ -88,7 +96,10 @@ export default function PairScreen() {
 
   const again = () => { joinedRef.current?.cancel(); joinedRef.current = null; setNotCode(false); setStep({ at: "camera" }); };
   const leave = () => { joinedRef.current?.cancel(); joinedRef.current = null; router.canGoBack() ? router.back() : router.replace("/"); };
-  const done = () => router.replace("/library");
+  // this screen was opened on top of the sign-in or address screen: the whole stack goes, or Back would show that
+  // screen again while the library is open
+  const fresh = (to: "/library" | "/") => { if (router.canDismiss()) router.dismissAll(); router.replace(to); };
+  const done = () => fresh("/library");
 
   // already signed in (the camera app opened the address): nothing to connect
   if ((phase === "locked" || phase === "unlocked") && step.at !== "signedIn" && step.at !== "signing") {
@@ -97,7 +108,7 @@ export default function PairScreen() {
         <Column>
           <Title>{t("Already signed in")}</Title>
           <Lead>{t("This phone is signed in already. To connect it to another account, sign out first.")}</Lead>
-          <Button mode="contained" onPress={() => router.replace("/")} contentStyle={{ height: 48 }}>{t("Back")}</Button>
+          <Button mode="contained" onPress={() => fresh("/")} contentStyle={{ height: 48 }}>{t("Back")}</Button>
         </Column>
       </Screen>
     );

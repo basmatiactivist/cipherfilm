@@ -11,6 +11,8 @@ const paths = {
   x: <Path d="M6 6l12 12M18 6L6 18" />,
   back: <Path d="M15 5l-7 7 7 7" />,
   forward: <Path d="M9 5l7 7-7 7" />,
+  down: <Path d="M5 9l7 7 7-7" />,
+  up: <Path d="M5 15l7-7 7 7" />,
   play: <Path d="M8 5.5v13l10.5-6.5z" />,
   pause: <Path d="M8.5 5.5v13M15.5 5.5v13" />,
   logout: <><Path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4" /><Path d="M16 8l4 4-4 4M20 12H9" /></>,
@@ -63,6 +65,7 @@ export type IconName = keyof typeof paths;
 const paperNames: Record<string, IconName> = {
   "arrow-left": "back", close: "x", "close-circle-outline": "x", check: "check",
   "checkbox-blank-outline": "boxOff", "checkbox-marked": "boxOn", "minus-box": "boxOn",
+  "chevron-down": "down", "chevron-up": "up",
 };
 
 export function Icon({ name, size = 22, color }: { name: IconName | string; size?: number; color: string }) {

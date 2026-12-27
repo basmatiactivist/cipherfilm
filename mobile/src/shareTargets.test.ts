@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addTargets, unsharedAlbums } from "./shareTargets";
+import { addTargets, holdsAlready, unsharedAlbums } from "./shareTargets";
 import type { Share } from "./shares";
 
 // Share from the photo viewer: only where the existing rules allow adding
@@ -23,5 +23,11 @@ describe("shared albums offered in the viewer", () => {
     const albums = [{ id: "1", name: "B" }, { id: "2", name: "A" }, { id: "3", name: "Bad", broken: true }];
     expect(unsharedAlbums(albums, [sh({ id: "1" })]).map((a) => a.id)).toEqual(["2"]);
     expect(unsharedAlbums(null, null)).toEqual([]);
+  });
+
+  it("knows when the photo is in the shared album already (nothing to add)", () => {
+    expect(holdsAlready([{ id: "a" }, { id: "b" }], "b")).toBe(true);
+    expect(holdsAlready([{ id: "a" }], "b")).toBe(false);
+    expect(holdsAlready(null, "b")).toBe(false);
   });
 });

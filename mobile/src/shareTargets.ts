@@ -12,3 +12,7 @@ export const unsharedAlbums = <A extends { id: string; name: string; broken?: bo
   const shared = new Set((shares ?? []).map((s) => s.id));
   return (albums ?? []).filter((a) => !a.broken && !shared.has(a.id)).sort((a, b) => a.name.localeCompare(b.name));
 };
+
+/** Whether a shared album's photos (as loaded) hold this photo already: then the viewer has nothing to add. A photo
+ *  added from one's library keeps its id in the shared album. */
+export const holdsAlready = (inside: { id: string }[] | null | undefined, id: string): boolean => !!inside?.some((i) => i.id === id);

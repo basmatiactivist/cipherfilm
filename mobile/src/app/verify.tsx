@@ -125,7 +125,9 @@ export default function Verify() {
         ) : null}
 
         <Divider style={{ marginTop: space.s4 }} />
-        <List.Accordion title={t("How it works")} expanded={how} onPress={() => setHow(!how)} titleStyle={{ color: th.colors.onPrimaryContainer, fontWeight: "600" }} style={{ backgroundColor: th.colors.background }}>
+        {/* Paper draws its own chevron with an icon font the app doesn't ship (it showed as an empty box): the app's own */}
+        <List.Accordion title={t("How it works")} expanded={how} onPress={() => setHow(!how)} titleStyle={{ color: th.colors.onPrimaryContainer, fontWeight: "600" }} style={{ backgroundColor: th.colors.background }}
+          right={({ isExpanded }) => <Icon name={isExpanded ? "up" : "down"} size={24} color={th.colors.onSurfaceVariant} />}>
           <View style={[s_.block, { gap: space.s3 }]}>
             {HOW().map(([h, d]) => (
               <View key={h}>

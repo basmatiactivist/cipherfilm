@@ -76,14 +76,28 @@ func (a *App) createAlbum(w http.ResponseWriter, r *http.Request, u *user, s *se
 		fail(w, 400, "invalid request")
 		return
 	}
-	// counted in the insert itself, so concurrent creates cannot pass the limit together
-	res, err := a.db.Exec(`INSERT INTO albums(id,user_id,name_enc,created_at) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM albums WHERE user_id=?) < ?`,
-		req.ID, u.ID, req.NameEnc, a.now().Unix(), u.ID, maxAlbumsPerUser)
+	// album ids and share ids are one space: an album's share takes the album's id, so an album can't take the id of
+	// a share that is there already (someone else's selection or album share), or the album's routes would act on that
+	// share's people (the pings of removeAlbumItem). A selection can't take an album's id either (createShare).
+	var taken int
+	if a.db.QueryRow(`SELECT COUNT(*) FROM shares WHERE id=?`, req.ID).Scan(&taken); taken != 0 {
+		fail(w, 409, "couldn't create the album")
+		return
+	}
+	// counted in the insert itself, so concurrent creates cannot pass the limit together (and checked again for a
+	// share made meanwhile)
+	res, err := a.db.Exec(`INSERT INTO albums(id,user_id,name_enc,created_at) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM albums WHERE user_id=?) < ?
+		AND NOT EXISTS (SELECT 1 FROM shares WHERE id=?)`,
+		req.ID, u.ID, req.NameEnc, a.now().Unix(), u.ID, maxAlbumsPerUser, req.ID)
 	if err != nil {
 		fail(w, 409, "couldn't create the album")
 		return
 	}
 	if rowsAffected(res, err) != 1 {
+		if a.db.QueryRow(`SELECT COUNT(*) FROM shares WHERE id=?`, req.ID).Scan(&taken); taken != 0 {
+			fail(w, 409, "couldn't create the album")
+			return
+		}
 		fail(w, 400, "too many albums")
 		return
 	}
@@ -187,8 +201,13 @@ func (a *App) removeAlbumItem(w http.ResponseWriter, r *http.Request, u *user, s
 		fail(w, 404, "not found")
 		return
 	}
-	a.db.Exec(`DELETE FROM album_items WHERE album_id=? AND item_id=?`, id, iid)
+	res, err := a.db.Exec(`DELETE FROM album_items WHERE album_id=? AND item_id=?`, id, iid)
 	a.changed(u.ID, tAlbums)
-	a.pingShares(id) // an album share loses the owner's photo with it (album_items_share_del)
+	// an album share loses the owner's photo with it (album_items_share_del): its people are told, only when a photo
+	// went and only for this owner's own album share
+	var own int
+	if rowsAffected(res, err) == 1 && a.db.QueryRow(`SELECT COUNT(*) FROM shares WHERE id=? AND owner_id=? AND kind='album'`, id, u.ID).Scan(&own) == nil && own == 1 {
+		a.pingShares(id)
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

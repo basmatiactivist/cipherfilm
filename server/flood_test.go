@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -122,6 +123,48 @@ func TestOpenInvitationCaps(t *testing.T) {
 	db.Exec(`DELETE FROM shares WHERE roster=''`)
 	if code, out := m1.c.do("POST", "/api/shares/"+sid+"/accept", nil, true); code != 200 {
 		t.Fatalf("accept: %d %v", code, out)
+	}
+}
+
+// The hour's invitation limit is counted when the invitation starts, not after it went through: invitations sent at
+// the same time can't pass it together, and one the server refuses gives its count back.
+func TestInvitationsPerHourCountedAtOnce(t *testing.T) {
+	e, p := sharingEnv(t, 6)
+	owner := p[0]
+	e.app.invites = newLimiter(time.Hour, 2)
+	// refused (a roster that isn't one above the stored one): not counted
+	bad := e.newShare(owner, "album")
+	if code, _ := owner.c.do("POST", bad.path("/members"), with(bad.signed(), "user_id", p[1].id, "grant", newGrant()), true); code == 201 || code == 429 {
+		t.Fatalf("a stale roster: %d", code)
+	}
+	shares := make([]*mShare, 5)
+	for i := range shares {
+		shares[i] = e.newShare(owner, "album")
+	}
+	codes := make(chan int, len(shares))
+	var wg sync.WaitGroup
+	for i, m := range shares {
+		wg.Add(1)
+		go func(m *mShare, s *sharer) {
+			defer wg.Done()
+			code, _ := m.invite(s, roleAdd)
+			codes <- code
+		}(m, p[1+i])
+	}
+	wg.Wait()
+	close(codes)
+	sent := 0
+	for c := range codes {
+		switch c {
+		case 201:
+			sent++
+		case 429:
+		default:
+			t.Fatalf("unexpected answer %d", c)
+		}
+	}
+	if sent != 2 {
+		t.Fatalf("%d invitations went through at once, the limit is 2", sent)
 	}
 }
 

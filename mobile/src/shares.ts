@@ -181,7 +181,8 @@ const linkView = (l: RawLink): LinkView => ({
 const SEEN_DIR = () => new Directory(Paths.document, "cf-shares");
 let seen: { owner: string; seqs: Record<string, number> } | null = null;
 
-function storeId(s: Sodium, u: Unlock): string {
+/** This account's name for what the phone keeps of it (computed from its keys here, never the server's word). */
+export function storeId(s: Sodium, u: Unlock): string {
   const pair = accountKeyPair(s, unb64(s, u.me.wrapped_privkey), u.masterKey, normEmail(u.me.user.email));
   s.memzero(pair.sk);
   return versionStoreId(pair.pk);

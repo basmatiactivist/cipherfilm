@@ -36,9 +36,9 @@ export function BlockDialog({ person, onDismiss, onBlocked }: { person: { userId
 }
 
 /** "Report…": a reason (none chosen at first), an optional note, and "Also block". onSent says whether they were
- *  blocked too. shareId: the album the report is about. */
-export function ReportDialog({ person, shareId, onDismiss, onSent }: {
-  person: { userId: string; email: string } | null; shareId?: string; onDismiss: () => void; onSent: (blocked: boolean) => void;
+ *  blocked too. shareId: the album the report is about; commentId: their comment in it. */
+export function ReportDialog({ person, shareId, commentId, onDismiss, onSent }: {
+  person: { userId: string; email: string } | null; shareId?: string; commentId?: string; onDismiss: () => void; onSent: (blocked: boolean) => void;
 }) {
   const th = useAppTheme();
   const [reason, setReason] = useState<ReportReason | "">("");
@@ -46,12 +46,12 @@ export function ReportDialog({ person, shareId, onDismiss, onSent }: {
   const [alsoBlock, setAlsoBlock] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  useEffect(() => { setReason(""); setNote(""); setAlsoBlock(false); setBusy(false); setError(undefined); }, [person?.userId]);
+  useEffect(() => { setReason(""); setNote(""); setAlsoBlock(false); setBusy(false); setError(undefined); }, [person?.userId, commentId]);
   const send = async () => {
     if (!person || !reason) return;
     setBusy(true); setError(undefined);
     try {
-      await report({ userId: person.userId, shareId, reason, text: cleanReportText(note) });
+      await report({ userId: person.userId, shareId, commentId, reason, text: cleanReportText(note) });
       let blocked = false;
       if (alsoBlock) { try { await block(person.userId); blocked = true; } catch { /* the report went out; blocking can be done again */ } }
       onSent(blocked);
@@ -64,7 +64,9 @@ export function ReportDialog({ person, shareId, onDismiss, onSent }: {
       <Dialog.ScrollArea style={{ paddingHorizontal: 24 }}>
         <ScrollView keyboardShouldPersistTaps="handled">
           <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant, marginTop: 8 }}>
-            {t("Your report goes to the administrators of this server: your e-mail, theirs, this album, the reason and your note. Photos stay encrypted; the administrators can't see them.")}
+            {commentId
+              ? t("Your report goes to the administrators of this server: your e-mail, theirs, this album, which comment it is, the reason and your note. The comment stays encrypted; the administrators can't read it.")
+              : t("Your report goes to the administrators of this server: your e-mail, theirs, this album, the reason and your note. Photos stay encrypted; the administrators can't see them.")}
           </Text>
           <Problem>{error}</Problem>
           <Text variant="labelLarge" style={{ marginTop: 16 }}>{t("Reason")}</Text>

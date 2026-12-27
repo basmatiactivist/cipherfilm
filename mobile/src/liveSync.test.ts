@@ -16,6 +16,7 @@ vi.mock("./albumsStore", () => ({ albumsLoaded: () => st.albumsLoaded, refreshAl
 vi.mock("./upload", () => ({ uploadsRunning: () => st.uploads, onUploadsIdle: (f: () => void) => { st.idle.push(f); } }));
 vi.mock("./sharesStore", () => ({ sharesChanged: () => { st.calls.push("shares"); } }));
 vi.mock("./contacts", () => ({ contactsChanged: () => {} }));
+vi.mock("./comments", () => ({ commentsChanged: () => { st.calls.push("comments"); } }));
 vi.mock("./noticesStore", () => ({ refreshNotices: async () => { st.calls.push("notices"); } }));
 vi.mock("./search/people", () => ({ peopleChanged: () => { st.calls.push("people"); } }));
 vi.mock("./reviews", () => ({ reviewsChanged: () => { st.calls.push("reviews"); } }));
@@ -48,6 +49,15 @@ describe("liveSync", () => {
     st.calls = [];
     await m.sync(new Set(["reviews"]));
     expect(st.calls).toEqual(["reviews"]);
+  });
+
+  it("loads the shared albums' comments again on a comments ping (also a block or unblock) and on a new key", async () => {
+    const m = await import("./liveSync");
+    await m.sync(new Set(["comments"]));
+    expect(st.calls).toEqual(["comments"]);
+    st.calls = [];
+    await m.sync(new Set(["shares"]));
+    expect(st.calls).toEqual(["shares", "comments"]);
   });
 
   it("leaves alone what this phone hasn't loaded", async () => {

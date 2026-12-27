@@ -31,12 +31,14 @@ import { leaving, prepareShare, saveItems } from "../../outbox";
 import { refreshShareItems, shareById, shareItemsNow, useShareItems } from "../../sharesStore";
 import { sharedThumbUri } from "../../shareItems";
 import { takeOut } from "../../shares";
+import { heartsOf, refreshComments, setHeart, useCommentsStore } from "../../comments";
+import { CommentsSheet } from "../../CommentsSheet";
 import { useAppTheme } from "../../ui";
 import { motion, stage } from "../../tokens";
 import { Loading, useReducedMotion } from "../../Loader";
 import { hideSystemBars, largestInsets, type Insets } from "../../immersive";
 import { taps } from "../../taps";
-import { locale, t } from "../../i18n";
+import { locale, t, tn } from "../../i18n";
 import { Camera, Map as MapView, ViewAnnotation } from "@maplibre/maplibre-react-native";
 import { coords, placeName } from "../../places";
 import { useSession } from "../../session";
@@ -257,6 +259,20 @@ export default function Viewer() {
     return it.share?.own ? t("Taken out of the album. Still in your library.") : t("Taken out of the album. It stays in its owner's library.");
   });
 
+  // a shared album's photo: hearts and comments (comments.ts); none on a server without them
+  const { entries: commentEntries, blocked: blockedPeople } = useCommentsStore();
+  const talkEntry = inShared ? commentEntries.get(shared!) ?? null : null;
+  const social = inShared && !!shareNow?.key && !shareNow.problem && !!talkEntry && !talkEntry.unsupported;
+  useEffect(() => { if (inShared && shareNow?.key && !shareNow.problem) refreshComments(shared!).catch(() => {}); }, [shared]);
+  const hearts = social && current ? heartsOf(talkEntry, current.id, me?.user.id ?? "", blockedPeople) : { count: 0, mine: false, who: [] as string[] };
+  const talkCount = social && current ? (talkEntry!.views ?? []).filter((v) => v.itemId === current.id).length : 0;
+  const [talk, setTalk] = useState(false);
+  const toggleHeart = async () => {
+    const it = current;
+    N.haptic();
+    try { await setHeart(shared!, it.id, !hearts.mine); } catch (e) { setNote({ text: e instanceof Error ? e.message : t("That didn't work.") }); }
+  };
+
   const trash = () => run(t("Moving to the trash"), async () => {
     const it = current, at = list.indexOf(it);
     await api("POST", "/api/items/trash", { item_ids: [it.id] });
@@ -328,6 +344,14 @@ export default function Viewer() {
           <Action icon="share" label={t("Share")} onPress={() => (sharing ? setShareMenu(true) : share())} />
           {inShared ? (
             <>
+              {social ? (
+                <>
+                  <Action icon={hearts.mine ? "heartOn" : "heart"} label={hearts.count ? hearts.count.toLocaleString(locale()) : t("Heart")} on={hearts.mine} onPress={toggleHeart}
+                    a11y={hearts.count ? tn(hearts.count, "Heart, {n} heart", "Heart, {n} hearts") : t("Heart")} />
+                  <Action icon="comment" label={talkCount ? talkCount.toLocaleString(locale()) : t("Comments")} onPress={() => setTalk(true)}
+                    a11y={talkCount ? tn(talkCount, "Comments, {n} comment", "Comments, {n} comments") : t("Comments")} />
+                </>
+              ) : null}
               <Action icon="download" label={t("Save")} onPress={() => save()} />
               {shareNow?.state === "owner" || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
             </>
@@ -346,6 +370,7 @@ export default function Viewer() {
           </>}
         </Animated.View>
       ) : null}
+      {social && current && shareNow ? <CommentsSheet share={shareNow} itemId={current.id} visible={talk} onClose={() => setTalk(false)} /> : null}
       {current ? <Info item={current} visible={info} onClose={() => setInfo(false)} onOriginal={(how) => { setInfo(false); if (how === "share") share(true); else save(true); }} /> : null}
       <Portal>
         <Dialog visible={!!busy} dismissable={false}>
@@ -378,9 +403,9 @@ export default function Viewer() {
   );
 }
 
-function Action({ icon, label, onPress, on }: { icon: IconName; label: string; onPress: () => void; on?: boolean }) {
+function Action({ icon, label, onPress, on, a11y }: { icon: IconName; label: string; onPress: () => void; on?: boolean; a11y?: string }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole={on === undefined ? "button" : "switch"} accessibilityState={on === undefined ? undefined : { checked: on }} accessibilityLabel={label}
+    <Pressable onPress={onPress} accessibilityRole={on === undefined ? "button" : "switch"} accessibilityState={on === undefined ? undefined : { checked: on }} accessibilityLabel={a11y ?? label}
       android_ripple={{ color: stage.stageOn, borderless: true }} style={st.action}>
       <Icon name={icon} size={24} color={stage.onStage} />
       <Text variant="labelSmall" style={{ color: stage.onStage, marginTop: 6 }} numberOfLines={1}>{label}</Text>

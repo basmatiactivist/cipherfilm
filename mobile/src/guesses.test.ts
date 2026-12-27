@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { FIRST_WAIT, FREE, MAX_WAIT, counted, none, readGuesses, waitMs } from "./guesses";
+import { FIRST_WAIT, FREE, MAX_WAIT, anchored, counted, none, readGuesses, waitMs } from "./guesses";
 
 // Wrong passwords checked on the phone only (unlocking, the locked folder's password, Account's prompts): 5 tries,
 // then a growing wait, counted in the keystore before each check, so a restart of the app gives no more tries; a right
 // password clears it. Crypto, keystore and server are stand-ins.
 const store = new Map<string, string>();
+// the phone's time since it started (SystemClock.elapsedRealtime); null: it can't be read
+const clock = vi.hoisted(() => ({ mono: 0 as number | null }));
+vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: { elapsedRealtime: () => { if (clock.mono === null) throw new Error("none"); return clock.mono; } } }));
 vi.mock("expo-secure-store", () => ({
   getItemAsync: async (k: string) => store.get(k) ?? null,
   setItemAsync: async (k: string, v: string) => { store.set(k, v); },
@@ -40,15 +43,36 @@ describe("the wait after wrong passwords", () => {
     expect(counted(none, 5)).toEqual({ n: 1, at: 5 });
   });
 
+  it("both clocks: the wait has passed only when both say so; a restart of the phone or a count without its clock starts it again", () => {
+    const g = { n: FREE, at: 1_000, mono: 500 };
+    expect(waitMs(g, 1_000 + FIRST_WAIT, 500 + FIRST_WAIT)).toBe(0);
+    expect(waitMs(g, 1_000 + 10 * FIRST_WAIT, 500 + 1000)).toBe(FIRST_WAIT - 1000); // the wall clock set forward
+    expect(waitMs(g, 1_000 + 1000, 500 + 10 * FIRST_WAIT)).toBe(FIRST_WAIT - 1000);
+    expect(waitMs(g, 1_000 + FIRST_WAIT, null)).toBe(0); // the phone's clock unreadable: the wall clock alone
+    // restarted (its clock below the stored one): anchored at now, the whole wait again
+    const r = anchored(g, 1_000 + 10 * FIRST_WAIT, 100);
+    expect(r).toEqual({ n: FREE, at: 1_000 + 10 * FIRST_WAIT, mono: 100 });
+    expect(waitMs(r, 1_000 + 10 * FIRST_WAIT, 100)).toBe(FIRST_WAIT);
+    // a count stored before (no phone clock): no time counts as passed until it is anchored
+    expect(waitMs({ n: FREE, at: 0 }, 10 * FIRST_WAIT, 7)).toBe(FIRST_WAIT);
+    expect(anchored({ n: FREE, at: 0 }, 10 * FIRST_WAIT, 7)).toEqual({ n: FREE, at: 10 * FIRST_WAIT, mono: 7 });
+    // the wall clock set back: from now on both clocks
+    expect(anchored(g, 10, 600)).toEqual({ n: FREE, at: 10, mono: 600 });
+    expect(anchored(g, 2_000, 600)).toBe(g);
+    expect(anchored(none, 0, 0)).toBe(none);
+    expect(counted(g, 9, 8)).toEqual({ n: FREE + 1, at: 9, mono: 8 });
+  });
+
   it("an unreadable count is used up, a missing one is none", () => {
     expect(readGuesses(null)).toEqual(none);
     expect(readGuesses(JSON.stringify({ n: 3, at: 7 }))).toEqual({ n: 3, at: 7 });
-    for (const bad of ["x", "{}", JSON.stringify({ n: -1, at: 0 }), JSON.stringify({ n: 1.5, at: 0 })]) expect(readGuesses(bad).n).toBe(FREE);
+    expect(readGuesses(JSON.stringify({ n: 3, at: 7, mono: 9 }))).toEqual({ n: 3, at: 7, mono: 9 });
+    for (const bad of ["x", "{}", JSON.stringify({ n: -1, at: 0 }), JSON.stringify({ n: 1.5, at: 0 }), JSON.stringify({ n: 1, at: 0, mono: -1 }), JSON.stringify({ n: 1, at: 0, mono: "x" })]) expect(readGuesses(bad).n).toBe(FREE);
   });
 });
 
 describe("checking a password on the phone", () => {
-  beforeEach(() => { vi.resetModules(); vi.useRealTimers(); store.clear(); st.checks = 0; });
+  beforeEach(() => { vi.resetModules(); vi.useRealTimers(); store.clear(); st.checks = 0; clock.mono = 0; });
 
   async function locked() {
     const s = await import("./session");
@@ -71,10 +95,10 @@ describe("checking a password on the phone", () => {
     // nor does the locked folder's password or Account's prompt get round it
     await expect(s.passwordProof("right")).rejects.toThrow(/Too many wrong passwords/);
     expect(st.checks).toBe(FREE);
-    vi.setSystemTime(1_000_000 + FIRST_WAIT);
+    vi.setSystemTime(1_000_000 + FIRST_WAIT); clock.mono = FIRST_WAIT;
     await expect(s.unlockWithPassword("nope")).rejects.toThrow(/isn't right/);
     await expect(s.unlockWithPassword("right")).rejects.toThrow(/Try again in 1 minute\./); // doubled
-    vi.setSystemTime(1_000_000 + 3 * FIRST_WAIT);
+    vi.setSystemTime(1_000_000 + 3 * FIRST_WAIT); clock.mono = 3 * FIRST_WAIT;
     await s.unlockWithPassword("right");
     expect(s.session().phase).toBe("unlocked");
     await new Promise((r) => setTimeout(r, 0));
@@ -95,6 +119,47 @@ describe("checking a password on the phone", () => {
     store.set("cf.pwWrong.u1", JSON.stringify({ n: FREE, at: 10_000_000 }));
     const s = await locked();
     vi.setSystemTime(1_000_000); // set back
+    await expect(s.unlockWithPassword("right")).rejects.toThrow(/30 seconds/);
+    vi.setSystemTime(1_000_000 + FIRST_WAIT); clock.mono = FIRST_WAIT;
+    await s.unlockWithPassword("right");
+    expect(s.session().phase).toBe("unlocked");
+  });
+
+  it("the clock set forward skips nothing: the phone's own clock still counts the wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000); clock.mono = 5_000;
+    const s = await locked();
+    for (let i = 0; i < FREE; i++) await expect(s.unlockWithPassword("nope")).rejects.toThrow(/isn't right/);
+    vi.setSystemTime(1_000_000 + 24 * 3_600_000); clock.mono = 5_000 + 1000; // set a day ahead, a second later
+    await expect(s.unlockWithPassword("right")).rejects.toThrow(/29 seconds/);
+    expect(st.checks).toBe(FREE);
+    vi.setSystemTime(1_000_000 + 24 * 3_600_000 + FIRST_WAIT); clock.mono = 5_000 + FIRST_WAIT;
+    await s.unlockWithPassword("right");
+    expect(s.session().phase).toBe("unlocked");
+  });
+
+  it("a restart of the phone (its clock starts at 0 again) starts the wait again, never skips it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000); clock.mono = 9_000_000;
+    let s = await locked();
+    for (let i = 0; i < FREE; i++) await expect(s.unlockWithPassword("nope")).rejects.toThrow(/isn't right/);
+    vi.resetModules();
+    vi.setSystemTime(1_000_000 + 24 * 3_600_000); clock.mono = 1_000; // restarted, the clock set a day ahead
+    s = await locked();
+    await expect(s.unlockWithPassword("right")).rejects.toThrow(/30 seconds/);
+    vi.setSystemTime(1_000_000 + 24 * 3_600_000 + FIRST_WAIT / 2); clock.mono = 1_000 + FIRST_WAIT / 2;
+    await expect(s.unlockWithPassword("right")).rejects.toThrow(/15 seconds/);
+    vi.setSystemTime(1_000_000 + 24 * 3_600_000 + FIRST_WAIT); clock.mono = 1_000 + FIRST_WAIT;
+    await s.unlockWithPassword("right");
+    expect(s.session().phase).toBe("unlocked");
+  });
+
+  it("without the phone's clock: the wall clock alone, as before", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    clock.mono = null;
+    vi.setSystemTime(1_000_000);
+    const s = await locked();
+    for (let i = 0; i < FREE; i++) await expect(s.unlockWithPassword("nope")).rejects.toThrow(/isn't right/);
     await expect(s.unlockWithPassword("right")).rejects.toThrow(/30 seconds/);
     vi.setSystemTime(1_000_000 + FIRST_WAIT);
     await s.unlockWithPassword("right");

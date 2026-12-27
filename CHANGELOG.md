@@ -70,7 +70,8 @@ version into the GitHub release notes, so a release cannot be published without 
   upload and found none. A WebP or PNG, a photo whose file couldn't be read, or one uploaded before this version is
   shared as its full-size preview instead, since its file may hold where it was taken.
 - Android: wrong passwords typed into the locked app (unlocking, the locked folder, Account) now wait after 5 tries:
-  30 seconds, doubling up to an hour, also after restarting the app.
+  30 seconds, doubling up to an hour, also after restarting the app or the phone; setting the clock forward doesn't
+  skip it.
 - Android: an upload that fails partway no longer sends a thumbnail encrypted with a wiped key.
 - Android: a video can no longer play segments decrypted for another video listed under the same id.
 - Web and Android: after a change on this device, an older copy of the photo's details the server lists again is

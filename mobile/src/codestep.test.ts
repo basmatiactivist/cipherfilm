@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // password kept for a wrong code and wiped when the sign-in expired or the person starts over. Crypto and the
 // server are stand-ins.
 const store = new Map<string, string>();
+vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: { elapsedRealtime: () => 0 } }));
 vi.mock("expo-secure-store", () => ({
   getItemAsync: async (k: string) => store.get(k) ?? null,
   setItemAsync: async (k: string, v: string) => { store.set(k, v); },

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // sign-in, is finished with the master key's new wrap once the server left it open, never fails the sign-in, and the
 // keys derived for it are wiped. A later proof uses settings another device raised. Crypto and server are stand-ins.
 const store = new Map<string, string>();
+vi.mock("../modules/cf-native/src/CfNativeModule", () => ({ default: { elapsedRealtime: () => 0 } }));
 vi.mock("expo-secure-store", () => ({
   getItemAsync: async (k: string) => store.get(k) ?? null,
   setItemAsync: async (k: string, v: string) => { store.set(k, v); },

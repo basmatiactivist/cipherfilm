@@ -9,7 +9,8 @@ import type { KdfParams } from "@crypto/kdf";
 import { api, ApiError, deviceName, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { PairFailed, type PairIO } from "./pair";
 import { t, tn } from "./i18n";
-import { counted, readGuesses, waitMs } from "./guesses";
+import { anchored, counted, readGuesses, waitMs } from "./guesses";
+import N from "../modules/cf-native/src/CfNativeModule";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
 import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredId, signinAdd, signinBegin, signinCheck, type Proof } from "./passkeys";
 import { httpsMap } from "@places/mapHosts";
@@ -174,10 +175,10 @@ async function unlocking<T>(f: () => Promise<T>): Promise<T> {
  */
 async function checkedHere<T>(userId: string, check: () => Promise<T>): Promise<T> {
   const name = guessName(userId);
-  const now = Date.now();
-  let g = readGuesses(await SecureStore.getItemAsync(name).catch(() => null));
-  if (g.at > now) g = { ...g, at: now }; // the clock was set back: the wait counts from now
-  const wait = waitMs(g, now);
+  const now = Date.now(), mono = sinceStart();
+  // the clock set back, or the phone restarted since: the wait counts from now (guesses.ts)
+  const g = anchored(readGuesses(await SecureStore.getItemAsync(name).catch(() => null)), now, mono);
+  const wait = waitMs(g, now, mono);
   if (wait > 0) {
     await SecureStore.setItemAsync(name, JSON.stringify(g)).catch(() => {});
     const s = Math.ceil(wait / 1000);
@@ -185,10 +186,14 @@ async function checkedHere<T>(userId: string, check: () => Promise<T>): Promise<
       : tn(Math.ceil(s / 60), "Too many wrong passwords. Try again in {n} minute.", "Too many wrong passwords. Try again in {n} minutes."));
   }
   // counted before the check; if the keystore can't take it, nothing is checked
-  await SecureStore.setItemAsync(name, JSON.stringify(counted(g, now)));
+  await SecureStore.setItemAsync(name, JSON.stringify(counted(g, now, mono)));
   const out = await check();
   clearGuesses(userId);
   return out;
+}
+/** The phone's time since it started (ms), which setting the clock doesn't move; null if it can't be read. */
+function sinceStart(): number | null {
+  try { const v = N.elapsedRealtime(); return Number.isFinite(v) && v >= 0 ? v : null; } catch { return null; }
 }
 const clearGuesses = (userId: string) => { SecureStore.deleteItemAsync(guessName(userId)).catch(() => {}); };
 

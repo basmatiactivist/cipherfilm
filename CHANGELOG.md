@@ -13,12 +13,16 @@ version into the GitHub release notes, so a release cannot be published without 
   the web (with the password and the second step) the app is signed in and unlocked without typing the password.
   The code works 2 minutes and once; the master key goes to the phone sealed to a one-time post-quantum (X-Wing) key,
   and a MAC from a secret only in the code stops the server from putting in its own key (docs/CRYPTO.md, "Connecting
-  a phone with a QR code"; docs/THREAT_MODEL.md). The activity log shows "connected a phone". The Android app now
-  asks for the camera, only on this screen; the code is read on the phone, without Google Play services.
+  a phone with a QR code"; docs/THREAT_MODEL.md). After Allow, the phone asks "Sign in as <e-mail> on <host>?" before
+  it signs in, so a code from someone else's screen shows their account; connecting to another server or account than
+  the one before deletes what the phone kept for that one first, so nothing of the two mixes. The activity log shows
+  "connected a phone". The Android app now asks for the camera, only on this screen; the code is read on the phone,
+  without Google Play services.
 - Verify encryption, on the web and Android, replaces the safety code: per person, a status that says what your device
   can tell (verified in person, key unchanged since, key changed, can't be checked), a QR code to scan from the other
   person's screen (Android, and browsers with a camera that read QR codes), and a 60-digit number to compare. Opens
-  from an album's People, an invitation and Account › Sharing, which now lists the people you share with.
+  from an album's People, an invitation and Account › Sharing, which now lists the people you share with. On Android
+  it closes when the app locks or signs out, also when a link opened it, and forgets whom it showed.
 - Share straight from a photo, on the web and Android: Share in the viewer offers Share by link… for that photo and
   Add to shared album… (a shared album you may add to, or one of your albums, which is then shared). On Android the
   same menu still sends a copy to another app.
@@ -46,13 +50,14 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android: a photo's date also comes from the EXIF CreateDate or DateTime when DateTimeOriginal is missing,
   with its time offset; on the web, videos get the date they were filmed instead of the file's date.
 - Web: the Name field of a new link to selected photos had no field styling.
-- Android: Verify encryption closes when the app locks or signs out, also when a link opened it, and forgets whom it
-  showed.
 - Web: a crafted HEIC file no longer freezes the page during upload; it uploads without its EXIF details.
 - Android: a sharing notice no longer takes down the notification of a sign-in or two-step notice that was only
   pushed out of the list, not dismissed.
-- Android: a shared album no longer shows your own photos that you moved into the locked folder; they stay in the
-  album for its members.
+- Web and Android: a shared album no longer shows your own photos that you moved into the locked folder; they stay in
+  the album for its members.
+- Web: Share… on one of your albums asks under "Share “album”" instead of "Add to “album”".
+- Android: a new link says "this item" or "these 3 items" (an album link "this album") instead of always "these
+  photos".
 - Web and Android: a place you set on a photo without one and then removed is no longer added back from the file.
 
 ### Security
@@ -61,9 +66,6 @@ version into the GitHub release notes, so a release cannot be published without 
   ignore that and may show the old key until a 2.17 device has merged the list again.
 - Web and Android: "Start a new list" under Account › Sharing no longer takes the keys of a server copy older than
   the one your device saw.
-- Connect a phone: after Allow on the web, the phone asks "Sign in as <e-mail> on <host>?" before it signs in, so a
-  code from someone else's screen shows their account. Connecting to another server or account than the one before
-  deletes what the phone kept for that one first, so nothing of the two mixes.
 - Sharing without places: a photo now goes with its original file only when the app read the file for a place at
   upload and found none. A WebP or PNG, a photo whose file couldn't be read, or one uploaded before this version is
   shared as its full-size preview instead, since its file may hold where it was taken.

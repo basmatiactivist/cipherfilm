@@ -199,7 +199,7 @@ export default function Account() {
         <List.Subheader>{t("Security")}</List.Subheader>
         <List.Item title={t("Two-step sign-in")} description={me?.two_factor ? t("On: a new sign-in also needs a code") : t("Off: ask for a code from an authenticator app too")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />
-        <List.Item title={t("Sign in with passkey")} description={t("Sign in and unlock without your password")}
+        <List.Item title={t("Passkeys")} description={t("Sign in without your password, or as a second step")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
         <List.Item title={t("Change password")} description={t("Also gives you a new recovery key, and signs out your other devices")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => router.push("/password")} style={st.item} />

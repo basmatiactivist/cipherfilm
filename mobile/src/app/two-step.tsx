@@ -1,6 +1,6 @@
 // Account › Two-step sign-in: turn it on with an authenticator app (added with one tap, or the secret as a QR code,
-// made on this phone, and as text) or a passkey (Credential Manager, passkeys.ts), see how many recovery codes are
-// left, make new ones, remove a passkey or the app, or turn it off. Every change needs the password; while it is on,
+// made on this phone, and as text) or a passkey (added and removed on the one Passkeys page, app/signin-passkeys.tsx),
+// see how many recovery codes are left, make new ones, remove the app, or turn it off. Every change needs the password; while it is on,
 // a second step too (a code, a recovery code or a passkey). Unlocking this phone never asks for one.
 import { useEffect, useMemo, useState } from "react";
 import { Linking, ScrollView, Share, StyleSheet, View } from "react-native";
@@ -27,7 +27,7 @@ import { NoticeAlertsHint } from "../NoticeAlertsSetting";
 interface Status { enabled: boolean; recovery_codes_left: number; available: boolean; totp?: boolean; passkeys?: number }
 interface Setup { secret: string; uri: string }
 /** What the password dialog is for. */
-type Ask = "setup" | "codes" | "off" | "addkey" | "removeapp" | { remove: pk.Passkey } | null;
+type Ask = "setup" | "codes" | "off" | "removeapp" | null;
 
 export default function TwoStep() {
   const th = useAppTheme();
@@ -40,7 +40,6 @@ export default function TwoStep() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState(""); // the code of the authenticator app being set up
   const step = useSecondStep();
-  const [name, setName] = useState("");
   const page = useAction();
   const dialog = useAction();
   const fetchStatus = async () => {
@@ -82,10 +81,6 @@ export default function TwoStep() {
       await api("POST", "/api/me/2fa/disable", proof);
     } else if (ask === "removeapp") {
       await api("POST", "/api/me/2fa/totp/remove", proof);
-    } else if (ask === "addkey") {
-      showCodes(await pk.add(proof, name.trim() || t("Passkey on this phone")));
-    } else if (ask && typeof ask === "object" && "remove" in ask) {
-      await pk.remove(ask.remove.id, proof);
     }
   };
   const enable = () => page.run(async () => {
@@ -97,10 +92,10 @@ export default function TwoStep() {
     await fetchStatus();
   });
   const methods = [totp ? t("a code from your authenticator app") : "", keys.length ? t("a passkey") : ""].filter(Boolean).join(t(" or "));
-  const title = ask === "off" ? t("Turn off two-step sign-in?") : ask === "codes" ? t("New recovery codes") : ask === "addkey" ? t("Add a passkey")
-    : ask === "removeapp" ? t("Remove the authenticator app?") : ask && typeof ask === "object" ? t("Remove {name}?", { name: ask.remove.name })
-    : t("Enter your password");
-  const danger = ask === "off" || ask === "removeapp" || (!!ask && typeof ask === "object" && "remove" in ask);
+  const title = ask === "off" ? t("Turn off two-step sign-in?") : ask === "codes" ? t("New recovery codes")
+    : ask === "removeapp" ? t("Remove the authenticator app?") : t("Enter your password");
+  const danger = ask === "off" || ask === "removeapp";
+  const toPasskeys = () => router.push("/signin-passkeys");
 
   return (
     <View style={{ flex: 1, backgroundColor: th.colors.background }}>
@@ -142,17 +137,8 @@ export default function TwoStep() {
                     left={() => <View style={st.icon}><Icon name="plus" color={th.colors.primary} /></View>} onPress={() => setAsk("setup")} style={st.item} />
                 )}
                 <List.Subheader>{t("Passkeys")}</List.Subheader>
-                {keys.map((k) => (
-                  <List.Item key={k.id} title={k.name}
-                    description={(k.last_used_at ? t("Last used {date}", { date: new Date(k.last_used_at * 1000).toLocaleDateString() }) : t("Not used yet")) + (k.here ? "" : ` · ${k.rp_id}`)}
-                    left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>}
-                    right={() => <View style={st.icon}><Icon name="trash" color={th.colors.onSurfaceVariant} /></View>}
-                    onPress={() => setAsk({ remove: k })} style={st.item} accessibilityHint={t("Remove")} />
-                ))}
-                {canPasskey ? (
-                  <List.Item title={t("Add a passkey")} description={t("From your password manager or a security key")}
-                    left={() => <View style={st.icon}><Icon name="plus" color={th.colors.primary} /></View>} onPress={() => { setName(t("Passkey on this phone")); setAsk("addkey"); }} style={st.item} />
-                ) : !keys.length ? <Text variant="bodySmall" style={st.note}>{t("Passkeys need Android 14 or newer.")}</Text> : null}
+                <List.Item title={t("Passkeys")} description={keys.length ? tn(keys.length, "{n} passkey is a second step", "{n} passkeys are a second step") : t("None is a second step yet")}
+                  left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={toPasskeys} style={st.item} />
                 <List.Subheader>{t("Recovery codes")}</List.Subheader>
                 <List.Item title={t("New recovery codes")} description={t("The old ones stop working")} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>}
                   onPress={() => setAsk("codes")} style={st.item} />
@@ -166,7 +152,7 @@ export default function TwoStep() {
                   onPress={() => setAsk("setup")} style={st.item} />
                 {canPasskey ? (
                   <List.Item title={t("Passkey")} description={t("Confirm with your fingerprint, a password manager or a security key")} descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>}
-                    onPress={() => { setName(t("Passkey on this phone")); setAsk("addkey"); }} style={st.item} />
+                    onPress={toPasskeys} style={st.item} />
                 ) : null}
               </>
             )}
@@ -178,9 +164,7 @@ export default function TwoStep() {
           <Dialog.Title>{title}</Dialog.Title>
           <Dialog.Content>
             {ask === "removeapp" ? <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("A new sign-in then asks for a passkey (or a recovery code).")}</Text> : null}
-            {ask && typeof ask === "object" && "remove" in ask && keys.length === 1 && !totp ? <Text variant="bodyMedium" style={{ marginBottom: 8 }}>{t("It's your only second step: two-step sign-in turns off.")}</Text> : null}
-            {ask === "addkey" ? <Field label={t("Name")} value={name} onChangeText={setName} maxLength={64} /> : null}
-            <Field label={t("Password")} value={password} onChangeText={setPassword} password textContentType="password" autoComplete="current-password" autoFocus={ask !== "addkey"}
+            <Field label={t("Password")} value={password} onChangeText={setPassword} password textContentType="password" autoComplete="current-password" autoFocus
               // Enter goes on, where that needs only the password (not while a code is still to be typed)
               returnKeyType="go" onSubmitEditing={() => { if (!second && password && !dialog.busy) confirm(false); }}
               hint={dialog.busy ? t("Checking your password…") : undefined} />
@@ -258,7 +242,7 @@ function SetupView({ setup, code, setCode, busy, onEnable }: { setup: Setup; cod
   );
 }
 
-function Codes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+export function Codes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const th = useAppTheme();
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);

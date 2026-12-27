@@ -33,3 +33,17 @@ describe("one Share, one Add to album", () => {
     expect(src("./ShareAddDialog.tsx")).not.toMatch(/setStep|"ask"\)/);
   });
 });
+
+describe("one Passkeys page", () => {
+  it("lists the account's passkeys once, in Account, and Two-step sign-in only points to it", () => {
+    expect(src("./app/account.tsx")).not.toMatch(/t\("Sign in with passkey"\)/);
+    const two = src("./app/two-step.tsx");
+    expect(two).not.toMatch(/pk\.add\(|pk\.remove\(/);
+    expect(two).toMatch(/router\.push\("\/signin-passkeys"\)/);
+  });
+  it("asks what a new passkey is for, and keeps the proof for every second-step change", () => {
+    const p = src("./app/signin-passkeys.tsx");
+    expect(p).toMatch(/What is it for\?/);
+    expect(p).toMatch(/const proving = adding \|\| alsoStep \|\| \(removing && goes !== "signin"\)/);
+  });
+});

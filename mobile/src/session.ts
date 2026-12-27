@@ -724,7 +724,9 @@ const madeNoSecret = () => noSecret() + " " + t("Your password manager may have 
  *  made on this phone, then answers with the secret for this app's own PRF salt; the master key is wrapped here with
  *  that secret, bound to the e-mail and the passkey's id, and only that copy goes to the server, which stores the
  *  passkey only now. Call it inside away(): the passkey prompts are no leave that locks. */
-export async function addSigninPasskey(proof: Proof, name: string): Promise<void> {
+/** secondStep: the same passkey is stored as a second step of two-step sign-in too; then the recovery codes come back
+ *  when it is the account's first second step (else null). */
+export async function addSigninPasskey(proof: Proof, name: string, secondStep = false): Promise<string[] | null> {
   const s = await getSodium();
   const me = state.me;
   if (!me || !state.masterKey) throw new Error(t("Sign in first."));
@@ -741,7 +743,8 @@ export async function addSigninPasskey(proof: Proof, name: string): Promise<void
       if (typeof credId !== "string" || !sameCredId(String(answer.rawId ?? ""), credId)) throw new Error(t("Use the passkey you just made."));
       if (state.phase !== "unlocked" || state.me?.user.id !== me.user.id || !(await checkKey(me, master))) throw new Error(t("The app locked while the passkey was asked for. Unlock it and try again."));
       const wrapped = wrapForPasskey(s, me.user.email, credId, master, secret);
-      await signinAdd(answer, wrapped).catch((e) => { throw passkeyProblem(e); });
+      const r = await signinAdd(answer, wrapped, secondStep).catch((e) => { throw passkeyProblem(e); });
+      return r.recovery_codes ?? null;
     } finally {
       s.memzero(secret);
     }

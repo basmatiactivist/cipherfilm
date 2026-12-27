@@ -7,6 +7,15 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Connect a phone with a QR code: on the web, Account › Connect a phone shows a code; on Android, "Scan code from the
+  web" on the sign-in screen (or the phone's camera app) reads it, both show the same 6-digit code, and after Allow on
+  the web (with the password and the second step) the app is signed in and unlocked without typing the password.
+  The code works 2 minutes and once; the master key goes to the phone sealed to a one-time post-quantum (X-Wing) key,
+  and a MAC from a secret only in the code stops the server from putting in its own key (docs/CRYPTO.md, "Connecting
+  a phone with a QR code"; docs/THREAT_MODEL.md). The activity log shows "connected a phone". The Android app now
+  asks for the camera, only on this screen; the code is read on the phone, without Google Play services.
+
 ## [2.16.0] - 2026-12-26
 
 **Before updating the server:** update every Android app of your accounts to 2.16.0 (at least 2.15.0). The server now

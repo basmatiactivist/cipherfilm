@@ -633,6 +633,10 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 
 /* two-step sign-in (screens.tsx TwoFactorPanel) */
 .qr { display: block; width: 200px; height: 200px; margin: var(--space-3) 0; border: 1px solid var(--rule); border-radius: var(--radius-control); }
+/* Connect a phone (pairui.tsx): a code a phone held at arm's length still reads, and the confirmation code both screens show */
+.qr.pairqr { width: 240px; height: 240px; }
+.pairask { margin-bottom: var(--space-2); }
+.paircode { margin: 0 0 var(--space-3); font-size: var(--text-page); font-weight: 600; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; color: var(--ink); }
 /* two-step sign-in: the parts of the panel (app, passkeys, recovery codes) */
 .acc .subhead { font-size: var(--text-label); font-weight: 600; margin: var(--space-4) 0 var(--space-2); }
 /* "Open in authenticator app": on a phone the app is on the same device, on a computer the QR code is the way */

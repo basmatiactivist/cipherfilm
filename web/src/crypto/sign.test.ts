@@ -7,7 +7,7 @@ import { getSodium, Sodium, unb64 } from "./sodium";
 import { CTX, subkey } from "./kdf";
 import { kemKeyPair } from "./sealed";
 import {
-  ED_SIG_LEN, fingerprint, id16, identityPayload, ML_CONTEXT, SIG_LEN, SIG_PUBKEY_LEN, SIGN_LABEL, safetyCode, sign, signedMessage,
+  ED_SIG_LEN, fingerprint, id16, identityPayload, ML_CONTEXT, SIG_LEN, SIG_PUBKEY_LEN, SIGN_LABEL, sign, signedMessage,
   kemPossessionMac, kemPossessionProof, possessionMac, possessionProof, signingKeys, verify, wipeSigningKeys,
 } from "./sign";
 
@@ -111,17 +111,7 @@ describe("hybrid signature", () => {
   });
 });
 
-describe("fingerprint, safety code, identity payload", () => {
-  test("the safety code is the same for both sides and 6 groups of 5 digits", () => {
-    const a = fingerprint(s, signingKeys(s, s.randombytes_buf(32)).pk);
-    const b = fingerprint(s, signingKeys(s, s.randombytes_buf(32)).pk);
-    const ab = safetyCode(s, a, b);
-    expect(ab).toEqual(safetyCode(s, b, a));
-    expect(ab.length).toBe(6);
-    ab.forEach((g) => expect(g).toMatch(/^\d{5}$/));
-    expect(safetyCode(s, a, a)).not.toEqual(ab);
-    expect(() => safetyCode(s, a.subarray(1), b)).toThrow();
-  });
+describe("fingerprint, identity payload", () => {
 
   test("the identity payload refuses bad ids, e-mails and key sizes", () => {
     const k = signingKeys(s, s.randombytes_buf(32));
@@ -162,10 +152,9 @@ describe("vectors (tools/decrypt/testdata/sharing.json)", () => {
     expect(verify(s, k.pk, SIGN_LABEL.roster, p, sig)).toBe(false);
   });
 
-  test("the plain message and its signature verify; the safety code is the committed one", () => {
+  test("the plain message and its signature verify", () => {
     const k = signingKeys(s, s.from_hex(v.master_key));
     expect(verify(s, k.pk, v.message.label, s.from_hex(v.message.payload), unb64(s, v.message.sig))).toBe(true);
-    expect(safetyCode(s, s.from_hex(v.pair.fp_a), s.from_hex(v.pair.fp_b))).toEqual(v.pair.code);
   });
 });
 

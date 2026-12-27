@@ -65,7 +65,7 @@ describe("pinning", () => {
     // the server answers the lookup with another user id, the same e-mail and keys it made
     const swapped = verifyIdentity(s, person("2".repeat(32), "Anna@Example.org"));
     expect(pinState(s, doc, swapped)).toBe("changed");
-    expect(() => pin(s, doc, swapped, 200)).toThrow(/safety code/);
+    expect(() => pin(s, doc, swapped, 200)).toThrow(/safety number/);
     const after = pin(s, doc, swapped, 200, true);
     expect(Object.keys(after.c)).toEqual([swapped.userId]);
     expect(pinState(s, after, swapped)).toBe("same");

@@ -15,7 +15,8 @@ import {
   noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
   type ContactsDoc, type ContactsProblem, type ContactsSources, type Identity, type PinState, type PublicKeys, type Seen,
 } from "@crypto/contacts";
-import { fingerprint, safetyCode } from "@crypto/sign";
+import { fingerprint } from "@crypto/sign";
+import { safetyNumber } from "@crypto/verify";
 import { accountKeyPair } from "@crypto/item";
 import { versionStoreId } from "@crypto/metaVersion";
 import { normEmail } from "@crypto/account";
@@ -282,11 +283,11 @@ export async function pinNew(ids: Identity[]): Promise<void> {
   });
 }
 
-/** The six groups of five digits two people compare: this account's fingerprint with theirs. */
+/** The twelve groups of five digits two people compare: this account's fingerprint with theirs (@crypto/verify). */
 export async function safetyCodeWith(id: Identity): Promise<string[]> {
   const u = currentUnlock();
   const s = await getSodium();
-  return safetyCode(s, ownSigning(s, u.masterKey).fp, id.fp);
+  return safetyNumber(s, ownSigning(s, u.masterKey).fp, id.fp);
 }
 
 /** This account's own fingerprint, for Account › Sharing (as groups of four hex characters). */

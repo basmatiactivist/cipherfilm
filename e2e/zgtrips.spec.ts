@@ -188,7 +188,11 @@ test.describe.serial("trips and recaps", () => {
     // the first device follows; the review is changed, then deleted
     await page.getByRole("button", { name: "Timeline" }).click();
     await expect(page.getByRole("button", { name: /^Roman days, daily, Next: tomorrow/ })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Manage" }).click();
+    // the memories row has no menu of its own: reviews are managed in Account
+    await openMenuItem(page, "Account");
+    const custom = page.getByRole("button", { name: "Custom reviews…" });
+    if (!(await custom.isVisible())) await page.locator("summary", { hasText: "Memories" }).click();
+    await custom.click();
     await menu.getByRole("button", { name: /^Roman days/ }).click();
     await menu.getByRole("radio", { name: "Weekly" }).click();
     await menu.getByRole("radio", { name: "6" }).click();
@@ -199,7 +203,8 @@ test.describe.serial("trips and recaps", () => {
     await menu.getByRole("button", { name: "Delete" }).click();
     await expect(menu.getByText("No reviews yet.")).toBeVisible({ timeout: 15_000 });
     await menu.getByRole("button", { name: "Close" }).click();
-    await expect(page.getByRole("heading", { name: "Your reviews" })).toBeHidden();
+    await page.getByRole("button", { name: "Timeline" }).click();
+    await expect(page.getByRole("button", { name: /^Roman days/ })).toBeHidden();
     await ctx.close();
   });
 });

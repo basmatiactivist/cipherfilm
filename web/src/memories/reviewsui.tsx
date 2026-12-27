@@ -1,4 +1,4 @@
-// Custom reviews on the web: the "Your reviews" row above "Your years", and the menu to make, change and delete them
+// Custom reviews on the web: their cards in the memories row (ui.tsx), and the menu to make, change and delete them
 // (custom.ts has the rules, reviews.ts the encrypted document). The search runs here like the search box does
 // (library.tsx findFor): nothing about a review leaves this browser except in the encrypted document.
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -23,35 +23,6 @@ export function whenText(r: Review, doc: ReviewDoc, now = new Date()): string {
 /** Due first, then the one due soonest, then by name. */
 export function ordered(doc: ReviewDoc, now = new Date()): Review[] {
   return [...doc.reviews].sort((a, b) => nextDue(a, doc, now).getTime() - nextDue(b, doc, now).getTime() || a.name.localeCompare(b.name));
-}
-
-/** The row on the timeline: a card for each review, due ones first; a card to manage them. */
-export function ReviewsRow(p: { doc: ReviewDoc; byId: Map<string, Item>; onOpen: (r: Review) => void; onManage: () => void }) {
-  if (!p.doc.reviews.length) return null;
-  const now = new Date();
-  return (
-    <section class="memories" aria-labelledby="reviewshead">
-      <div class="memheadrow">
-        <h2 class="memhead" id="reviewshead">Your reviews</h2>
-        <button class="link small" onClick={p.onManage}>Manage</button>
-      </div>
-      <ul class="memrow">
-        {ordered(p.doc, now).map((r) => {
-          const cover = (p.doc.shown[r.id]?.now ?? []).map((id) => p.byId.get(id)).find((i) => i && !i.broken && i.has_thumb);
-          const when = whenText(r, p.doc, now);
-          return (
-            <li key={r.id}>
-              <button class={"memcard" + (isDue(r, p.doc, now) ? " due" : "")} onClick={() => p.onOpen(r)} aria-label={`${r.name}, ${EVERY_NAME[r.every].toLowerCase()}, ${when}`}>
-                <span class="cover">{cover ? <Tile plain item={cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /> : <span class="memblank"><Icon name="photos" size={28} /></span>}</span>
-                <span class="memago" dir="auto">{r.name}</span>
-                <span class="small">{when}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
 }
 
 /** The menu: the reviews, and a form to make or change one. count: how many photos a search finds here. */

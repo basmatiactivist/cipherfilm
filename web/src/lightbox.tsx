@@ -1,13 +1,12 @@
 import { Icon, type IconName } from "./icons";
 import { textOf } from "./search/content";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Item, fetchOriginal } from "./items";
+import { Item } from "./items";
 import { lazy } from "./lazy";
 import { downloadEdited, downloadOriginal } from "./downloads";
 import { leavesAs, normEdit, pictureKey } from "./edit/edit";
 import { canEdit } from "./edit/apply";
-import { BLOB_LIMIT, forgetStream, prepareStream, streamingAvailable } from "./player";
-import { playMime } from "./sw-range";
+import { useVideoSrc } from "./videosrc";
 import { cachedPreview, cachedThumb, previewUrl, thumbUrl } from "./cache";
 import { dayOf, fmtDay } from "./grid";
 import type { Group } from "./people/people";
@@ -18,32 +17,7 @@ import { ContextMenu, type MenuItem } from "./ctxmenu";
 const fmtBytes = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 
 function VideoPlayer({ item }: { item: Item }) {
-  const [src, setSrc] = useState("");
-  const [err, setErr] = useState("");
-  const [status, setStatus] = useState("Preparing video…");
-  useEffect(() => {
-    let alive = true;
-    let blobUrl = "";
-    setSrc(""); setErr("");
-    (async () => {
-      try {
-        if (await streamingAvailable()) {
-          const u = await prepareStream(item);
-          if (alive) setSrc(u);
-        } else if (item.size <= BLOB_LIMIT) {
-          setStatus("Decrypting video…");
-          const b = await fetchOriginal(item);
-          blobUrl = URL.createObjectURL(new Blob([b], { type: playMime(item.meta?.mime ?? "", item.meta?.name ?? "") }));
-          if (alive) setSrc(blobUrl);
-        } else if (alive) {
-          setErr("This video is too large to play in this browser. Download the original to watch it.");
-        }
-      } catch {
-        if (alive) setErr("This video couldn't be loaded or verified. Try downloading the original.");
-      }
-    })();
-    return () => { alive = false; forgetStream(item.id); if (blobUrl) URL.revokeObjectURL(blobUrl); };
-  }, [item.id]);
+  const { src, err, status, setErr } = useVideoSrc(item);
   if (err) return <p class="lbmsg">{err}</p>;
   if (!src) return <Loading stage label={status} />;
   return (
@@ -58,7 +32,9 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
   /** a shared album's photos (shares.ts): who added each, shown in the details; an action only for some photos */
   addedBy?: (it: Item) => string; canAct?: (it: Item) => boolean;
   /** Share from the viewer (library.tsx): by link, and into a shared album; each only where it is allowed */
-  share?: { link?: (it: Item) => void; album?: (it: Item) => void } }) {
+  share?: { link?: (it: Item) => void; album?: (it: Item) => void };
+  /** a slideshow of this list from the photo on screen (slideshow.tsx) */
+  onSlideshow?: (index: number) => void }) {
   const dlg = useRef<HTMLDialogElement>(null);
   const startX = useRef<number | null>(null);
   const it = p.items[p.index];
@@ -125,6 +101,7 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
         else if (e.key === "f" && !e.metaKey && !e.ctrlKey && !e.altKey && p.onFavorite && !it.broken) p.onFavorite(it);
         else if ((e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey && !e.altKey && !it.broken) download(e.shiftKey)
         else if (e.key === "e" && !e.ctrlKey && !e.metaKey && !e.altKey && editable) setEditing(true);
+        else if (e.key === "s" && !e.ctrlKey && !e.metaKey && !e.altKey && p.onSlideshow) p.onSlideshow(p.index);
         else if ((e.key === "Delete" || e.key === "Backspace") && act?.label === "Move to trash" && !busy) { e.preventDefault(); setBusy(true); act.run(it).catch((x) => { setErr(x instanceof Error ? x.message : "That didn't work."); setBusy(false); }); } }}>
       <div class="lbtop">
         <button class="lbbtn" onClick={p.onClose} aria-label="Close"><Icon name="back" /></button>
@@ -133,6 +110,9 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
           <button class={"lbbtn" + (it.favorite ? " faved" : "")} aria-label="Favorite" aria-pressed={!!it.favorite} title={it.favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => p.onFavorite!(it)}>
             <Icon name="heart" filled={it.favorite} />
           </button>
+        )}
+        {p.onSlideshow && p.items.length > 0 && (
+          <button class="lbbtn" aria-label="Slideshow" title="Slideshow (S)" onClick={() => p.onSlideshow!(p.index)}><Icon name="slideshow" /></button>
         )}
         <button class="lbbtn" aria-label="Show info" aria-pressed={info} onClick={() => setInfo((v) => !v)}><Icon name="info" /></button>
         {shareItems.length > 0 && (

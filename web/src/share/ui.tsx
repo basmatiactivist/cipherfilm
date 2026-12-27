@@ -28,6 +28,7 @@ import { blockedInvite } from "./safety";
 import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
 
 const Lightbox = lazy(() => import("../lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
+const Slideshow = lazy(() => import("../slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 const roleText = (r: Role | "owner" | "view" | "add") => (r === "owner" ? "Owner" : r === ROLE.add || r === "add" ? "Can view and add" : "Can view");
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -488,6 +489,8 @@ export function SharedAlbum(p: SharedAlbumProps) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [loadErr, setLoadErr] = useState("");
   const [lb, setLb] = useState<number | null>(null);
+  // a slideshow from the viewer (slideshow.tsx); the viewer comes back on the photo it ended on
+  const [show, setShow] = useState<string | null>(null);
   const [people, setPeople] = useState(false);
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState<{ items: Item[] } | { uploads: true } | null>(null);
@@ -604,8 +607,9 @@ export function SharedAlbum(p: SharedAlbumProps) {
       {lb !== null && shown[lb] && (
         <Lightbox items={shown} index={lb} onIndex={setLb} onClose={() => setLb(null)}
           addedBy={(it) => (it.addedBy === self ? "You" : emails.get(it.addedBy ?? "") ?? "A former member")}
-          canAct={canRemove} action={{ label: "Remove from album", icon: "x", run: removeOne }} />
+          canAct={canRemove} action={{ label: "Remove from album", icon: "x", run: removeOne }} onSlideshow={(i) => setShow(shown[i]?.id ?? null)} />
       )}
+      {show !== null && <Slideshow items={shown} start={show} onClose={(last) => { const i = shown.findIndex((x) => x.id === last); if (i >= 0 && lb !== null) setLb(i); setShow(null); }} />}
       {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} onLeft={p.onLeft} />}
       {picking && p.library && <LibraryPicker library={p.library} exclude={inShare} onClose={() => setPicking(false)} onPick={(list) => { setPicking(false); setAdding({ items: list }); }} />}
       {adding && "items" in adding && <AddDialog share={share} items={adding.items} onClose={() => setAdding(null)} onDone={async ({ plan, places }) => { await added(plan, places); setAdding(null); }} />}

@@ -545,12 +545,15 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
    *  the Share dialog that invites people or makes a link. */
   const shareAlbum = (al: Album) => {
     if (ownShare(al.id)) { setInviteNext(al.id); go({ n: "shared", id: al.id }); return; }
+    // not before the library is loaded: sharing it (inviting, or its first link) adds the album's photos
+    if (!items) { setNote({ text: "Your library is still loading. Try again in a moment." }); return; }
     setShareAlbumFor(al);
   };
   /** Invite people from the Share dialog of an album not shared yet: the album is shared first (the question about
    *  places when it holds photos, as always), then its Share dialog opens on its page with the invitation form. */
   const inviteToAlbum = (al: Album) => guard(async () => {
     setShareAlbumFor(null);
+    if (!items) return;
     const ids = new Set(al.itemIds);
     const inAlbum = (items ?? []).filter((i) => ids.has(i.id));
     if (inAlbum.length) { setShareOwn({ album: al, items: inAlbum }); return; }

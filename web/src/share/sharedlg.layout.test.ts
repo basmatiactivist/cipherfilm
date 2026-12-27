@@ -32,6 +32,8 @@ describe("one Share", () => {
     const share = between(library, "const shareAlbum = (al: Album) => {", "};");
     expect(share).toContain('if (ownShare(al.id)) { setInviteNext(al.id); go({ n: "shared", id: al.id }); return; }');
     expect(share).toContain("setShareAlbumFor(al)");
+    // only with the library loaded: sharing adds the album's photos
+    expect(share.indexOf("if (!items)")).toBeLessThan(share.indexOf("setShareAlbumFor(al)"));
   });
 
   it("asks about places before an album with photos is shared to invite people", () => {

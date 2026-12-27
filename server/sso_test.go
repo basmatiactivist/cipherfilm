@@ -206,7 +206,7 @@ func (e *env) ssoRound(c *client, p *fakeIdP, start string) string {
 	if code != 303 {
 		e.t.Fatalf("start: %d %q", code, loc)
 	}
-	if strings.HasPrefix(loc, "/sso#") || strings.Contains(loc, "://sso#") {
+	if strings.HasPrefix(loc, "/sso#") {
 		return loc // ended at once
 	}
 	ac, state, _ := p.authorize(loc)
@@ -769,7 +769,7 @@ func TestSSOAndroidHandoff(t *testing.T) {
 	}
 	browser := e.client()
 	loc := e.ssoRound(browser, p, "/api/auth/sso/start?app=android&s="+state+"&c="+ch)
-	prefix := "cipherfilm://sso#s=" + state + "&c="
+	prefix := "/sso#to=android&s=" + state + "&c=" // the page sends the browser on to cipherfilm://sso#s=…&c=…
 	if !strings.HasPrefix(loc, prefix) {
 		t.Fatalf("back to the app: %q", loc)
 	}
@@ -794,7 +794,7 @@ func TestSSOAndroidHandoff(t *testing.T) {
 	}
 	// the test build's address, and errors go back to the app too
 	p.claims["groups"] = []any{"x"}
-	if loc := e.ssoRound(e.client(), p, "/api/auth/sso/start?app=android-test&s="+state+"&c="+ch); loc != "cipherfilm-test://sso#s="+state+"&error="+ssoErrNotAllowed {
+	if loc := e.ssoRound(e.client(), p, "/api/auth/sso/start?app=android-test&s="+state+"&c="+ch); loc != "/sso#to=android-test&s="+state+"&error="+ssoErrNotAllowed {
 		t.Fatalf("error to the app: %q", loc)
 	}
 }

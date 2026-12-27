@@ -613,7 +613,7 @@ func (a *App) ssoInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"enabled": true, "display_name": c.DisplayName, "mode": c.Mode, "signup": c.Signup})
 }
 
-// The apps the callback hands back to, by their fixed address (as the /passkey page does: never one from a request).
+// The apps a round trip hands back to, by their fixed address (as the /passkey page does: never one from a request).
 var ssoApps = map[string]string{"android": "cipherfilm://sso", "android-test": "cipherfilm-test://sso"}
 
 var (
@@ -635,18 +635,21 @@ const (
 	ssoErrSetup      = "setup"            // the server isn't set up yet
 )
 
-// ssoBack ends a round trip: to the web app's /sso page, or to the app's fixed address with its state, with the
-// reason (err) or what comes next (frag: the code for the app; the web's result goes in the cookie).
+// ssoBack ends a round trip on the web app's /sso page: with the reason (err) or what comes next (frag; the web's
+// result goes in the cookie). An app's round trip ends there too, with to=<app>, its state and the code or reason:
+// the page sends the browser on to the app's fixed address (ssoApps, the same list in web/src/sso.ts) at once and
+// offers a button for it. A redirect from here straight to the app's address can be dropped by the browser when
+// the IdP sent it back without a tap (no user gesture), and the person would be left on an empty page.
 func ssoBack(w http.ResponseWriter, r *http.Request, app, appState, err, frag string) {
 	w.Header().Set("Cache-Control", "no-store")
-	if base, ok := ssoApps[app]; ok {
-		v := "s=" + appState
+	if _, ok := ssoApps[app]; ok {
+		v := "to=" + app + "&s=" + appState
 		if err != "" {
 			v += "&error=" + err
 		} else {
 			v += "&" + frag
 		}
-		http.Redirect(w, r, base+"#"+v, http.StatusSeeOther)
+		http.Redirect(w, r, "/sso#"+v, http.StatusSeeOther)
 		return
 	}
 	if err != "" {

@@ -65,6 +65,20 @@ type shareVectors struct {
 		Doc    json.RawMessage `json:"doc"`
 		Blob   string          `json:"blob"`
 	} `json:"contacts"`
+	Partner struct {
+		UserID  string          `json:"user_id"`
+		Doc     json.RawMessage `json:"doc"`
+		Blob    string          `json:"blob"`
+		ShareID string          `json:"share_id"`
+		Name    struct {
+			Blob string `json:"blob"`
+		} `json:"name"`
+		Grant  string `json:"grant"`
+		Roster struct {
+			Payload string `json:"payload"`
+			Sig     string `json:"sig"`
+		} `json:"roster"`
+	} `json:"partner"`
 }
 
 type linkVector struct {
@@ -358,4 +372,47 @@ func TestShareContacts(t *testing.T) {
 	if err != nil || !bytes.Equal(p, sgB64(t, m.IdentityPayload)) || !verifySig(sgB64(t, m.SigPubkey), sigLabelID, p, sgB64(t, m.IdentitySig)) {
 		t.Fatalf("member identity (%v)", err)
 	}
+}
+
+// A partner share (docs/SHARING.md section 18): its settings document opens under the owner's master key only, and
+// its roster is of kind 3, view only, without links; the member's check takes it.
+func TestSharePartner(t *testing.T) {
+	all := loadShare(t)
+	master := sgHex(t, all.Sign.MasterKey)
+	p := all.Partner
+	padded, err := open(sgB64(t, p.Blob), kdfDerive(master, "PARTNERS", 0), "blob/partner", p.UserID)
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	js, err := unpad(padded)
+	var got, want any
+	if err != nil || json.Unmarshal(js, &got) != nil || json.Unmarshal(p.Doc, &want) != nil || !jsonEqual(got, want) {
+		t.Fatalf("settings: %s (%v)", js, err)
+	}
+	if _, err := open(sgB64(t, p.Blob), kdfDerive(master, "PARTNERS", 0), "blob/partner", all.Share.Member.UserID); err == nil {
+		t.Fatal("settings opened for another account")
+	}
+	m := all.Share.Member
+	payload := sgB64(t, p.Roster.Payload)
+	r, role, err := checkShareRoster(payload, sgB64(t, p.Roster.Sig), sgB64(t, all.Sign.SigPubkey), p.ShareID, all.Share.OwnerID, 1, 0,
+		m.UserID, sgHex(t, m.FP), sgB64(t, p.Grant), sgB64(t, p.Name.Blob))
+	if err != nil || r.Kind != kindPartner || role != roleView || len(r.Links) != 0 {
+		t.Fatalf("partner roster: %+v %d %v", r, role, err)
+	}
+	// a partner roster whose member may add isn't one (the role byte is the last byte before the empty link list)
+	bad := append([]byte(nil), payload...)
+	bad[len(bad)-3] = roleAdd
+	if _, err := parseShareRoster(bad); err == nil {
+		t.Fatal("partner roster with an adding member accepted")
+	}
+	bad[len(bad)-3] = roleView
+	if _, err := parseShareRoster(bad); err != nil {
+		t.Fatalf("the same roster back: %v", err)
+	}
+}
+
+func jsonEqual(a, b any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
 }

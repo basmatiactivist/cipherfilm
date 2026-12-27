@@ -26,6 +26,7 @@ export const CTX = {
   linkLookup: "LINKLOOK", // link secret, id 1: the link's lookup value
   linkKey: "LINKKEY1", // link secret, id 1: the link key's base
   linkAuth: "LINKAUTH", // link key, id 1: the link's access proof
+  partner: "PARTNERS", // master key, id 0: what the partner share holds (docs/SHARING.md section 18)
   // connecting a phone (docs/CRYPTO.md section 5, crypto/pair.ts): from the QR code's secret, id 1 each
   pairJoin: "PAIRJOIN", // the phone's request (its key and name)
   pairCode: "PAIRCODE", // the confirmation code both screens show

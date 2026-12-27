@@ -148,6 +148,21 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
     password: { ...linkOut(f2, link2, kl2, wrapped2, 0x0a), password, kdf, pw: hex(pw) },
   };
   const contacts = { user_id: ownerId, doc: contactsDoc, blob: b(ct.encryptContacts(s, contactsDoc, master, ownerId, nonce(0x0b))) };
+  // partner sharing (section 18): the owner's settings document and a roster of kind partner (view only, no links)
+  const pt = await import("./partner");
+  const partnerId = "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
+  const partnerDoc = { v: 2, s: partnerId, since: 1735689600000, people: ["0011223344556677", "8899aabbccddeeff"], places: false };
+  const partnerName = sh.encryptShareName(s, "Library", shareKey, partnerId, 1, nonce(0x0d));
+  const partnerGrant = sh.sealGrant(s, shareKey, memberKem, partnerId, member.user_id, 1, { encSeed: seq(0x13, 64), nonce: nonce(0x0e) });
+  const partnerRoster = sh.encodeRoster({
+    shareId: partnerId, ownerId, kind: "partner", seq: 2, epoch: 1, nameHash: sh.hash32(s, partnerName),
+    members: [{ userId: member.user_id, fp: fingerprint(s, memberKeys.pk), grantHash: sh.hash32(s, partnerGrant), role: sh.ROLE.view }], links: [],
+  });
+  const partner = {
+    user_id: ownerId, doc: partnerDoc, blob: b(pt.encryptPartnerSettings(s, partnerDoc, master, ownerId, nonce(0x0c))),
+    share_id: partnerId, name: { name: "Library", blob: b(partnerName) }, grant: b(partnerGrant),
+    roster: { payload: b(partnerRoster), sig: b(sign(s, keys, SIGN_LABEL.roster, partnerRoster)), seq: 2 },
+  };
 
   const out = {
     comment: "Sharing vectors (docs/SHARING.md section 13.2), written by web/src/crypto/vectors.gen.test.ts with libsodium " + s.sodium_version_string() + ". The ML-DSA half of each signature is randomised (hedged): checkers verify it, they don't compare it. Everything else is fixed (keys, nonces, the X-Wing encapsulation seed) and byte-exact. The owner is sign.identity (master key sign.master_key).",
@@ -163,7 +178,7 @@ test.skipIf(!process.env.WRITE_SHARING_VECTORS)("write sharing vectors", async (
       pair: { fp_a: hex(fpA), fp_b: hex(fpB), user_a: identity.user_id, user_b: "00112233445566778899aabbccddeeff", number: safetyNumber(s, fpA, fpB),
         qr: verifyCode(s, { userId: identity.user_id, fp: fpA }, { userId: "00112233445566778899aabbccddeeff", fp: fpB }) },
     },
-    share, link, contacts,
+    share, link, contacts, partner,
   };
   writeFileSync(process.env.WRITE_SHARING_VECTORS!, JSON.stringify(out, null, 2) + "\n");
   expect(keys.pk.length).toBe(1345);

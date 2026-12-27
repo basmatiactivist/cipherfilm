@@ -222,7 +222,7 @@ describe("roster", () => {
     expect(() => decodeRoster(new Uint8Array([...bytes, 0]))).toThrow();
     expect(() => decodeRoster(bytes.subarray(0, bytes.length - 1))).toThrow();
     const at = (i: number, val: number) => { const b = bytes.slice(); b[i] = val; return b; };
-    expect(() => decodeRoster(at(32, 3))).toThrow(); // kind
+    expect(() => decodeRoster(at(32, 4))).toThrow(); // kind
     expect(() => decodeRoster(at(32, 0))).toThrow();
     const roleAt = 16 + 16 + 1 + 8 + 4 + 32 + 2 + 80;
     expect(() => decodeRoster(at(roleAt, 0))).toThrow();

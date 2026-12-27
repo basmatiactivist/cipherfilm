@@ -6,6 +6,7 @@ export const deSecurity: Record<string, string> = {
   "Too many wrong passwords. Try again in {n} minute.": "Zu viele falsche Passwörter. Versuchen Sie es in {n} Minute noch einmal.",
   "Too many wrong passwords. Try again in {n} minutes.": "Zu viele falsche Passwörter. Versuchen Sie es in {n} Minuten noch einmal.",
   // sign-in
+  "This phone didn't have enough free memory to check the password. Close other apps and try again.": "Diesem Handy fehlte freier Arbeitsspeicher, um das Passwort zu prüfen. Schließen Sie andere Apps und versuchen Sie es noch einmal.",
   "This sign-in expired. Enter your password again.": "Diese Anmeldung ist abgelaufen. Geben Sie Ihr Passwort noch einmal ein.",
   "That code isn't right. Try again.": "Dieser Code stimmt nicht. Versuchen Sie es noch einmal.",
   "That code isn't right.": "Dieser Code stimmt nicht.",

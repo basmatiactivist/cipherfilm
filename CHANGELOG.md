@@ -51,6 +51,10 @@ version into the GitHub release notes, so a release cannot be published without 
   server as the way back in ([docs/SSO.md](docs/SSO.md)).
 
 ### Changed
+- Stronger password protection: new passwords, password changes, recoveries and new share link passwords now use
+  Argon2id with 128 MiB (was 64 MiB), and existing accounts are raised to it at their next sign-in with the password.
+  Signing in takes a little longer on a phone. A device short of memory says so plainly and signs in
+  without the raise (docs/CRYPTO.md §2).
 - Android: simpler and the same everywhere. Add to album also adds to shared albums (asked first: Cancel leaves
   everything as it was), Share is a copy or a link in the viewer and the selection, an owner's shared album has one
   screen, and its Share goes straight to inviting or making a link. One Passkeys page in Account (each passkey for
@@ -78,6 +82,10 @@ version into the GitHub release notes, so a release cannot be published without 
   sideways on phones; the selection bar stays one row on tablets, with readable album buttons on phones; long dialogs
   keep their title in view; Report a problem and Custom reviews open as sheets on phones; the server facts stack on
   phones; "Show on the map" lines up with the details; a long file name no longer wraps in the editor's title.
+
+### Security
+- Cipherfilm's post-quantum encryption (X-Wing) is now checked against the official test vectors of the
+  X-Wing specification (draft-connolly-cfrg-xwing-kem-11) on the web, Android and the command-line tools; it matches.
 
 ## [2.17.0] - 2026-12-27
 

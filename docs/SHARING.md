@@ -633,7 +633,7 @@ lookup     = KDF(f, "LINKLOOK", 1)                                     server st
 base       = KDF(f, "LINKKEY1", 1)
 K_L        = base                                                      without a password
 K_L        = crypto_generichash(32, "cipherfilm link password v1" ‖ pw, key = base)    with a password, where
-pw         = crypto_pwhash(32, NFC(password), salt(16), ops = 3, mem = 64 MiB, ARGON2ID13)
+pw         = crypto_pwhash(32, NFC(password), salt(16), ops = 3, mem = 128 MiB, ARGON2ID13)   64 MiB before 2.18; a link keeps its own
 access     = KDF(K_L, "LINKAUTH", 1)                                   server stores SHA-256(access)
 wrapped    = wrap(K_S, K_L, "wrap/link/key", link_id ‖ ":" ‖ epoch)    73 B, the only key the server gives out
 owner copy = wrap(f ‖ K_L, masterKey, "wrap/link/own", link_id)        105 B with a password

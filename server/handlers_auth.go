@@ -176,7 +176,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 
 // fakeParams are deterministic per e-mail so unknown accounts look like real ones.
 func (a *App) fakeParams(email string) kdfParams {
-	return kdfParams{Alg: "argon2id13", V: 1, Ops: 3, Mem: 64 << 20, Salt: b64.EncodeToString(hmacSum(a.secret, "fakesalt|"+email)[:16])}
+	return kdfParams{Alg: "argon2id13", V: 1, Ops: defaultOps, Mem: defaultMem, Salt: b64.EncodeToString(hmacSum(a.secret, "fakesalt|"+email)[:16])}
 }
 
 // paramsPerSource: answers of /api/auth/params per source per 15 minutes (a browser it knows for the account isn't

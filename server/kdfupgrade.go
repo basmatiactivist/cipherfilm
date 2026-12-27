@@ -38,9 +38,10 @@ import (
 const (
 	raiseTTL = 5 * time.Minute
 	raiseMax = 10000 // open raises on the server at once
-	// the settings new accounts get (web/src/crypto/kdf.ts DEFAULT_KDF): a raise goes to these and no further, so it
-	// can't be used to set settings so costly that a phone with little memory can no longer sign in
-	defaultOps, defaultMem = 3, 64 << 20
+	// the settings new accounts get (web/src/crypto/kdf.ts DEFAULT_KDF; 128 MiB since 2.18, 64 MiB before): a raise
+	// goes to these and no further, so it can't be used to set settings so costly that a phone with little memory can
+	// no longer sign in. Unknown addresses are answered with them too (fakeParams).
+	defaultOps, defaultMem = 3, 128 << 20
 )
 
 // kdfRaise is a raise the sign-in authorised: the account's proof hash and settings it was checked against, the new

@@ -13,7 +13,7 @@ func TestParamsOfRealAndUnknownLookAlike(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin("admin@x.org")
 	e.app.db.Exec(`UPDATE users SET kdf=? WHERE email='admin@x.org'`,
-		`{ "salt": "AAAAAAAAAAAAAAAAAAAAAA", "mem": 67108864, "ops": 3, "v": 1, "alg": "argon2id13" }`)
+		`{ "salt": "AAAAAAAAAAAAAAAAAAAAAA", "mem": 134217728, "ops": 3, "v": 1, "alg": "argon2id13" }`)
 	c := e.client()
 	_, known := c.getRaw("/api/auth/params?email=admin@x.org")
 	_, unknown := c.getRaw("/api/auth/params?email=nobody@x.org")

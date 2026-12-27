@@ -1,6 +1,6 @@
 import type { Sodium } from "./sodium";
 import { b64, unb64 } from "./sodium";
-import { CTX, DEFAULT_KDF, KdfParams, newKdfParams, subkey } from "./kdf";
+import { CTX, DEFAULT_KDF, isKdfMemoryError, KdfParams, newKdfParams, subkey } from "./kdf";
 import { deriveAsync } from "./kdf-async";
 import { LABEL, open, seal } from "./wrap";
 import { keyToWords, wordsToKey } from "./recovery";
@@ -93,10 +93,23 @@ export function raisedKdf(s: Sodium, k: KdfParams): KdfParams | null {
  *  and the key that wraps the master key under them (kek, zeroed by the caller). */
 export interface Raise { body: { new_kdf: KdfParams; new_auth: string }; kek: Uint8Array }
 
-/** The sign-in's proof and, for an account below the default, its raise (derived side by side where it can). */
+/** The sign-in's proof and, for an account below the default, its raise (derived side by side where it can). The
+ *  raise never fails a sign-in: a device that can't run the stronger settings (out of memory) or both at once signs
+ *  in without it, with the account's own settings alone, and tries again the next time. */
 export async function loginProofs(s: Sodium, password: string, kdf: KdfParams): Promise<{ auth: string; kek: Uint8Array; raise: Raise | null }> {
   const up = raisedKdf(s, kdf);
-  const [cur, next] = await Promise.all([deriveAsync(password, kdf), up ? deriveAsync(password, up) : null]);
+  const [first, second] = await Promise.allSettled([deriveAsync(password, kdf), up ? deriveAsync(password, up) : Promise.resolve(null)]);
+  let cur: { authKey: Uint8Array; kek: Uint8Array };
+  let next: { authKey: Uint8Array; kek: Uint8Array } | null = null;
+  if (first.status === "fulfilled") {
+    cur = first.value;
+    if (second.status === "fulfilled") next = second.value;
+  } else {
+    if (second.status === "fulfilled" && second.value) { s.memzero(second.value.authKey); s.memzero(second.value.kek); }
+    // perhaps short of memory for both at once: the account's own settings alone, without the raise
+    if (!up || !isKdfMemoryError(first.reason)) throw first.reason;
+    cur = await deriveAsync(password, kdf);
+  }
   const auth = b64(s, cur.authKey);
   s.memzero(cur.authKey);
   if (!next || !up) return { auth, kek: cur.kek, raise: null };

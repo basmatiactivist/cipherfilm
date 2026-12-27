@@ -44,8 +44,38 @@ export interface KdfParams {
   salt: string;
 }
 
-/** Defaults: ~1-2 s on a mid-range phone, to be tuned on devices. Server enforces a floor. */
-export const DEFAULT_KDF = { ops: 3, mem: 64 * 1024 * 1024 } as const;
+/** Defaults for every new password (sign-up, password change, recovery, share links) and for the raise at sign-in
+ *  (server/kdfupgrade.go defaultOps/defaultMem, which must match): 128 MiB since 2.18 (64 MiB before), about 0.2 s on
+ *  a fast desktop and an estimated 1-2 s on a mid-range phone (docs/CRYPTO.md section 2). */
+export const DEFAULT_KDF = { ops: 3, mem: 128 * 1024 * 1024 } as const;
+
+/** What a person is told when Argon2 fails with settings in range: in practice, the device couldn't allocate its
+ *  memory (a browser tab or phone short of it). Android shows its own translation (mobile/src/crypto/kdf-async.ts). */
+export const KDF_MEMORY_TEXT = "This device didn't have enough free memory to check the password. Close other apps or tabs and try again.";
+
+/** Argon2 failed although its settings were in range (see KDF_MEMORY_TEXT). */
+export class KdfMemoryError extends Error {
+  constructor() {
+    super(KDF_MEMORY_TEXT);
+    this.name = "KdfMemoryError";
+  }
+}
+
+/** Also for an error from another copy of this module (a test's, a worker's). */
+export const isKdfMemoryError = (e: unknown): boolean => e instanceof Error && e.name === "KdfMemoryError";
+
+/** crypto_pwhash (Argon2id), its failure turned into a KdfMemoryError: libsodium fails only on settings outside its
+ *  own limits, which the callers' range checks keep out, or when it can't allocate the memory. */
+function argon2id(s: Sodium, password: string, salt: Uint8Array, ops: number, mem: number): Uint8Array {
+  let out: Uint8Array;
+  try {
+    out = s.crypto_pwhash(32, password, salt, ops, mem, s.crypto_pwhash_ALG_ARGON2ID13);
+  } catch {
+    throw new KdfMemoryError();
+  }
+  if (!out || out.length !== 32) throw new KdfMemoryError();
+  return out;
+}
 
 /** crypto_pwhash_SALTBYTES; the standard libsodium build on the main thread has no crypto_pwhash constants. */
 const SALT_BYTES = 16;
@@ -63,7 +93,7 @@ export function subkey(s: Sodium, key: Uint8Array, ctx: string, id: number): Uin
  *  build. The parameters are checked against the sign-in range, so a server can't make a device run a huge one. */
 export function pwhash32(s: Sodium, password: string, salt: Uint8Array, ops: number, mem: number): Uint8Array {
   if (salt.length !== SALT_BYTES || !kdfInRange(ops, mem)) throw new Error("unsupported kdf params");
-  return s.crypto_pwhash(32, password, salt, ops, mem, s.crypto_pwhash_ALG_ARGON2ID13);
+  return argon2id(s, password, salt, ops, mem);
 }
 
 /** The range the server accepts for password hashing (server/keys.go minOps..maxMem). */
@@ -73,7 +103,9 @@ export const kdfInRange = (ops: number, mem: number): boolean =>
 /** password -> Argon2id(32 B) -> authKey + KEK (two independent subkeys). Needs the sumo build (getSumo). */
 export function deriveFromPassword(s: Sodium, password: string, p: KdfParams): { authKey: Uint8Array; kek: Uint8Array } {
   if (p.alg !== "argon2id13" || p.v !== 1) throw new Error("unsupported kdf params");
-  const root = s.crypto_pwhash(32, password.normalize("NFKC"), unb64(s, p.salt), p.ops, p.mem, s.crypto_pwhash_ALG_ARGON2ID13);
+  const salt = unb64(s, p.salt);
+  if (salt.length !== SALT_BYTES || !Number.isInteger(p.ops) || !Number.isInteger(p.mem)) throw new Error("unsupported kdf params");
+  const root = argon2id(s, password.normalize("NFKC"), salt, p.ops, p.mem);
   const authKey = subkey(s, root, CTX.auth, 1);
   const kek = subkey(s, root, CTX.kek, 2);
   s.memzero(root);

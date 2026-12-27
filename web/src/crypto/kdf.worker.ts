@@ -1,5 +1,5 @@
 import { getSumo } from "./sodium-sumo";
-import { deriveFromPassword, KdfParams, pwhash32 } from "./kdf";
+import { deriveFromPassword, KdfMemoryError, KdfParams, pwhash32 } from "./kdf";
 
 type Req = { password: string; params: KdfParams } | { password: string; raw: { salt: Uint8Array; ops: number; mem: number } };
 
@@ -19,6 +19,7 @@ self.onmessage = async (e: MessageEvent<Req>) => {
     const { authKey, kek } = deriveFromPassword(s, e.data.password, e.data.params);
     (self as any).postMessage({ ok: true, authKey, kek }, [authKey.buffer, kek.buffer]);
   } catch (err) {
-    (self as any).postMessage({ ok: false, error: String(err) });
+    // only whether Argon2 ran out of memory goes back (kdf-async.ts says so to the person), nothing of the password
+    (self as any).postMessage({ ok: false, memory: err instanceof KdfMemoryError });
   }
 };

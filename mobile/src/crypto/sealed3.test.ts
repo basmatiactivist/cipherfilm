@@ -47,6 +47,7 @@ import { openIndexEntry, sealIndexEntryV3 } from "@crypto/search";
 import { sealIndexEntry, sealItemKey } from "@crypto/v2fixture";
 import shim from "./libsodium";
 import v from "../../../tools/decrypt/testdata/xwing.json";
+import official from "../../../tools/decrypt/testdata/xwing-official.json";
 import { backgroundSealTo, kemToPin, pinnableKem, pinnedKem, sealIndexEntryTo, sealItemKeyTo, serverHasKem } from "./sealed3";
 
 // the shared readers (@crypto/item, @crypto/search) under the names the phone's code reads them with
@@ -147,6 +148,29 @@ describe("sealing", () => {
     const n = shim as unknown as Sodium;
     expect(() => n.crypto_kem_xwing_enc(new Uint8Array(32))).toThrow();
     expect(() => n.crypto_kem_xwing_dec(new Uint8Array(1119), new Uint8Array(32))).toThrow();
+  });
+
+  it("the official X-Wing vectors (draft-connolly-cfrg-xwing-kem-11) through the stand-in: seed → pk/sk, eseed → ct/ss, ct → ss", () => {
+    const n = shim as unknown as Sodium;
+    expect(official.length).toBe(3);
+    for (const o of official) {
+      const kp = n.crypto_kem_xwing_seed_keypair(hex(o.seed));
+      expect(sodium.to_hex(kp.publicKey)).toBe(o.pk);
+      expect(sodium.to_hex(kp.privateKey)).toBe(o.sk);
+      const e = n.crypto_kem_xwing_enc_deterministic(kp.publicKey, hex(o.eseed));
+      expect(sodium.to_hex(e.ciphertext)).toBe(o.ct);
+      expect(sodium.to_hex(e.sharedSecret)).toBe(o.ss);
+      expect(sodium.to_hex(n.crypto_kem_xwing_dec(hex(o.ct), kp.privateKey))).toBe(o.ss);
+    }
+  });
+
+  it("the stand-in refuses an all-zero X25519 shared secret", () => {
+    const n = shim as unknown as Sodium;
+    for (const lo of [0, 1]) { // X25519 low-order points
+      const ct = hex(official[0].ct);
+      ct.fill(0, 1088); ct[1088] = lo;
+      expect(() => n.crypto_kem_xwing_dec(ct, hex(official[0].sk))).toThrow();
+    }
   });
 
   it("without the master key: only version 3, to the X-Wing key; what an earlier version sealed with version 2 still opens", () => {

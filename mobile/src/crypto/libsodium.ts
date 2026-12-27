@@ -107,7 +107,7 @@ const sodium = {
     try {
       return N.crypto_kem_xwing_dec(ct, sk);
     } catch {
-      throw new Error("invalid ciphertext"); // a wrong-sized ciphertext or key; libsodium's X-Wing never fails otherwise
+      throw new Error("invalid ciphertext"); // a wrong-sized ciphertext or key, or an all-zero X25519 shared secret
     }
   },
 

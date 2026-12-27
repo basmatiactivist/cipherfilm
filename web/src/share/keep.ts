@@ -6,6 +6,7 @@
 import type { Item } from "../items";
 import type { ItemMeta } from "../media";
 import { previewName } from "../downloads";
+import { motionRef } from "../motion/link";
 
 /** The copy's metadata from what the upload read in the file and the share's copy of the details. `original`: the
  *  saved file is the original (not the preview). The date is the shared one; the place only where the share has one
@@ -27,7 +28,17 @@ export function keepMeta(read: ItemMeta, shared: Partial<ItemMeta> | undefined, 
   delete m.archived;
   delete m.locked;
   delete m.mv;
+  // the links of a motion photo are the upload's to write, to the copy's own ids (never the shared ones)
+  delete m.motion;
+  delete m.motion_of;
   return m;
+}
+
+/** The shared photo's linked video to copy with it: only with the photo's original (a preview has no moving part), and
+ *  only a readable video whose original the share gives out. */
+export function keptPart(it: Item, part: Item | undefined): Item | undefined {
+  if (!part || it.noOriginal || it.kind !== "image" || part.kind !== "video" || part.noOriginal || part.broken || !part.itemKey || !part.meta) return undefined;
+  return part;
 }
 
 /** A shared item whose copy this account may make: someone else's, readable. */
@@ -49,9 +60,21 @@ export async function saveToLibrary(it: Item): Promise<string> {
     type = it.meta.mime || "application/octet-stream";
   }
   const file = new File([blob], name, { type, lastModified: it.meta.lastModified || it.meta.capture_ts || Date.now() });
-  const { uploadFile } = await import("../items");
+  const { uploadFile, fetchOriginal, motionPart } = await import("../items");
   const original = !it.noOriginal;
-  const id = await uploadFile(file, () => {}, undefined, { meta: (m) => keepMeta(m, it.meta, original) });
+  // a motion photo's video (docs/MOTION.md), as the share links it: copied too and linked to the new photo; never
+  // taken out of the file again (where the share left the video out, the copy stays a still)
+  const part = keptPart(it, motionPart(it));
+  let pair: File | undefined;
+  if (part) {
+    try {
+      pair = new File([await fetchOriginal(part)], part.meta!.name || "motion.mp4", { type: part.meta!.mime || "video/mp4", lastModified: part.meta!.lastModified || Date.now() });
+    } catch { pair = undefined; } // the photo is saved anyway, as a still
+  }
+  const id = await uploadFile(file, () => {}, undefined, {
+    meta: (m) => keepMeta(m, it.meta, original), noMotion: true,
+    ...(pair && part ? { pair, pairMeta: (m: ItemMeta) => keepMeta(m, part.meta, true), pairFrom: motionRef(it.meta)?.from ?? "pair" } : {}),
+  });
   noteSaved(it);
   return id;
 }

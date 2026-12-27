@@ -9,7 +9,9 @@
 import { Directory, File } from "expo-file-system";
 import type { Item, ItemMeta } from "./library";
 import { decryptTo, OUT, previewTo, sweepLater } from "./outbox";
-import { uploadShared } from "./upload";
+import { uploadShared, type Shared } from "./upload";
+import { motionPart } from "./motionParts";
+import { motionRef } from "@motion/link";
 import { t, tn } from "./i18n";
 
 /** What is offered: a readable photo of someone else's, in a share. */
@@ -26,6 +28,8 @@ export const keptAlready = (it: Item) => kept.has(keyOf(it));
 export function keptMeta(shared: ItemMeta, fromFile: ItemMeta, original: boolean): ItemMeta {
   const out: ItemMeta = { ...fromFile };
   delete out.gps; delete out.gps_read; delete out.edit; delete out.orig; delete out.archived; delete out.locked; delete out.mv;
+  // a motion photo's links are the upload's to write, to the copy's own ids (never the shared ones)
+  delete out.motion; delete out.motion_of;
   if (original) {
     if (shared.name) out.name = shared.name;
     if (shared.mime) out.mime = shared.mime;
@@ -41,6 +45,13 @@ export function keptMeta(shared: ItemMeta, fromFile: ItemMeta, original: boolean
   // so it then counts as one that may hold a place)
   else if (fromFile.gps_read && !fromFile.gps) out.gps_read = true;
   return out;
+}
+
+/** The shared photo's linked video (docs/MOTION.md) to copy with it: only with the photo's original (a preview has no
+ *  moving part), and only a readable video whose original the share gives out. */
+export function keptPart(it: Item, part: Item | undefined): Item | undefined {
+  if (!part || !it.share?.orig || it.kind !== "image" || part.kind !== "video" || !part.share?.orig || part.broken || !part.itemKey || !part.meta) return undefined;
+  return part;
 }
 
 const MAX_ALL = 500;
@@ -62,11 +73,21 @@ export async function keepShared(items: Item[], onProgress?: (done: number, tota
       if (original) f = await decryptTo(dir, it, used, () => {});
       else if (it.has_preview || it.has_thumb) f = await previewTo(dir, it, used, () => {});
       else continue; // no original given out and nothing to show: nothing to save
+      // the share's linked video goes along, linked to the copy; the file is never searched for one again (where the
+      // share left the video out, the copy stays a still)
+      const part = keptPart(it, motionPart(it));
+      let pf: File | undefined;
+      if (part) { try { pf = await decryptTo(dir, part, used, () => {}); } catch { pf = undefined; } }
+      const pair: Shared | undefined = pf && part ? { uri: pf.uri, name: pf.name, size: pf.size ?? 0, mime: part.meta!.mime || "video/mp4", deletable: false } : undefined;
       try {
         await uploadShared({ uri: f.uri, name: f.name, size: f.size ?? 0, mime: original ? it.meta!.mime || "application/octet-stream" : "image/jpeg", deletable: false },
-          () => {}, signal, { meta: (m) => keptMeta(it.meta!, m, original) });
+          () => {}, signal, {
+            meta: (m) => keptMeta(it.meta!, m, original), noMotion: true,
+            ...(pair && part ? { pair, pairMeta: (m: ItemMeta) => keptMeta(part.meta!, m, true), pairFrom: motionRef(it.meta)?.from ?? "pair" } : {}),
+          });
       } finally {
         try { f.delete(); } catch { /* the outbox is emptied anyway */ }
+        try { pf?.delete(); } catch { /* the same */ }
       }
       kept.add(keyOf(it));
       saved++;

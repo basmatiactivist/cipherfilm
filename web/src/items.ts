@@ -410,16 +410,23 @@ export interface UploadLink {
   pair?: File;
   /** set by the upload: the paired MOV went up with the photo (else it is left for an upload of its own) */
   pairDone?: boolean;
+  /** for `pair`: its metadata changed before it is sealed (a copy saved from a share, share/keep.ts), and what the
+   *  photo's `motion` says it is ("pair" unless given: a motion photo's cut-out video is "file") */
+  pairMeta?: (m: ItemMeta) => ItemMeta;
+  pairFrom?: "file" | "pair";
+  /** don't look for a motion photo's video in the file (a copy whose share left the video out) */
+  noMotion?: boolean;
 }
 
 /** Looks for an Android motion photo's video in the file and uploads it as its own item, linked to the photo `id`;
  *  a Live Photo's MOV (`pair`) goes up the same way. Returns the photo's `motion` field, or undefined. */
 async function uploadMotion(f: File, id: string, link: UploadLink | undefined, stop?: { cancelled: boolean }): Promise<ItemMeta["motion"]> {
   if (link?.pair) {
-    const vid = await uploadFile(link.pair, () => {}, stop, { motionOf: id });
+    const vid = await uploadFile(link.pair, () => {}, stop, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
     link.pairDone = true;
-    return { id: vid, from: "pair" };
+    return { id: vid, from: link.pairFrom ?? "pair" };
   }
+  if (link?.noMotion) return undefined;
   const found = await findMotion(f.size, async (o, n) => new Uint8Array(await f.slice(o, o + n).arrayBuffer()));
   if (!found) return undefined;
   const video = new File([f.slice(found.offset, found.offset + found.length)], motionName(f.name), { type: "video/mp4", lastModified: f.lastModified });

@@ -46,6 +46,10 @@ export interface UploadLink {
   motionId?: string;
   /** set by the upload: the paired MOV went up with the photo (else it is left for an upload of its own) */
   pairDone?: boolean;
+  /** for `pair`: its metadata changed before it is sealed (a copy saved from a share, keepShared.ts), and what the
+   *  photo's `motion` says it is ("pair" unless given: a motion photo's cut-out video is "file") */
+  pairMeta?: (m: ItemMeta) => ItemMeta;
+  pairFrom?: "file" | "pair";
 }
 
 /** Photos that may be an Android motion photo (a JPEG or HEIC with a video at its end). */
@@ -149,10 +153,10 @@ export async function uploadShared(f: Shared, onProgress: (done: number, total: 
  *  Returns the photo's `motion` field, or undefined. */
 async function uploadMotion(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id: string) => Uint8Array, mine: () => void, id: string, meta: ItemMeta, link: UploadLink, to?: Remote): Promise<ItemMeta["motion"]> {
   if (link.pair) {
-    const vid = await uploadFile(link.pair, s, wrap, mine, () => {}, to, { motionOf: id });
+    const vid = await uploadFile(link.pair, s, wrap, mine, () => {}, to, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
     link.pairDone = true;
     link.motionId = vid;
-    return { id: vid, from: "pair" };
+    return { id: vid, from: link.pairFrom ?? "pair" };
   }
   if (link.noMotion || f.range || !mayMove(f)) return undefined;
   const found = await findMotion(f.size, (o, n) => bounded(N.readRange(f.uri, o, n), READ_MS));

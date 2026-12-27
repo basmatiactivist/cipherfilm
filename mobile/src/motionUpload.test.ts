@@ -129,3 +129,21 @@ describe("a Live Photo", () => {
     expect(own.map((o) => o[1])).toEqual([v.id, p.id]);
   });
 });
+
+describe("a copy saved from a share (keepShared.ts)", () => {
+  it("the share's video goes up with the photo, linked anew with the given kind and details; the file isn't searched", async () => {
+    const video = mp4(900);
+    const bytes = motionPhoto(video);
+    phone.set("content://k/1", bytes);
+    const cut = mp4(300);
+    phone.set("content://k/2", cut);
+    const link = { noMotion: true, pair: { uri: "content://k/2", name: "PXL_9.MP.mp4", size: cut.length, mime: "video/mp4", deletable: false }, pairFrom: "file" as const,
+      pairMeta: (m: any) => ({ ...m, capture_ts: 4242 }) };
+    const id = await uploadShared({ uri: "content://k/1", name: "PXL_9.MP.jpg", size: bytes.length, mime: "image/jpeg", deletable: false }, () => {}, { cancelled: false }, link);
+    const all = await finalized();
+    expect(all).toHaveLength(2); // the share's video only, nothing cut out of the file
+    const [v, p] = all;
+    expect(v.meta).toMatchObject({ name: "PXL_9.MP.mp4", size: cut.length, capture_ts: 4242, motion_of: id });
+    expect(p.meta.motion).toEqual({ id: v.id, from: "file" });
+  });
+});

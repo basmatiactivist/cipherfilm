@@ -78,6 +78,28 @@ describe("upload", () => {
   });
 });
 
+describe("upload of a copy saved from a share (share/keep.ts)", () => {
+  it("the share's linked video goes up with the photo, linked anew, and the file isn't searched again", async () => {
+    const { uploadFile } = await import("../items");
+    const file = new File([motionPhoto(mp4(700)) as BlobPart], "PXL_2.MP.jpg", { type: "image/jpeg" });
+    const pair = new File([mp4(300) as BlobPart], "PXL_2.MP.mp4", { type: "video/mp4" });
+    const id = await uploadFile(file, () => {}, undefined, { noMotion: true, pair, pairFrom: "file", pairMeta: (m) => ({ ...m, capture_ts: 4242 }) });
+    const all = finalized();
+    expect(all).toHaveLength(2); // the share's video only, nothing cut out of the file
+    const [v, p] = all;
+    expect(v.meta).toMatchObject({ name: "PXL_2.MP.mp4", size: pair.size, capture_ts: 4242, motion_of: id });
+    expect(p.meta.motion).toEqual({ id: v.id, from: "file" });
+  });
+
+  it("without the share's video the copy stays a still", async () => {
+    const { uploadFile } = await import("../items");
+    await uploadFile(new File([motionPhoto(mp4(700)) as BlobPart], "PXL_3.MP.jpg", { type: "image/jpeg" }), () => {}, undefined, { noMotion: true });
+    const all = finalized();
+    expect(all).toHaveLength(1);
+    expect(all[0].meta.motion).toBeUndefined();
+  });
+});
+
 describe("the library", () => {
   const P = "a".repeat(32), V = "b".repeat(32), W = "c".repeat(32);
   const record = (id: string, meta: object) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepable, keepMeta } from "./keep";
+import { keepable, keepMeta, keptPart } from "./keep";
 
 // "Save to my library" (docs/SHARING.md §19): the copy's details come from the share, never more than it shared.
 const read = { name: "a.jpg", mime: "image/jpeg", size: 10, lastModified: 5, capture_ts: 111, gps: { lat: 9, lon: 9 }, gps_read: true as const, make: "x" };
@@ -34,5 +34,17 @@ describe("saving a shared photo", () => {
     expect(keepable({ ...base, addedBy: "me" }, "me")).toBe(false);
     expect(keepable({ ...base, src: undefined, addedBy: "them" }, "me")).toBe(false);
     expect(keepable({ ...base, broken: true, addedBy: "them" }, "me")).toBe(false);
+  });
+
+  it("a motion photo's video is copied with its original only, and its links are written anew", () => {
+    const photo = { id: "p", kind: "image", created_at: 1, src: { key: "s" }, itemKey: new Uint8Array(32), meta: read } as never as Parameters<typeof keptPart>[0];
+    const video = { id: "v", kind: "video", created_at: 1, src: { key: "s" }, itemKey: new Uint8Array(32), meta: { ...read, name: "v.mp4", mime: "video/mp4" } } as never as Parameters<typeof keptPart>[0];
+    expect(keptPart(photo, video)).toBe(video);
+    expect(keptPart(photo, undefined)).toBeUndefined();
+    expect(keptPart({ ...photo, noOriginal: true }, video)).toBeUndefined(); // a preview doesn't move
+    expect(keptPart(photo, { ...video, noOriginal: true })).toBeUndefined();
+    expect(keptPart(photo, { ...video, broken: true })).toBeUndefined();
+    const m = keepMeta({ ...read, motion: { id: "1".repeat(32), from: "file" }, motion_of: "2".repeat(32) } as never, { capture_ts: 1 }, true) as unknown as Record<string, unknown>;
+    expect([m.motion, m.motion_of]).toEqual([undefined, undefined]);
   });
 });

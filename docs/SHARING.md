@@ -1707,7 +1707,9 @@ A member of any shared album or library can **Save to my library** one photo or 
 uploaded as a new item under the member's own keys (counts toward their storage, theirs to edit, share and delete).
 The copy takes the shared copy's capture date, its place only if the shared copy carries one (a place the file holds
 but wasn't shared is dropped and `gps_read` cleared, so sharing the copy on without places never gives out its
-original), its edit only with the original. Downloading originals (one, or a ZIP on the web) was already there and is
+original), its edit only with the original. A motion photo (docs/MOTION.md) saved with its original takes the video the share links with it (the Live
+Photo MOV or the separate video), copied the same way and linked to the new photo; the file is not searched for a video
+again, so where the share left the video out the copy is a still. Downloading originals (one, or a ZIP on the web) was already there and is
 unchanged. `cipherfilm export --shared` exports the albums and libraries shared with the account, read-only, into
 `Shared/<name>/` (docs/TOOLS.md). Decision 6 of §16 ("no keep a copy in v1") and 7 ("WP8 later") are superseded by
 this.

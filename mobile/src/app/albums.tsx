@@ -166,7 +166,7 @@ function Cover({ album, cover, count, size, share }: { album: Album; cover?: Ite
   const th = useAppTheme();
   const thumb = cover?.has_thumb && !cover.broken ? cover.id : undefined;
   return (
-    <Pressable onPress={() => router.push({ pathname: "/album/[id]", params: { id: album.id } })} accessibilityRole="button" accessibilityLabel={tn(count, "{name}, {n} item", "{name}, {n} items", { name: album.name })} style={{ width: size }}>
+    <Pressable onPress={() => router.push({ pathname: share ? "/shared/[id]" : "/album/[id]", params: { id: album.id } })} accessibilityRole="button" accessibilityLabel={tn(count, "{name}, {n} item", "{name}, {n} items", { name: album.name })} style={{ width: size }}>
       {({ pressed }) => (
         <>
           <View style={[st.cover, { width: size, height: size, backgroundColor: th.colors.surfaceVariant, opacity: pressed ? 0.85 : 1 }]}>

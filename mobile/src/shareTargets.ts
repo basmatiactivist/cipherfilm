@@ -16,3 +16,12 @@ export const unsharedAlbums = <A extends { id: string; name: string; broken?: bo
 /** Whether a shared album's photos (as loaded) hold this photo already: then the viewer has nothing to add. A photo
  *  added from one's library keeps its id in the shared album. */
 export const holdsAlready = (inside: { id: string }[] | null | undefined, id: string): boolean => !!inside?.some((i) => i.id === id);
+
+/** Where "Add to album" puts photos (the grid's and the viewer's, the same everywhere): an album not shared goes the
+ *  plain way; the owner's own shared album asks first (places, originals) and then takes them into the album and its
+ *  share together; an album shared with this account goes only into the share (it isn't one of this account's albums).
+ *  A frozen or view-only share takes nothing: the owner's album still does, the plain way. */
+export function albumAddPath(sh: Share | undefined): "album" | "both" | "share" {
+  if (!sh || sh.problem || !sh.canAdd) return "album";
+  return sh.state === "owner" ? "both" : "share";
+}

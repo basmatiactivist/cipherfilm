@@ -18,5 +18,6 @@ import { deCreate } from "./i18n/de.create";
 import { deComments } from "./i18n/de.comments";
 import { dePartner } from "./i18n/de.partner";
 import { deSso } from "./i18n/de.sso";
+import { deSimplify } from "./i18n/de.simplify";
 
-export const de: Record<string, string> = { ...deApp, ...deSearch, ...deBackup, ...deReport, ...deSecurity, ...deCleanup, ...deEdit, ...deAdmin, ...deMemories, ...deFolders, ...deFeedback, ...deSharing, ...deSafety, ...dePair, ...deCreate, ...deComments, ...dePartner, ...deSso };
+export const de: Record<string, string> = { ...deApp, ...deSearch, ...deBackup, ...deReport, ...deSecurity, ...deCleanup, ...deEdit, ...deAdmin, ...deMemories, ...deFolders, ...deFeedback, ...deSharing, ...deSafety, ...dePair, ...deCreate, ...deComments, ...dePartner, ...deSso, ...deSimplify };

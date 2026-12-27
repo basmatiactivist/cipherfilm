@@ -47,3 +47,17 @@ describe("Include places, remembered on this phone", () => {
     expect(m.includePlacesPref()).toBe(false);
   });
 });
+
+describe("the owner's album and its share stay one list", () => {
+  it("puts what goes into the owner's share into the album too, with what was already shared", async () => {
+    const m = await load(null);
+    const rows = [{ item: { id: "a" } }, { item: { id: "b" } }];
+    expect(m.albumIdsFor({ state: "owner", kind: "album" }, rows, ["c", "a"])).toEqual(["a", "b", "c"]);
+  });
+  it("never touches albums for a share someone else owns, nor a shared library", async () => {
+    const m = await load(null);
+    const rows = [{ item: { id: "a" } }];
+    expect(m.albumIdsFor({ state: "joined", kind: "album" }, rows)).toEqual([]);
+    expect(m.albumIdsFor({ state: "owner", kind: "partner" }, rows)).toEqual([]);
+  });
+});

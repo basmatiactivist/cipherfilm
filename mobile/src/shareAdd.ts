@@ -157,3 +157,21 @@ export async function addRows(sh: Share, picked: { item: Item; orig: 0 | 1 }[], 
   }
   return done;
 }
+
+/** The owner's album and its share are one list (docs/SHARING.md section 3.5): the ids that go into the album too when
+ *  `rows` go into the share, with `alsoShared` (picked, already in the share) joining it. None for another's album. */
+export function albumIdsFor(share: Pick<Share, "state" | "kind">, rows: { item: { id: string } }[], alsoShared: string[] = []): string[] {
+  if (share.state !== "owner" || share.kind !== "album") return [];
+  return [...new Set([...rows.map((r) => r.item.id), ...alsoShared])];
+}
+
+/** addRows, and for the owner's own album the same photos into the album (a video left out stays out of both). */
+export async function addRowsWithAlbum(share: Share, rows: { item: Item; orig: 0 | 1 }[], includePlaces: boolean, onProgress?: (done: number, total: number) => void, alsoShared: string[] = []): Promise<number> {
+  const n = await addRows(share, rows, includePlaces, onProgress);
+  const ids = albumIdsFor(share, rows, alsoShared);
+  if (ids.length) {
+    const { addToAlbum } = await import("./albums");
+    await addToAlbum(share.id, ids);
+  }
+  return n;
+}

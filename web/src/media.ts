@@ -1,6 +1,7 @@
 import { stripJpegMeta } from "./jpegmeta";
 import type { Edit, Orig } from "./edit/edit";
 import { fileVideoLocation } from "./places/videoLocation";
+import { captureDate, exifCapture, videoDate } from "./places/captureDate";
 
 export const THUMB_PX = 640; // sharp enough for a wide photo stretched across a row on a 2x screen
 export const PREVIEW_PX = 2048;
@@ -10,7 +11,8 @@ export interface ItemMeta {
   mime: string;
   size: number;
   lastModified: number;
-  /** Capture time in ms since epoch; falls back to the file's date. */
+  /** Capture time in ms since epoch: the file's own date, else when the device saved the file, else the upload
+   *  (places/captureDate.ts). */
   capture_ts: number;
   width?: number;
   height?: number;
@@ -44,27 +46,32 @@ export const kindOf = (f: Pick<File, "type" | "name">): "image" | "video" | "oth
 export const kindOfMeta = (m: Pick<ItemMeta, "mime" | "name">): "image" | "video" | "other" => kindOf({ type: m.mime, name: m.name });
 
 export async function readMeta(f: File, dims?: { width: number; height: number; duration?: number }): Promise<ItemMeta> {
-  const meta: ItemMeta = { name: f.name, mime: f.type || "application/octet-stream", size: f.size, lastModified: f.lastModified, capture_ts: f.lastModified, ...dims };
+  const meta: ItemMeta = { name: f.name, mime: f.type || "application/octet-stream", size: f.size, lastModified: f.lastModified, capture_ts: 0, ...dims };
+  let own: number | undefined; // the date in the file itself
   if (kindOf(f) === "image") {
     const { default: exifr } = await import("exifr/dist/full.esm.mjs"); // only uploads need it; outside the try, so a failed load isn't taken for a photo without EXIF
     try {
-      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "Make", "Model"] });
-      const d = x?.DateTimeOriginal ?? x?.CreateDate;
-      if (d instanceof Date && !isNaN(+d)) meta.capture_ts = +d;
+      // as written (no revived Dates): the offsets are applied here, the same way as on Android
+      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model"], reviveValues: false });
+      own = exifCapture(x);
       if (x?.Make) meta.make = String(x.Make);
       if (x?.Model) meta.model = String(x.Model);
       const g = await exifr.gps(f);
       if (g && Number.isFinite(g.latitude) && Number.isFinite(g.longitude)) meta.gps = { lat: g.latitude, lon: g.longitude };
     } catch {
-      /* no readable EXIF: file date stays */
+      /* no readable EXIF: the file's date stays */
     }
   }
   if (kindOf(f) === "video") {
+    const read = async (offset: number, length: number) => new Uint8Array(await f.slice(offset, offset + length).arrayBuffer());
+    own = await videoDate(f.size, read);
     const g = await fileVideoLocation(f);
     if (g) meta.gps = g;
     // read to the end: a video without gps then truly has no place in its file (shares go with the original)
     if (g !== undefined) meta.gps_read = true;
   }
+  // a dropped or picked file's lastModified is when it was saved on this device: the right "when" for one without a date
+  meta.capture_ts = captureDate(own, { modified: f.lastModified }, Date.now()).ts;
   return meta;
 }
 

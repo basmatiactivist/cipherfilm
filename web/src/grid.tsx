@@ -1,7 +1,7 @@
 import { Loading } from "./loader";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { memo } from "preact/compat";
-import type { Item } from "./items";
+import { motionPart, type Item } from "./items";
 import { cachedThumb, dropImage, thumbUrl, wantImage } from "./cache";
 import { editedSize, pictureKey } from "./edit/edit";
 import { Icon } from "./icons";
@@ -69,7 +69,7 @@ export function Tile(p: { item: Item; selectMode: boolean; selected: boolean; on
         e.dataTransfer.setDragImage(g, 12, 12);
         setTimeout(() => g.remove(), 0);
       }}
-      aria-label={(p.selectMode ? name : `Open ${name}`) + (it.broken || failed ? ": couldn't be verified" : !url && !it.has_thumb ? (it.kind === "video" ? ", video" : ", no preview") : "") + (it.favorite ? ", favorite" : "")} aria-pressed={p.selectMode ? p.selected : undefined}>
+      aria-label={(p.selectMode ? name : `Open ${name}`) + (it.broken || failed ? ": couldn't be verified" : !url && !it.has_thumb ? (it.kind === "video" ? ", video" : ", no preview") : "") + (it.kind === "image" && motionPart(it) ? ", motion photo" : "") + (it.favorite ? ", favorite" : "")} aria-pressed={p.selectMode ? p.selected : undefined}>
       {it.broken || failed ? (
         <span class="ph bad"><span>Couldn't be verified</span></span>
       ) : url ? (
@@ -82,6 +82,7 @@ export function Tile(p: { item: Item; selectMode: boolean; selected: boolean; on
       )}
       {it.kind === "video" && url && <span class="badge" aria-hidden="true"><Icon name="video" size={14} /></span>}
       {it.favorite && <span class="badge fav" aria-hidden="true"><Icon name="heart" size={14} filled /></span>}
+      {it.kind === "image" && url && motionPart(it) && <span class="badge live" aria-hidden="true"><Icon name="live" size={14} />Live</span>}
       {p.selectMode && <span class="check-dot" aria-hidden="true">{p.selected && <Icon name="check" size={16} />}</span>}
     </button>
   );

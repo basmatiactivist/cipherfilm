@@ -84,12 +84,16 @@ type itemOpt struct {
 	metaSize                *int64
 	extraMeta               map[string]any
 	sha                     string
+	id                      string // the item's id (default: a random one)
 }
 
 // add encrypts data as the web app would and stores it; created orders the items like the server's created_at.
 func (f *exportFake) add(name string, data []byte, capture time.Time, o itemOpt) *fakeExportItem {
 	f.t.Helper()
 	id := hex.EncodeToString(randBytes(16))
+	if o.id != "" {
+		id = o.id
+	}
 	ik := randBytes(32)
 	size := int64(len(data))
 	count := segmentCount(size)

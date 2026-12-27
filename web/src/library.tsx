@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Fragment, type ComponentChildren } from "preact";
 import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
-import { Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile } from "./items";
+import { Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile, type UploadLink } from "./items";
 import { archived, mainGrid, splitLocked, type Folder } from "./edit/folders";
 import { LIMITS, refusal, type CreateKind } from "./edit/create";
 import { LockedGate } from "./lockedgate";
@@ -10,6 +10,7 @@ import { clearPlayer } from "./player";
 import { ApiError } from "./api";
 import { mem } from "./state";
 import { uploadQueue } from "./upqueue";
+import { livePairs } from "./motion/web";
 import { parse, removeChip, localDay } from "./search/parse";
 import { chipLabel, textHits } from "./search/combined";
 import { buildFacts, buildHay, findIn } from "./search/find";
@@ -64,7 +65,10 @@ const Creator = lazy(() => import("./edit/creator").then((m) => m.Creator), () =
 const LinksDialog = lazy(() => import("./share/links").then((m) => m.LinksDialog), () => null);
 
 /** after: what happens once the file is in the library (an upload into a shared album adds it there; share/ui.tsx) */
-interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void> }
+interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void>;
+  /** a Live Photo (docs/MOTION.md): the photo's job uploads the MOV of the job `pair` with it; that job waits and is
+   *  marked done with it, or uploads on its own if that failed */
+  pair?: Job; pairedTo?: number }
 type View = { n: "timeline" } | { n: "favorites" } | { n: "archive" } | { n: "locked" } | { n: "albums" } | { n: "album"; id: string } | { n: "people" } | { n: "person"; key: string; cover?: string } | { n: "map" } | { n: "trash" } | { n: "trip"; key: string } | { n: "recap"; year: number } | { n: "shared"; id: string };
 type Page = View | { n: "account"; open?: string } | { n: "admin" } | { n: "duplicates" };
 
@@ -327,7 +331,20 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     try {
       // progress at most 4 times a second: each update renders the upload list
       let shown = 0;
-      const id = await uploadFile(j.file, (done, total) => { const now = Date.now(); if (now - shown >= 250 || done >= total) { shown = now; patch(j.key, { done, total }); } }, j.stop);
+      const pair = j.pair && !j.pair.stop.cancelled ? j.pair : undefined;
+      const link: UploadLink = { pair: pair?.file };
+      if (pair) patch(pair.key, { state: "working" });
+      let id: string;
+      try {
+        id = await uploadFile(j.file, (done, total) => { const now = Date.now(); if (now - shown >= 250 || done >= total) { shown = now; patch(j.key, { done, total }); } }, j.stop, link);
+      } catch (e) {
+        // the photo didn't go up: its MOV waits for it (Try again takes both), unless the photo was cancelled
+        if (pair) { patch(pair.key, { state: "queued" }); if (e instanceof Cancelled) pump([{ ...pair, pairedTo: undefined }]); }
+        throw e;
+      }
+      // the MOV went up with its photo, or goes up on its own now, as an ordinary video
+      if (pair && link.pairDone) patch(pair.key, { state: "done", done: pair.file.size, total: pair.file.size });
+      else if (pair) { patch(pair.key, { state: "queued" }); pump([{ ...pair, pairedTo: undefined }]); }
       patch(j.key, { state: "done", done: j.file.size, total: j.file.size });
       if (j.after) await j.after(id).catch((e) => setError(msg(e))); // in the library either way
       // reloading the whole list after every file would grow quadratically on a big import: at most every 5 seconds
@@ -348,13 +365,24 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   /** Stops a file (at its next part), throws away what it sent, and drops it from the list. */
   const cancel = (keys: number[]) => {
     const drop = new Set(keys);
-    for (const j of jobsRef.current) if (drop.has(j.key)) { j.stop.cancelled = true; if (j.state === "error") discardUpload(j.file, j.owner); }
+    for (const j of jobsRef.current) if (drop.has(j.key)) {
+      j.stop.cancelled = true;
+      if (j.state === "error") discardUpload(j.file, j.owner);
+      // a photo's waiting Live Photo MOV goes up on its own then
+      if (j.state !== "working" && j.pair && !drop.has(j.pair.key)) pump([{ ...j.pair, pairedTo: undefined }]);
+    }
     setJobs((js) => js.filter((j) => !drop.has(j.key)));
   };
   const add = (files: FileList | File[], after?: (id: string) => Promise<void>) => {
     const fresh: Job[] = Array.from(files).map((file) => ({ key: nextKey.current++, owner: mem.me!.user.id, name: file.name, file, done: 0, total: file.size || 1, state: "queued", stop: { cancelled: false }, after }));
     setJobs((js) => [...js, ...fresh]);
-    pump(fresh);
+    // Live Photos chosen together go up as one (docs/MOTION.md): each MOV with its photo; reading what pairs them takes
+    // a moment, only for batches with both HEIC/JPEG photos and MOVs
+    livePairs(fresh.map((j) => j.file)).then((pairs) => {
+      for (const [p, v] of pairs) { fresh[p].pair = fresh[v]; fresh[v].pairedTo = fresh[p].key; }
+      if (pairs.length) setJobs((js) => js.map((j) => fresh.find((x) => x.key === j.key) ?? j));
+      pump(fresh.filter((j) => j.pairedTo === undefined));
+    }, () => pump(fresh));
   };
 
   const toggleOne = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });

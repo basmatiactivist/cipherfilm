@@ -27,6 +27,7 @@ import { SHA256_HEX } from "@crypto/sha256";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "@crypto/metaVersion";
 import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
 import { normCreatedIn, type Created } from "@edit/create";
+import { linkParts, setTrashParts } from "./motionParts";
 
 export interface ItemMeta {
   name: string; mime: string; size: number; lastModified: number; capture_ts: number;
@@ -46,6 +47,10 @@ export interface ItemMeta {
   locked?: true;
   /** a collage or animation made from other items on a device (@edit/create): what kind, and the source ids */
   created?: Created;
+  /** a motion photo's or Live Photo's video, its own item (docs/MOTION.md); checked where used (@motion/link motionRef) */
+  motion?: { id: string; from: "file" | "pair" };
+  /** the video of a motion photo: the photo's item id (@motion/link motionOf) */
+  motion_of?: string;
 }
 
 /** What an edit says is checked like the rest: what doesn't make sense is dropped, not trusted. */
@@ -295,7 +300,10 @@ function saveList(now: boolean) {
 export async function loadTrash(): Promise<{ items: Item[]; retentionDays: number }> {
   sodium = await getSodium();
   const r = await trash.load();
-  return { items: splitLocked(r.items).open, retentionDays: (r.extra.retention_days as number) ?? 30 };
+  // a motion photo's linked video is left out and kept for its photo: restore and delete take it along (motionParts.ts)
+  const { shown, parts } = linkParts(r.items);
+  setTrashParts(parts);
+  return { items: splitLocked(shown).open, retentionDays: (r.extra.retention_days as number) ?? 30 };
 }
 
 /** The whole library, newest capture first; after the first load only what changed. The same array comes back when

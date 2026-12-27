@@ -19,6 +19,11 @@ version into the GitHub release notes, so a release cannot be published without 
   crossfade (a cut with reduced motion), 3, 5 or 10 seconds a photo, shuffle, videos played to their end with a sound
   switch. Android keeps the screen on while it plays. On the web, a "Show on a TV" note explains the browser's own Cast
   or Present menu.
+- Motion photos and Live Photos: Android motion photos and iPhone Live Photos (photo and MOV uploaded together on the
+  web, from Android or with `cipherfilm import`) show "Live" and play once when opened (Account settings can turn
+  that off; nothing plays with reduced motion); hover or Live on the web, press and hold on Android plays them again.
+  The moving part is its own encrypted item, hidden next to its photo and trashed, restored, deleted and shared with
+  it, never with a place you didn't include. Older Android apps show it as a separate short video (docs/MOTION.md).
 
 ### Changed
 - Memories are one row of large cards at the top of the library (web and Android): On this day ("1 year ago"), your

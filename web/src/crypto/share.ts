@@ -169,7 +169,12 @@ export interface SharedMeta {
   edit?: unknown;
   mv?: number;
   gps?: { lat: number; lon: number };
+  /** a motion photo's video, and the photo a video moves (docs/MOTION.md): checked forms only */
+  motion?: { id: string; from: "file" | "pair" };
+  motion_of?: string;
 }
+
+const MOTION_ID = /^[0-9a-f]{32}$/;
 
 /** The shared copy of an item's (decrypted) metadata. */
 export function sharedMetaOf(meta: Record<string, unknown>, includePlaces: boolean): SharedMeta {
@@ -177,6 +182,11 @@ export function sharedMetaOf(meta: Record<string, unknown>, includePlaces: boole
   for (const f of SHARED_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
   const gps = meta.gps as { lat?: unknown; lon?: unknown } | undefined;
   if (includePlaces && gps && typeof gps.lat === "number" && typeof gps.lon === "number") out.gps = { lat: gps.lat, lon: gps.lon };
+  // the link between a motion photo and its video (docs/MOTION.md): only ids, in the form checked here; members link
+  // the two only when both are in the share
+  const mo = meta.motion as { id?: unknown; from?: unknown } | undefined;
+  if (mo && typeof mo === "object" && typeof mo.id === "string" && MOTION_ID.test(mo.id)) out.motion = { id: mo.id, from: mo.from === "pair" ? "pair" : "file" };
+  if (typeof meta.motion_of === "string" && MOTION_ID.test(meta.motion_of)) out.motion_of = meta.motion_of;
   return out as unknown as SharedMeta;
 }
 

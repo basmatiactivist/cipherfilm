@@ -16,6 +16,7 @@ import { lockedItems, onLockedChange, refreshLibrary } from "./libraryStore";
 import { onWipe, passwordProof, session } from "./session";
 import { away } from "./autolock";
 import { api } from "./api";
+import { withMotion } from "./motionParts";
 import { t } from "./i18n";
 
 let items: Item[] | null = null; // null: closed
@@ -124,7 +125,8 @@ export function lockedThumbUri(it: Item): Promise<string | null> {
 // ---- deleting ----
 
 /** Deletes locked items permanently: to the trash, then out of it at once (the trash screen never shows them). */
-export async function deleteForever(ids: string[]) {
+export async function deleteForever(picked: string[]) {
+  const ids = withMotion(picked, "library"); // a motion photo's video with it (motionParts.ts)
   for (let i = 0; i < ids.length; i += 500) {
     const part = ids.slice(i, i + 500);
     await api("POST", "/api/items/trash", { item_ids: part });

@@ -18,6 +18,7 @@ import { prepareShare, saveItems } from "./outbox";
 import { setViewerList } from "./viewerList";
 import { moveTo, type Folder } from "./moveFolder";
 import { deleteForever, lockedThumbUri } from "./lockedFolder";
+import { withMotion } from "./motionParts";
 import { sharedThumbUri } from "./shareItems";
 import { ensureShares } from "./sharesStore";
 import type { Share } from "./shares";
@@ -236,13 +237,15 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
     return tn(list.length, "Saved {n} item to Pictures and Movies › Cipherfilm.", "Saved {n} items to Pictures and Movies › Cipherfilm.");
   });
   const trash = () => run(t("Moving to the trash"), async () => {
-    const ids = [...selected];
+    const picked = [...selected];
+    // a motion photo's video goes and comes back with it (motionParts.ts); the note counts what was picked
+    const ids = withMotion(picked, "library");
     for (let i = 0; i < ids.length; i += 500) await api("POST", "/api/items/trash", { item_ids: ids.slice(i, i + 500) });
     setSelected(new Set());
     await refreshLibrary();
     refreshAlbums();
     setNote({
-      text: tn(ids.length, "Moved {n} item to the trash.", "Moved {n} items to the trash."),
+      text: tn(picked.length, "Moved {n} item to the trash.", "Moved {n} items to the trash."),
       undo: () => run(t("Restoring"), async () => {
         for (let i = 0; i < ids.length; i += 500) await api("POST", "/api/items/restore", { item_ids: ids.slice(i, i + 500) });
         await refreshLibrary();

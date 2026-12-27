@@ -457,7 +457,12 @@ add to shared albums in this version.
 Members never receive `items.meta_enc`; the server hands them the row's shared metadata instead. The person adding
 writes it from the item's decrypted metadata:
 
-- Kept: `name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`, `duration`, `edit`, `mv`.
+- Kept: `name`, `mime`, `size`, `lastModified`, `capture_ts`, `width`, `height`, `duration`, `edit`, `mv`, and the
+  motion-photo link `motion` / `motion_of` (item ids only, in their checked form; docs/MOTION.md).
+- A motion photo's linked video goes in as its own row, only with `orig = 1` and only when it holds no place that
+  isn't included and the photo's date or place wasn't changed (`motionGoesAlong`, web/src/motion/link.ts); otherwise
+  it stays out, unasked. It leaves the share with its photo, and when a later change of the photo's date or place
+  lowers the photo's `orig` (docs/MOTION.md, "Sharing").
 - Always dropped: `orig` (values before an edit), `make`, `model`, `sha256`, `archived`, `locked`, and any field this
   version doesn't know (an allow-list, so a future field doesn't leak by default).
 - `gps`: kept only if the person ticked **"Include places"** in the add dialog. Off by default, remembered per device.

@@ -1,12 +1,16 @@
 import { Icon, type IconName } from "./icons";
 import { textOf } from "./search/content";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Item } from "./items";
+import { Item, fetchOriginal, motionPart } from "./items";
+import { embeddedMotion, mayHoldMotion } from "./motion/web";
+import { MotionImage } from "./motion/ui";
 import { lazy } from "./lazy";
 import { downloadEdited, downloadOriginal } from "./downloads";
 import { leavesAs, normEdit, pictureKey } from "./edit/edit";
 import { canEdit } from "./edit/apply";
 import { useVideoSrc } from "./videosrc";
+import { BLOB_LIMIT, forgetStream, prepareStream, streamingAvailable } from "./player";
+import { playMime } from "./sw-range";
 import { cachedPreview, cachedThumb, previewUrl, thumbUrl } from "./cache";
 import { dayOf, fmtDay } from "./grid";
 import type { Group } from "./people/people";
@@ -26,6 +30,23 @@ function VideoPlayer({ item }: { item: Item }) {
     <video key={src} src={src} controls playsInline preload="metadata" poster={cachedThumb(item)} aria-label={item.meta?.name}
       loop={loops(item.meta)} autoPlay={loops(item.meta)} muted={loops(item.meta)}
       onError={() => setErr("This video can't be played here. This browser may not support its format (videos from phones often use HEVC), or it couldn't be verified. Download the original instead.")} />
+  );
+}
+
+/** A photo that moves (docs/MOTION.md): its linked video, else for an older upload the video in its own file. */
+function MotionPhoto({ item, url, name }: { item: Item; url: string; name: string }) {
+  const part = motionPart(item);
+  const playable = !!part && !part.noOriginal;
+  return (
+    <MotionImage key={item.id} url={url} name={name}
+      load={playable ? async (keep) => {
+        if (await streamingAvailable()) { keep(() => forgetStream(part!.id)); return prepareStream(part!); }
+        if (part!.size > BLOB_LIMIT) return null;
+        const u = URL.createObjectURL(new Blob([await fetchOriginal(part!)], { type: playMime(part!.meta?.mime ?? "", part!.meta?.name ?? "") }));
+        keep(() => URL.revokeObjectURL(u));
+        return u;
+      } : undefined}
+      probe={!playable && mayHoldMotion(item) ? () => embeddedMotion(item) : undefined} />
   );
 }
 
@@ -148,6 +169,8 @@ export function Lightbox(p: { items: Item[]; index: number; onIndex: (i: number)
           url ? <figure class="lbstill"><img src={url} alt={name} draggable={false} /><figcaption class="lbmsg">Shared without its video file, so it can't play here.</figcaption></figure> : <Loading stage label="Decrypting…" />
         ) : it.kind === "video" ? (
           <VideoPlayer key={it.id} item={it} />
+        ) : url && it.kind === "image" ? (
+          <MotionPhoto key={it.id} item={it} url={url} name={name} />
         ) : url ? (
           <img src={url} alt={name} draggable={false} />
         ) : it.kind === "image" ? (

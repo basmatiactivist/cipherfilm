@@ -89,6 +89,10 @@ too.
   ("Rome, May 2026"), and one tap saves a trip as an ordinary encrypted album. Each past year has a recap: how many
   photos and videos, the places and people seen most, its trips and a few photos of every month. All worked out on
   the device from the decrypted dates and places ([docs/MEMORIES.md](docs/MEMORIES.md)).
+- **Motion photos and Live Photos.** Android motion photos and iPhone Live Photos (photo and video uploaded together)
+  show "Live" and move for a moment when opened, on the web and Android; the moving part is found on the device and
+  stored as one more encrypted item, and goes into shares only without places you didn't include
+  ([docs/MOTION.md](docs/MOTION.md)).
 - **Simple editing.** Turn and crop photos, fix when and where a photo or video was taken, on the web and Android;
   the original is never changed and "Revert to original" brings it back ([docs/EDITING.md](docs/EDITING.md)).
 - **Collages and animations.** Make a collage (2–9 photos) or a short looping video (2–30 photos) from a selection,

@@ -30,6 +30,7 @@ import { anyLost, dropPassed, lostAccess, markedDue, parseDueMarks, type DueMark
 import { ensureContacts, loadContacts, notedRosterSeq, noteRosterSeqsInContacts, personOf, pinNew, type Identity, type Person, type PublicKeys } from "./contacts";
 import type { ContactsDoc } from "@crypto/contacts";
 import { t } from "./i18n";
+import { sharePart } from "./motionParts";
 
 // ---- what the server lists ----
 
@@ -472,8 +473,13 @@ export const leave = (sh: Pick<Share, "id">, myId: string) => api("DELETE", `/ap
 
 // ---- photos ----
 
-/** Takes a photo out of the share: the owner any, a member only their own (the server checks). Never deletes it. */
-export const takeOut = (shareId: string, itemId: string) => api("DELETE", `/api/shares/${checkedId(shareId)}/items/${checkedId(itemId)}`);
+/** Takes a photo out of the share: the owner any, a member only their own (the server checks). Never deletes it. A
+ *  motion photo's linked video in the share goes with it (docs/MOTION.md). */
+export async function takeOut(shareId: string, itemId: string): Promise<void> {
+  const part = sharePart(shareId, itemId);
+  await api("DELETE", `/api/shares/${checkedId(shareId)}/items/${checkedId(itemId)}`);
+  if (part) await api("DELETE", `/api/shares/${checkedId(shareId)}/items/${checkedId(part.id)}`).catch(() => {});
+}
 
 export function checkedId(id: string): string {
   if (!/^[0-9a-f]{32}$/.test(id)) throw new Error(t("This shared album couldn't be found."));

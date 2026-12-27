@@ -256,6 +256,7 @@ class CfNativeModule : Module() {
       Events("onControls", "onBuffering", "onEnded", "onError")
       Prop("muted") { view: CfVideoView, on: Boolean? -> view.setMuted(on ?: false) }
       Prop("paused") { view: CfVideoView, on: Boolean? -> view.setPaused(on ?: false) }
+      Prop("bare") { view: CfVideoView, on: Boolean? -> view.setBare(on ?: false) }
       Prop("controlsInset") { view: CfVideoView, v: List<Double>? -> view.setControlsInset(v?.getOrNull(0) ?: 0.0, v?.getOrNull(1) ?: 0.0) }
       Prop("controls") { view: CfVideoView, on: Boolean? -> view.setControls(on ?: true) }
       Prop("loop") { view: CfVideoView, on: Boolean? -> view.setLoop(on ?: false) }

@@ -41,6 +41,10 @@ export interface ItemMeta {
   locked?: true;
   /** a collage or animation made from other items on a device (edit/create.ts): what kind, and the source ids */
   created?: Created;
+  /** a motion photo's or Live Photo's video, its own item (docs/MOTION.md, motion/link.ts) */
+  motion?: { id: string; from: "file" | "pair" };
+  /** on that video: the photo it moves */
+  motion_of?: string;
 }
 
 export const isHeic = (f: Pick<File, "type" | "name">): boolean => /^image\/hei[cf]/.test(f.type) || /\.(heic|heif)$/i.test(f.name);

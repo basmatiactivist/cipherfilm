@@ -38,6 +38,8 @@ type fakeServer struct {
 	failAfter  int // after this many segment PUTs, every further one answers 400 (0: never)
 	expireOnce bool
 	badID      string // POST /api/items answers with this id instead of a proper one
+	noVideos   bool   // POST /api/items refuses videos
+	noPhotos   bool   // finalizing a photo fails
 	logouts    int
 	devices    map[string]bool
 }
@@ -121,7 +123,7 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			SegmentCount int64  `json:"segment_count"`
 		}
 		json.Unmarshal(body, &req)
-		if req.SegmentCount != segmentCount(req.Size) || (req.Kind != "image" && req.Kind != "video") {
+		if req.SegmentCount != segmentCount(req.Size) || (req.Kind != "image" && req.Kind != "video") || (f.noVideos && req.Kind == "video") {
 			fail(400, "invalid request")
 			return
 		}
@@ -180,6 +182,10 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			it.prev = body
 			reply(200, map[string]bool{"ok": true})
 		case r.Method == "POST" && parts[3] == "finalize":
+			if f.noPhotos && it.kind == "image" {
+				fail(400, "finalize failed")
+				return
+			}
 			if int64(len(it.segs)) != it.count {
 				fail(409, "not all parts have been uploaded yet")
 				return

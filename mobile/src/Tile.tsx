@@ -8,6 +8,7 @@ import { Icon } from "./icons";
 import { useAppTheme } from "./ui";
 import { radius, stage } from "./tokens";
 import { locale, t } from "./i18n";
+import { motionPart } from "./motionParts";
 
 let fmtTaken: Intl.DateTimeFormat | undefined;
 let fmtLocale = "";
@@ -36,7 +37,9 @@ export const Tile = memo(function Tile({ item, size, selecting, selected, onPres
   const [failed, setFailed] = useState(false);
   useEffect(() => { if (!item.has_thumb || item.broken || failed) onShown?.(item.id); }, [item.id, failed]);
   // what a screen reader says: the kind and when it was taken, like the gallery app (file names are often just numbers)
-  const label = item.broken ? t("Couldn't be verified") : item.kind === "video" ? t("Video, {date}", { date: taken(when(item)) }) : t("Photo, {date}", { date: taken(when(item)) });
+  // a motion photo (docs/MOTION.md): its linked video is kept for it (motionParts.ts)
+  const live = !item.broken && item.kind === "image" && !!motionPart(item);
+  const label = item.broken ? t("Couldn't be verified") : item.kind === "video" ? t("Video, {date}", { date: taken(when(item)) }) : live ? t("Motion photo, {date}", { date: taken(when(item)) }) : t("Photo, {date}", { date: taken(when(item)) });
   const inset = selected ? Math.round(size * 0.09) : 0;
   return (
     <Pressable
@@ -53,6 +56,7 @@ export const Tile = memo(function Tile({ item, size, selecting, selected, onPres
               <View style={st.center}><Text variant="labelSmall" style={{ color: item.broken ? th.colors.onErrorContainer : th.colors.onSurfaceVariant, textAlign: "center" }}>{item.broken ? t("Couldn't be verified") : t("No preview")}</Text></View>
             ) : null}
             {item.kind === "video" && !item.broken ? <View style={st.badge}><Icon name="video" size={16} color={stage.onBadge} /></View> : null}
+            {live ? <View style={st.live}><Icon name="live" size={14} color={stage.onBadge} /><Text variant="labelSmall" style={{ color: stage.onBadge }}>{t("Live")}</Text></View> : null}
           </View>
           {selecting ? (
             selected ? (
@@ -82,6 +86,7 @@ const st = StyleSheet.create({
   tile: { flex: 1, overflow: "hidden" },
   center: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: 6 },
   badge: { position: "absolute", right: 6, bottom: 6, width: 26, height: 26, borderRadius: 13, backgroundColor: stage.badge, alignItems: "center", justifyContent: "center" },
+  live: { position: "absolute", right: 6, bottom: 6, height: 22, paddingLeft: 5, paddingRight: 7, gap: 3, borderRadius: 11, backgroundColor: stage.badge, flexDirection: "row", alignItems: "center" },
   ring: { position: "absolute", left: 4, top: 4, width: 26, height: 26, borderRadius: 13, borderWidth: 2 },
   check: { position: "absolute", left: 4, top: 4, width: 26, height: 26, borderRadius: 13, borderWidth: 2, alignItems: "center", justifyContent: "center" },
 });

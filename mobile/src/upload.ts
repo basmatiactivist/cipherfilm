@@ -15,6 +15,7 @@ import { bounded } from "./bounded";
 import { kindOf } from "./kind";
 import { progressText } from "./notifyText";
 import { videoLocationOf } from "./videoGps";
+import { uploadDate } from "./captureDate";
 
 export const THUMB_PX = 640;
 export const PREVIEW_PX = 2048;
@@ -191,8 +192,11 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       gpsRead = g !== undefined;
     }
     const now = Date.now();
+    // the file's own date, else what the phone's media library knows, else now (captureDate.ts); lastModified stays
+    // the upload time, so a date that fell back to it can be told later (redate.ts)
+    const { ts } = await uploadDate(info, kind === "video", f.uri, f.size, now);
     const meta: ItemMeta = {
-      name: f.name, mime: f.mime, size: f.size, lastModified: now, capture_ts: info.captureTs ?? now,
+      name: f.name, mime: f.mime, size: f.size, lastModified: now, capture_ts: ts,
       width: info.width ?? dims.width, height: info.height ?? dims.height, duration: info.duration,
       ...(info.make ? { make: info.make } : {}), ...(info.model ? { model: info.model } : {}),
       ...(info.lat != null && info.lon != null ? { gps: { lat: info.lat, lon: info.lon } } : {}),

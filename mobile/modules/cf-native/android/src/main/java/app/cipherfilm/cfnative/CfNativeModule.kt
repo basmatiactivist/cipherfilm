@@ -31,9 +31,6 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.nio.ByteBuffer
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -484,7 +481,9 @@ class CfNativeModule : Module() {
             val h = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             val rot = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
             if (w != null && h != null) { out["width"] = if (rot % 180 == 0) w else h; out["height"] = if (rot % 180 == 0) h else w }
-            extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)?.let { parseVideoDate(it) }?.let { out["captureTs"] = it }
+            // the mvhd date as Android reads it ("20230501T123456.000Z"); which date counts is decided in
+            // JavaScript, by the same rules as on the web (web/src/places/captureDate.ts)
+            extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)?.let { out["videoDate"] = it }
             // where it was filmed, as the video stores it ("+47.3769+008.5417/", ISO 6709)
             extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.let { iso6709(it) }?.let { out["lat"] = it.first; out["lon"] = it.second }
           } catch (_: Exception) { } finally { release() }
@@ -494,14 +493,21 @@ class CfNativeModule : Module() {
           // through the file descriptor: HEIC needs to seek, which a plain stream may not allow
           resolver.openFileDescriptor(u, "r")?.use { pfd ->
             val x = ExifInterface(pfd.fileDescriptor)
-            val when_ = x.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: x.getAttribute(ExifInterface.TAG_DATETIME)
-            when_?.let { parseExifDate(it, x.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)) }?.let { out["captureTs"] = it }
+            // the dates as written, with their offsets: which one counts is decided in JavaScript, by the same rules
+            // as on the web (web/src/places/captureDate.ts); the names are exifr's, as there
+            out["exif"] = mapOf(
+              "DateTimeOriginal" to x.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), "OffsetTimeOriginal" to x.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL),
+              "CreateDate" to x.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED), "OffsetTimeDigitized" to x.getAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED),
+              "ModifyDate" to x.getAttribute(ExifInterface.TAG_DATETIME), "OffsetTime" to x.getAttribute(ExifInterface.TAG_OFFSET_TIME),
+            ).filterValues { it != null }
             x.getAttribute(ExifInterface.TAG_MAKE)?.let { out["make"] = it.trim() }
             x.getAttribute(ExifInterface.TAG_MODEL)?.let { out["model"] = it.trim() }
             x.latLong?.let { out["lat"] = it[0]; out["lon"] = it[1] }
           }
         } catch (_: Exception) { }
       }
+      // what the phone's media library knows of the file, for one without a date of its own
+      runCatching { phoneDates(Uri.parse(uri)) }.getOrNull()?.let { out["phone"] = it }
       out
     }.runOnQueue(files)
     // Whether what the app reads of a picked or backed-up photo keeps where it was taken (ACCESS_MEDIA_LOCATION).
@@ -737,18 +743,28 @@ class CfNativeModule : Module() {
     shared = emptyList()
   }
 
-  private fun parseExifDate(v: String, offset: String?): Long? = try {
-    val f = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
-    if (offset != null && Regex("^[+-]\\d\\d:\\d\\d$").matches(offset)) f.timeZone = TimeZone.getTimeZone("GMT$offset")
-    f.parse(v)?.time
-  } catch (_: Exception) { null }
-
-  // An MP4 counts its dates from 1904, and 0 there means "not set" (some apps and tools write it): anything before 1905
-  // is no date at all, as in the uploader (tools/upload/exif.go), so the video doesn't land in January 1904.
-  private fun parseVideoDate(v: String): Long? = try {
-    SimpleDateFormat("yyyyMMdd'T'HHmmss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(v)?.time
-      ?.takeIf { it >= -2_051_222_400_000L } // 1905-01-01 UTC
-  } catch (_: Exception) { null }
+  /** DATE_TAKEN, DATE_MODIFIED and DATE_ADDED (ms) of a file in the phone's media library (also one the photo picker
+   *  handed out: its library entry, else the picker's own date taken), or a document's last change; only those that
+   *  are set. Null when nothing says. */
+  private fun phoneDates(u: Uri): Map<String, Double>? {
+    if (u.scheme != "content") return null
+    fun ask(of: Uri, cols: Array<String>, read: (android.database.Cursor) -> Map<String, Double>): Map<String, Double>? = runCatching {
+      resolver.query(of, cols, null, null, null)?.use { c -> if (c.moveToFirst()) read(c).takeIf { it.isNotEmpty() } else null }
+    }.getOrNull()
+    fun at(c: android.database.Cursor, i: Int, scale: Double): Double? = if (c.isNull(i) || c.getLong(i) <= 0) null else c.getLong(i) * scale
+    val library = arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_ADDED)
+    val fromLibrary: (android.database.Cursor) -> Map<String, Double> = { c ->
+      // DATE_TAKEN is in ms, the other two in seconds
+      listOfNotNull(at(c, 0, 1.0)?.let { "taken" to it }, at(c, 1, 1000.0)?.let { "modified" to it }, at(c, 2, 1000.0)?.let { "added" to it }).toMap()
+    }
+    mediaUri(u)?.let { m -> ask(m, library, fromLibrary)?.let { return it } }
+    if (u.authority == MediaStore.AUTHORITY) {
+      // the picker's copy without access to the library entry: the picker's own date taken ("datetaken")
+      return ask(u, arrayOf(MediaStore.MediaColumns.DATE_TAKEN)) { c -> listOfNotNull(at(c, 0, 1.0)?.let { "taken" to it }).toMap() }
+    }
+    // a file shared from another app's or the Files app's provider: when it was last changed, if the provider says
+    return ask(u, arrayOf(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)) { c -> listOfNotNull(at(c, 0, 1.0)?.let { "modified" to it }).toMap() }
+  }
 
   companion object { private const val PICK_REQUEST = 0x5057; private const val SHARE_REQUEST = 0x5058; private const val TRASH_REQUEST = 0x5059; private const val PHOTO_PICKER = "com.android.providers.media.photopicker" }
 }

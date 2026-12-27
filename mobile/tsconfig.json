@@ -35,6 +35,7 @@
     "../web/src/crypto/*.ts",
     "../web/src/places/places.ts",
     "../web/src/places/videoLocation.ts",
+    "../web/src/places/captureDate.ts",
     "../web/src/memories/memories.ts",
     "../web/src/memories/trips.ts",
     "../web/src/memories/recap.ts",

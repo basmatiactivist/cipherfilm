@@ -15,11 +15,14 @@ vi.mock("./ownUploads", () => ({ noteOwnUpload: async (u: string, id: string, w:
 const notes = vi.hoisted(() => ({ only: true, shown: [] as [string, string, number, boolean][] }));
 // the native SHA-256 state stands in as everything fed so far; reading the file gives bytes 0, 1, 2, ... at each offset
 const hashing = vi.hoisted(() => ({ on: true, fed: [] as number[] }));
+// what Android reads of the file (mediaInfo), and the file's bytes when a test gives them (else 0, 1, 2, ...)
+const phoneFile = vi.hoisted(() => ({ info: {} as Record<string, unknown>, bytes: null as Uint8Array | null }));
 vi.mock("./keepAlive", () => ({ keepRunning: () => false, letGo: () => {}, onlyHolder: () => notes.only }));
 vi.mock("../modules/cf-native/src/CfNativeModule", async () => {
   const { Sha256 } = await import("@crypto/sha256");
   return { default: {
-    jpeg: async () => null, mediaInfo: async () => ({}), readRange: async (_u: string, o: number, n: number) => Uint8Array.from({ length: n }, (_, k) => (o + k) & 255),
+    jpeg: async () => null, mediaInfo: async () => phoneFile.info,
+    readRange: async (_u: string, o: number, n: number) => phoneFile.bytes ? phoneFile.bytes.slice(o, o + n) : Uint8Array.from({ length: n }, (_, k) => (o + k) & 255),
     get sha256_init() { return hashing.on ? () => new Uint8Array(0) : undefined; },
     sha256_update: (st: Uint8Array, m: Uint8Array) => { hashing.fed.push(m.length); const out = new Uint8Array(st.length + m.length); out.set(st); out.set(m, st.length); return out; },
     sha256_final: (st: Uint8Array) => new Sha256().update(st).digest(),
@@ -31,6 +34,7 @@ const { uploadFile, uploadShared, shareSummary, showUploads, uploadsSummary, Sig
 const { getSodium, unb64 } = await import("@crypto/sodium");
 const { decryptMeta } = await import("@crypto/item");
 const { Sha256 } = await import("@crypto/sha256");
+const { mp4, mvhd, quicktimeMeta } = await import("@places/testFiles");
 const file = { uri: "content://media/external/images/media/1", name: "a.jpg", size: 10, mime: "image/jpeg", deletable: true };
 
 describe("uploadFile", () => {
@@ -52,6 +56,47 @@ describe("uploadFile", () => {
     expect(await uploadFile(file, await getSodium(), wrap, () => {}, () => {})).toBe(srv.id);
     expect(wrap).toHaveBeenCalledWith(expect.any(Uint8Array), srv.id);
     expect(srv.calls).toEqual(["POST /api/items", `PUT /api/items/${srv.id}/segments/0`, `POST /api/items/${srv.id}/finalize`]);
+  });
+});
+
+describe("the date an upload gets (captureDate.ts)", () => {
+  const SAVED = Date.UTC(2023, 8, 14, 9, 30, 0), TAKEN = Date.UTC(2023, 8, 1), ADDED = Date.UTC(2026, 11, 27);
+  const upload = async (f: typeof file, info: Record<string, unknown>, bytes: Uint8Array | null = null) => {
+    const s = await getSodium();
+    srv.id = "4e".repeat(16); phoneFile.info = info; phoneFile.bytes = bytes;
+    let key = new Uint8Array(0);
+    try {
+      await uploadFile({ ...f, size: bytes?.length ?? f.size }, s, (k) => { key = k.slice(); return new Uint8Array(8); }, () => {}, () => {});
+    } finally { phoneFile.info = {}; phoneFile.bytes = null; }
+    const body = srv.bodies.get(`POST /api/items/${srv.id}/finalize`);
+    return decryptMeta<{ capture_ts: number; lastModified: number }>(s, unb64(s, body.meta_enc), key, srv.id as string);
+  };
+
+  it("a photo: the EXIF date first (CreateDate when DateTimeOriginal is zero), with its offset", async () => {
+    const m = await upload(file, { exif: { DateTimeOriginal: "0000:00:00 00:00:00", CreateDate: "2024:05:01 14:03:09", OffsetTimeDigitized: "+02:00" }, phone: { taken: TAKEN, modified: SAVED } });
+    expect(m.capture_ts).toBe(Date.UTC(2024, 4, 1, 12, 3, 9));
+  });
+
+  it("a photo without any EXIF date (a saved social-app JPEG): DATE_TAKEN, else DATE_MODIFIED, else DATE_ADDED, never the upload", async () => {
+    const before = Date.now();
+    expect((await upload(file, { phone: { taken: TAKEN, modified: SAVED, added: ADDED } })).capture_ts).toBe(TAKEN);
+    expect((await upload(file, { exif: {}, phone: { modified: SAVED, added: ADDED } })).capture_ts).toBe(SAVED);
+    expect((await upload(file, { phone: { added: Date.UTC(2025, 0, 1) } })).capture_ts).toBe(Date.UTC(2025, 0, 1));
+    // nothing known: the upload time, which is also lastModified (redate.ts looks at those again)
+    const m = await upload(file, {});
+    expect(m.capture_ts).toBeGreaterThanOrEqual(before);
+    expect(m.capture_ts).toBe(m.lastModified);
+  });
+
+  it("a video: Android's mvhd date, else the file's own (read here), else the phone's", async () => {
+    const vid = { ...file, uri: "content://media/external/video/media/2", name: "v.mp4", mime: "video/mp4" };
+    expect((await upload(vid, { videoDate: "20210704T183000.000Z", phone: { modified: SAVED } })).capture_ts).toBe(Date.UTC(2021, 6, 4, 18, 30));
+    // Android's reader saw 1904 (a zero), the file holds QuickTime's creation date
+    const qt = mp4({ mvhd: mvhd(null, 0), meta: quicktimeMeta("2022-02-03T04:05:06+0100") });
+    expect((await upload(vid, { videoDate: "19040101T000000.000Z", phone: { modified: SAVED } }, qt)).capture_ts).toBe(Date.UTC(2022, 1, 3, 3, 5, 6));
+    // a video saved from a social app: no creation time at all
+    const social = mp4({});
+    expect((await upload(vid, { phone: { modified: SAVED, added: ADDED } }, social)).capture_ts).toBe(SAVED);
   });
 });
 

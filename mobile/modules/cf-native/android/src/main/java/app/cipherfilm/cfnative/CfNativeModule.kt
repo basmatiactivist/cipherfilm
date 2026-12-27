@@ -244,7 +244,8 @@ class CfNativeModule : Module() {
     }
     View(CfVideoView::class) {
       Prop("item") { view: CfVideoView, id: String? -> view.setItem(id) }
-      Events("onControls", "onBuffering")
+      Events("onControls", "onBuffering", "onEnded")
+      Prop("bare") { view: CfVideoView, on: Boolean? -> view.setBare(on ?: false) }
       Prop("controlsInset") { view: CfVideoView, v: List<Double>? -> view.setControlsInset(v?.getOrNull(0) ?: 0.0, v?.getOrNull(1) ?: 0.0) }
       Prop("controls") { view: CfVideoView, on: Boolean? -> view.setControls(on ?: true) }
     }

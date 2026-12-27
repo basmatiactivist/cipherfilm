@@ -209,9 +209,12 @@ export default requireNativeModule<CfNativeModule>("CfNative");
 
 /** Android's video player, reading the item registered with videoSource(); `controlsInset` is [top, bottom] in dp.
  *  `controls`: the viewer's bars are shown, so the player's controls are too; `onControls` when a tap shows or hides
- *  them (or they hide on their own while it plays); `onBuffering` while it waits for the video. */
+ *  them (or they hide on their own while it plays); `onBuffering` while it waits for the video. `bare`: a motion
+ *  photo's video (docs/MOTION.md), muted, without controls, touches going to what is under it; `onEnded` once it is
+ *  over (or can't play). */
 export const VideoView = requireNativeView<ViewProps & {
-  item: string | null; controlsInset?: [number, number]; controls?: boolean;
+  item: string | null; controlsInset?: [number, number]; controls?: boolean; bare?: boolean;
+  onEnded?: (e: { nativeEvent: { error: boolean } }) => void;
   onControls?: (e: { nativeEvent: { visible: boolean } }) => void;
   onBuffering?: (e: { nativeEvent: { buffering: boolean } }) => void;
 }>("CfNative");

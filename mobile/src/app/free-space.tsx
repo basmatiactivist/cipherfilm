@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N, { type PhoneMedia } from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { refreshLibrary, useLibrary } from "../libraryStore";
+import { motionPart } from "../motionParts";
 import { alreadyIn } from "../freeSpace";
 import { useSession } from "../session";
 import { Icon } from "../icons";
@@ -64,7 +65,8 @@ export default function FreeSpace() {
   useEffect(() => {
     if (!media || !items || !fresh) return;
     let live = true;
-    alreadyIn(userId, items, media).then((out) => { if (live) setMatched(out); }, (e) => { if (live) setError((e as Error).message); });
+    // a Live Photo's MOV is in the library too, kept with its photo (motionParts.ts)
+    alreadyIn(userId, [...items, ...items.flatMap((i) => motionPart(i) ?? [])], media).then((out) => { if (live) setMatched(out); }, (e) => { if (live) setError((e as Error).message); });
     return () => { live = false; };
   }, [media, items, fresh, userId]);
 

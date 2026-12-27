@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, ScrollView, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { Appbar, Button, Dialog, Portal, Text } from "react-native-paper";
@@ -8,6 +8,7 @@ import { refreshLibrary, useLibrary } from "../libraryStore";
 import { refreshAlbums } from "../albumsStore";
 import { api } from "../api";
 import { findDuplicates } from "../duplicates";
+import { withMotion } from "../motionParts";
 import { indexedAmong, pairScores, searchReady, useSearchProgress } from "../search/engine";
 import type { Item } from "../library";
 import { Tile } from "../Tile";
@@ -37,6 +38,7 @@ export default function Duplicates() {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string[] | null>(null);
+  const sent = useRef<string[]>([]); // what went to the trash, linked videos too: what Undo brings back
 
   useEffect(() => { refreshLibrary(); }, []);
   // again when the list changes, and once search becomes ready (the index opens a moment after unlocking)
@@ -58,10 +60,12 @@ export default function Duplicates() {
 
   const move = async () => {
     setAsking(false); setBusy(true); setError(undefined);
-    const ids = live;
+    // a motion photo's video goes and comes back with it (motionParts.ts); the note counts what was chosen
+    const ids = withMotion(live, "library");
     try {
       for (let i = 0; i < ids.length; i += 500) await api("POST", "/api/items/trash", { item_ids: ids.slice(i, i + 500) });
-      setDone(ids);
+      sent.current = ids;
+      setDone(live);
       await refreshLibrary();
       refreshAlbums();
     } catch (e) {
@@ -71,7 +75,7 @@ export default function Duplicates() {
     }
   };
   const undo = async () => {
-    const ids = done ?? [];
+    const ids = sent.current;
     setBusy(true); setError(undefined);
     try {
       for (let i = 0; i < ids.length; i += 500) await api("POST", "/api/items/restore", { item_ids: ids.slice(i, i + 500) });

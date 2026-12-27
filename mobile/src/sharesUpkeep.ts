@@ -4,7 +4,7 @@
 // photos' metadata kept in step with the photos' own (an edit here, or on a 2.15.0 app).
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
-  decryptSharedMeta, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedNarrowed, sharedRewrite, unwrapShareItemKey,
+  decryptSharedMeta, editedInFile, encryptSharedMeta, encryptShareName, hash32, newShareKey, sealGrant, sharedMetaOf, sharedNarrowed, sharedRewrite, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type RosterLink, type RosterMember,
 } from "@crypto/share";
 import { expired } from "@crypto/rotationDue";
@@ -19,6 +19,7 @@ import type { ItemMeta } from "./library";
 import { kindOf } from "./kind";
 import { refreshShares, sharesNow } from "./sharesStore";
 import { t } from "./i18n";
+import { libraryParts } from "./motionParts";
 
 const ROTATE_BATCH = 2000;
 
@@ -257,17 +258,26 @@ export async function ownMetaChanged(id: string, meta: ItemMeta, key: Uint8Array
   const u = currentUnlock();
   const s = await getSodium();
   const list = await refreshShares();
+  // a changed date or place: the photo's motion video (its file still holds the old values) leaves the shares holding
+  // it (docs/MOTION.md); the video is the one this photo's metadata names (the library links the two)
+  const ref = editedInFile(meta) ? meta.motion?.id : undefined;
+  const part = ref ? libraryParts().find((v) => v.id === ref && v.meta?.motion_of === id) : undefined;
   for (const sh of list) {
     if ((!sh.key && !sh.problem) || sh.state === "invited") continue;
-    const rows = (await allRows(sh.id)).filter((r) => r.id === id);
+    const all = await allRows(sh.id);
+    const rows = all.filter((r) => r.id === id);
     if (rows.length) await syncRows(s, u, sh, rows, () => ({ meta, key, prev }));
+    if (part && all.some((r) => r.id === part.id && r.added_by === u.me.user.id)) {
+      await api("DELETE", `/api/shares/${sh.id}/items/${part.id}`).catch(() => { /* the next change tries again */ });
+    }
   }
 }
 
 /** At unlock: the shared copies behind their item's metadata version are written again. */
 export async function repairSharedMeta(): Promise<void> {
   const { libraryItems } = await import("./libraryStore");
-  const mine = new Map(libraryItems().filter((i) => i.meta && i.itemKey && !i.stale).map((i) => [i.id, i]));
+  // with the motion photos' linked videos (left out of the list the screens show: motionParts.ts)
+  const mine = new Map([...libraryItems(), ...libraryParts()].filter((i) => i.meta && i.itemKey && !i.stale).map((i) => [i.id, i]));
   if (!mine.size) return;
   const u = currentUnlock();
   const s = await getSodium();

@@ -50,13 +50,20 @@ vi.mock("@crypto/account", () => ({
 const notes = vi.hoisted(() => [] as [string, string, boolean][]);
 // three 10-byte photos in one folder, MediaStore ids 1..3 (reset before each test)
 const media = vi.hoisted(() => [] as { id: number; uri: string; name: string; size: number; mime: string }[]);
+// a file's bytes, by uri, when a test gives them (else zeros)
+const contents = vi.hoisted(() => new Map<string, Uint8Array>());
+// files whose reads longer than this fail (by uri)
+const unreadable = vi.hoisted(() => new Map<string, number>());
 vi.mock("../modules/cf-native/src/CfNativeModule", () => {
   return {
     default: {
       backupState: () => ({ media: "all", online: true, unmetered: true, charging: true }),
       countFolderAfter: async (_b: string, after: number) => media.filter((m) => m.id > after).length,
       folderMedia: async (_b: string, after: number, n: number) => media.filter((m) => m.id > after).slice(0, n),
-      readRange: async (_u: string, _o: number, len: number) => new Uint8Array(len),
+      readRange: async (u: string, o: number, len: number) => {
+        if (len > (unreadable.get(u) ?? Infinity)) throw new Error("ERR_SHORT_READ");
+        return contents.get(u)?.slice(o, o + len) ?? new Uint8Array(len);
+      },
       jpeg: async () => null,
       mediaInfo: async () => ({}),
       backupNotify: (title: string, text: string, _p: number, ongoing: boolean) => { notes.push([title, text, ongoing]); }, backupNotifyCancel: () => {}, retryBackupSoon: () => {}, watchNewMedia: () => {},
@@ -75,6 +82,7 @@ const srv = vi.hoisted(() => ({
   hook: (_method: string, _path: string, _who: string): Response | void | Promise<Response | void> => {},
   items: 0,
   wraps: [] as string[], // the wrapped item keys sent with finalize
+  fins: [] as { id: string; wrapped: string; meta: string }[], // every finalize, in order
   kem: true, // the server knows version 3: its bundle has kem_pubkey
 }));
 vi.mock("expo/fetch", () => ({
@@ -98,7 +106,13 @@ vi.mock("expo/fetch", () => ({
     if (path === "/api/me") return json(200, me(who));
     if (method === "POST" && path === "/api/items") { srv.items++; const id = srv.items.toString(16).padStart(32, "0"); srv.log.push(`create ${id.slice(-2)} as ${who}`); return json(200, { id }); }
     const fin = path.match(/^\/api\/items\/0*([0-9a-f]+)\/finalize$/);
-    if (fin) { srv.log.push(`finalize ${fin[1].padStart(2, "0")} as ${who}`); srv.wraps.push(JSON.parse(init.body!).wrapped_item_key); return json(200, {}); }
+    if (fin) {
+      srv.log.push(`finalize ${fin[1].padStart(2, "0")} as ${who}`);
+      const b = JSON.parse(init.body!);
+      srv.wraps.push(b.wrapped_item_key);
+      srv.fins.push({ id: path.split("/")[3], wrapped: b.wrapped_item_key, meta: b.meta_enc });
+      return json(200, {});
+    }
     return json(200, {});
   },
 }));
@@ -128,7 +142,8 @@ describe("automatic backup", () => {
     vi.useFakeTimers();
     store.clear(); files.clear();
     store.set("cf.server", SERVER);
-    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], kem: true });
+    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], fins: [], kem: true });
+    contents.clear();
     notes.length = 0;
     media.splice(0, media.length, ...photos(3));
   });
@@ -729,6 +744,101 @@ describe("automatic backup", () => {
     expect(srv.log).toContain("finalize 03 as alice");
     expect(api.server()).toBe(SERVER);
     expect(api.csrfToken()).toBe("csrf-app");
+  });
+});
+
+describe("motion photos and Live Photos in a run (docs/MOTION.md)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    store.clear(); files.clear(); contents.clear(); unreadable.clear();
+    store.set("cf.server", SERVER);
+    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], fins: [], kem: true });
+    notes.length = 0;
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** The finalized items' metadata, opened with the X-Wing pair the backup seals to. */
+  async function metas() {
+    const { getSodium, unb64 } = await import("@crypto/sodium");
+    const { kemKeyPair } = await import("@crypto/sealed");
+    const { openSealedItemKeyV3, decryptMeta } = await import("@crypto/item");
+    const s = await getSodium();
+    const kem = kemKeyPair(s, new Uint8Array(32).fill(5));
+    return srv.fins.map((f) => ({ id: f.id, meta: decryptMeta<any>(s, unb64(s, f.meta), openSealedItemKeyV3(s, unb64(s, f.wrapped), kem, f.id), f.id) }));
+  }
+
+  it("a Live Photo's MOV, first in the folder, goes up with its photo; the files after it as before", async () => {
+    const { appleExif, appleMov, jpeg } = await import("@motion/fixtures");
+    const mov = appleMov("AAAA-BBBB-CCCC"), still = jpeg(appleExif("AAAA-BBBB-CCCC"));
+    contents.set("content://m/1", mov); contents.set("content://m/2", still);
+    media.splice(0, media.length,
+      { id: 1, uri: "content://m/1", name: "IMG_1.MOV", size: mov.length, mime: "video/quicktime" },
+      { id: 2, uri: "content://m/2", name: "IMG_1.JPG", size: still.length, mime: "image/jpeg" },
+      { id: 3, uri: "content://m/3", name: "IMG_3.jpg", size: 10, mime: "image/jpeg" });
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig(config(pubkey));
+    const run = backup.runBackup("app");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await run;
+    const all = await metas();
+    const v = all.find((x) => x.meta.name === "IMG_1.MOV")!, p = all.find((x) => x.meta.name === "IMG_1.JPG")!;
+    expect(all.findIndex((x) => x === v)).toBeLessThan(all.findIndex((x) => x === p)); // the MOV is finalized first
+    expect(v.meta.motion_of).toBe(p.id);
+    expect(p.meta.motion).toEqual({ id: v.id, from: "pair" });
+    expect(all).toHaveLength(3);
+    expect((await backup.loadConfig())!.folders.cam.after).toBe(3); // past all three, none skipped
+    expect((await backup.loadStatus()).uploaded).toBe(3);
+    // the next run uploads nothing twice
+    srv.log = [];
+    const again = backup.runBackup("app");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await again;
+    expect(srv.log.filter((l) => l.startsWith("create"))).toEqual([]);
+  });
+
+  it("an Android motion photo: its video goes up as its own item, named by the photo, the file counted once", async () => {
+    const { motionPhoto, mp4 } = await import("@motion/fixtures");
+    const bytes = motionPhoto(mp4(500));
+    contents.set("content://m/1", bytes);
+    media.splice(0, media.length, { id: 1, uri: "content://m/1", name: "PXL_1.MP.jpg", size: bytes.length, mime: "image/jpeg" });
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig(config(pubkey));
+    const run = backup.runBackup("app");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await run;
+    const [v, p] = await metas();
+    expect(v.meta).toMatchObject({ name: "PXL_1.MP.mp4", mime: "video/mp4", motion_of: p.id });
+    expect(p.meta.motion).toEqual({ id: v.id, from: "file" });
+    expect((await backup.loadStatus()).uploaded).toBe(1);
+    expect((await backup.loadConfig())!.folders.cam.after).toBe(1);
+  });
+
+  it("a MOV whose photo can't be uploaded goes up on its own, as an ordinary video, once the photo is given up on", async () => {
+    const { appleExif, appleMov, jpeg, cat } = await import("@motion/fixtures");
+    // the photo's start reads (its content identifier pairs the two), the whole file never does
+    const mov = appleMov("AAAA-BBBB-CCCC"), still = cat(jpeg(appleExif("AAAA-BBBB-CCCC")), new Uint8Array(1_200_000));
+    contents.set("content://m/1", still); contents.set("content://m/2", mov);
+    unreadable.set("content://m/1", 1_100_000);
+    media.splice(0, media.length,
+      { id: 1, uri: "content://m/1", name: "IMG_1.JPG", size: still.length, mime: "image/jpeg" },
+      { id: 2, uri: "content://m/2", name: "IMG_1.MOV", size: mov.length, mime: "video/quicktime" });
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig(config(pubkey));
+    for (let i = 0; i < 3; i++) {
+      const run = backup.runBackup("app");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await run;
+      // until the photo is given up on, its MOV waits for it (the folder's place stays before both)
+      if (i < 2) expect(srv.fins).toEqual([]);
+    }
+    const all = await metas();
+    expect(all.map((x) => x.meta.name)).toEqual(["IMG_1.MOV"]);
+    expect(all[0].meta.motion_of).toBeUndefined();
+    expect((await backup.loadConfig())!.folders.cam.after).toBe(2);
+    expect((await backup.loadStatus()).skipped.map((x) => x.name)).toEqual(["IMG_1.JPG"]);
   });
 });
 

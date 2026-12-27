@@ -254,4 +254,10 @@ export const deApp: Record<string, string> = {
   "1 year ago": "Vor einem Jahr",
   "{n} years ago": "Vor {n} Jahren",
   "Memories": "Erinnerungen",
+  // motion photos (docs/MOTION.md)
+  "Play motion photos once when they open": "Bewegte Fotos beim Öffnen einmal abspielen",
+  "Photos taken with a moment of video move briefly, without sound. Touch and hold a photo to play it again.": "Fotos, die mit einem kurzen Video aufgenommen wurden, bewegen sich kurz, ohne Ton. Halten Sie ein Foto gedrückt, um es noch einmal abzuspielen.",
+  "Live": "Live",
+  "Motion photo, {date}": "Bewegtes Foto, {date}",
+  "Play motion": "Bewegung abspielen",
 };

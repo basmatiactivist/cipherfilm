@@ -26,6 +26,9 @@
       ],
       "@websearch/*": [
         "../web/src/search/*"
+      ],
+      "@motion/*": [
+        "../web/src/motion/*"
       ]
     }
   },
@@ -49,6 +52,10 @@
     "../web/src/search/matches.ts",
     "../web/src/search/matches.json",
     "../web/src/search/glossary-de.json",
+    "../web/src/motion/motion.ts",
+    "../web/src/motion/pair.ts",
+    "../web/src/motion/link.ts",
+    "../web/src/motion/fixtures.ts",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ],

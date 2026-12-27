@@ -9,6 +9,7 @@ import { api } from "./api";
 import { onWipe, session } from "./session";
 import { thumbBytes, type Item, type ItemMeta } from "./library";
 import N from "../modules/cf-native/src/CfNativeModule";
+import { motionOf, motionRef } from "@motion/link";
 
 export interface RawShareItem {
   id: string; kind: "image" | "video" | "other"; size: number; segment_count: number; has_thumb: boolean; has_preview: boolean;
@@ -46,6 +47,10 @@ export function toItemMeta(m: SharedMeta): ItemMeta {
   for (const f of ["width", "height", "duration"] as const) if (Number.isFinite(m[f])) out[f] = m[f];
   if (m.gps && Number.isFinite(m.gps.lat) && Number.isFinite(m.gps.lon)) out.gps = { lat: m.gps.lat, lon: m.gps.lon };
   if (m.edit && typeof m.edit === "object") out.edit = m.edit as ItemMeta["edit"];
+  // the link between a motion photo and its video (docs/MOTION.md), in the checked forms only
+  const motion = motionRef(m), of = motionOf(m);
+  if (motion) out.motion = motion;
+  if (of) out.motion_of = of;
   return out;
 }
 

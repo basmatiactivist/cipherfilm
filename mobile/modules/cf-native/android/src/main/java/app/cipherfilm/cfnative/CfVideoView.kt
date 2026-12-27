@@ -25,6 +25,8 @@ import java.lang.ref.WeakReference
  * nothing of it sticks out; only the controls keep clear of the viewer's top and bottom bars ([setControlsInset]).
  * The viewer's bars come and go with the controls: a tap shows or hides both (onControls), and with the bars hidden a
  * video starts without its controls ([setControls]). onBuffering tells the viewer when to show its loading badge.
+ * A motion photo's video (docs/MOTION.md) plays in it [setBare]: muted, without controls or audio focus, untouchable
+ * (taps, holds and swipes go to the photo under it), once; onEnded says it is over.
  */
 @SuppressLint("ViewConstructor")
 @UnstableApi
@@ -42,14 +44,21 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
   private var player: ExoPlayer? = null
   private var item: String? = null
   private var controls = true
+  private var bare = false
   private val onControls by EventDispatcher()
   private val onBuffering by EventDispatcher()
+  private val onEnded by EventDispatcher()
   private val state = object : Player.Listener {
     override fun onPlaybackStateChanged(playbackState: Int) {
       onBuffering(mapOf("buffering" to (playbackState == Player.STATE_BUFFERING)))
+      if (playbackState == Player.STATE_ENDED) onEnded(mapOf("error" to false))
     }
-    override fun onPlayerError(error: PlaybackException) { onBuffering(mapOf("buffering" to false)) }
+    override fun onPlayerError(error: PlaybackException) {
+      onBuffering(mapOf("buffering" to false))
+      onEnded(mapOf("error" to true))
+    }
   }
+  private val movie = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
 
   init {
     addView(view, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -67,9 +76,10 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
     if (id == null || VideoVault.get(id) == null) return
     val p = ExoPlayer.Builder(context)
       .setMediaSourceFactory(DefaultMediaSourceFactory { VaultDataSource() })
-      .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-      .setHandleAudioBecomingNoisy(true)
+      .setAudioAttributes(movie, !bare) // a motion photo's video never takes the audio from another app
+      .setHandleAudioBecomingNoisy(!bare)
       .build()
+    if (bare) p.volume = 0f
     p.addListener(state)
     p.setMediaItem(MediaItem.fromUri(VideoVault.uri(id)))
     p.prepare()
@@ -77,6 +87,22 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
     view.controllerAutoShow = controls
     view.player = p
     player = p
+  }
+
+  /** A motion photo's video: muted, no controls, no audio focus, touches pass through to the photo. Set before `item`
+   *  in the same update or after it: a player made already is changed to match. */
+  fun setBare(on: Boolean) {
+    if (on == bare) return
+    bare = on
+    view.useController = !on
+    isClickable = false
+    view.isClickable = !on
+    view.isFocusable = !on
+    player?.let { p ->
+      p.volume = if (on) 0f else 1f
+      p.setAudioAttributes(movie, !on)
+      p.setHandleAudioBecomingNoisy(!on)
+    }
   }
 
   /** The viewer's bars shown (the controls too) or hidden (the controls too, and they don't show on their own). */

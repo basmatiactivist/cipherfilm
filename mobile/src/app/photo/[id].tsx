@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, Easing, FlatList, PanResponder, Pressable, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { AccessibilityInfo, Animated, AppState, Easing, FlatList, PanResponder, Pressable, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Image } from "expo-image";
 import { Button, Dialog, IconButton, Menu, Modal, Portal, ProgressBar, Snackbar, Text } from "react-native-paper";
@@ -12,6 +12,8 @@ import { asLocked, folderOf, mainGrid, type Folder } from "@edit/folders";
 import { movable, moveTo } from "../../moveFolder";
 import { deleteForever, lockedFolderItems, lockedThumbUri, mustLeaveFolder, useLockedFolder } from "../../lockedFolder";
 import { viewerList } from "../../viewerList";
+import { motionPart, withMotion } from "../../motionParts";
+import { motionAutoplay, playsOnOpen } from "../../motionSetting";
 import { faceUri, facesIn, nameFace, type FaceInPhoto } from "../../search/people";
 import { NameDialog } from "../albums";
 import { photoText, searchReady } from "../../search/engine";
@@ -259,7 +261,8 @@ export default function Viewer() {
 
   const trash = () => run(t("Moving to the trash"), async () => {
     const it = current, at = list.indexOf(it);
-    await api("POST", "/api/items/trash", { item_ids: [it.id] });
+    const ids = withMotion([it.id], "library"); // a motion photo's video with it (motionParts.ts)
+    await api("POST", "/api/items/trash", { item_ids: ids });
     const rest = list.filter((i) => i !== it);
     if (!rest.length) { refreshLibrary(); refreshAlbums(); router.back(); return; }
     setList(rest);
@@ -268,7 +271,7 @@ export default function Viewer() {
     setNote({
       text: t("Moved to the trash."),
       undo: () => run(t("Restoring"), async () => {
-        await api("POST", "/api/items/restore", { item_ids: [it.id] });
+        await api("POST", "/api/items/restore", { item_ids: ids });
         setList((l) => [...l.slice(0, at), it, ...l.slice(at)]);
         setIndex(at);
         requestAnimationFrame(() => pager.current?.scrollToIndex({ index: at, animated: false }));
@@ -420,19 +423,41 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
   const loading = ready ? buffering : !sharp && !failed && !!item.has_preview;
   useEffect(() => { onLoading(item.id, loading); }, [loading]);
   useEffect(() => () => onLoading(item.id, false), [item.id]);
+
+  // a motion photo (docs/MOTION.md): its linked video plays once, muted, over the photo when the page opens (not with
+  // the setting off or the system's reduced motion), and again on touch and hold or the Live badge; never while zoomed
+  const part = item.kind === "image" ? motionPart(item) : undefined;
+  const canMove = !!part && !!part.itemKey && part.segment_count > 0 && (!part.share || part.share.orig || part.share.own) && (!part.share || !!N.videoSourceShared);
+  const [moving, setMoving] = useState(0); // > 0 while it plays; a new number starts it again from the beginning
+  const zoomed = useRef(false);
+  const playMotion = useCallback(() => {
+    if (!canMove || !part || zoomed.current) return;
+    if (part.share) N.videoSourceShared!(server(), part.share.id, part.id, part.itemKey!, part.size, part.segment_count);
+    else N.videoSource(server(), part.id, part.itemKey!, part.size, part.segment_count);
+    setMoving((n) => n + 1);
+  }, [canMove, part]);
+  useEffect(() => {
+    if (!active) { setMoving(0); return; }
+    if (!canMove) return;
+    let live = true;
+    // asked each time: the system setting can change while the app runs
+    AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then((reduced) => { if (live && playsOnOpen(motionAutoplay(), reduced)) playMotion(); });
+    return () => { live = false; };
+  }, [active, canMove]);
+  const zoom = useCallback((z: boolean) => { zoomed.current = z; if (z) setMoving(0); onZoom(z); }, [onZoom]);
   return (
     <View style={{ width, height, alignItems: "center", justifyContent: "center" }}>
       {/* a tap before the sharp photo is there shows or hides the bars too; on the photo Zoomable takes it, as one tap
           may still become two. Neither holds the video: a tap on it is the player's (it would count twice) */}
       {!uri ? (
-        <Pressable onPress={onTap} accessible={false} style={{ width, height }}>
+        <Pressable onPress={onTap} onLongPress={canMove ? playMotion : undefined} delayLongPress={400} accessible={false} style={{ width, height }}>
           {item.has_thumb ? (asLocked(item) || item.share
             ? <MemoryStill item={item} width={width} height={height} />
             : <ThumbView item={item.id} fit="contain" style={{ width, height }} accessibilityLabel={item.meta?.name} />) : null}
         </Pressable>
       ) : null}
       {uri ? (
-        <Zoomable width={width} height={height} active={active && !ready} onZoom={onZoom} onTap={onTap}>
+        <Zoomable width={width} height={height} active={active && !ready} onZoom={zoom} onTap={onTap} onHold={canMove ? playMotion : undefined}>
           {asLocked(item) || item.share
             ? <Image source={{ uri }} style={{ width, height }} contentFit="contain" cachePolicy="none" accessibilityLabel={item.meta?.name} />
             : <Image source={{ uri }} style={{ width, height }} contentFit="contain" cachePolicy="memory" accessibilityLabel={item.meta?.name} />}
@@ -444,6 +469,19 @@ function Page({ item, width, height, inset, active, onZoom, chrome, onTap, onChr
         <VideoView item={item.id} controlsInset={[inset.top + 56, inset.bottom + 80]} controls={chrome}
           onControls={(e) => onChrome(e.nativeEvent.visible)} onBuffering={(e) => setBuffering(e.nativeEvent.buffering)}
           style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
+      ) : null}
+      {moving > 0 && part ? (
+        // over the photo with the same fit; every touch goes through to the photo (swipe, zoom, tap, hold)
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <VideoView key={moving} item={part.id} bare onEnded={() => setMoving(0)} style={StyleSheet.absoluteFill} />
+        </View>
+      ) : null}
+      {canMove && chrome ? (
+        <Pressable onPress={playMotion} accessibilityRole="button" accessibilityLabel={t("Play motion")}
+          hitSlop={8} style={[st.live, { top: inset.top + 64, left: inset.left + 12 }]}>
+          <Icon name="live" size={16} color={stage.onBadge} />
+          <Text variant="labelMedium" style={{ color: stage.onBadge }}>{t("Live")}</Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -461,7 +499,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 /** A photo that zooms like in the gallery app: double-tap for 2.5× there (again for all of it), or pinch up to 5×.
  *  While zoomed one finger moves it and the pager holds still; another page resets it. One tap is onTap (the bars). */
-function Zoomable({ width, height, active, onZoom, onTap, children }: { width: number; height: number; active: boolean; onZoom: (zoomed: boolean) => void; onTap: () => void; children: React.ReactNode }) {
+function Zoomable({ width, height, active, onZoom, onTap, onHold, children }: { width: number; height: number; active: boolean; onZoom: (zoomed: boolean) => void; onTap: () => void; onHold?: () => void; children: React.ReactNode }) {
   const scale = useRef(new Animated.Value(1)).current;
   const tx = useRef(new Animated.Value(0)).current;
   const ty = useRef(new Animated.Value(0)).current;
@@ -511,7 +549,7 @@ function Zoomable({ width, height, active, onZoom, onTap, children }: { width: n
   const tap = (e: GestureResponderEvent) => tapper.tap({ x: e.nativeEvent.locationX, y: e.nativeEvent.locationY });
   return (
     <Animated.View {...pan.panHandlers} style={{ width, height, transform: [{ translateX: tx }, { translateY: ty }, { scale }] }}>
-      <Pressable onPress={tap} accessible={false} style={{ width, height }}>{children}</Pressable>
+      <Pressable onPress={tap} onLongPress={onHold} delayLongPress={400} accessible={false} style={{ width, height }}>{children}</Pressable>
     </Animated.View>
   );
 }
@@ -631,6 +669,7 @@ const st = StyleSheet.create({
   name: { flex: 1, color: stage.onStage },
   count: { color: stage.stageMuted, marginRight: 4, fontVariant: ["tabular-nums"] },
   loading: { position: "absolute" },
+  live: { position: "absolute", flexDirection: "row", alignItems: "center", gap: 4, height: 26, paddingLeft: 6, paddingRight: 9, borderRadius: 13, backgroundColor: stage.badge },
   actions: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", justifyContent: "space-around", paddingTop: 8, backgroundColor: stage.stageBar },
   action: { flex: 1, maxWidth: 110, alignItems: "center", paddingVertical: 8, borderRadius: 12 },
   sheet: { marginTop: "auto", borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 24 },

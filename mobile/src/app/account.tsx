@@ -14,6 +14,7 @@ import { setShake, useShake } from "../shake";
 import { setAskBeforeClosing, useAskBeforeClosing } from "../exitConfirm";
 import { setScreenshots, useScreenshots } from "../screenshots";
 import { setMemoriesOn, useMemoriesOn } from "../memories";
+import { setMotionAutoplay, useMotionAutoplay } from "../motionSetting";
 import { CHOICES, away, expectAway, setAutoLock, useAutoLock } from "../autolock";
 import { privacyUrl } from "../store";
 import { mapProvider, mapProviderLong, setMapOn, useMapOn } from "../mapConsent";
@@ -64,6 +65,7 @@ export default function Account() {
   const askClose = useAskBeforeClosing();
   const shots = useScreenshots();
   const memoriesOn = useMemoriesOn();
+  const motionOn = useMotionAutoplay();
   const auto = useAutoLock();
   const [pickLock, setPickLock] = useState(false);
   const [report, setReport] = useState(false);
@@ -150,6 +152,9 @@ export default function Account() {
           value={memoriesOn} onValueChange={setMemoriesOn} style={st.item} />
         {memoriesOn ? <List.Item title={t("Custom reviews")} description={t("Your own searches as a story, daily, weekly or monthly")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="sparkle" color={th.colors.primary} /></View>} onPress={() => router.push("/reviews")} style={st.item} /> : null}
+        <SwitchItem title={t("Play motion photos once when they open")} description={t("Photos taken with a moment of video move briefly, without sound. Touch and hold a photo to play it again.")}
+          left={() => <View style={st.icon}><Icon name="live" color={th.colors.primary} /></View>}
+          value={motionOn} onValueChange={setMotionAutoplay} style={st.item} />
         {me?.map ? <SwitchItem title={t("Map")} description={t("Your photos on a map. Map images from {who}.", { who: mapProviderLong() })}
           left={() => <View style={st.icon}><Icon name="map" color={th.colors.primary} /></View>}
           value={mapOn} onValueChange={(v) => setMapOn(v)} style={st.item} /> : null}

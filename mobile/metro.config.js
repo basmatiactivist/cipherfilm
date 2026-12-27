@@ -19,8 +19,10 @@ const webEdit = path.resolve(__dirname, "../web/src/edit");
 const webMemories = path.resolve(__dirname, "../web/src/memories");
 // the explicit-content filter of search (web/src/search/explicit.ts, its concepts in server/explicit-filter.json)
 const webSearch = path.resolve(__dirname, "../web/src/search");
+// motion photos and Live Photos: finding the video, pairing and linking (web/src/motion, plain TypeScript)
+const webMotion = path.resolve(__dirname, "../web/src/motion");
 
-config.watchFolders = [webCrypto, vectors, server, webPlaces, webMemories, webCleanup, webEdit, webSearch];
+config.watchFolders = [webCrypto, vectors, server, webPlaces, webMemories, webCleanup, webEdit, webSearch, webMotion];
 config.resolver.assetExts = [...config.resolver.assetExts, "bin"];
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, "node_modules")];
 const resolve = config.resolver.resolveRequest;

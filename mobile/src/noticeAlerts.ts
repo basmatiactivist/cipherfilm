@@ -72,6 +72,7 @@ export function alertText(n: Notice): { title: string; text: string; publicTitle
   // anything that reads notifications would get them); the app behind the bell names the person
   if (isShareNotice(n.kind)) {
     const text = n.kind === "share_invited" ? t("Someone wants to share an album with you. Open Cipherfilm to see who.")
+      : n.kind === "partner_invited" ? t("Someone wants to share their photos with you. Open Cipherfilm to see who.")
       : n.kind === "share_joined" ? t("Someone joined an album you share.")
       : n.kind === "share_left" ? t("Someone left an album you share.")
       : t("You were removed from a shared album.");

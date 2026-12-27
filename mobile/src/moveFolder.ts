@@ -5,6 +5,7 @@
 import { folderOf, withFolder, type Folder } from "@edit/folders";
 import { forgetPictures, loadLibrary, MetaChanged, writable, writeMeta, type Item } from "./library";
 import { currentUnlock } from "./unlock";
+import { partnerItemsLeft } from "./partnerPing";
 
 export type { Folder };
 
@@ -54,5 +55,7 @@ export async function moveTo(items: Item[], to: Folder, onProgress?: (done: numb
       if (it) await one(it, true); else failed++;
     }
   }
+  // what went into the locked folder or the archive leaves the partner share right away (else at its next pass)
+  if (to !== "library") partnerItemsLeft(moved);
   return { moved, failed };
 }

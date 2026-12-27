@@ -97,7 +97,7 @@ export function leaving(it: Item, original?: boolean): "edited" | "retag" | "red
 }
 
 /** The preview as a JPEG file (a shared photo without its original). */
-async function previewTo(dir: Directory, it: Item, used: Set<string>, onBytes: (n: number) => void): Promise<File> {
+export async function previewTo(dir: Directory, it: Item, used: Set<string>, onBytes: (n: number) => void): Promise<File> {
   if (!session().masterKey) throw new Error(t("Unlock your library first."));
   if (!it.itemKey || !it.meta || !(it.has_preview || it.has_thumb)) throw new Error(t("This item couldn't be verified."));
   const { imageBytes } = await import("./library");

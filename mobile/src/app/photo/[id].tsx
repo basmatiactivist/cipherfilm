@@ -28,6 +28,7 @@ import { sharingAllowed } from "../../sigkey";
 import type { Share } from "../../shares";
 import { Icon, type IconName } from "../../icons";
 import { leaving, prepareShare, saveItems } from "../../outbox";
+import { keepable, keepShared, keptNote } from "../../keepShared";
 import { refreshShareItems, shareById, shareItemsNow, useShareItems } from "../../sharesStore";
 import { sharedThumbUri } from "../../shareItems";
 import { takeOut } from "../../shares";
@@ -202,6 +203,8 @@ export default function Viewer() {
     await saveItems([current], p, { original });
     return current.kind === "video" ? t("Saved to Movies › Cipherfilm.") : t("Saved to Pictures › Cipherfilm.");
   });
+  // someone else's photo in a shared album or library: a copy of one's own (keepShared.ts)
+  const keep = () => run(t("Saving to your library"), async () => keptNote(await keepShared([current])));
   const intoAlbum = (a: Album) => run(t("Adding to the album"), async () => {
     setPicker(false);
     await addToAlbum(a.id, [current.id]);
@@ -329,7 +332,8 @@ export default function Viewer() {
           {inShared ? (
             <>
               <Action icon="download" label={t("Save")} onPress={() => save()} />
-              {shareNow?.state === "owner" || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
+              {keepable(current) ? <Action icon="cloud" label={t("To my library")} onPress={keep} /> : null}
+              {(shareNow?.state === "owner" && shareNow.kind !== "partner") || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
             </>
           ) : inLocked ? (
             <>

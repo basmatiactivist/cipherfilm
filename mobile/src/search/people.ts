@@ -9,7 +9,7 @@ import { onWipe, session } from "../session";
 import { currentUnlock, type Unlock } from "../unlock";
 import { libraryItems } from "../libraryStore";
 import { thumbBytes } from "../library";
-import { indexVersion, searchReady } from "./engine";
+import { indexVersion, searchProgress, searchReady } from "./engine";
 import { loadSettings } from "./settings";
 import { t } from "../i18n";
 
@@ -174,6 +174,24 @@ export async function peopleGroups(): Promise<Group[]> {
 }
 
 let allGroups: Group[] = [];
+
+/** The photos showing one of these people (ids of the people document), for the partner share (partnerCatchUp.ts);
+ *  null while this phone can't tell: search or faces off, or the index not complete, so a share limited to people is
+ *  never emptied by a phone that hasn't found them yet. */
+export async function photosOfPeople(ids: string[]): Promise<Set<string> | null> {
+  const st = await loadSettings();
+  if (!st.enabled || !st.faces || !searchReady() || searchProgress().phase !== "ready") return null;
+  const want = new Set(ids);
+  const out = new Set<string>();
+  for (const g of await peopleGroups()) if (g.person && want.has(g.person.id)) for (const x of g.items) out.add(x);
+  return out;
+}
+
+/** The named people (not hidden) as the partner settings offer them: id and name. */
+export async function namedPeople(): Promise<{ id: string; name: string }[]> {
+  if (!loaded) await loadPeople().catch(() => {});
+  return doc.people.filter((p) => p.name && !p.hidden).map((p) => ({ id: p.id, name: p.name })).sort((a, b) => a.name.localeCompare(b.name));
+}
 
 /** Every face found in a photo, with the person or group it belongs to (if any), for the viewer's info. */
 export interface FaceInPhoto { key: string; cover: NonNullable<FaceGroup["cover"]>; group?: Group }

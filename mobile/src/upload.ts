@@ -81,7 +81,9 @@ export class SignedOut extends Error {
 const LOCKED = () => t("Upload stopped because the app locked. Unlock to start it again.");
 
 /** Uploads one file. onProgress gets plaintext bytes done. Resolves with the new item's id once the server has it. */
-export async function uploadShared(f: Shared, onProgress: (done: number, total: number) => void, signal: { cancelled: boolean }): Promise<string> {
+/** `adjust`: changes the metadata read from the file before it is sealed (a copy saved from a shared album takes its
+ *  date, place and name from the shared copy, keepShared.ts). */
+export async function uploadShared(f: Shared, onProgress: (done: number, total: number) => void, signal: { cancelled: boolean }, adjust?: (m: ItemMeta) => ItemMeta): Promise<string> {
   if (f.size < 0) throw new Error(t("Can't upload: Android didn't report the file size."));
   if (f.size > MAX_FILE) throw new Error(t("Files over 8 GB can't be uploaded."));
   if (f.size === 0) throw new Error(t("The file is empty (0 bytes)."));
@@ -101,7 +103,7 @@ export async function uploadShared(f: Shared, onProgress: (done: number, total: 
   keepRunning("upload", t("Uploading to Cipherfilm"), ""); // no file name in a notification (notifyText.ts)
   try {
     let sent = "";
-    const id = await uploadFile(f, s, (itemKey, id) => { const w = wrapItemKey(s, itemKey, masterKey, id); sent = b64(s, w); return w; }, mine, onProgress);
+    const id = await uploadFile(f, s, (itemKey, id) => { const w = wrapItemKey(s, itemKey, masterKey, id); sent = b64(s, w); return w; }, mine, onProgress, undefined, adjust);
     await noteOwnUpload(owner, id, sent); // this phone's own upload (ownUploads.ts)
     return id;
   } finally {
@@ -129,7 +131,7 @@ function sha256End(s: Sodium, state: Uint8Array | null): { sha256?: string } {
 const DECODE_MS = 90_000; // a thumbnail or a video frame; seconds even for very large files
 const READ_MS = 120_000; // one part of the file (4 MB) from local storage
 
-export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id: string) => Uint8Array, mine: () => void, onProgress: (done: number, total: number) => void, to?: Remote): Promise<string> {
+export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id: string) => Uint8Array, mine: () => void, onProgress: (done: number, total: number) => void, to?: Remote, adjust?: (m: ItemMeta) => ItemMeta): Promise<string> {
   if (f.size < 0) throw new Error(t("Can't upload: Android didn't report the file size."));
   if (f.size > MAX_FILE) throw new Error(t("Files over 8 GB can't be uploaded."));
   if (f.size === 0) throw new Error(t("The file is empty (0 bytes)."));
@@ -210,7 +212,7 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     // the file's own date, else what the phone's media library knows, else now (captureDate.ts); lastModified stays
     // the upload time, so a date that fell back to it can be told later (redate.ts)
     const { ts } = await uploadDate(info, kind === "video", f.uri, f.size, now);
-    const meta: ItemMeta = {
+    const read: ItemMeta = {
       name: f.name, mime: f.mime, size: f.size, lastModified: now, capture_ts: ts,
       width: info.width ?? dims.width, height: info.height ?? dims.height, duration: info.duration,
       ...(info.make ? { make: info.make } : {}), ...(info.model ? { model: info.model } : {}),
@@ -218,6 +220,7 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
       ...(gpsRead ? { gps_read: true as const } : {}),
       ...sha256End(s, hash),
     };
+    const meta = adjust ? adjust(read) : read;
     mine();
     await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) }, to);
     return id;

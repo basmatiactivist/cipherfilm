@@ -283,4 +283,6 @@ export async function afterUnlockShares(): Promise<void> {
   await refreshShares();
   await rotatePending();
   await repairSharedMeta().catch(() => {});
+  // the partner share follows the library (partnerCatchUp.ts waits for the library's list if it isn't there yet)
+  if (sharesNow()?.some((x) => x.state === "owner" && x.kind === "partner")) void import("./partnerCatchUp").then((m) => m.runPartnerCatchUp()).catch(() => {});
 }

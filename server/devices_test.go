@@ -526,3 +526,45 @@ func TestSignedOutBrowserGetsNoFreshDeviceCookieFromARequestInFlight(t *testing.
 		t.Fatal("a browser still signed in got no current device cookie")
 	}
 }
+
+// The same race for the sign-outs that give the calling browser a current cookie (end-unused, end-others, ending one
+// device, removing a sign-in passkey): a request that found its session before another device signed it out gets no
+// cookie for the epoch that sign-out moved on to; a browser still signed in does.
+func TestSigningOutOthersGivesNoFreshDeviceCookieToABrowserSignedOutMeanwhile(t *testing.T) {
+	e := newEnv(t)
+	admin, ab := e.setupAdmin("admin@x.org")
+	other := e.login("admin@x.org", ab)
+	tokenOf := func(c *client) string {
+		u, _ := url.Parse(e.srv.URL)
+		for _, ck := range c.c.Jar.Cookies(u) {
+			if ck.Name == cookieName {
+				return ck.Value
+			}
+		}
+		t.Fatal("no session cookie")
+		return ""
+	}
+	_, os, _ := e.app.lookupSession(tokenOf(other), false) // other's request in flight found its session
+	_, as, _ := e.app.lookupSession(tokenOf(admin), false)
+	_, om := other.do("GET", "/api/me", nil, false)
+	if code, _ := admin.do("DELETE", "/api/me/sessions/"+om["session_id"].(string), nil, true); code != 200 {
+		t.Fatal("sign out")
+	}
+	u, _ := e.app.userByEmail("admin@x.org")
+	got := func(s *session) bool {
+		w := httptest.NewRecorder()
+		e.app.forgetDevices(w, u.ID, s)
+		for _, ck := range w.Result().Cookies() {
+			if ck.Name == deviceCookie {
+				return true
+			}
+		}
+		return false
+	}
+	if got(os) {
+		t.Fatal("the signed-out browser got a device cookie for the new epoch")
+	}
+	if !got(as) {
+		t.Fatal("a browser still signed in got no current device cookie")
+	}
+}

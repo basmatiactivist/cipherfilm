@@ -417,7 +417,7 @@ func (a *App) signinDelete(w http.ResponseWriter, r *http.Request, u *user, s *s
 	a.remember(started, u.ID, id, s.IDHash)
 	if n, _ := a.deleteSessions(started, u.ID, id, s.IDHash); n > 0 {
 		a.live.recheck(u.ID)
-		a.forgetDevices(w, u.ID)
+		a.forgetDevices(w, u.ID, s)
 	}
 	a.audit(u.Email, "removed a sign-in passkey", u.Email, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})

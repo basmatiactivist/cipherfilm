@@ -790,9 +790,7 @@ else 404.
 | `POST /api/link/thumbs` | as `/api/items/thumbs` |
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
 
-Blocking, reports and the sharing rules have routes of their own (§17). `POST /api/shares`, `POST …/members`,
-`POST …/accept` and `POST …/links` answer 403 `{code: "sharing_rules", rules_version}` until the caller accepted the
-current rules.
+Blocking and reports have routes of their own (§17). There are no sharing rules to accept (§17.1).
 
 Every signed field the server stores (`roster`) it also parses: share id, owner id, kind, epoch must match; `seq` must
 be above the stored `seq` (§2.7); the member list must equal the members after the change; the link list must equal the links
@@ -1333,38 +1331,24 @@ No migration of existing data. The pins watcher's libsodium issue closes with WP
    Android link UI hands the link to Android's share sheet; the fragment never goes to the server or a log.
 9. **libsodium 1.0.23** is built in before the pins check's 7-day cooldown ended; shipped in 2.16.0.
 
-## 17. Safety: sharing rules, blocking, reports (Google Play's User Generated Content policy)
+## 17. Safety: blocking, reports (Google Play's User Generated Content policy)
 
 Built 2026-12-26 (server `server/safety.go`, web `web/src/share/safety.ts`, `safetyui.tsx`, `adminreports.tsx`,
 Android `mobile/src/safety.ts`, `SafetyDialogs.tsx`). The developer can't see shared content: it is end-to-end
 encrypted on servers the users or their administrator run. So reports and moderation go to **that server's
 administrators**, who already run the server and can turn sharing off for an account (§16 decision 4).
 
-### 17.1 Sharing rules, accepted once per account
+### 17.1 No sharing rules screen (removed after 2.16.0)
 
-Before the first share of an album, invitation, accepting an invitation or link, the apps show a short screen that
-can't be skipped: "I agree" goes on, "Not now" cancels what needed it.
+2.16.0 showed a short screen with sharing rules, accepted once per account before the first share, invitation, accept
+or link. The owner removed it (2026-12-27): there is no rules screen any more, and sharing, inviting, accepting and
+links need nothing accepted first. Blocking and reporting (§17.2, §17.3) stay exactly as they are.
 
-- Share only what you have the right to share. Nothing illegal.
-- Never anything that sexualises minors.
-- No harassment, threats or hate.
-- The administrator of this server can turn sharing off for an account and sees the reports people send. They can't
-  see your photos.
-- You are responsible for what you share.
-
-The server keeps the accepted version and when (`users.sharing_rules`, `users.sharing_rules_at`;
-`sharingRulesVersion`, now 1). `POST /api/shares`, `POST /api/shares/{id}/members`, `POST /api/shares/{id}/accept` and
-`POST /api/shares/{id}/links` answer 403 `{code: "sharing_rules", rules_version}` until the current version is
-accepted; the apps then show the rules and try once more. Raising the version asks everyone again. Declining an
-invitation, leaving, removing, revoking and stopping sharing need no rules: no one is held in a share by them.
-Adding photos to an album one is already in isn't gated either: the apps also add in the background (uploads into a
-shared album), where a refusal couldn't ask. Someone who shared before 2.16 sees the rules at their next share,
-invitation, accept or link.
-
-| Route | Body → answer |
-|---|---|
-| `GET /api/me/sharing` | → `{rules_version, rules_accepted, rules_accepted_at, rules_ok, blocked: [{user_id, email, at}]}` |
-| `POST /api/me/sharing/rules` | `{version}` → 204; 409 `{code: "rules_version", rules_version}` when it isn't the server's |
+- The server no longer answers 403 `sharing_rules`, and `POST /api/me/sharing/rules` is gone (404).
+- `GET /api/me/sharing` → `{rules_ok: true, blocked: [{user_id, email, at}]}`. `rules_ok` is always true: the Android
+  app of 2.16.0 showed the rules when it was false, and then could not accept them.
+- The columns `users.sharing_rules` and `users.sharing_rules_at` stay, so older databases migrate and a restore can
+  carry them (`carrySafety`); nothing reads them.
 
 ### 17.2 Blocking a person
 
@@ -1412,12 +1396,12 @@ administrators' list shows "… (deleted account)" for an account deleted since.
 The activity log's sharing part gets "reported someone" (reporter, reported, reason; never the note); the
 administrators' part "dismissed a report about" and "turned sharing off" (detail "report").
 
-A restore from a backup keeps the blocks, reports and accepted rules of the replaced database (`carrySafety`), so a
+A restore from a backup keeps the blocks, reports and the unused rules columns of the replaced database (`carrySafety`), so a
 restore lifts no block made since and loses no report.
 
 ### 17.4 What the server learns from it
 
-Who blocked whom and since when, every report with its note, and when each account accepted which rules
-(docs/THREAT_MODEL.md). Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
+Who blocked whom and since when, and every report with its note (docs/THREAT_MODEL.md). Databases from 2.16.0 also
+still hold when each account accepted the old sharing rules. Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
 it still can't make an invitation readable without the owner's signature and the person accepting.
 

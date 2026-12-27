@@ -380,7 +380,7 @@ func carryAccounts(tx *sql.Tx) error {
 	if err := carrySharing(tx); err != nil {
 		return err
 	}
-	if err := carrySafety(tx); err != nil { // blocks, reports, accepted sharing rules (safety.go)
+	if err := carrySafety(tx); err != nil { // blocks, reports, the unused sharing rules columns (safety.go)
 		return err
 	}
 	for _, e := range disabled {

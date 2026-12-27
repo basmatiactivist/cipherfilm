@@ -23,7 +23,7 @@ import {
   accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, placesDefault, planAdd, rememberPlaces,
   removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
 } from "../shares";
-import { blockedInvite, RulesDeclined, unlessDeclined, withRules } from "./safety";
+import { blockedInvite } from "./safety";
 import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
 
 const Lightbox = lazy(() => import("../lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -99,7 +99,7 @@ export function Invitations(p: { shares: Share[]; onOpen: (id: string) => void; 
   const [busyId, setBusy] = useState("");
   const [error, setError] = useState("");
   if (!list.length) return null;
-  const act = async (s: Share, f: () => Promise<void>) => { setBusy(s.id); setError(""); try { await unlessDeclined(f); } catch (e) { setError(msg(e)); } finally { setBusy(""); } };
+  const act = async (s: Share, f: () => Promise<void>) => { setBusy(s.id); setError(""); try { await f(); } catch (e) { setError(msg(e)); } finally { setBusy(""); } };
   return (
     <section class="panel invitations" aria-labelledby="inv-share-h">
       <h2 id="inv-share-h"><Icon name="bell" />{list.length === 1 ? "An invitation" : "Invitations"}</h2>
@@ -138,7 +138,7 @@ function InvitationRow(p: { s: Share; busy: boolean; act: (s: Share, f: () => Pr
       </div>
       <div class="pactions">
         {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Compare safety code</button>}
-        {!s.problem && <button class="btn small" disabled={p.busy} onClick={() => p.act(s, async () => { await withRules(() => accept(s)); p.setNote(`You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
+        {!s.problem && <button class="btn small" disabled={p.busy} onClick={() => p.act(s, async () => { await accept(s); p.setNote(`You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
         <button class="btn secondary small" disabled={p.busy} onClick={() => p.act(s, async () => { await leave(s); p.setNote("Invitation declined."); })}><Icon name="x" size={18} />Decline</button>
         {safety.buttons}
       </div>
@@ -302,8 +302,7 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
   const [role, setRoleV] = useState<Role>(ROLE.view);
   const [found, setFound] = useState<{ id: Identity; state: "new" | "same" | "changed" } | null>(null);
   const { busy, error, run } = useAction();
-  const look = () => run(() => unlessDeclined(async () => {
-    await withRules(async () => {}); // the rules before anything is shared
+  const look = () => run(async () => {
     let k: PublicKeys;
     try {
       k = await api<PublicKeys>("GET", `/api/users/lookup?email=${encodeURIComponent(email.trim())}`);
@@ -316,7 +315,7 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
     const c = await checkIdentity(k);
     if (!c) throw new Error("This account's keys couldn't be verified. Nothing was shared.");
     setFound({ id: c.id, state: c.state });
-  }));
+  });
   if (found) {
     return (
       <div class="inviteconfirm">
@@ -325,14 +324,14 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
           <>
             <ErrorLine text={error} />
             <div class="row">
-              <button class="btn" disabled={busy} onClick={() => run(() => unlessDeclined(async () => {
+              <button class="btn" disabled={busy} onClick={() => run(async () => {
                 await pinContact(found.id);
-                try { await withRules(() => invite(p.share, found.id, role)); } catch (e) {
+                try { await invite(p.share, found.id, role); } catch (e) {
                   if (blockedInvite(e)) throw new Error("You blocked this person. Unblock them in Account › Sharing first.");
                   throw e;
                 }
                 p.setNote(`${found.id.email} was invited.`); setFound(null); setEmail(""); p.onInvited();
-              }))}>Invite {found.id.email} ({roleText(role).toLowerCase()})</button>
+              })}>Invite {found.id.email} ({roleText(role).toLowerCase()})</button>
               <button class="btn secondary" onClick={() => setFound(null)}>Cancel</button>
             </div>
             <p class="small">Comparing the code is optional, but it's the only way to be sure the key belongs to them.</p>
@@ -573,18 +572,18 @@ export function ShareAlbumButton(p: { album: { id: string; name: string; itemIds
   const start = async (plan?: AddPlan, places = false) => {
     setBusy(true);
     try {
-      const sh = await withRules(() => createShare(p.album));
+      const sh = await createShare(p.album);
       if (plan?.add.length) await addPlanned(sh, plan, places);
       // a video left out leaves the album: the album and the share are one list
       for (const v of plan?.leftOut ?? []) await removeFromAlbum(p.album.id, v.id).catch(() => {});
       p.onShared(sh);
-    } catch (e) { if (!(e instanceof RulesDeclined)) p.setError(msg(e)); } finally { setBusy(false); setAsking(false); }
+    } catch (e) { p.setError(msg(e)); } finally { setBusy(false); setAsking(false); }
   };
   const draft = useMemo<Share>(() => ({ id: p.album.id, name: p.album.name } as Share), [p.album]);
   if (!sharingOn()) return null;
   return (
     <>
-      <button class="btn secondary small" disabled={busy} onClick={() => void unlessDeclined(async () => { await withRules(async () => {}); if (inAlbum.length) setAsking(true); else await start(); }).catch((e) => p.setError(msg(e)))}><Icon name="users" size={18} />{busy ? "Sharing…" : "Share…"}</button>
+      <button class="btn secondary small" disabled={busy} onClick={() => { if (inAlbum.length) setAsking(true); else void start(); }}><Icon name="users" size={18} />{busy ? "Sharing…" : "Share…"}</button>
       {asking && <AddDialog share={draft} items={inAlbum} onClose={() => setAsking(false)} onDone={async ({ plan, places }) => { await start(plan, places); }} />}
     </>
   );

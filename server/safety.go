@@ -11,8 +11,8 @@ import (
 	"unicode/utf8"
 )
 
-// Safety around sharing (docs/SHARING.md §17): blocking a person, reporting a person or an album to this server's
-// administrators, and the sharing rules each account accepts once before it shares. The server can't see what is
+// Safety around sharing (docs/SHARING.md §17): blocking a person and reporting a person or an album to this server's
+// administrators. The server can't see what is
 // shared (end to end encrypted), so a report carries only who reported whom, about which share, a reason category and
 // a short text the reporter wrote: never a photo, a name or a key. The administrators of this server read the reports
 // and can turn sharing off for an account (the existing per-account switch, sharekeys.go).
@@ -24,15 +24,12 @@ import (
 // removes them).
 
 const (
-	// sharingRulesVersion: the rules every account accepts before it shares, invites, accepts or makes a link. A new
-	// version asks everyone again.
-	sharingRulesVersion = 1
-	maxBlocks           = 1000 // per account
-	reportsPerDay       = 10   // reports one account sends per day
-	maxOpenReports      = 100  // open reports from one account
-	maxReportText       = 500  // characters
-	reportsKeptHandled  = 180 * 24 * time.Hour
-	adminReportsListed  = 500
+	maxBlocks          = 1000 // per account
+	reportsPerDay      = 10   // reports one account sends per day
+	maxOpenReports     = 100  // open reports from one account
+	maxReportText      = 500  // characters
+	reportsKeptHandled = 180 * 24 * time.Hour
+	adminReportsListed = 500
 )
 
 // reportReasons are the categories a report can have (the clients show them in this order).
@@ -66,14 +63,17 @@ CREATE INDEX IF NOT EXISTS reports_reporter ON reports(reporter_id, state);
 CREATE INDEX IF NOT EXISTS reports_at ON reports(state, at);
 `
 
-// migrateSafety adds the blocks and reports tables and the accepted rules on the account; every step can run again.
+// migrateSafety adds the blocks and reports tables, and the two columns of the sharing rules 2.16.0 asked for; every
+// step can run again.
 // Run from migrateSharing.
 func migrateSafety(db *sql.DB) error {
 	ucols, err := tableCols(db, "users")
 	if err != nil {
 		return err
 	}
-	// users.sharing_rules: the version of the sharing rules the account accepted (0: none), and when
+	// users.sharing_rules and sharing_rules_at: the version of the sharing rules the account accepted in 2.16.0, and
+	// when. There are no sharing rules to accept any more (removed after 2.16.0); the columns stay so older databases migrate and a
+	// restore can carry them (carrySafety), but nothing reads them.
 	for _, col := range []string{"sharing_rules", "sharing_rules_at"} {
 		if !ucols[col] {
 			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
@@ -87,7 +87,6 @@ func migrateSafety(db *sql.DB) error {
 
 func (a *App) safetyRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/me/sharing", a.auth(false, a.mySharing))
-	m.HandleFunc("POST /api/me/sharing/rules", a.auth(false, a.acceptRules))
 	m.HandleFunc("POST /api/me/blocks", a.auth(false, a.block))
 	m.HandleFunc("DELETE /api/me/blocks/{uid}", a.auth(false, a.unblock))
 	m.HandleFunc("POST /api/reports", a.auth(false, a.report))
@@ -95,28 +94,11 @@ func (a *App) safetyRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/admin/reports/{id}", a.auth(true, a.adminHandleReport))
 }
 
-// ---- the sharing rules ----
+// ---- standing ----
 
-// rulesAccepted: the account accepted the current sharing rules.
-func (a *App) rulesAccepted(q queryRower, userID string) bool {
-	var v int
-	return q.QueryRow(`SELECT sharing_rules FROM users WHERE id=?`, userID).Scan(&v) == nil && v >= sharingRulesVersion
-}
-
-// needRules answers a request that the sharing rules have to be accepted for first (403 sharing_rules): the apps then
-// show the rules and try again. False when they are accepted.
-func (a *App) needRules(w http.ResponseWriter, q queryRower, userID string) bool {
-	if a.rulesAccepted(q, userID) {
-		return false
-	}
-	writeJSON(w, 403, map[string]any{"error": "accept the sharing rules first", "code": "sharing_rules", "rules_version": sharingRulesVersion})
-	return true
-}
-
-// mySharing: the account's standing with the sharing rules, and the people it blocked (Account › Sharing).
+// mySharing: the people the account blocked (Account › Sharing). rules_ok is always true: the apps of 2.16.0 asked
+// for sharing rules when it was false, and there are none to accept any more.
 func (a *App) mySharing(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	var ver, at int64
-	a.db.QueryRow(`SELECT sharing_rules, sharing_rules_at FROM users WHERE id=?`, u.ID).Scan(&ver, &at)
 	blocked := []map[string]any{}
 	rows, err := a.db.Query(`SELECT b.blocked_id, u.email, b.at FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? ORDER BY u.email`, u.ID)
 	if err != nil {
@@ -131,30 +113,7 @@ func (a *App) mySharing(w http.ResponseWriter, r *http.Request, u *user, s *sess
 			blocked = append(blocked, map[string]any{"user_id": id, "email": email, "at": bat})
 		}
 	}
-	writeJSON(w, 200, map[string]any{
-		"rules_version": sharingRulesVersion, "rules_accepted": ver, "rules_accepted_at": at, "rules_ok": ver >= sharingRulesVersion,
-		"blocked": blocked,
-	})
-}
-
-// acceptRules stores that the account accepted the rules of this version (the one the app showed).
-func (a *App) acceptRules(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	var req struct {
-		Version int `json:"version"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if req.Version != sharingRulesVersion {
-		writeJSON(w, 409, map[string]any{"error": "the sharing rules changed; read them again", "code": "rules_version", "rules_version": sharingRulesVersion})
-		return
-	}
-	if _, err := a.db.Exec(`UPDATE users SET sharing_rules=?, sharing_rules_at=? WHERE id=?`, req.Version, a.now().Unix(), u.ID); err != nil {
-		fail(w, 500, "server error")
-		return
-	}
-	a.changed(u.ID, tShares)
-	noContent(w)
+	writeJSON(w, 200, map[string]any{"rules_ok": true, "blocked": blocked})
 }
 
 // ---- blocking ----
@@ -437,7 +396,7 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 }
 
 // carrySafety takes over from the replaced database, at a restore (backup.go carryAccounts), the people each account
-// blocked, the reports and what the administrators did with them, and the accepted sharing rules: a restore must not
+// blocked, the reports and what the administrators did with them, and the unused sharing rules columns: a restore must not
 // lift a block made since or lose a report. Only from a replaced database that had them.
 func carrySafety(tx *sql.Tx) error {
 	var tables, cols int

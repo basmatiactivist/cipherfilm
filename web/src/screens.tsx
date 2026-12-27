@@ -24,7 +24,7 @@ import * as pk from "./passkeys";
 import { IDLE_CHOICES, IDLE_DEFAULT, idleDaysOf, idleLabel, unusedButton, unusedDevices } from "./devices";
 import { SharedLinksPanel } from "./share/links";
 import { AdminReports, reasonLabel } from "./share/adminreports";
-import { BlockedList, RulesSummary } from "./share/safetyui";
+import { BlockedList } from "./share/safetyui";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 import { onSigState, replaceSigKey, sigState } from "./sigkey";
 import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
@@ -958,7 +958,6 @@ function SharingPanel({ open }: { open?: boolean }) {
       {off && <p>An administrator turned off sharing for your account. Albums shared before can still be viewed; nothing new can be shared.</p>}
       <p>Your sharing fingerprint. People who share with you can compare the safety code shown next to your name with theirs.</p>
       <p class="fingerprint mono" aria-label="Your fingerprint">{fp.join(" ")}</p>
-      <RulesSummary />
       <BlockedList />
       <h3>Contacts</h3>
       <ErrorLine text={err} />

@@ -43,7 +43,6 @@ import { AddDialog, addToShared, Invitations, ShareAlbumButton, SharedAlbum, Sha
 import { KeyRenewing, upkeep, type Share } from "./shares";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
-import { RulesHost } from "./share/safetyui";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
 const Lightbox = lazy(() => import("./lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -179,7 +178,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       // a pin changed on another device (contacts) changes how the shares check out
       if (what.has("contacts")) jobs.push(loadContacts(true).catch(() => {}).then(() => reloadShares()));
       else if (what.has("shares")) jobs.push(reloadShares());
-      // blocks and the accepted rules, changed on another device (safety.ts)
+      // blocks, changed on another device (safety.ts)
       if (what.has("shares") && standingNow()) jobs.push(loadStanding().catch(() => {}));
       await Promise.all(jobs);
     });
@@ -765,7 +764,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
   return (
     <div class="shell">
-      <RulesHost />
       <header class="topbar">
         <div class="brandrow"><Logo /><span class="brandname">Cipherfilm</span></div>
         {adminPage ? <div /> : <div class="search">

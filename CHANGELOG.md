@@ -7,6 +7,10 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Removed
+- The sharing rules screen, on the web and Android: sharing, inviting, accepting and links no longer ask you to agree
+  to rules first. Blocking and reporting a person stay as they are.
+
 ## [2.16.0] - 2026-12-26
 
 **Before updating the server:** update every Android app of your accounts to 2.16.0 (at least 2.15.0). The server now

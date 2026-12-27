@@ -16,7 +16,6 @@ import { ShareAddDialog } from "../../ShareAddDialog";
 import { libraryItems, refreshLibrary } from "../../libraryStore";
 import { pickToShare } from "../../sharePick";
 import { useSession } from "../../session";
-import { notAccepted, withRules } from "../../safety";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 import type { Item } from "../../library";
 
@@ -187,11 +186,10 @@ function Invitation({ sh }: { sh: Share }) {
   const go = async (how: "accept" | "decline") => {
     setBusy(how); setError(undefined);
     try {
-      // the sharing rules first, once per account (safety.ts)
-      if (how === "accept") await withRules(() => accept(sh)); else await leave(sh, me!.user.id);
+      if (how === "accept") await accept(sh); else await leave(sh, me!.user.id);
       await refreshShares();
       if (how === "decline") router.back();
-    } catch (e) { if (!notAccepted(e)) setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(""); }
+    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(""); }
   };
   // blocked: the server declined the invitation, it is gone from the list
   const blocked = () => { setBlocking(false); refreshShares().catch(() => {}); router.back(); };

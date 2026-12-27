@@ -20,7 +20,6 @@ import { LinkDialog, LinkRow } from "../../LinkDialog";
 import { sharingAllowed } from "../../sigkey";
 import { useSession } from "../../session";
 import { isAlbumId } from "../../albums";
-import { notAccepted, withRules } from "../../safety";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 
 type Who = { userId: string; email: string };
@@ -66,13 +65,12 @@ export default function People() {
   const task = async (name: string, f: () => Promise<string | void>) => {
     setBusy(name); setProblem(undefined);
     try { const m = await f(); if (m) setNote(m); await refreshShares(); }
-    catch (e) { if (!notAccepted(e)) setProblem(e instanceof ShareNeedsCheck ? e.message : e instanceof Error ? e.message : t("That didn't work.")); }
+    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : e instanceof Error ? e.message : t("That didn't work.")); }
     finally { setBusy(""); }
   };
-  // sharing, inviting and links need the sharing rules accepted first (safety.ts)
-  const look = () => task("look", () => withRules(async () => { setFound(await lookupPerson(email)); setRoleChoice("view"); }));
+  const look = () => task("look", async () => { setFound(await lookupPerson(email)); setRoleChoice("view"); });
   const doInvite = () => task("invite", async () => {
-    await withRules(() => invite(id, found!, role));
+    await invite(id, found!, role);
     const who = found!.person.identity!.email;
     setFound(null); setEmail("");
     return t("Invited {email}.", { email: who });
@@ -92,7 +90,7 @@ export default function People() {
           <View style={{ padding: 16, gap: 12 }}>
             <Text variant="bodyMedium">{t("Share this album with people on this server, or by link. Everyone in it sees the album's photos, end-to-end encrypted.")}</Text>
             {allowed
-              ? <Button mode="contained" onPress={() => task("start", () => withRules(async () => setStarting(true)))} disabled={!!busy} icon={busy === "start" ? busyIcon : undefined} style={{ alignSelf: "flex-start" }}>{t("Share album")}</Button>
+              ? <Button mode="contained" onPress={() => task("start", async () => setStarting(true))} disabled={!!busy} icon={busy === "start" ? busyIcon : undefined} style={{ alignSelf: "flex-start" }}>{t("Share album")}</Button>
               : <Text variant="bodySmall" style={{ color: th.colors.onSurfaceVariant }}>{t("Sharing is turned off on this server.")}</Text>}
           </View>
         ) : null}
@@ -165,7 +163,7 @@ export default function People() {
         <ShareAddDialog visible={starting} share={null} items={albumItems} onDismiss={() => setStarting(false)}
           run={async (rows, places, progress) => {
             // made once: tried again after a failure, the share made then is used
-            const made = await freshShare(id).catch(async () => { await withRules(() => createShare(id, "album", album!.name)); return freshShare(id); });
+            const made = await freshShare(id).catch(async () => { await createShare(id, "album", album!.name); return freshShare(id); });
             return addRows(made, rows, places, progress);
           }}
           onDone={() => { setStarting(false); refreshShares().catch(() => {}); setNote(t("The album is shared. Invite people or make a link.")); }} />

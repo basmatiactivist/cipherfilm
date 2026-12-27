@@ -139,7 +139,13 @@ version-1 key, and only if it is still the one the server read; web/src/crypto/r
 
 None of this helps against a copy taken before; it stops X25519-only blobs from staying. Version 3 needs current readers on every device of the account: an older app or command-line tool shows a
 version-3 item as one it can't open (nothing is deleted). Test vectors: `tools/decrypt/testdata/xwing.json` (made by `xwing-gen.c` with libsodium; the
-command-line tools compute X-Wing from Go's `crypto/mlkem`, `crypto/ecdh` and `crypto/sha3` and must match them).
+command-line tools compute X-Wing from Go's `crypto/mlkem`, `crypto/ecdh` and `crypto/sha3` and must match them), and
+the official X-Wing vectors of draft-connolly-cfrg-xwing-kem-11, unchanged since -05 (`xwing-official.json`, source in
+`xwing-official.txt`): seed → key pair, encapsulation seed → ciphertext and shared secret, and decapsulation, checked on
+the web's libsodium.js, the Android app's libsodium stand-in, both Go tools, and native libsodium (`xwing-check.c`, run
+by hand). This is that draft's X-Wing exactly: the 32-byte seed expanded with SHAKE256, and
+`ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || "\.//^\")`. Every implementation refuses a ciphertext that isn't 1120
+bytes and an all-zero X25519 shared secret (a low-order point).
 
 ### Search index entries and the people list
 

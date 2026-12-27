@@ -1,0 +1,14 @@
+xwing-official.json: the official X-Wing test vectors, copied unchanged (public data).
+
+Source:  https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem/blob/draft-connolly-cfrg-xwing-kem-11/spec/test-vectors.json
+Draft:   draft-connolly-cfrg-xwing-kem-11 (IETF datatracker, latest revision on 2026-12-27; tag commit 984c2f7a93b8f8d8f8073ebb53f9f4ce50b5babd)
+SHA-256: 409efe197550b22985b4a0419418a0c5f2c2b193426c55bd998399ec8d3e614d
+
+The file is byte for byte the same in every revision from -05 to -11 (and so is the reference spec/xwing.py): the
+32-byte seed is expanded with SHAKE256 to 96 bytes (ML-KEM-768 d||z, then the X25519 secret), and the shared secret is
+SHA3-256(ss_M || ss_X || ct_X || pk_X || "\.//^\"). Draft -04 and before differ (-04: SHAKE128, label first).
+
+Each entry: seed (32 B) -> sk (= seed) and pk (1216 B); eseed (64 B: ML-KEM randomness, then the X25519 ephemeral
+secret) -> ct (1120 B) and ss (32 B); Decapsulate(ct, sk) = ss. Checked by tools/decrypt and tools/upload (Go),
+web/src/crypto/xwing.test.ts (libsodium.js), mobile/src/crypto/sealed3.test.ts (the app's libsodium stand-in) and
+xwing-check.c (native libsodium, as built for Android).

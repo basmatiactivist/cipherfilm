@@ -114,3 +114,49 @@ describe("version 3 sealing", () => {
     expect(() => sealItemKeyV3(s, key, kem.pk.subarray(1), id)).toThrow();
   });
 });
+
+// The official X-Wing vectors (draft-connolly-cfrg-xwing-kem-11; tools/decrypt/testdata/xwing-official.txt says where
+// from): the web's libsodium gives the draft's key pair, ciphertext and shared secret, and the sealed format's own
+// code path (sealV3 / openV3) runs on top of exactly that.
+const official: { seed: string; eseed: string; ss: string; sk: string; pk: string; ct: string }[] =
+  JSON.parse(readFileSync(new URL("../../../tools/decrypt/testdata/xwing-official.json", import.meta.url), "utf8"));
+
+describe("official X-Wing vectors", () => {
+  test("three vectors, each: seed → pk/sk, eseed → ct/ss, ct → ss", () => {
+    expect(official.length).toBe(3);
+    for (const v of official) {
+      const kp = s.crypto_kem_xwing_seed_keypair(s.from_hex(v.seed));
+      expect(hex(kp.publicKey)).toBe(v.pk);
+      expect(hex(kp.privateKey)).toBe(v.sk);
+      const e = s.crypto_kem_xwing_enc_deterministic(kp.publicKey, s.from_hex(v.eseed));
+      expect(hex(e.ciphertext)).toBe(v.ct);
+      expect(hex(e.sharedSecret)).toBe(v.ss);
+      expect(hex(s.crypto_kem_xwing_dec(s.from_hex(v.ct), kp.privateKey))).toBe(v.ss);
+      // the sealed format seals with that very encapsulation, and opens with that very decapsulation
+      const nonce = s.from_hex("33".repeat(24));
+      const blob = sealV3(s, s.from_hex("66".repeat(32)), kp.publicKey, SEALED_LABEL.prf, { encSeed: s.from_hex(v.eseed), nonce });
+      expect(hex(blob.subarray(1, 1121))).toBe(v.ct);
+      expect(hex(openV3(s, blob, kp.privateKey, SEALED_LABEL.prf))).toBe("66".repeat(32));
+    }
+  });
+
+  test("a ciphertext of the wrong length is refused", () => {
+    const v = official[0];
+    const ct = s.from_hex(v.ct), sk = s.from_hex(v.sk);
+    for (const bad of [new Uint8Array(0), ct.subarray(0, 1088), ct.subarray(0, 1119), new Uint8Array([...ct, 0])]) {
+      expect(() => s.crypto_kem_xwing_dec(bad, sk), `${bad.length} bytes`).toThrow();
+    }
+  });
+
+  test("an all-zero X25519 shared secret is refused", () => {
+    const v = official[0];
+    for (const lo of [0, 1]) { // X25519 low-order points: the shared secret comes out all zeros
+      const ct = s.from_hex(v.ct);
+      ct.fill(0, 1088); ct[1088] = lo;
+      expect(() => s.crypto_kem_xwing_dec(ct, s.from_hex(v.sk)), `point ${lo}`).toThrow();
+      const blob = new Uint8Array(1 + 1120 + 24 + 48);
+      blob[0] = SEALED_V3; blob.set(ct, 1);
+      expect(() => openV3(s, blob, s.from_hex(v.sk), SEALED_LABEL.prf)).toThrow();
+    }
+  });
+});

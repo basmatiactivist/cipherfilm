@@ -299,8 +299,16 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 - **Admin:** own sidebar items Users, Reports, Storage, Defaults, Server, Activity.
 
 ### Dialogs and Sheets
-- Paper dialog, 1px strong-sand border, 8px radius, 24px side padding, a header row of serif title with its 24px icon and a 44px close button. Widths: 560px for help and forms, 640px for sharing, 940px for the two-column share dialogs (People with the owner's invite form, an album's links): the list on the left (1.15fr), the actions on the right (min 300px) after a 1px rule, each side headed by a bold body-size label with a teal 18px icon. Under 860px the columns stack with a rule between them.
-- Phones (max 600px): every sharing dialog is a bottom sheet: full width, top corners 8px, top border only, safe-area bottom padding, a sticky 56px header with a rule under it; full-size buttons in a row share the width. It rises over `motion.medium` unless reduced motion is on.
+- Paper dialog, 1px strong-sand border, 8px radius, 24px side padding, a header row of serif title with its 24px icon and a 44px close button. Widths: 560px for help and forms, 640px for sharing, 940px for the two-column share dialogs (People with the owner's invite form, an album's links): the list on the left (1.15fr), the actions on the right (min 300px) after a 1px rule, each side headed by a bold body-size label with a teal 18px icon. Under 860px the columns stack with a rule between them. A long dialog scrolls under its title row, which stays in view.
+- Spacing rules shared by every dialog and page: a row of buttons (or a lone button) after text keeps 12px from it,
+  text after a form 16px from its button; a link inside a sentence stays part of the line (no 44px block).
+- People rows: avatar, then the e-mail and its pills, with the person's buttons under the name on every row: Verify,
+  the role menu (the owner's; it replaces the role pill) and More (Remove…, Report…, Block…). On phones More is its
+  three dots alone, so the buttons stay on one line.
+- A page head keeps its main actions as buttons and the rarer ones under More (a menu under the button): an album's
+  Rename and Delete album…; a shared album's Rename, Stop sharing… and Delete album… for the owner, Leave album… and
+  Report album… for a member.
+- Phones (max 600px): every sharing dialog, Report a problem and Custom reviews is a bottom sheet: full width, top corners 8px, top border only, safe-area bottom padding, a sticky 56px header with a rule under it; full-size buttons in a row share the width. It rises over `motion.medium` unless reduced motion is on.
 - An open Block or Report form in a people list takes the row's full width (under the avatar too) and the row's actions move under it. On wider dialogs the report reasons sit in two columns.
 
 ### Timeline Tiles
@@ -334,7 +342,7 @@ Small, quiet corners: 6px controls (buttons, inputs, nav items, menu items), 8px
 - For indeterminate waits only. Determinate progress (uploads, downloads, model downloads) keeps its meter.
 
 ### Selection Bar, Toasts, Drag Tray, Pills, Meters
-- Fixed selection bar in card white with a top rule: Done, the count, Select all or Deselect all, Favorite, Add to album, Download, Move to trash.
+- Fixed selection bar in card white with a top rule: Done, the count, Select all or Deselect all, Favorite, Add to album, Download, Move to trash. Up to 1100px wide it stays one row: short labels under the icons and the count as a number.
 - Toasts: the result of an action (moss note with Undo, or a brick error with a dismiss button) floats in a card under the top bar, centred on the content, so it is seen at any scroll position. Notes leave after 6 seconds (12 with Undo); errors stay until dismissed. Drag tray: floating card with the menu shadow and dashed-edge chips that turn teal on hover. Drop veil: teal-wash with a 3px dashed teal border. Pills: 4px radius, status-tinted. Meters: 5px (8px large) rule track with teal fill.
 
 ## Do's and Don'ts

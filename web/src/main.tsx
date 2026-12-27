@@ -5,7 +5,7 @@ import { useEffect, useState } from "preact/hooks";
 import { isSecure } from "./env";
 import * as auth from "./auth";
 import { dropMasterKey, mem } from "./state";
-import { dropRequests } from "./api";
+import { dropRequests, revokedText, revokeReason } from "./api";
 import { clearCaches } from "./cache";
 import { clearPeople } from "./people/people";
 import { clearPlayer } from "./player";
@@ -98,7 +98,7 @@ function App() {
     };
     // a 401 for a request that was already on its way when this tab signed out: nothing is left to end
     const ended = () => { if (mem.me) signedOut("Your session has ended. Sign in again."); };
-    const revoked = () => signedOut("This browser was signed out from another device. Its copy of your library was deleted.");
+    const revoked = (e: Event) => signedOut(revokedText(revokeReason((e as CustomEvent<string>).detail ?? null)));
     const deleted = () => {
       forgetKeys();
       auth.forgetLocal(); // auth.deleteAccount has told the other tabs

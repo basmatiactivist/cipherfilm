@@ -141,30 +141,47 @@ func TestInvitationsPerHourCountedAtOnce(t *testing.T) {
 	for i := range shares {
 		shares[i] = e.newShare(owner, "album")
 	}
-	codes := make(chan int, len(shares))
+	codes := make([]int, len(shares))
 	var wg sync.WaitGroup
 	for i, m := range shares {
 		wg.Add(1)
-		go func(m *mShare, s *sharer) {
+		go func(i int, m *mShare, s *sharer) {
 			defer wg.Done()
-			code, _ := m.invite(s, roleAdd)
-			codes <- code
-		}(m, p[1+i])
+			codes[i], _ = m.invite(s, roleAdd)
+		}(i, m, p[1+i])
 	}
 	wg.Wait()
-	close(codes)
+	// at once: never more than the limit (a request the database turned away, 500, gives its count back)
 	sent := 0
-	for c := range codes {
+	for _, c := range codes {
 		switch c {
 		case 201:
 			sent++
-		case 429:
+		case 429, 500:
 		default:
 			t.Fatalf("unexpected answer %d", c)
 		}
 	}
-	if sent != 2 {
+	if sent > 2 {
 		t.Fatalf("%d invitations went through at once, the limit is 2", sent)
+	}
+	// one after another: exactly up to the limit, so nothing refused or failed was counted
+	for i, m := range shares {
+		if codes[i] == 201 || sent == 2 {
+			continue
+		}
+		if code, out := m.invite(p[1+i], roleAdd); code != 201 {
+			t.Fatalf("invitation %d of 2: %d %v", sent+1, code, out)
+		}
+		sent++
+	}
+	for i, m := range shares {
+		if codes[i] != 201 && m.members[p[1+i].id] == nil {
+			if code, _ := m.invite(p[1+i], roleAdd); code != 429 {
+				t.Fatalf("over the limit: %d", code)
+			}
+			break
+		}
 	}
 }
 

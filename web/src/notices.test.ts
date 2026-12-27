@@ -8,7 +8,7 @@ vi.mock("./api", () => ({
     throw new Error(path);
   },
 }));
-import { loadNotices, markRead, newestId, type Notice, noticeAction, noticeText, readUpTo, unreadCount, usable } from "./notices";
+import { isUnread, loadNotices, markedWith, markRead, newestId, type Notice, noticeAction, noticeText, parseMark, readMark, type ReadMark, unreadCount, usable } from "./notices";
 
 describe("notices", () => {
   it("keeps known kinds only, newest first, without the dismissed", () => {
@@ -76,34 +76,55 @@ describe("unread notices", () => {
   afterEach(() => { delete g.localStorage; store.clear(); });
   const withStorage = () => { g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } }; };
 
+  const m = (upTo: number, ids: number[] = [], legacy = false): ReadMark => ({ upTo, ids: new Set(ids), legacy });
   it("counts the ones newer than the newest already shown", () => {
     const list = [n(9), n(7), n(4)];
-    expect(unreadCount(list, 0)).toBe(3);
-    expect(unreadCount(list, 7)).toBe(1);
-    expect(unreadCount(list, 9)).toBe(0);
-    expect(unreadCount([], 3)).toBe(0);
+    expect(unreadCount(list, m(0))).toBe(3);
+    expect(unreadCount(list, m(7, [7, 4]))).toBe(1);
+    expect(unreadCount(list, m(9, [9, 7, 4]))).toBe(0);
+    expect(unreadCount([], m(3))).toBe(0);
     expect(newestId(list)).toBe(9);
     expect(newestId([])).toBe(0);
   });
-  it("remembers per account, and never goes back", () => {
+  it("a 'password used' notice listed after a newer one was read still counts as unread", () => {
+    // the password step took id 5, an invitation took 6 and was read; then the password notice is listed
+    const pw: Notice = { id: 5, kind: "password_used", device: "", at: 5 };
+    const invite: Notice = { id: 6, kind: "share_invited", device: "", at: 6, actor: "x@y.org" };
+    const read = markedWith(m(0), [invite]);
+    expect(unreadCount([invite], read)).toBe(0);
+    expect(unreadCount([invite, pw], read)).toBe(1);
+    expect(isUnread(pw, read)).toBe(true);
+    // shown: read
+    const after = markedWith(read, [invite, pw]);
+    expect(unreadCount([invite, pw], after)).toBe(0);
+    // other kinds below the newest shown are never listed late: still read
+    expect(isUnread(n(4), read)).toBe(false);
+    // a mark of an older version (the number only) keeps everything up to it read
+    expect(isUnread(pw, m(6, [], true))).toBe(false);
+  });
+  it("remembers per account, and the newest id never goes back", () => {
     withStorage();
-    expect(readUpTo("a")).toBe(0);
-    markRead("a", 7);
-    expect(readUpTo("a")).toBe(7);
-    expect(readUpTo("b")).toBe(0);
-    markRead("a", 3);
-    expect(readUpTo("a")).toBe(7);
-    markRead("a", 0);
-    expect(readUpTo("a")).toBe(7);
+    expect(readMark("a").upTo).toBe(0);
+    markRead("a", [n(7), n(4)]);
+    expect(readMark("a")).toEqual(m(7, [7, 4]));
+    expect(readMark("b").upTo).toBe(0);
+    markRead("a", [n(3)]);
+    expect(readMark("a")).toEqual(m(7, [3]));
+    markRead("a", []);
+    expect(readMark("a").upTo).toBe(7);
     store.set("cf-notices-read:a", "junk");
-    expect(readUpTo("a")).toBe(0);
+    expect(readMark("a").upTo).toBe(0);
+    // an older version's mark
+    store.set("cf-notices-read:a", "12");
+    expect(readMark("a")).toEqual(m(12, [], true));
+    expect(parseMark('{"upTo":"x","ids":[1,"2",-3]}')).toEqual(m(0, [1]));
   });
   it("works without storage: everything counts as unread, nothing throws", () => {
     g.localStorage = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
-    expect(readUpTo("a")).toBe(0);
-    expect(() => markRead("a", 5)).not.toThrow();
+    expect(readMark("a").upTo).toBe(0);
+    expect(() => markRead("a", [n(5)])).not.toThrow();
     delete g.localStorage;
-    expect(readUpTo("a")).toBe(0);
-    expect(() => markRead("a", 5)).not.toThrow();
+    expect(readMark("a").upTo).toBe(0);
+    expect(() => markRead("a", [n(5)])).not.toThrow();
   });
 });

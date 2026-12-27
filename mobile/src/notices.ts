@@ -98,5 +98,39 @@ export const noticeOpens = (k: NoticeKind): "devices" | "two-step" | "signin-pas
   (k === "sign_in" ? "devices" : k === "passkey_unlock" ? "signin-passkeys" : k === "2fa_reset" || isTwoStepChange(k) ? "two-step"
     : k === "share_invited" || k === "partner_invited" || k === "share_joined" || k === "share_left" || k === "share_comment" ? "albums" : null);
 
-/** How many of the notices are newer than the last one the person saw in the list (the bell's badge). */
-export const unreadCount = (list: readonly Notice[], lastRead: number): number => list.filter((n) => n.id > lastRead).length;
+// Read: what this phone showed in the notifications list. Mostly the newest id shown is enough (ids only grow), but a
+// "password used" notice gets its id at the password step and is listed only a while later (server/notices.go): a
+// newer notice can be shown first. So the ids shown are kept too, and a late kind below the newest shown that wasn't
+// among them counts as unread. A mark from before this (only the number) keeps everything up to it read.
+const LATE = new Set<string>(["password_used"]);
+const KEEP_IDS = 500;
+
+export interface ReadMark { upTo: number; ids: ReadonlySet<number>; legacy: boolean }
+export const NO_MARK: ReadMark = { upTo: 0, ids: new Set(), legacy: false };
+
+/** The mark as stored (a plain number: an older version's). */
+export function parseMark(v: string | null | undefined): ReadMark {
+  if (!v) return NO_MARK;
+  if (/^\d+$/.test(v)) { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? { upTo: n, ids: new Set(), legacy: true } : NO_MARK; }
+  try {
+    const o = JSON.parse(v) as { upTo?: unknown; ids?: unknown };
+    const upTo = typeof o.upTo === "number" && Number.isSafeInteger(o.upTo) && o.upTo > 0 ? o.upTo : 0;
+    const ids = Array.isArray(o.ids) ? o.ids.filter((x): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0) : [];
+    return { upTo, ids: new Set(ids), legacy: false };
+  } catch { return NO_MARK; }
+}
+
+/** The mark as stored. */
+export const storedMark = (m: ReadMark): string => JSON.stringify({ upTo: m.upTo, ids: [...m.ids] });
+
+/** The mark after the list was shown: the newest id never goes back, the ids shown are the list's. */
+export function markedWith(prev: ReadMark, list: readonly Notice[]): ReadMark {
+  return { upTo: Math.max(prev.upTo, ...list.map((n) => n.id)), ids: new Set(list.map((n) => n.id).sort((a, b) => b - a).slice(0, KEEP_IDS)), legacy: false };
+}
+
+/** Whether the notice wasn't shown in the list yet. */
+export const isUnread = (n: Notice, m: ReadMark): boolean =>
+  !m.ids.has(n.id) && (n.id > m.upTo || (!m.legacy && LATE.has(n.kind)));
+
+/** How many of the notices weren't shown in the list yet (the bell's badge). */
+export const unreadCount = (list: readonly Notice[], m: ReadMark): number => list.filter((n) => isUnread(n, m)).length;

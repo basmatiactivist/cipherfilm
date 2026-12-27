@@ -8,8 +8,8 @@ import { Appbar, Button, Divider, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../icons";
 import { useAppTheme } from "../ui";
-import { noticeOpens, noticeText, type Notice } from "../notices";
-import { dismissNotice, markAllRead, refreshNotices, useLastRead, useNotices } from "../noticesStore";
+import { isUnread, noticeOpens, noticeText, type Notice } from "../notices";
+import { dismissNotice, markAllRead, refreshNotices, useNotices, useReadMark } from "../noticesStore";
 import { text } from "../tokens";
 import { t } from "../i18n";
 
@@ -18,7 +18,7 @@ export default function Notices() {
   const inset = useSafeAreaInsets();
   const list = useNotices();
   // what was unread when the list opened keeps its mark while it is open
-  const [lastRead] = useState(useLastRead());
+  const [before] = useState(useReadMark());
   useEffect(() => { refreshNotices().catch(() => {}).finally(markAllRead); }, []);
   useEffect(() => { markAllRead(); }, [list]);
   return (
@@ -32,7 +32,7 @@ export default function Notices() {
         {list.length ? list.map((n, i) => (
           <View key={n.id}>
             {i ? <Divider /> : null}
-            <Item n={n} unread={n.id > lastRead} />
+            <Item n={n} unread={isUnread(n, before)} />
           </View>
         )) : (
           <View style={st.empty}>

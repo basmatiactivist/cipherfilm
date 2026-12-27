@@ -5,14 +5,14 @@ import { StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { Appbar, Badge } from "react-native-paper";
 import { unreadCount } from "./notices";
-import { refreshNotices, useLastRead, useNotices } from "./noticesStore";
+import { refreshNotices, useNotices, useReadMark } from "./noticesStore";
 import { useAppTheme } from "./ui";
 import { t, tn } from "./i18n";
 
 export function NoticesButton() {
   const th = useAppTheme();
   const list = useNotices();
-  const n = unreadCount(list, useLastRead());
+  const n = unreadCount(list, useReadMark());
   useEffect(() => { refreshNotices().catch(() => {}); }, []);
   const label = n ? tn(n, "Notifications, {n} unread", "Notifications, {n} unread") : t("Notifications");
   return (

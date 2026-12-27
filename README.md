@@ -81,7 +81,10 @@ too.
   naming a place sends nothing anywhere; the map is off until you turn it on, and what its tile server sees is in
   [docs/MAP.md](docs/MAP.md).
 - **On this day.** Photos from around today's date in earlier years at the top of your library, picked on the device
-  from the encrypted capture dates.
+  from the encrypted capture dates; with trips, reviews and year recaps in one row of large cards you swipe through.
+- **Slideshow.** Play photos and videos full screen from the viewer, an album, a trip, a memory or a selection: a
+  crossfade, 3, 5 or 10 seconds a photo, shuffle, videos to their end. On the web, the browser's own Cast or Present
+  menu shows it on a TV ([docs/MEMORIES.md](docs/MEMORIES.md)).
 - **Trips and year recaps.** Photos taken far from home on consecutive days are suggested as trips under Albums
   ("Rome, May 2026"), and one tap saves a trip as an ordinary encrypted album. Each past year has a recap: how many
   photos and videos, the places and people seen most, its trips and a few photos of every month. All worked out on
@@ -231,7 +234,7 @@ Don't rely on it where losing or leaking the data would be catastrophic, and kee
 | [SEARCH.md](docs/SEARCH.md) · [MODELS.md](docs/MODELS.md) | on-device search and the models it uses |
 | [MAP.md](docs/MAP.md) | the map, place names, and using your own map server |
 | [EDITING.md](docs/EDITING.md) | turning, cropping, changing a photo's date and place, collages and animations, the archive and the locked folder |
-| [MEMORIES.md](docs/MEMORIES.md) | On this day, trips and year recaps |
+| [MEMORIES.md](docs/MEMORIES.md) | On this day, trips, year recaps, the memories row and the slideshow |
 | [SHARING.md](docs/SHARING.md) | shared albums and share links: how they work, keys and signatures, limits |
 | [RELEASING.md](docs/RELEASING.md) | how releases are built and signed |
 

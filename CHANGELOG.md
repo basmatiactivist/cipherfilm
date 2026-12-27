@@ -15,6 +15,15 @@ version into the GitHub release notes, so a release cannot be published without 
 - Make a collage or an animation from selected photos, on the web and Android: a collage of 2 to 9 photos (grid or
   one big photo, move, zoom and swap them, thin gaps or none), or a short looping video of 2 to 30 photos. It is made on
   the device and added as a new photo or video with the date of the newest one; the photos stay as they are.
+- Slideshow on the web and Android: from the viewer, an album, a trip, a memory and a selection; full screen, a
+  crossfade (a cut with reduced motion), 3, 5 or 10 seconds a photo, shuffle, videos played to their end with a sound
+  switch. Android keeps the screen on while it plays. On the web, a "Show on a TV" note explains the browser's own Cast
+  or Present menu.
+
+### Changed
+- Memories are one row of large cards at the top of the library (web and Android): On this day ("1 year ago"), your
+  reviews, the newest trips and year recaps ("2025 in review"), scrolled sideways; the timeline starts right under it.
+  Custom reviews are managed in Account › Memories.
 
 ## [2.17.0] - 2026-12-27
 

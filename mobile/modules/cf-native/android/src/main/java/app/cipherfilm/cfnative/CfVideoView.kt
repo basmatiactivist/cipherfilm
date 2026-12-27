@@ -25,6 +25,8 @@ import java.lang.ref.WeakReference
  * nothing of it sticks out; only the controls keep clear of the viewer's top and bottom bars ([setControlsInset]).
  * The viewer's bars come and go with the controls: a tap shows or hides both (onControls), and with the bars hidden a
  * video starts without its controls ([setControls]). onBuffering tells the viewer when to show its loading badge.
+ * The slideshow uses the same player without controls: [setMuted] and [setPaused] follow its buttons, and onEnded
+ * says when the video has played to its end (it then moves on), onError when it can't play (it shows the still).
  */
 @SuppressLint("ViewConstructor")
 @UnstableApi
@@ -43,13 +45,21 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
   private var item: String? = null
   private var controls = true
   private var loop = false
+  private var muted = false
+  private var paused = false
   private val onControls by EventDispatcher()
   private val onBuffering by EventDispatcher()
+  private val onEnded by EventDispatcher()
+  private val onError by EventDispatcher()
   private val state = object : Player.Listener {
     override fun onPlaybackStateChanged(playbackState: Int) {
       onBuffering(mapOf("buffering" to (playbackState == Player.STATE_BUFFERING)))
+      if (playbackState == Player.STATE_ENDED) onEnded(mapOf<String, Any>())
     }
-    override fun onPlayerError(error: PlaybackException) { onBuffering(mapOf("buffering" to false)) }
+    override fun onPlayerError(error: PlaybackException) {
+      onBuffering(mapOf("buffering" to false))
+      onError(mapOf("code" to error.errorCode))
+    }
   }
 
   init {
@@ -74,8 +84,9 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
     p.addListener(state)
     p.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     p.setMediaItem(MediaItem.fromUri(VideoVault.uri(id)))
+    p.volume = if (muted) 0f else 1f
     p.prepare()
-    p.playWhenReady = true
+    p.playWhenReady = !paused
     view.controllerAutoShow = controls
     view.player = p
     player = p
@@ -94,6 +105,18 @@ class CfVideoView(context: Context, appContext: AppContext) : ExpoView(context, 
   fun setLoop(on: Boolean) {
     loop = on
     player?.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+  }
+
+  /** The slideshow's sound switch: the video keeps playing, without sound. */
+  fun setMuted(on: Boolean) {
+    muted = on
+    player?.volume = if (on) 0f else 1f
+  }
+
+  /** The slideshow paused (or playing again): the video holds where it is. */
+  fun setPaused(on: Boolean) {
+    paused = on
+    player?.playWhenReady = !on
   }
 
   /** Room for the viewer's bars, in dp: the controls sit between them, the picture doesn't. */

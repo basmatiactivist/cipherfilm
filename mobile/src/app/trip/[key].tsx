@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Appbar, Button, Text } from "react-native-paper";
 import { savedAs } from "@memories/trips";
 import { Gallery } from "../../Gallery";
+import { startSlideshow } from "../../slideshowStart";
 import { Icon } from "../../icons";
 import { refreshLibrary, useLibrary } from "../../libraryStore";
 import { refreshAlbums, useAlbums } from "../../albumsStore";
@@ -47,6 +48,7 @@ export default function TripScreen() {
         <Appbar.Header style={{ backgroundColor: th.colors.background }}>
           <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
           <Appbar.Content title={trip ? tripTitle(trip) : t("Trip")} titleStyle={text.page} />
+          {trip?.items.length ? <Appbar.Action icon="slideshow" accessibilityLabel={t("Slideshow")} onPress={() => startSlideshow(trip.items)} /> : null}
         </Appbar.Header>
       }
       top={trip ? (

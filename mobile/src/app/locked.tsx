@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { startSlideshow } from "../slideshowStart";
 import { Keyboard, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { Appbar, Button, Text } from "react-native-paper";
@@ -53,6 +54,7 @@ export default function Locked() {
             <Appbar.Header style={{ backgroundColor: th.colors.background }}>
               <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
               <Appbar.Content title={t("Locked folder")} titleStyle={text.page} />
+              {items?.length ? <Appbar.Action icon="slideshow" accessibilityLabel={t("Slideshow")} onPress={() => startSlideshow(items, { within: "locked" })} /> : null}
             </Appbar.Header>
             {items?.length ? (
               <Text variant="bodyMedium" style={[st.note, { color: th.colors.onSurfaceVariant }]}>

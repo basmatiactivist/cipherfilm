@@ -13,6 +13,18 @@ describe("private screens at lock and sign-out", () => {
     expect(mustLeave("signedOut", routeNames({ routes: [{ name: "review/[id]" }] }))).toBe(true);
   });
 
+  it("counts the slideshow as private: it shows library and locked-folder photos", () => {
+    expect(PRIVATE.has("slideshow")).toBe(true);
+    expect(mustLeave("locked", routeNames({ routes: [{ name: "slideshow" }] }))).toBe(true);
+  });
+
+  it("classes every screen that shows photos as private", async () => {
+    // @ts-ignore: runs in Node (vitest), where the app's types have no node:fs
+    const { readdirSync } = await import("node:fs");
+    const top = (readdirSync(new URL("./app/", import.meta.url)) as string[]).map((n) => n.replace(/\.tsx$/, ""));
+    for (const n of ["library", "photo", "album", "trip", "recap", "locked", "slideshow"]) { expect(top).toContain(n); expect(PRIVATE.has(n)).toBe(true); }
+  });
+
   it("resets when a private screen is anywhere in the stack, not only on top", () => {
     const nav = { routes: [{ name: "__root", state: { routes: [{ name: "library" }, { name: "map" }, { name: "unlock" }] } }] };
     expect(routeNames(nav)).toEqual(["__root", "library", "map", "unlock"]);

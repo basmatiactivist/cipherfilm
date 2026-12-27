@@ -219,8 +219,12 @@ export const VideoView = requireNativeView<ViewProps & {
   item: string | null; controlsInset?: [number, number]; controls?: boolean;
   /** plays over and over (an animation made from photos, @edit/create loops) */
   loop?: boolean;
+  /** the slideshow: no sound, held where it is; onEnded when it has played to its end */
+  muted?: boolean; paused?: boolean;
   onControls?: (e: { nativeEvent: { visible: boolean } }) => void;
   onBuffering?: (e: { nativeEvent: { buffering: boolean } }) => void;
+  onEnded?: (e: { nativeEvent: Record<string, never> }) => void;
+  onError?: (e: { nativeEvent: { code: number } }) => void;
 }>("CfNative");
 
 /** One item's thumbnail, decrypted natively (Thumbs.kt); `onFailed` when there is none or it can't be verified. */

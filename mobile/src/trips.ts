@@ -3,7 +3,6 @@
 // it as an album (then it is an ordinary encrypted album). They follow the Memories setting, like "On this day".
 import { useEffect, useMemo, useState } from "react";
 import { findTrips, tripDates, whereText, type Lookup, type Trip } from "@memories/trips";
-import { recapYears } from "@memories/recap";
 import type { Places } from "@places/places";
 import type { Item } from "./library";
 import { useMemoriesOn } from "./memories";
@@ -50,12 +49,6 @@ export function useTrips(items: Item[] | null): Trip<Item>[] | null {
     if (cached?.items !== items || cached.lang !== lang) cached = { items, lang, trips: findTrips(items, f) };
     return cached.trips;
   }, [items, on, f, lang]);
-}
-
-/** The years with a recap (newest first), [] when Memories are off. */
-export function useRecapYears(items: Item[] | null): number[] {
-  const on = useMemoriesOn();
-  return useMemo(() => (on && items ? recapYears(items) : []), [items, on]);
 }
 
 /** "Rom, Mai 2026" in German, "Italy and France, June – July 2025" in English. */

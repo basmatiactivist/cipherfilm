@@ -151,6 +151,48 @@ test.describe.serial("trips and recaps", () => {
     await ctx.close();
   });
 
+  test("the memories row and a slideshow of the trip", async ({ browser }) => {
+    const { ctx, page } = await newPage(browser);
+    await signIn(page, IVY, IVY_PW);
+    // one labelled list of cards at the top: the trip (once the place file is read) and the year
+    const row = page.getByRole("list", { name: "Memories" });
+    await expect(row.getByRole("button", { name: /^2024 in review/ })).toBeVisible({ timeout: 30_000 });
+    const trip = row.getByRole("button", { name: /^Rome, May 2024/ });
+    await expect(trip).toBeVisible({ timeout: 30_000 });
+    await trip.click();
+    await expect(page.locator("h1.pagetitle")).toHaveText("Rome, May 2024");
+    await page.getByRole("button", { name: "Slideshow" }).click();
+    const show = page.getByRole("dialog", { name: "Slideshow" });
+    await expect(show).toBeVisible();
+    await show.getByRole("button", { name: "Pause" }).click();
+    await expect(show.locator(".sscount")).toHaveText("1 / 6");
+    await show.getByRole("button", { name: "Next" }).click();
+    await expect(show.locator(".sscount")).toHaveText("2 / 6");
+    await show.getByRole("button", { name: "Previous" }).click();
+    await show.getByRole("button", { name: "Previous" }).click();
+    await expect(show.locator(".sscount")).toHaveText("6 / 6"); // it goes round
+    await show.getByRole("button", { name: "3 s" }).click();
+    await expect(show.getByRole("button", { name: "3 s" })).toHaveAttribute("aria-pressed", "true");
+    await show.getByRole("button", { name: "Shuffle" }).click();
+    await expect(show.getByRole("button", { name: "Shuffle" })).toHaveAttribute("aria-pressed", "true");
+    await expect(show.locator(".sscount")).toHaveText("1 / 6"); // the photo on screen stays, first of the new order
+    await show.getByRole("button", { name: "Show on a TV" }).click();
+    await expect(show.getByRole("heading", { name: "Show on a TV" })).toBeVisible();
+    await expect(show.getByText(/decrypted here in this browser/)).toBeVisible();
+    await page.keyboard.press("Escape"); // the note first
+    await expect(show.getByRole("heading", { name: "Show on a TV" })).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(show).toBeHidden();
+    await expect(page.locator("h1.pagetitle")).toHaveText("Rome, May 2024");
+    // the choices stay for the next show in this browser
+    await page.getByRole("button", { name: "Slideshow" }).click();
+    await expect(show.getByRole("button", { name: "Shuffle" })).toHaveAttribute("aria-pressed", "true");
+    await show.getByRole("button", { name: "Shuffle" }).click();
+    await show.getByRole("button", { name: "Close slideshow" }).click();
+    await expect(show).toBeHidden();
+    await ctx.close();
+  });
+
   test("a custom review: made in Account, synced, played from the timeline, changed and deleted", async ({ browser }) => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, IVY, IVY_PW);
@@ -188,7 +230,11 @@ test.describe.serial("trips and recaps", () => {
     // the first device follows; the review is changed, then deleted
     await page.getByRole("button", { name: "Timeline" }).click();
     await expect(page.getByRole("button", { name: /^Roman days, daily, Next: tomorrow/ })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Manage" }).click();
+    // the memories row has no menu of its own: reviews are managed in Account
+    await openMenuItem(page, "Account");
+    const custom = page.getByRole("button", { name: "Custom reviews…" });
+    if (!(await custom.isVisible())) await page.locator("summary", { hasText: "Memories" }).click();
+    await custom.click();
     await menu.getByRole("button", { name: /^Roman days/ }).click();
     await menu.getByRole("radio", { name: "Weekly" }).click();
     await menu.getByRole("radio", { name: "6" }).click();
@@ -199,7 +245,8 @@ test.describe.serial("trips and recaps", () => {
     await menu.getByRole("button", { name: "Delete" }).click();
     await expect(menu.getByText("No reviews yet.")).toBeVisible({ timeout: 15_000 });
     await menu.getByRole("button", { name: "Close" }).click();
-    await expect(page.getByRole("heading", { name: "Your reviews" })).toBeHidden();
+    await page.getByRole("button", { name: "Timeline" }).click();
+    await expect(page.getByRole("button", { name: /^Roman days/ })).toBeHidden();
     await ctx.close();
   });
 });

@@ -37,11 +37,11 @@ import { lazy } from "./lazy";
 import { Loading } from "./loader";
 import { findMemories, todayKey, type Memory } from "./memories/memories";
 import { useMemoriesOn } from "./memories/setting";
-import { MemoriesRow } from "./memories/ui";
+import { MemoryRow } from "./memories/ui";
 import { loadReviews, useReviews, watched } from "./memories/reviews";
-import { ReviewsDialog, ReviewsRow } from "./memories/reviewsui";
+import { ReviewsDialog } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
-import { RecapPage, RecapRow, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
+import { RecapPage, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
 import { AddDialog, addTargets, addToShared, Invitations, ShareAlbumButton, shareAlbumNow, SharedAlbum, SharedWithMe, ShareTargetDialog, SigKeyWarning, sharingOn, useShares } from "./share/ui";
 import { KeyRenewing, upkeep, type Share } from "./shares";
 import { loadContacts } from "./contacts";
@@ -56,6 +56,7 @@ const MapPage = lazy(() => import("./map/ui").then((m) => m.MapPage));
 const Account = lazy(() => import("./screens").then((m) => m.Account));
 const Admin = lazy(() => import("./screens").then((m) => m.Admin));
 const Story = lazy(() => import("./memories/storyplayer").then((m) => m.Story), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
+const Slideshow = lazy(() => import("./slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
 const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.ReviewStory), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const Duplicates = lazy(() => import("./cleanup/ui").then((m) => m.Duplicates));
 const Creator = lazy(() => import("./edit/creator").then((m) => m.Creator), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
@@ -256,11 +257,15 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
   // browser back closes the lightbox
   useEffect(() => {
-    const onPop = () => setLb(null);
+    // back from a slideshow started in the viewer lands on the viewer's entry: the viewer stays
+    const onPop = () => { setShow(null); if (!history.state?.cfLb) setLb(null); };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const openLb = (i: number) => { history.pushState({ cfLb: true }, ""); setLb(i); };
+  // the slideshow (slideshow.tsx) over the page or the viewer; browser back ends it like Escape
+  const [show, setShow] = useState<{ list: Item[]; start?: string; locked: boolean; fromLb: boolean } | null>(null);
+  const startShow = (list: Item[], start?: string, fromLb = false) => { history.pushState({ cfShow: true }, ""); setShow({ list, start, locked: view.n === "locked", fromLb }); };
   const closeLb = () => { if (history.state?.cfLb) history.back(); else setLb(null); };
 
   const album = view.n === "album" ? albums.find((a) => a.id === view.id) : undefined;
@@ -289,6 +294,13 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [story, setStory] = useState<number | null>(null);
   useEffect(() => setStory(null), [page]);
   useEffect(() => { if (view.n === "albums" || view.n === "trip" || view.n === "recap" || story !== null) setTripsWanted(true); }, [view.n, story]);
+  // the newest trips are cards in the memories row too: the place file is read a moment after the timeline is shown
+  const hasItems = !!items?.length;
+  useEffect(() => {
+    if (tripsWanted || !memOn || view.n !== "timeline" || !hasItems) return;
+    const t = setTimeout(() => setTripsWanted(true), 1500);
+    return () => clearTimeout(t);
+  }, [tripsWanted, memOn, view.n, hasItems]);
   const trips = useTrips(items, memOn && tripsWanted);
   const trip = view.n === "trip" ? trips?.find((t) => t.key === view.key) : undefined;
   const recapPeople = useMemo<RecapPerson[]>(() => people.all.filter((g) => g.person?.name && !g.person.hidden).map((g) => ({ key: g.key, name: g.person!.name, items: g.items, cover: g.cover })), [people.all]);
@@ -363,7 +375,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const pickedItems = () => shown.filter((i) => selected.has(i.id));
   // the locked folder closes when it is left, and when this tab is hidden: its pictures (and a video's decrypted parts)
   // leave memory, and the next visit asks for the password again
-  const closeLocked = () => { setLockedOpen(false); forgetLocked(); clearPlayer(); setLb(null); };
+  const closeLocked = () => { setLockedOpen(false); forgetLocked(); clearPlayer(); setLb(null); setShow(null); };
   useEffect(() => { if (page.n !== "locked" && lockedOpen) closeLocked(); }, [page.n]);
   useEffect(() => {
     if (!lockedOpen) return;
@@ -819,7 +831,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   keyRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-    if (lb !== null || help || ctx) return; // dialogs and menus handle their own keys
+    if (lb !== null || help || ctx || show) return; // dialogs (the slideshow too) and menus handle their own keys
     const k = e.key;
     if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "a" && libraryView && view.n !== "albums" && view.n !== "people") {
       e.preventDefault();
@@ -856,6 +868,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     <div class="actions">
       {(page.n === "timeline" ? items && items.length > 0 : page.n === "trash" ? trash && trash.length > 0 : (page.n === "album" || page.n === "person" || page.n === "favorites" || page.n === "trip" || page.n === "archive" || page.n === "locked") && shown.length > 0) && !selectMode && (
         <button class="btn secondary" aria-label="Select" onClick={() => setSelectMode(true)}><Icon name="select" /><span class="lbl">Select</span></button>
+      )}
+      {(page.n === "album" || page.n === "person" || page.n === "favorites" || page.n === "trip" || page.n === "archive" || page.n === "locked") && shownItems.length > 0 && !selectMode && (
+        <button class="btn secondary" aria-label="Slideshow" onClick={() => startShow(shownItems)}><Icon name="slideshow" /><span class="lbl">Slideshow</span></button>
       )}
       {(page.n === "album" || page.n === "person" || page.n === "favorites" || page.n === "archive" || page.n === "locked") && shownItems.length > 1 && !selectMode && (
         <button class="btn secondary" aria-label="Select all" onClick={selectAll}><Icon name="check" /><span class="lbl">Select all</span></button>
@@ -990,9 +1005,10 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
                 <ModelConsent family={content.need} onYes={() => agreeModels(content.need!)} onLater={() => askLater(content.need!)} />
               )}
               {q && items && items.length > 0 && timelineItems.length === 0 && !content.status && <p class="small">Nothing matches “{searched.trim()}”. Search covers file names, dates (2023, March, 2019–2021), places, cameras, albums, people and text in photos{searchable ? ", and what's in them" : ""}.{!searchable && " To search by what's in photos (dog, beach), turn on search in the Android app."}</p>}
-              {!q && <MemoriesRow memories={memories} onOpen={openMemory} />}
-              {!q && memOn && items && reviews.doc && <ReviewsRow doc={reviews.doc} byId={byId} onOpen={playReview} onManage={() => setReviewMenu("list")} />}
-              {!q && memOn && items && <RecapRow items={items} onOpen={setStory} />}
+              {!q && memOn && items && (
+                <MemoryRow memories={memories} reviews={reviews.doc ? { doc: reviews.doc, byId } : null} trips={trips} items={items}
+                  onMemory={openMemory} onReview={playReview} onTrip={(key) => go({ n: "trip", key })} onYear={setStory} />
+              )}
               {items && items.length > 0 && albums.length > 0 && !selectMode && !q && <p class="small hint desktoponly">Tip: drag photos onto an album to file them.</p>}
               {results(timelineItems)}
             </>
@@ -1150,6 +1166,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {view.n !== "trash" && view.n !== "locked" && <button class="btn secondary small" aria-label="More" aria-haspopup="menu" disabled={selected.size === 0 || !!moving}
             onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setSelMore({ x: r.left, y: r.top - 8 }); }}><Icon name="more" size={18} /><span class="lbl">More</span><span class="lbls">More</span></button>}
           {view.n === "locked" && <button class="btn small" aria-label="Move out of locked folder" disabled={selected.size === 0 || !!moving} onClick={() => move([...selected], "library")}><Icon name="lock" size={18} /><span class="lbl">Move out of locked folder</span><span class="lbls">Move out</span></button>}
+          {view.n === "locked" && <button class="btn secondary small" aria-label="Slideshow" disabled={selected.size === 0} onClick={() => startShow(listed().filter((i) => selected.has(i.id)))}><Icon name="slideshow" size={18} /><span class="lbl">Slideshow</span><span class="lbls">Show</span></button>}
           {view.n === "locked" && <button class="btn secondary small" aria-label="Download as ZIP" disabled={selected.size === 0} onClick={() => zip(pickedItems(), "Cipherfilm")}><Icon name="download" size={18} /><span class="lbl">Download</span><span class="lbls">ZIP</span></button>}
           {view.n === "locked" && <button class="btn secondary small" aria-label="Make a collage or animation" aria-haspopup="menu" disabled={selected.size < 2}
             onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setCreateMenu({ x: r.left, y: r.top - 8 }); }}><Icon name="collage" size={18} /><span class="lbl">Make…</span><span class="lbls">Make</span></button>}
@@ -1175,6 +1192,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       {selMore && selectMode && libraryView && <ContextMenu x={selMore.x} y={selMore.y} title="More actions" onClose={() => setSelMore(null)} items={[
         view.n === "archive" ? { label: "Unarchive", icon: "archive", run: () => move([...selected], "library") } : { label: "Archive", icon: "archive", run: () => move([...selected], "archive") },
         { label: "Move to locked folder", icon: "lock", run: () => move([...selected], "locked") },
+        { label: "Slideshow", icon: "slideshow", run: () => startShow(listed().filter((i) => selected.has(i.id))) },
         // on a phone the bar has no room for Download as well: it is here then
         ...(narrow ? [{ label: "Download as ZIP", icon: "download", run: () => zip(pickedItems(), "Cipherfilm") } as MenuItem] : []),
         { label: "Share by link…", icon: "link", run: () => setLinksFor({ kind: "selection", items: pickedItems() }) },
@@ -1235,6 +1253,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onFavorite={view.n === "trash" || view.n === "locked" ? undefined : (it) => favorite([it.id], !it.favorite)}
           onMap={view.n === "locked" ? undefined : () => { closeLb(); go({ n: "map" }); }}
           people={view.n === "locked" ? undefined : people}
+          onSlideshow={view.n === "trash" ? undefined : (i) => startShow(lbList, lbList[i]?.id, true)}
           share={view.n === "trash" || view.n === "locked" || !sharingOn() ? undefined : {
             link: (it) => setLinksFor({ kind: "selection", items: [it] }),
             // only where there is somewhere to add it: a shared album that takes it, or an own album to share
@@ -1245,6 +1264,13 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             : view.n === "trash"
             ? { label: "Restore", run: async (it) => { await restore([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }
             : { label: "Move to trash", run: async (it) => { await moveToTrash([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }} />
+      )}
+      {show && libraryView && (
+        <Slideshow items={show.list} start={show.start} locked={show.locked} onClose={(last) => {
+          // started in the viewer: it comes back on the photo the show ended on
+          if (show.fromLb && last && lb !== null) { const i = lbList.findIndex((x) => x.id === last); if (i >= 0) setLb(i); }
+          if (history.state?.cfShow) history.back(); else setShow(null);
+        }} />
       )}
     </div>
   );

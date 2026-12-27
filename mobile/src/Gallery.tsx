@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startSlideshow } from "./slideshowStart";
 import { BackHandler, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, useWindowDimensions, View } from "react-native";
 import { type ReactNode } from "react";
 import { router, useFocusEffect } from "expo-router";
@@ -205,6 +206,8 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   }, [toggle, album, actions, within, folder, shared]);
 
   const picked = () => (items ?? []).filter((i) => selected.has(i.id) && !i.broken);
+  // the selected items as a slideshow, in the grid's order (app/slideshow.tsx); the selection ends
+  const slideshow = () => { const l = picked(); setSelected(new Set()); startSlideshow(l, { within: locked ? "locked" : undefined, shared }); };
   const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>) => {
     setBusy({ label, progress: 0 });
     try {
@@ -375,12 +378,14 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
               <>
                 <Action icon="share" label={t("Share")} onPress={share} />
                 <Action icon="download" label={t("Save to phone")} onPress={save} />
+                <Action icon="slideshow" label={t("Slideshow")} onPress={slideshow} />
                 {extraAction && extra ? <Action icon={extraAction.icon} label={extraAction.label} onPress={extra} /> : null}
               </>
             ) : locked ? (
               <>
                 <Action icon="share" label={t("Share")} onPress={share} />
                 <Action icon="download" label={t("Save to phone")} onPress={save} />
+                <Action icon="slideshow" label={t("Slideshow")} onPress={slideshow} />
                 <Action icon="unlock" label={t("Move out")} onPress={() => move("library")} />
                 <Action icon="collage" label={t("Make")} onPress={() => setMakeMenu(true)} />
                 <Action icon="trash" label={t("Delete forever")} onPress={() => setAsking(forever)} />
@@ -424,6 +429,8 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
               <List.Item title={t("Archive")} description={t("Out of the photos grid and On this day; still in albums, search and the map.")} descriptionNumberOfLines={5} onPress={() => move("archive")}
                 left={() => <View style={st.moreIcon}><Icon name="archive" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
             )}
+            <List.Item title={t("Slideshow")} onPress={() => { setMore(false); slideshow(); }}
+              left={() => <View style={st.moreIcon}><Icon name="slideshow" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
             <List.Item title={t("Move to locked folder")} description={t("Shown only in the locked folder, after your fingerprint or screen lock. Nothing of it is kept on this phone.")} descriptionNumberOfLines={5} onPress={() => move("locked")}
               left={() => <View style={st.moreIcon}><Icon name="lock" color={th.colors.primary} /></View>} style={{ minHeight: 56 }} />
             {makeItems}

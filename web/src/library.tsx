@@ -814,7 +814,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   keyRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-    if (lb !== null || help || ctx) return; // dialogs and menus handle their own keys
+    if (lb !== null || help || ctx || show) return; // dialogs (the slideshow too) and menus handle their own keys
     const k = e.key;
     if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "a" && libraryView && view.n !== "albums" && view.n !== "people") {
       e.preventDefault();

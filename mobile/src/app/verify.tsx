@@ -203,7 +203,7 @@ function Art({ kind }: { kind: VerifyStatus["kind"] }) {
   );
   return (
     <View style={{ padding: space.s2, borderRadius: radius.card, backgroundColor: ground }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Svg width={112} height={102} viewBox="0 0 96 88" fill="none" stroke={ink} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Svg width={126} height={90} viewBox="6 16 84 60" fill="none" stroke={ink} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
         {person(12)}
         <G rotation={kind === "changed" ? 9 : 0} origin="70, 44">{person(56)}</G>
         <Path d={kind === "changed" ? "M40 70h5M51 70h5" : "M26 70h44"} />

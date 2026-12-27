@@ -14,5 +14,6 @@ import { deFeedback } from "./i18n/de.feedback";
 import { deSharing } from "./i18n/de.sharing";
 import { deSafety } from "./i18n/de.safety";
 import { dePair } from "./i18n/de.pair";
+import { deSso } from "./i18n/de.sso";
 
-export const de: Record<string, string> = { ...deApp, ...deSearch, ...deBackup, ...deReport, ...deSecurity, ...deCleanup, ...deEdit, ...deAdmin, ...deMemories, ...deFolders, ...deFeedback, ...deSharing, ...deSafety, ...dePair };
+export const de: Record<string, string> = { ...deApp, ...deSearch, ...deBackup, ...deReport, ...deSecurity, ...deCleanup, ...deEdit, ...deAdmin, ...deMemories, ...deFolders, ...deFeedback, ...deSharing, ...deSafety, ...dePair, ...deSso };

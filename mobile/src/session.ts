@@ -14,6 +14,7 @@ import N from "../modules/cf-native/src/CfNativeModule";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
 import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredId, signinAdd, signinBegin, signinCheck, type Proof } from "./passkeys";
 import { httpsMap } from "@places/mapHosts";
+import { SsoEnded, ssoProblem, unlinkProblem } from "./sso";
 
 export interface Me {
   user: { id: string; email: string; role: "admin" | "user"; nsfw?: boolean };
@@ -370,6 +371,9 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
       const why = codeProblem(err);
       if (why === "expired") { cancel(); throw expired(); }
       if (why === "wrong") throw new Error(wrong);
+      // a single sign-on that ended meanwhile (or whose link can't be made): its token is used up, start over
+      const p = ssoProblem(err);
+      if (p instanceof SsoEnded) { cancel(); throw new CodeExpired(p.message); }
       throw err;
     }
     open = false;
@@ -400,19 +404,22 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
 
 /** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
  *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
-async function postLogin(email: string, auth: string, raise: Raise | null): Promise<Me> {
+async function postLogin(email: string, auth: string, raise: Raise | null, sso?: string): Promise<Me> {
+  const withSso = sso ? { sso } : {};
   try {
-    return await api<Me>("POST", "/api/auth/login", { email, auth, ...raise?.body });
+    return await api<Me>("POST", "/api/auth/login", { email, auth, ...withSso, ...raise?.body });
   } catch (err) {
     if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
-    return api<Me>("POST", "/api/auth/login", { email, auth });
+    return api<Me>("POST", "/api/auth/login", { email, auth, ...withSso });
   }
 }
 
 /** Signs in; returns a code step when the account has two-step sign-in (null when already signed in). An account whose
  *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
-export const login = (email: string, password: string): Promise<CodeStep | null> => unlocking(() => loginNow(email, password));
-async function loginNow(email: string, password: string): Promise<CodeStep | null> {
+/** sso: the token of a single sign-on round trip (sso.ts claim): the same sign-in, with it. A wrong password leaves
+ *  the token usable for another try; one that ended throws SsoEnded. */
+export const login = (email: string, password: string, sso?: string): Promise<CodeStep | null> => unlocking(() => loginNow(email, password, sso));
+async function loginNow(email: string, password: string, sso?: string): Promise<CodeStep | null> {
   const s = await getSodium();
   const e = normEmail(email);
   setServer(state.server); // the server shown on the sign-in screen, always
@@ -421,10 +428,10 @@ async function loginNow(email: string, password: string): Promise<CodeStep | nul
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await postLogin(e, auth, raise);
+    me = await postLogin(e, auth, raise, sso);
   } catch (err) {
     const pending = pendingToken(err);
-    if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw err; }
+    if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw sso ? ssoProblem(err) : err; }
     return codeStep(s, e, kek, pending, methods(err), raise);
   }
   await signedIn(s, e, kek, me, raise);
@@ -574,6 +581,15 @@ export async function deleteAccount(password: string, second?: () => Promise<Ste
   if (state.masterKey) state.masterKey.fill(0);
   setCsrf("");
   set({ phase: "signedOut", me: null, masterKey: null, biometric: false, notice: t("Your account and everything in it were deleted from the server.") });
+}
+
+/** Removes the account's link to single sign-on (Account), after checking the password here first; while two-step
+ *  sign-in is on, `second` gives the second step. Refused when single sign-on is required on the server. */
+export async function unlinkSso(password: string, second?: () => Promise<Step>) {
+  const me = state.me;
+  if (!me) throw new Error(t("Sign in first."));
+  const auth = await proofFor(await getSodium(), me, password);
+  await api("POST", "/api/me/sso/unlink", withStep({ current_auth: auth }, second ? await second() : null)).catch((e) => { throw unlinkProblem(e); });
 }
 
 // ---- sign-in passkeys (server/signinpasskeys.go, docs/CRYPTO.md §5) ----

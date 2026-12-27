@@ -730,7 +730,7 @@ transiently in the rate limiter (no request logs, as today). Never `f`, `K_L`, t
 Who shares with whom (owner and member accounts, and when each was invited, joined, left or was removed), each
 share's size (photo count, ciphertext sizes), who added which photo and when, which member fetches which files and
 when, when keys change (epochs), and the account's public signing key. Not the album's name, not the photos, not the
-shared metadata, not who compared safety codes. The admin activity log gets entries for sharing events (§6.5), so every
+shared metadata, not whom one has verified (§5, Verify encryption). The admin activity log gets entries for sharing events (§6.5), so every
 administrator sees who shares with whom; that is new and goes into the threat model and the README.
 
 ---
@@ -968,7 +968,7 @@ All binary encoders are byte-exact and covered by the vectors (§13.2).
 2. **Album list** (albums.ts, screens): shared albums from `GET /api/shares` next to own albums, marked; an
    "Invitations" section with the invitation card of §3.2; a new `web/src/shares.ts` store with ListSync-style loading
    per share (`?since`, `reset` on epoch change), dropped at lock and sign-out like albums.
-3. **Share dialog** on an album: members with their states and "Compare" (safety code), "Invite by e-mail", remove,
+3. **Share dialog** on an album: members with their states and "Verify encryption", "Invite by e-mail", remove,
    links (make with expiry and optional password, copy, revoke), "Stop sharing". Selection links from the library's
    selection bar ("Share link").
 4. **Item sources:** the grid, lightbox, player, download and Service Worker key hand-off take a source that says how
@@ -990,7 +990,7 @@ All binary encoders are byte-exact and covered by the vectors (§13.2).
 Shares the crypto through `@crypto/*`; native libsodium needs the new functions (§11.2).
 
 1. Keys at unlock (as web), contacts document, changed-key warning.
-2. Albums tab: shared albums and invitations; accept and decline with the same checks and the safety code.
+2. Albums tab: shared albums and invitations; accept and decline with the same checks and Verify encryption.
 3. Shared album screen (`mobile/src/app/album/[id].tsx` gets a share mode, or a new `share/[id].tsx`): grid, viewer,
    video, save to phone (original or preview as allowed), "Add photos" from the library and from the phone's gallery
    (upload first, as the Upload button does), the places switch, take out own photos (owner: any), leave.
@@ -1074,8 +1074,8 @@ page under the hard limit, the Service Worker's share paths and link token.
 New rows for the scenarios table, and changes to "What the server stores and learns" (§5, §4.6 here):
 
 - **Server swaps a recipient's key (MITM).** Stopped by pinning after first contact; at first contact, stopped only if
-  the two people compare the safety code. A changed pinned key stops sharing with that person until they compare
-  again.
+  the two people verify each other (Verify encryption: scan the other's code or compare the 60-digit number). A
+  changed pinned key stops sharing with that person until they verify again.
 - **Server forges a share "from" someone.** Needs a roster signed by that person; both Ed25519 and ML-DSA-44 must be
   forged. Invitations must be accepted, so even a forged-looking one that fails the check is never shown as an album.
 - **Server adds a member or a link without the members knowing.** Members' devices show exactly the signed roster; a
@@ -1336,7 +1336,7 @@ new epoch at once, rotation with the `missing` retry, pending rotations at unloc
 the `epoch_changed` retry, the shared metadata rewritten after an edit and at unlock when `mv` is behind, the §9
 repair), `web/src/source.ts` (item sources for grid, lightbox, player, downloads, Service Worker; `swbase.ts` is the
 worker's allow-list of base paths), `web/src/share/ui.tsx` (invitations, "Shared with you", the shared album page,
-people panel, safety code, the add question), Account › Sharing and the administrator's switches in
+people panel, Verify encryption, the add question), Account › Sharing and the administrator's switches in
 `web/src/screens.tsx`, `web/src/jpegmeta.ts` (thumbnails and previews drawn by the app keep no APPn or comment
 segment). Tests: `web/src/share/*.test.ts` against a server held in memory (`share/fakeserver.ts`), `jpegmeta.test.ts`,
 the worker's base path in `sw.test.ts`. E2E flows 1 to 5: `e2e/zzzzzzzzzzzsharing.spec.ts`, run by `make e2e` since the integration.

@@ -167,11 +167,13 @@ export default function Account() {
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="key" color={th.colors.primary} /></View>} onPress={() => router.push("/two-step")} style={st.item} />
         <List.Item title={t("Sign in with passkey")} description={t("Sign in and unlock without your password")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="fingerprint" color={th.colors.primary} /></View>} onPress={() => router.push("/signin-passkeys")} style={st.item} />
+        <List.Item title={t("Change password")} description={t("Also gives you a new recovery key, and signs out your other devices")}
+          descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="lock" color={th.colors.primary} /></View>} onPress={() => router.push("/password")} style={st.item} />
         <List.Item title={t("Devices")} description={t("Where you're signed in, and when each last uploaded")}
           descriptionNumberOfLines={3} left={() => <View style={st.icon}><Icon name="phone" color={th.colors.primary} /></View>} onPress={() => router.push("/devices")} style={st.item} />
         <NoticeAlertsSwitch style={st.item} iconStyle={st.icon} />
         <Text variant="bodySmall" style={[st.note, { color: th.colors.onSurfaceVariant }]}>
-          {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. Change your password and make a new recovery key in Cipherfilm in the browser.")}
+          {t("Photos are encrypted on this phone before upload. The server only stores encrypted data. To make a new recovery key without changing your password, use Cipherfilm in the browser.")}
         </Text>
 
         <Divider />

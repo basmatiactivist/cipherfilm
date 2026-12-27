@@ -27,14 +27,16 @@ describe("decrypted pictures stay off the disk", () => {
     for (const { p, text } of files) expect(text, p).not.toMatch(/Clipboard|expo-clipboard/);
   });
 
-  // The one exception, on purpose and on a tap: the authenticator key while two-step sign-in is set up and the
-  // recovery codes shown once, which belong in a password manager. Neither is library content. CfNative.copySecret
-  // (Passkeys.kt) marks them sensitive (not in Android 13's copy preview) and clears them after a minute.
-  it("only the two-step sign-in screen copies, and only its secrets", () => {
+  // The exceptions, on purpose and on a tap: the authenticator key while two-step sign-in is set up, the recovery
+  // codes shown once, and the new recovery key a password change shows, which belong in a password manager. None is
+  // library content. CfNative.copySecret (Passkeys.kt) marks them sensitive (not in Android 13's copy preview) and
+  // clears them after a minute.
+  it("only the two-step sign-in and password screens copy, and only their secrets", () => {
     const users = files.filter(({ text }) => /\bcopySecret\(/.test(text)).map(({ p }) => p);
-    expect(users).toEqual(["./app/two-step.tsx"]);
-    const calls = [...files.find(({ p }) => p === "./app/two-step.tsx")!.text.matchAll(/copySecret\(t\("([^"]+)"\), ([\w.]+)\)/g)].map((m) => `${m[1]}: ${m[2]}`);
-    expect(calls).toEqual(["Authenticator key: setup.secret", "Recovery codes: all"]);
+    expect(users).toEqual(["./app/password.tsx", "./app/two-step.tsx"]);
+    const calls = (p: string) => [...files.find((f) => f.p === p)!.text.matchAll(/copySecret\(t\("([^"]+)"\), ([\w.]+)\)/g)].map((m) => `${m[1]}: ${m[2]}`);
+    expect(calls("./app/two-step.tsx")).toEqual(["Authenticator key: setup.secret", "Recovery codes: all"]);
+    expect(calls("./app/password.tsx")).toEqual(["Recovery key: all"]);
   });
 
   it("clears exactly its own copy after a minute, with nothing left registered that could keep it there", async () => {

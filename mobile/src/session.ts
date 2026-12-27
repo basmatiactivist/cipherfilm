@@ -3,10 +3,10 @@
 import { useSyncExternalStore } from "react";
 import * as SecureStore from "expo-secure-store";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
-import { loginProof, loginProofs, normEmail, type Raise, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
+import { loginProof, loginProofs, newRecoveryKit, normEmail, type Raise, rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
 import { open, LABEL } from "@crypto/wrap";
 import type { KdfParams } from "@crypto/kdf";
-import { api, ApiError, deviceName, newSignIn, remote, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
+import { api, ApiError, deviceName, newSignIn, remote, type RevokeReason, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { PairFailed, type PairIO } from "./pair";
 import { t, tn } from "./i18n";
 import { anchored, counted, readGuesses, waitMs } from "./guesses";
@@ -14,6 +14,7 @@ import N from "../modules/cf-native/src/CfNativeModule";
 import { codeProblem, methods, pendingToken, withStep, type Step } from "./twoStep";
 import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredId, signinAdd, signinBegin, signinCheck, type Proof } from "./passkeys";
 import { httpsMap } from "@places/mapHosts";
+import { passwordCommit } from "./passwordChange";
 
 export interface Me {
   user: { id: string; email: string; role: "admin" | "user"; nsfw?: boolean };
@@ -221,7 +222,15 @@ whenSessionEnds(() => {
 /** Signed out from another device (web, Account › Devices), or the password changed or an admin turned the account
  *  off: as at sign-out, minus telling the server. Also when it comes before /api/me answered (the app's start) or to a
  *  background run (no account loaded, the app's server not set yet): whose keys these are is stored for that. */
-async function revoked(from: string) {
+/** What the sign-in screen says after another device signed this phone out, by the reason the server gave. */
+export function revokedText(why: RevokeReason): string {
+  if (why === "password_recovery_key") return t("Your password was changed on another device, and a new recovery key replaced the old one. This phone was signed out and its copy of your library was deleted. If that wasn't you, tell your administrator right away.");
+  if (why === "password") return t("Your password was changed on another device. This phone was signed out and its copy of your library was deleted. If that wasn't you, tell your administrator right away.");
+  if (why === "recovered") return t("Your account was recovered with its recovery key on another device: it has a new password and a new recovery key. This phone was signed out and its copy of your library was deleted.");
+  return t("This phone was signed out from another device. Its copy of your library was deleted.");
+}
+
+async function revoked(from: string, why: RevokeReason = "") {
   const bare = (o: string) => o.replace(/\/+$/, "");
   const origin = bare(from);
   const saved = bare(await savedServer().catch(() => ""));
@@ -235,11 +244,11 @@ async function revoked(from: string) {
   await forgetAccount();
   if (state.masterKey) state.masterKey.fill(0);
   setCsrf("");
-  set({ phase: "signedOut", me: null, masterKey: null, biometric: false, notice: t("This phone was signed out from another device. Its copy of your library was deleted.") });
+  set({ phase: "signedOut", me: null, masterKey: null, biometric: false, notice: revokedText(why) });
 }
 // one after the other: a second answer waits for the first wipe (and then finds nothing left to delete)
 let revoking: Promise<void> = Promise.resolve();
-whenRevoked((origin) => { revoking = revoking.then(() => revoked(origin)).catch(() => {}); });
+whenRevoked((origin, why) => { revoking = revoking.then(() => revoked(origin, why)).catch(() => {}); });
 
 /** Fetches the account again (an admin may have allowed explicit search, another device may index now). */
 export async function refreshMe(): Promise<Me | null> {
@@ -574,6 +583,32 @@ export async function deleteAccount(password: string, second?: () => Promise<Ste
   if (state.masterKey) state.masterKey.fill(0);
   setCsrf("");
   set({ phase: "signedOut", me: null, masterKey: null, biometric: false, notice: t("Your account and everything in it were deleted from the server.") });
+}
+
+/** A password change waiting for its new recovery key to be saved (passwordChange.ts): `words` to show, `commit` to
+ *  store the password and the key together. */
+export interface PasswordChange { words: string[]; email: string; commit: (second?: Step | null) => Promise<void> }
+
+/** Account › Change password: checks the current password here first (a typo shows at once), then makes the new
+ *  password's wrap and a new recovery key. Nothing is sent until commit(); the other devices are signed out then and
+ *  this phone stays signed in and unlocked (the master key, and with it what fingerprint unlock keeps, stays the same). */
+export async function changePassword(current: string, next: string): Promise<PasswordChange> {
+  const s = await getSodium();
+  const { me, masterKey } = state;
+  if (!me || !masterKey) throw new Error(t("Unlock your library first."));
+  const auth = await proofFor(s, me, current);
+  const ch = await rewrapForPassword(s, me.user.email, masterKey, next);
+  const kit = await newRecoveryKit(s, me.user.email, masterKey);
+  const settled = (kdf: KdfParams, wrapped: string) => { if (state.me?.user.id === me.user.id) set({ me: { ...state.me, kdf, wrapped_master_pw: wrapped } }); };
+  const commit = passwordCommit({
+    post: (body) => api("POST", "/api/auth/password", body),
+    current: async () => {
+      const f = await api<Me>("GET", "/api/me");
+      return f.user?.id === me.user.id && f.kdf ? { kdf: f.kdf, wrapped_master_pw: f.wrapped_master_pw } : null;
+    },
+    settled,
+  }, { current_auth: auth, ...ch, new_wrapped_master_recovery: kit.wrapped_master_recovery, new_recovery_verifier: kit.recovery_verifier });
+  return { words: kit.words, email: me.user.email, commit };
 }
 
 // ---- sign-in passkeys (server/signinpasskeys.go, docs/CRYPTO.md §5) ----

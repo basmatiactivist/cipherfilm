@@ -19,7 +19,7 @@ vi.mock("./keepAlive", () => ({ keepRunning: () => true, letGo: () => {}, onlyHo
 const net = vi.hoisted(() => ({
   base: "",
   me: "ok" as "ok" | "expired",
-  revoked: (_origin: string) => {},
+  revoked: (_origin: string, _why?: string) => {},
   ended: () => {},
 }));
 vi.mock("./api", () => {
@@ -31,7 +31,7 @@ vi.mock("./api", () => {
     setServer: (o: string) => { net.base = o; },
     server: () => net.base,
     whenSessionEnds: (f: () => void) => { net.ended = f; },
-    whenRevoked: (f: (o: string) => void) => { net.revoked = f; },
+    whenRevoked: (f: (o: string, why?: string) => void) => { net.revoked = f; },
     getBytes: async () => new Uint8Array(),
     api: async (_m: string, path: string) => {
       if (path === "/api/me") {
@@ -80,6 +80,24 @@ describe("signed out from elsewhere", () => {
     net.revoked(SERVER + "/"); // its own Remote; trailing slash or not
     await settle();
     expect(fingerprintKeys()).toEqual([]);
+  });
+
+  it("says why: a password change elsewhere names the replaced recovery key, a recovery the new password and key", async () => {
+    const said: Record<string, string | undefined> = {};
+    for (const why of ["password_recovery_key", "password", "recovered", ""]) {
+      store.set("cf.server", SERVER);
+      const session = await fresh();
+      await session.start();
+      net.revoked(SERVER, why);
+      await settle();
+      said[why] = session.session().notice;
+      expect(session.session().phase).toBe("signedOut");
+    }
+    expect(said.password_recovery_key).toMatch(/password was changed on another device, and a new recovery key replaced the old one/);
+    expect(said.password).toMatch(/password was changed on another device/);
+    expect(said.password).not.toMatch(/recovery key/);
+    expect(said.recovered).toMatch(/recovered with its recovery key.*new password and a new recovery key/);
+    expect(said[""]).toBe("This phone was signed out from another device. Its copy of your library was deleted.");
   });
 
   it("another server's revoked answer deletes nothing", async () => {

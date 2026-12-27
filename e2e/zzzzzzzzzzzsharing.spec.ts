@@ -135,8 +135,9 @@ test.describe.serial("shared albums", () => {
     await sam.page.getByRole("button", { name: new RegExp(ALBUM) }).click();
     await sam.page.getByRole("button", { name: "Share…" }).click();
     await sam.page.getByRole("dialog", { name: `Share “${ALBUM}”` }).getByRole("button", { name: "Share", exact: true }).click(); // the album's photos, places off
-    await expect(sam.page.getByText("Shared, no one invited yet")).toBeVisible({ timeout: 30_000 });
-    await sam.page.getByRole("button", { name: "People" }).click();
+    // Sharing goes straight on to inviting: the people panel opens by itself with the e-mail field ready.
+    await expect(sam.page.getByRole("dialog", { name: "People" })).toBeVisible({ timeout: 30_000 });
+    await expect(sam.page.getByLabel("Their e-mail")).toBeFocused();
     for (const [who, role] of [[TESS, "View and add photos"], [UMA, "View"]] as const) {
       await sam.page.getByLabel("Their e-mail").fill(who);
       await sam.page.getByLabel("They can").selectOption({ label: role });
@@ -195,7 +196,7 @@ test.describe.serial("shared albums", () => {
       const box = ask.getByLabel(/Include places/);
       await expect(box).not.toBeChecked(); // off by default (until changed in this browser)
       if (include) await box.check();
-      else await expect(ask.getByText(/shared without its original file/)).toBeVisible();
+      else await expect(ask.getByText(/without the original file/)).toBeVisible();
       await ask.getByRole("button", { name: "Add" }).click();
     }
     await tess.ctx.close();
@@ -248,7 +249,8 @@ test.describe.serial("shared albums", () => {
     });
     const before = await epoch();
     await sam.page.getByRole("button", { name: "People" }).click();
-    await sam.page.locator(".person", { hasText: TESS }).getByRole("button", { name: /Remove…/ }).click();
+    await sam.page.getByRole("button", { name: `More for ${TESS}` }).click();
+    await sam.page.getByRole("menuitem", { name: "Remove…" }).click();
     await expect(sam.page.getByText(/photo.* will leave the album/)).toBeVisible();
     await sam.page.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(sam.page.getByText(`${TESS} was removed.`)).toBeVisible({ timeout: 60_000 });

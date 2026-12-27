@@ -54,6 +54,20 @@ version into the GitHub release notes, so a release cannot be published without 
 - Memories are one row of large cards at the top of the library (web and Android): On this day ("1 year ago"), your
   reviews, the newest trips and year recaps ("2025 in review"), scrolled sideways; the timeline starts right under it.
   Custom reviews are managed in Account › Memories.
+- Web: simpler sharing. Sharing an album goes straight on to inviting, and Verify encryption opens in its own dialog.
+  In People every person's buttons sit under their name: Verify, the role menu (the role is no longer shown twice)
+  and More with Remove, Report and Block; an invitation keeps Report and Block under More too.
+- Web: an album's rarer actions are under More in its head: Rename and Delete album; for a shared album also Stop
+  sharing, or Leave and Report for a member.
+- Web: shorter explanations for places and original files (adding to a shared album, making a link), links, memories,
+  custom reviews, duplicates and the sharing fingerprint.
+
+### Fixed
+- Web layout: buttons no longer sit on the text above them (share dialogs, Make link, Account, Reset your password);
+  links inside a sentence no longer spread its lines apart; a long album name no longer pushes "Add to shared album"
+  sideways on phones; the selection bar stays one row on tablets, with readable album buttons on phones; long dialogs
+  keep their title in view; Report a problem and Custom reviews open as sheets on phones; the server facts stack on
+  phones; "Show on the map" lines up with the details; a long file name no longer wraps in the editor's title.
 
 ## [2.17.0] - 2026-12-27
 

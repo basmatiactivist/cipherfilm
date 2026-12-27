@@ -109,6 +109,11 @@ button.link { padding: var(--space-2) 0; font: inherit; color: var(--teal); back
 .iconbtn { display: inline-grid; place-items: center; width: var(--touch); height: var(--touch); color: var(--ink); background: none; border: 0; border-radius: var(--radius-control); cursor: pointer; }
 .iconbtn:hover { background: var(--paper-deep); }
 .row { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+/* One rule for every place a row of buttons (or a lone button) follows text: it never sits on the text. */
+:is(p, .hint, .small, .note, .check, fieldset) + :is(.row, .btn) { margin-top: var(--space-3); }
+form + :is(.warning, .note, p) { margin-top: var(--space-4); } /* nor does text after a form sit on its button */
+/* a link inside running text is part of the line, not a 44px block that spreads the lines apart */
+:is(p, .hint) button.link { min-height: 0; padding: 0; text-align: inherit; }
 .warning { padding: var(--space-3) 14px; border: 1px solid var(--danger); border-radius: var(--radius-control); background: var(--danger-tint); color: var(--danger-ink); }
 .warning.small { font-size: var(--text-label); margin: 0 0 var(--space-4); color: var(--danger-ink); }
 .devices { list-style: none; margin: 0 0 var(--space-3); padding: 0; }
@@ -145,6 +150,7 @@ button.link { padding: var(--space-2) 0; font: inherit; color: var(--teal); back
 .panel form { max-width: 420px; }
 .panel.empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); max-width: none; margin: var(--space-6) 0; padding: var(--space-12) var(--space-6); text-align: center; background: var(--paper-deep); border-style: dashed; border-color: var(--rule-strong); }
 .panel.empty p { max-width: 48ch; }
+.panel.empty.fit { max-width: 720px; } /* as wide as the panels above and below it */
 .emptyicon { display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: var(--space-2); color: var(--teal); background: var(--teal-tint); border-radius: var(--radius-round); }
 .linkbox { position: relative; margin-top: var(--space-5); padding: var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-control); background: var(--paper-deep); }
 .linkbox input { margin-bottom: var(--space-2); }
@@ -256,11 +262,18 @@ button.link { padding: var(--space-2) 0; font: inherit; color: var(--teal); back
 .person:first-child { border-top: 0; }
 .pmain { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .pmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); }
+.pmeta:empty { display: none; }
 .pactions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.pactions:empty { display: none; }
+/* in the sharing dialogs every person's buttons sit under their name, so rows line up however many buttons they have */
+.sharedlg .person { grid-template-columns: auto minmax(0, 1fr); }
+.sharedlg .person > .pactions { grid-column: 2 / -1; justify-content: flex-start; }
+.sharedlg .person > .avatar { grid-row: span 2; } /* a one-line name doesn't leave the avatar's height as a gap */
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--space-5); margin: var(--space-2) 0 0; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .facts dd.bad { color: var(--danger); font-weight: 600; }
+@media (max-width: 600px) { .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; } .facts dd + dt { margin-top: var(--space-2); } }
 .activity h3 { margin: var(--space-4) 0 var(--space-1); font-family: var(--serif); font-size: var(--text-heading); font-weight: 400; color: var(--ink); }
 .activity section:first-child h3 { margin-top: 0; }
 .activity ul { margin: 0; padding: 0; list-style: none; }
@@ -295,7 +308,12 @@ form.inline { max-width: 420px; }
 .iconbtn.tiny { width: 32px; height: 32px; flex-shrink: 0; color: var(--faint); }
 .iconbtn.tiny:hover { color: var(--ink); }
 /* a finger needs the full target: the small dismiss/cancel buttons grow to 44px on touch screens */
-@media (pointer: coarse) { .iconbtn.tiny { width: var(--touch); height: var(--touch); } }
+@media (pointer: coarse) {
+  .iconbtn.tiny { width: var(--touch); height: var(--touch); }
+  /* a finger needs the full 44px: a person's role menu and a notice's action link */
+  .selectwrap.small select { min-height: var(--touch); }
+  .noticelist button.link { min-height: var(--touch); }
+}
 .track { height: 6px; background: var(--rule); border-radius: var(--radius-tile); overflow: hidden; }
 .fill { height: 100%; background: var(--teal); border-radius: var(--radius-tile); }
 .fill.err { background: var(--danger); }
@@ -382,6 +400,7 @@ form.inline { max-width: 420px; }
 .memcard .cover { margin-bottom: var(--space-1); }
 .memcard:hover .cover { border-color: var(--rule-strong); }
 .memago { font-size: var(--text-label); font-weight: 600; color: var(--ink); }
+.albumcard > .small { display: inline-flex; align-items: center; gap: 4px; }
 .aname { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--serif); font-size: var(--text-heading); overflow-wrap: anywhere; }
 .albumhead { margin-bottom: var(--space-4); }
 /* trips and year recaps (memories/auto.tsx): trips as suggested albums under the person's own, a recap as sections */
@@ -450,7 +469,7 @@ form.inline { max-width: 420px; }
 .lbtop { grid-column: 1; display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-3); }
 .lbtitle { display: flex; flex-direction: column; flex: 1; min-width: 0; margin: 0 var(--space-2); line-height: 1.25; }
 .lbtitle .lbname { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.lbtitle .lbcount { font-size: var(--text-small); color: var(--stage-muted); }
+.lbtitle .lbcount { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-small); color: var(--stage-muted); }
 /* a phone has no room for the name beside seven actions: the name takes its own line under them */
 @media (max-width: 480px) {
   .lbtop:has(> button:nth-of-type(6)) { flex-wrap: wrap; row-gap: 0; }
@@ -584,6 +603,7 @@ form.inline { max-width: 420px; }
 .infopanel dl { display: grid; gap: 14px; margin: 0; }
 .infopanel dt { font-size: var(--text-small); color: var(--muted); }
 .infopanel dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.infopanel dl > button.link { justify-self: start; } /* "Show on the map" lines up with the details, not centred */
 .infopanel .lbfull { font-weight: 600; }
 
 @media (prefers-reduced-motion: no-preference) and (max-width: 600px) {
@@ -626,27 +646,30 @@ form.inline { max-width: 420px; }
   .uploadpanel { left: 8px; right: 8px; width: auto; bottom: calc(var(--tabbar) + 8px + env(safe-area-inset-bottom)); max-height: 55vh; }
   .uploadpanel.lifted { bottom: calc(var(--tabbar) + 70px + env(safe-area-inset-bottom)); }
   .toasts { top: calc(var(--topbar) + 8px); left: 50%; width: calc(100vw - 16px); }
-  .selbar .btn.small { padding: 0 10px; }
+  .selbar > .btn.small { padding: 0 10px; }
   .droptray, .scrubber, .desktoponly { display: none; }
   .content:has(> .timeline.hasscrub) { padding-right: var(--space-4); }
   .mobileonly { display: inline-flex; }
   .kbditem { display: none; }
   .infopanel { position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(340px, 100vw); }
 }
+@media (max-width: 1100px) {
+  /* one row up to a tablet: short labels under the icons, and the count shrinks to the number (the word stays for screen
+     readers); on a phone Select all is in the page head */
+  .selbar .lbl { display: none; }
+  .selbar .lbls { display: inline; }
+  .selbar .selword { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .selbar > .btn.small { flex-direction: column; justify-content: center; gap: 0; min-width: 56px; min-height: 52px; padding: var(--space-1) var(--space-2); font-size: var(--text-micro); line-height: 1.2; }
+}
 @media (max-width: 600px) {
   /* sharing dialogs and the More sheet: a sheet from the bottom, full width, its head staying in view */
   dialog.sheet { width: 100vw; max-width: 100vw; max-height: calc(100dvh - var(--space-4)); margin: auto 0 0; padding: 0 var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
-  dialog.sheet .helphead { position: sticky; top: 0; z-index: 1; margin: 0 calc(-1 * var(--space-4)) var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); min-height: 56px; background: var(--paper); border-bottom: 1px solid var(--rule); }
+  dialog.helpdlg.sheet > .helphead { position: sticky; top: 0; z-index: 1; margin: 0 calc(-1 * var(--space-4)) var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); min-height: 56px; background: var(--paper); border-bottom: 1px solid var(--rule); }
   dialog.sheet .helphead h2 { font-size: var(--text-heading); }
   dialog.sheet .row > .btn:not(.small) { flex: 1 1 auto; }
   .navsheet .storecard { margin-top: 0; }
   .actions .lbl { display: none; }
-  .selbar .lbl { display: none; }
-  .selbar .lbls { display: inline; }
-  /* one row on a phone: the count shrinks to the number (the word stays for screen readers); Select all is in the page head */
   .selbar { padding: var(--space-2); }
-  .selbar .selword { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .selbar .btn.small { flex-direction: column; justify-content: center; gap: 0; min-width: 56px; min-height: 52px; padding: var(--space-1) var(--space-2); font-size: var(--text-micro); line-height: 1.2; }
   .albums { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-4); }
   .memrow > li { width: 112px; }
   .hlrow > li { width: 40vw; max-width: 200px; }
@@ -655,7 +678,10 @@ form.inline { max-width: 420px; }
   .actions .btn { padding: 0 14px; }
   .panel.profile { flex-wrap: wrap; }
   .person { grid-template-columns: auto minmax(0, 1fr); }
-  .pactions { grid-column: 1 / -1; justify-content: flex-start; }
+  .pactions { grid-column: 2 / -1; justify-content: flex-start; }
+  .person > .avatar { grid-row: span 2; }
+  .pactions .morebtn .lbl { display: none; } /* "More" as its three dots, so a person's buttons stay on one line */
+  .pactions .morebtn { width: var(--touch); padding: 0; justify-content: center; }
   .search input { font-size: var(--text-body); }
 }
 @media print {
@@ -670,6 +696,8 @@ form.inline { max-width: 420px; }
 .helpdlg { width: min(560px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); padding: var(--space-2) var(--space-6) var(--space-6); color: var(--ink); background: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius-card); }
 .helpdlg::backdrop { background: var(--backdrop); }
 .helphead { display: flex; align-items: center; justify-content: space-between; }
+/* a long dialog scrolls under its title, which stays in view with the close button (phones add a rule, below) */
+.helpdlg.sheet > .helphead { position: sticky; top: calc(-1 * var(--space-2)); z-index: 1; margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-6)) 0; padding: var(--space-2) var(--space-5) 0 var(--space-6); background: var(--paper); }
 .helphead h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-family: var(--serif); font-weight: 400; font-size: var(--text-dialog); }
 .helpdlg h3 { margin: var(--space-5) 0 var(--space-2); font-size: var(--text-small); font-weight: 700; color: var(--muted); }
 .helpdlg dl { display: grid; margin: 0; }
@@ -845,7 +873,7 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 /* Add to shared album, from the viewer */
 .targets h3 { margin: var(--space-4) 0 var(--space-2); }
 .targets section:first-child h3 { margin-top: var(--space-2); }
-.targetlist { display: grid; gap: 2px; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.targetlist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 .target { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 56px; padding: var(--space-2) var(--space-3); font: inherit; color: var(--ink); text-align: left; background: none; border: 0; border-radius: var(--radius-control); cursor: pointer; }
 .target > svg { flex: none; color: var(--teal); }
 .target:hover { background: var(--paper-deep); }
@@ -854,6 +882,8 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .tmain .small { color: var(--muted); }
 .sharedlg .people { margin-bottom: var(--space-4); }
 .sharedlg h3 { margin-top: var(--space-5); }
+/* The buttons that end a dialog: clear of the text above, no extra space under them. */
+.sharedlg > .row:last-child { margin: var(--space-5) 0 0; }
 .pickgrid { max-height: 60dvh; overflow: auto; margin: var(--space-3) 0; }
 .fingerprint { font-family: ui-monospace, monospace; word-spacing: 0.3em; overflow-wrap: anywhere; }
 .choice { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-control); }
@@ -880,7 +910,7 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 /* after the widths above, so a phone still gets one column and the full-width sheet */
 @media (max-width: 860px) {
   .sharecols { grid-template-columns: minmax(0, 1fr); }
-  .sharecols > .colside { margin-top: var(--space-5); padding: var(--space-2) 0 0; border-left: 0; border-top: 1px solid var(--rule); }
+  .sharecols > .colside { margin-top: var(--space-2); padding: var(--space-2) 0 0; border-left: 0; border-top: 1px solid var(--rule); }
 }
 @media (max-width: 600px) {
   dialog.sheet.sheet { width: 100vw; max-width: 100vw; }

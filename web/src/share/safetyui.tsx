@@ -1,8 +1,8 @@
 // Safety around sharing on screen (docs/SHARING.md §17): Block and Report for the people one shares with, and the blocked list of Account › Sharing. The logic is safety.ts.
 import type { VNode } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { Icon } from "../icons";
 import { ErrorLine, KeepButton, useAction } from "../components";
+import type { MenuItem } from "../ctxmenu";
 import { block, isBlocked, loadStanding, MAX_REPORT_TEXT, onStanding, report, REPORT_REASONS, standingNow, unblock, type ReportReason } from "./safety";
 
 /** The account's blocked people, kept current. */
@@ -21,24 +21,23 @@ export interface AfterBlock { label: string; text: string; run: () => Promise<vo
 
 /** Report… and Block… for one person: the buttons (for the row's actions) and the confirmation or form that opens
  *  (for under the person's name). */
-export function usePersonSafety(p: { userId: string; email: string; shareId?: string; after?: AfterBlock; onBlocked?: () => void; setNote: (t: string) => void }): { buttons: VNode | null; panel: VNode | null } {
+export function usePersonSafety(p: { userId: string; email: string; shareId?: string; after?: AfterBlock; onBlocked?: () => void; setNote: (t: string) => void }): { items: MenuItem[]; blocked: boolean; panel: VNode | null } {
   useBlocked();
   const [open, setOpen] = useState<"block" | "report" | "after" | null>(null);
   const blocked = isBlocked(p.userId);
   const done = () => { setOpen(p.after ? "after" : null); p.onBlocked?.(); };
-  const buttons = open !== null ? null : (
-    <>
-      <button class="btn secondary small" onClick={() => setOpen("report")}><Icon name="flag" size={18} />Report…<span class="sr"> {p.email}</span></button>
-      {blocked ? <span class="pill disabled">Blocked</span> : <button class="btn secondary small" onClick={() => setOpen("block")}><Icon name="slash" size={18} />Block…<span class="sr"> {p.email}</span></button>}
-    </>
-  );
+  // Report and Block as menu entries: the rows keep them under "More" (the "Blocked" pill shows in the row)
+  const items: MenuItem[] = open !== null ? [] : [
+    { label: "Report…", icon: "flag", run: () => setOpen("report") },
+    ...(blocked ? [] : [{ label: "Block…", icon: "slash" as const, run: () => setOpen("block") }]),
+  ];
   const panel = open === "block" ? <BlockConfirm userId={p.userId} email={p.email} onDone={() => { p.setNote(`${p.email} is blocked.`); done(); }} onCancel={() => setOpen(null)} />
     : open === "report" ? <ReportForm userId={p.userId} email={p.email} shareId={p.shareId} blocked={blocked}
         onDone={(alsoBlocked) => { p.setNote(alsoBlocked ? `Sent to the administrators of this server. ${p.email} is blocked.` : "Sent to the administrators of this server."); if (alsoBlocked) done(); else setOpen(null); }}
         onCancel={() => setOpen(null)} />
     : open === "after" && p.after ? <AfterBlockOffer after={p.after} onClose={() => setOpen(null)} />
     : null;
-  return { buttons, panel };
+  return { items, blocked, panel };
 }
 
 const blockText = (email: string) =>

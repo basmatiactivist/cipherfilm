@@ -10,6 +10,7 @@ import { Loading } from "../loader";
 import { lazy } from "../lazy";
 import { ErrorLine, Field, KeepButton, Submit, useAction } from "../components";
 import { Timeline } from "../grid";
+import { MoreActions } from "../ctxmenu";
 import { loadItems, type Item } from "../items";
 import { mainGrid } from "../edit/folders";
 import { downloadItems } from "../downloads";
@@ -79,10 +80,10 @@ export function Dialog(p: { title: string; onClose: () => void; children: Compon
 }
 
 /** Verify encryption with one person (§2.6, verify.tsx) in a dialog of its own. */
-export function VerifyDialog(p: { id: Identity | null; email: string; onClose: () => void; onVerified?: () => void }) {
+export function VerifyDialog(p: { id: Identity | null; email: string; onClose: () => void; onVerified?: () => void; why?: "new" }) {
   return (
     <Dialog title="Verify encryption" icon="shield" class="verifydlg" onClose={p.onClose}>
-      <VerifyPanel id={p.id} email={p.email} onVerified={p.onVerified} onClose={p.onClose} />
+      <VerifyPanel id={p.id} email={p.email} why={p.why} onVerified={p.onVerified} onClose={p.onClose} />
     </Dialog>
   );
 }
@@ -139,7 +140,7 @@ function InvitationRow(p: { s: Share; busy: boolean; act: (s: Share, f: () => Pr
         {(s.problem === "changed_key" || (!s.problem && !s.owner.compared)) && s.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Verify encryption</button>}
         {!s.problem && <button class="btn small" disabled={p.busy} onClick={() => p.act(s, async () => { await accept(s); p.setNote(s.kind === "partner" ? `You can now see ${s.owner.email}'s library.` : `You joined “${s.name}”.`); p.onOpen(s.id); })}><Icon name="check" size={18} />Accept</button>}
         <button class="btn secondary small" disabled={p.busy} onClick={() => p.act(s, async () => { await leave(s); p.setNote("Invitation declined."); })}><Icon name="x" size={18} />Decline</button>
-        {safety.buttons}
+        <MoreActions label={`More for ${s.owner.email}`} items={safety.items} />
       </div>
     </li>
   );
@@ -185,12 +186,12 @@ export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: 
         <input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />
         <span><strong>Include places</strong><span class="small"> Where each photo was taken. Off: the album shows no places.</span></span>
       </label>
-      {!places && !p.uploads && plan.withoutOriginal > 0 && <p class="hint">{plural(plan.withoutOriginal, "photo")} {plan.withoutOriginal === 1 ? "is" : "are"} shared without {plan.withoutOriginal === 1 ? "its" : "their"} original file: a place is or may be written in the file itself. Members see and download a full-size copy without it.</p>}
-      {!places && p.uploads && <p class="hint">Photos whose file holds or may hold a place are shared without their original file, since the place is written in the file itself. Members see and download a full-size copy without it.</p>}
+      {!places && !p.uploads && plan.withoutOriginal > 0 && <p class="hint">{plural(plan.withoutOriginal, "photo")} {plan.withoutOriginal === 1 ? "goes" : "go"} in as a full-size copy without the original file, which may hold the place.</p>}
+      {!places && p.uploads && <p class="hint">Photos that may hold a place in their file go in as a full-size copy without it.</p>}
       {askVideos && (
         <fieldset class="choice">
           <legend>{p.uploads ? "Videos with a place" : `${plural(plan.videosWithPlace, "video")} that may hold a place`}</legend>
-          <p class="small">A video's place is written in the video file (an older video may hold one the app doesn't show yet), and a video can't be shared without its file.</p>
+          <p class="small">A video can't be shared without its file, and the file may hold the place.</p>
           <label class="check"><input type="radio" name="vids" checked={videos === "share"} onChange={() => setVideos("share")} /><span>Share {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} anyway, with the place</span></label>
           <label class="check"><input type="radio" name="vids" checked={videos === "leave"} onChange={() => setVideos("leave")} /><span>Leave {p.uploads || plan.videosWithPlace > 1 ? "them" : "it"} out</span></label>
         </fieldset>
@@ -243,7 +244,7 @@ export function ShareTargetDialog(p: { shares: Share[] | null; albums: { id: str
         {own.length > 0 && (
           <section aria-labelledby="tg-own">
             <h3 id="tg-own">Share one of your albums</h3>
-            <p class="small">The album and everything in it is shared. You invite people next.</p>
+            <p class="small">The album and everything in it is shared, then you choose whom to invite.</p>
             <ul class="targetlist">
               {own.map((a) => (
                 <li key={a.id}><button class="target" onClick={() => p.onAlbum(a)}>
@@ -299,12 +300,14 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
       <div class="pmain">
         <strong class="email">{m.email}{m.self ? " (you)" : ""}</strong>
         <span class="pmeta">
-          <span class="pill">{roleText(m.role)}</span>
+          {/* the owner changes the role in the menu beside, which already shows it */}
+          {!(owner && !m.self && m.state !== "left" && share.kind !== "partner") && <span class="pill">{roleText(m.role)}</span>}
           {m.state === "invited" && <span class="pill invited">Invited</span>}
           {m.state === "left" && <span class="pill disabled">Left</span>}
           {m.status === "unverified" && <span class="pill disabled">Key not verified</span>}
           {m.status === "changed" && <span class="pill disabled">Key changed</span>}
           {m.compared && m.status !== "changed" && <span class="pill active">Verified</span>}
+          {!m.self && safety.blocked && <span class="pill disabled">Blocked</span>}
         </span>
         {m.status === "changed" && <p class="warning small">Their sharing key isn't the one you shared with. Verify the new key; to share with it, remove them and invite them again.</p>}
         {confirm && (
@@ -335,8 +338,12 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
             </select>
           </label>
         )}
-        {owner && !m.self && m.state !== "left" && !confirm && <button class="btn secondary small warn" onClick={() => setConfirm(true)}><Icon name="x" size={18} />Remove…<span class="sr"> {m.email}</span></button>}
-        {!m.self && !confirm && m.state !== "invited" && safety.buttons /* someone only invited did nothing to block or report (server/safety.go related) */}
+        {/* the rarer actions under More: Remove (owner), and Report and Block (not for someone only invited, who did
+            nothing to block or report; server/safety.go related) */}
+        {!m.self && !confirm && <MoreActions label={`More for ${m.email}`} items={[
+          ...(owner && m.state !== "left" ? [{ label: "Remove…", icon: "x" as const, danger: true, run: () => setConfirm(true) }] : []),
+          ...(m.state !== "invited" ? safety.items : []),
+        ]} />}
       </div>
     </li>
   );
@@ -344,7 +351,7 @@ function MemberRow(p: { share: Share; m: Member; onCompare: (id: Identity, chang
 
 /** Looks a person up by e-mail and checks their identity; then the invitation, with Verify encryption at hand (and
  *  required first when their key changed). */
-function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: string) => void }) {
+function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: string) => void; focus?: boolean }) {
   const [email, setEmail] = useState("");
   const [role, setRoleV] = useState<Role>(ROLE.view);
   const partner = p.share.kind === "partner"; // a shared library: always "can view" (docs/SHARING.md §19)
@@ -369,12 +376,16 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
   if (found) {
     return (
       <div class="inviteconfirm">
-        {verifying ? (
-          <VerifyPanel id={found.id} email={found.id.email} why={found.state === "new" ? "new" : undefined}
+        {/* Verify encryption opens over the people panel, full size, not squeezed into this column. */}
+        {verifying && (
+          <VerifyDialog id={found.id} email={found.id.email} why={found.state === "new" ? "new" : undefined}
             onVerified={() => setFound({ ...found, state: "same" })}
             onClose={() => { if (found.state === "changed") setFound(null); setVerifying(false); }} />
-        ) : <p><strong class="email">{found.id.email}</strong> has an account here. <button class="link" onClick={() => setVerifying(true)}>Verify encryption first</button> (optional, but the only way to be sure the key is theirs).</p>}
-        {found.state !== "changed" && !verifying && (
+        )}
+        {found.state === "changed"
+          ? <p class="warning small"><strong class="email">{found.id.email}</strong>'s sharing key has changed. Verify encryption with them before you invite them.</p>
+          : <p><strong class="email">{found.id.email}</strong> has an account here{found.state === "same" ? " and is verified" : ""}. {found.state !== "same" && <><button class="link" onClick={() => setVerifying(true)}>Verify encryption first</button> (optional, but the only way to be sure the key is theirs).</>}</p>}
+        {found.state !== "changed" && (
           <>
             <ErrorLine text={error} />
             <div class="row">
@@ -395,7 +406,7 @@ function InviteForm(p: { share: Share; onInvited: () => void; setNote: (t: strin
   }
   return (
     <form onSubmit={(e) => { e.preventDefault(); look(); }}>
-      <Field label="Their e-mail" id="share-invite-email" type="email" value={email} onInput={setEmail} autocomplete="off" hint="They need an account on this server." />
+      <Field label="Their e-mail" id="share-invite-email" type="email" value={email} onInput={setEmail} autocomplete="off" autofocus={p.focus} hint="They need an account on this server." />
       {!partner && <div class="field">
         <label for="share-invite-role">They can</label>
         <select id="share-invite-role" value={String(role)} onChange={(e) => setRoleV(Number((e.target as HTMLSelectElement).value) as Role)}>
@@ -419,19 +430,19 @@ function OwnerRow(p: { share: Share; onCompare: () => void; setNote: (t: string)
     <li class="person">
       <span class="avatar" aria-hidden="true">{share.owner.email.slice(0, 1).toUpperCase()}</span>
       <div class="pmain">
-        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{!owner && share.owner.compared && <span class="pill active">Verified</span>}</span>
+        <strong class="email">{share.owner.email}{owner ? " (you)" : ""}</strong><span class="pmeta"><span class="pill">Owner</span>{!owner && share.owner.compared && <span class="pill active">Verified</span>}{!owner && safety.blocked && <span class="pill disabled">Blocked</span>}</span>
         {!owner && safety.panel}
       </div>
       <div class="pactions">
         {!owner && share.owner.id && <button class="btn secondary small" onClick={p.onCompare}><Icon name="shield" size={18} />Verify<span class="sr"> encryption with {share.owner.email}</span></button>}
-        {!owner && safety.buttons}
+        {!owner && <MoreActions label={`More for ${share.owner.email}`} items={safety.items} />}
       </div>
     </li>
   );
 }
 
 /** The people of a shared album: the owner invites, changes roles and removes; a member sees who is in it. */
-export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => void; setNote: (t: string) => void; onLeft?: () => void }) {
+export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => void; setNote: (t: string) => void; onLeft?: () => void; invite?: boolean }) {
   const [comparing, setComparing] = useState<{ id: Identity; changed: boolean } | null>(null);
   const [, tick] = useState(0);
   const share = sharesNow()?.find((x) => x.id === p.share.id) ?? p.share;
@@ -465,7 +476,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
           </section>
           {owner && (
             <section class="colside" aria-label="Invite and links">
-              {!share.frozen && !pending && !(share.kind === "partner" && share.raw.members.length >= MAX_PARTNER_MEMBERS) && (<><h3><Icon name="user" size={18} />Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} /></>)}
+              {!share.frozen && !pending && !(share.kind === "partner" && share.raw.members.length >= MAX_PARTNER_MEMBERS) && (<><h3><Icon name="user" size={18} />Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} focus={p.invite} /></>)}
               {share.kind === "partner" && share.raw.members.length >= MAX_PARTNER_MEMBERS && <p class="small">Your library can be shared with up to {MAX_PARTNER_MEMBERS} people.</p>}
               {share.frozen && <p class="small">Sharing is turned off on this server, so no one can be invited.</p>}
               {linksPanel && share.kind === "album" && linksPanel(share, () => {})}
@@ -481,6 +492,9 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
 // ---- a shared album's page ----
 
 export interface SharedAlbumProps {
+  /** Just shared: open the people panel with the invitation form ready. */
+  invite?: boolean;
+  onInviteShown?: () => void;
   share: Share;
   /** the account's own library (what can be added from) */
   library: Item[] | null;
@@ -509,7 +523,9 @@ export function SharedAlbum(p: SharedAlbumProps) {
   const [lb, setLb] = useState<number | null>(null);
   // a slideshow from the viewer (slideshow.tsx); the viewer comes back on the photo it ended on
   const [show, setShow] = useState<string | null>(null);
-  const [people, setPeople] = useState(false);
+  // Just shared: the people panel opens at once, ready for the first invitation.
+  const [people, setPeople] = useState(!!p.invite && owner);
+  useEffect(() => { if (p.invite) p.onInviteShown?.(); }, []);
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState<{ items: Item[] } | { uploads: true } | null>(null);
   const [confirm, setConfirm] = useState<"leave" | "stop" | "delete" | null>(null);
@@ -600,13 +616,18 @@ export function SharedAlbum(p: SharedAlbumProps) {
               {share.canAdd && <button class="btn small" onClick={() => setPicking(true)}><Icon name="plus" size={18} />Add from library</button>}
               {share.canAdd && <button class="btn secondary small" onClick={() => setAdding({ uploads: true })}><Icon name="upload" size={18} />Upload</button>}
               {shown.length > 0 && <button class="btn secondary small" onClick={() => run(async () => { await downloadItems(shown, title); p.setNote("Download starting."); })}><Icon name="download" size={18} />Download as ZIP</button>}
-              {others.length > 0 && <button class="btn secondary small" disabled={!!saving} onClick={saveAll}><Icon name="copy" size={18} />{saving || "Save all to my library"}</button>}
-              {owner && !partner && <button class="btn secondary small" onClick={() => setRenaming(true)}><Icon name="edit" size={18} />Rename</button>}
-              {owner && <button class="btn secondary small" onClick={() => setConfirm("stop")}><Icon name="slash" size={18} />Stop sharing…</button>}
-              {owner && !partner && <button class="btn secondary small" onClick={() => setConfirm("delete")}><Icon name="trash" size={18} />Delete album…</button>}
-              {!owner && <button class="btn secondary small" onClick={() => setConfirm("leave")}><Icon name="logout" size={18} />{partner ? "Stop seeing this library…" : "Leave album…"}</button>}
-              {!owner && !reporting && <button class="btn secondary small" onClick={() => setReporting("form")}><Icon name="flag" size={18} />Report album…</button>}
+              <MoreActions label={partner ? "More library actions" : "More album actions"} items={owner ? [
+                ...(!partner ? [{ label: "Rename", icon: "edit" as const, run: () => setRenaming(true) }] : []),
+                { label: "Stop sharing…", icon: "slash", run: () => setConfirm("stop") },
+                ...(!partner ? [{ label: "Delete album…", icon: "trash" as const, danger: true, run: () => setConfirm("delete") }] : []),
+              ] : [
+                // rare, so under More like the rest (the head keeps one row); its progress shows under the row
+                ...(others.length > 0 && !saving ? [{ label: "Save all to my library", icon: "copy" as const, run: saveAll }] : []),
+                { label: partner ? "Stop seeing this library…" : "Leave album…", icon: "logout", run: () => setConfirm("leave") },
+                ...(!reporting ? [{ label: "Report album…", icon: "flag" as const, run: () => setReporting("form") }] : []),
+              ]} />
             </div>
+            {saving && <p class="small" role="status">{saving}</p>}
             {reporting === "form" && <ReportForm userId={share.owner.userId} email={share.owner.email} shareId={share.id} onCancel={() => setReporting(null)}
               onDone={(alsoBlocked) => { p.setNote(alsoBlocked ? `Sent to the administrators of this server. ${share.owner.email} is blocked.` : "Sent to the administrators of this server."); setReporting(alsoBlocked ? "blocked" : null); }} />}
             {reporting === "blocked" && (
@@ -652,7 +673,7 @@ export function SharedAlbum(p: SharedAlbumProps) {
           keep={{ can: (it) => keepable(it, self), run: async (it) => { await saveToLibrary(it); p.setNote("Saved to your library."); } }} />
       )}
       {show !== null && <Slideshow items={shown} start={show} onClose={(last) => { const i = shown.findIndex((x) => x.id === last); if (i >= 0 && lb !== null) setLb(i); setShow(null); }} />}
-      {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} onLeft={p.onLeft} />}
+      {people && <PeoplePanel share={share} items={items ?? []} onClose={() => setPeople(false)} setNote={p.setNote} onLeft={p.onLeft} invite={!!p.invite} />}
       {picking && p.library && <LibraryPicker library={p.library} exclude={inShare} onClose={() => setPicking(false)} onPick={(list) => { setPicking(false); setAdding({ items: list }); }} />}
       {adding && "items" in adding && <AddDialog share={share} items={adding.items} onClose={() => setAdding(null)} onDone={async ({ plan, places }) => { await added(plan, places); setAdding(null); }} />}
       {adding && "uploads" in adding && <AddDialog share={share} items={[]} uploads={{ videos: true }} onClose={() => setAdding(null)} onDone={async ({ places, videos }) => { uploadChoice.current = { places, videos }; setAdding(null); fileInput.current?.click(); }} />}

@@ -22,7 +22,7 @@ import { downloadItems, downloadOriginal } from "./downloads";
 import { dropStored, forgetLocked, prefetchThumbs } from "./cache";
 import { Album, addToAlbum, createAlbum, deleteAlbum, loadAlbums, removeFromAlbum, renameAlbum } from "./albums";
 import { DRAG_TYPE, Mods, Timeline, Tile } from "./grid";
-import { ContextMenu, MenuItem } from "./ctxmenu";
+import { ContextMenu, MenuItem, MoreActions } from "./ctxmenu";
 import { ShortcutsHelp } from "./shortcuts";
 import { ReportDialog } from "./reportdialog";
 import type { LinkTarget } from "./share/links";
@@ -522,6 +522,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const addSelected = (a: Album) => addIdsToAlbum(a, [...selected]);
   // Share from the viewer: one photo into a shared album (or an own album shared then), or by link
   const [shareTarget, setShareTarget] = useState<Item | null>(null);
+  // An album just shared: its people panel opens at once for the first invitation.
+  const [inviteNext, setInviteNext] = useState<string | null>(null);
   const [shareOwn, setShareOwn] = useState<{ album: { id: string; name: string }; items: Item[] } | null>(null);
   const shareOwnAlbum = async (a: { id: string; name: string }, it: Item) => {
     setShareTarget(null);
@@ -1164,10 +1166,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
 
           {view.n === "shared" && !sharedNow && (shares === null ? <Loading label="Opening the album…" /> : <p>You're no longer in this album. <button class="link" onClick={() => go({ n: "albums" })}>Back to albums</button></p>)}
           {view.n === "shared" && sharedNow?.problem && (
-            <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Compare your safety code with them under Albums before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
+            <section class="panel"><p class="warning" role="alert">{sharedNow.problem === "changed_key" ? `${sharedNow.owner.email}'s sharing key has changed. Verify encryption with them under Account › Sharing before you go on.` : "This album couldn't be verified: what the server sent doesn't match what its owner signed. Nothing of it is shown."}</p></section>
           )}
           {view.n === "shared" && sharedNow && !sharedNow.problem && sharedNow.state !== "invited" && (
             <SharedAlbum key={sharedNow.id} share={sharedNow} library={items} locked={folders?.locked} album={albums.find((a) => a.id === sharedNow.id)} upload={(files, after) => add(files, after)}
+              invite={inviteNext === sharedNow.id} onInviteShown={() => setInviteNext(null)}
               onLeft={() => go({ n: "albums" })} onAlbumChanged={() => { refreshAlbums(); }} setNote={(text) => setNote({ text })} setError={setError} />
           )}
           {view.n === "album" && !album && !albumsLoaded && <Loading label="Opening the album…" />}
@@ -1175,7 +1178,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           {view.n === "album" && album && (
             <>
               <AlbumHeader album={album} count={shown.length} onZip={() => zip(shown, album.name)} onLinks={() => setLinksFor({ kind: "album", album: { id: album.id, name: album.name }, items: shown })}
-                share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id }); }} />}
+                share={items && <ShareAlbumButton album={album} library={items} setError={setError} onShared={(sh) => { setInviteNext(sh.id); go({ n: "shared", id: sh.id }); }} />}
                 onRename={(n) => setAlbums((x) => x.map((a) => (a.id === album.id ? { ...a, name: n } : a)))}
                 onDeleted={() => { setAlbums((x) => x.filter((a) => a.id !== album.id)); go({ n: "albums" }); }} setError={setError} />
               {!items ? <Loading label="Opening the album…" /> : shown.length === 0 ? (
@@ -1210,8 +1213,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           <button class="btn secondary small" aria-label="Done" onClick={endSelect}><Icon name="x" size={18} /><span class="lbl">Done</span><span class="lbls">Done</span></button>
           <span class="selcount" aria-live="polite">{selected.size}<span class="selword"> selected</span></span>
           {listed().length > 1 && !narrow && (selected.size < listed().length
-            ? <button class="btn secondary small selall" aria-label="Select all" onClick={selectAll}><Icon name="check" size={18} /><span class="lbl">Select all</span></button>
-            : <button class="btn secondary small selall" aria-label="Select none" onClick={() => setSelected(new Set())}><Icon name="x" size={18} /><span class="lbl">Select none</span></button>)}
+            ? <button class="btn secondary small selall" aria-label="Select all" onClick={selectAll}><Icon name="check" size={18} /><span class="lbl">Select all</span><span class="lbls">All</span></button>
+            : <button class="btn secondary small selall" aria-label="Select none" onClick={() => setSelected(new Set())}><Icon name="x" size={18} /><span class="lbl">Select none</span><span class="lbls">None</span></button>)}
           {view.n !== "trash" && view.n !== "locked" && (() => {
             const picked = pickedItems();
             const allFav = picked.length > 0 && picked.every((i) => i.favorite);
@@ -1286,7 +1289,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           onDone={async ({ plan, places }) => {
             const sh = await shareAlbumNow(shareOwn.album, plan, places);
             setShareOwn(null); closeLb(); await refreshAlbums();
-            setNote({ text: `“${sh.name}” is shared. Invite people under People.` }); go({ n: "shared", id: sh.id });
+            setInviteNext(sh.id); go({ n: "shared", id: sh.id });
           }} />
       )}
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
@@ -1453,7 +1456,7 @@ function AlbumList(p: { shared: (id: string) => boolean; onContext: (id: string,
   return (
     <div>
       {p.albums.length === 0 ? (
-        <section class="panel empty"><span class="emptyicon"><Icon name="albums" size={32} /></span><h2>No albums yet</h2><p>Album names are encrypted too. A photo can be in many albums.</p></section>
+        <section class="panel empty fit"><span class="emptyicon"><Icon name="albums" size={32} /></span><h2>No albums yet</h2><p>Album names are encrypted too. A photo can be in many albums.</p></section>
       ) : (
         <ul class="albums" aria-label="Albums">
           {p.albums.map((a) => {
@@ -1507,11 +1510,13 @@ function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onLink
       ) : (
         <>
           <div class="row">
-            <button class="btn secondary small" onClick={() => setEditing(true)}><Icon name="edit" size={18} />Rename</button>
             {p.share}
-            {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
             <button class="btn secondary small" onClick={p.onLinks}><Icon name="link" size={18} />Share by link…</button>
-            <button class="btn secondary small" onClick={() => setConfirm(true)}><Icon name="trash" size={18} />Delete album…</button>
+            {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
+            <MoreActions label="More album actions" items={[
+              { label: "Rename", icon: "edit", run: () => setEditing(true) },
+              { label: "Delete album…", icon: "trash", danger: true, run: () => setConfirm(true) },
+            ]} />
           </div>
         </>
       )}

@@ -45,10 +45,12 @@ function at(y: number, mo: number, d: number, h: number, mi: number, s: number, 
   return local.getTime();
 }
 
-/** An EXIF date ("2024:05:01 14:03:09", also with "-" and fractions), with its OffsetTime* value when there is one. */
+/** An EXIF date ("2024:05:01 14:03:09", also with "-" and fractions), with its OffsetTime* value when there is one.
+ *  Some software leaves out the leading zero or puts a blank there ("2024:05:01 9:03:09", "2024:05:01  9:03:09"):
+ *  read like the camera's, as the earlier reader did. */
 export function parseExifDate(v: unknown, offset?: string | null): number | undefined {
   if (typeof v !== "string") return undefined;
-  const m = /^\s*(\d{4})[:-](\d\d)[:-](\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d{1,3})\d*)?\s*(Z|[+-]\d\d:?\d\d)?\s*$/.exec(v);
+  const m = /^\s*(\d{4})[:-] ?(\d{1,2})[:-] ?(\d{1,2})[ T] ?(\d{1,2}): ?(\d{1,2}): ?(\d{1,2})(?:\.(\d{1,3})\d*)?\s*(Z|[+-]\d\d:?\d\d)?\s*$/.exec(v);
   if (!m) return undefined;
   const ts = at(+m[1], +m[2], +m[3], +m[4], +m[5], +m[6], m[7] ? +m[7].padEnd(3, "0") : 0, offsetMinutes(m[8] ?? offset));
   return plausible(ts) ? ts : undefined;

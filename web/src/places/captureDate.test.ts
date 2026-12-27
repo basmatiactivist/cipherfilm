@@ -41,6 +41,13 @@ describe("EXIF dates", () => {
     expect(exifCapture({})).toBeUndefined();
     expect(exifCapture(undefined)).toBeUndefined();
   });
+  it("reads a date without leading zeros or with blanks in their place, as the earlier reader did", () => {
+    expect(parseExifDate("2024:05:10 9:00:00")).toBe(new Date(2024, 4, 10, 9, 0, 0).getTime());
+    expect(parseExifDate("2024:05:10  9:00:00")).toBe(new Date(2024, 4, 10, 9, 0, 0).getTime());
+    expect(parseExifDate("2024:5:3 9:4:5", "+02:00")).toBe(Date.UTC(2024, 4, 3, 7, 4, 5));
+    expect(exifCapture({ DateTimeOriginal: "2024:05:10 9:00:00" })).toBe(new Date(2024, 4, 10, 9, 0, 0).getTime());
+    expect(parseExifDate("2024:05:10 123:00:00")).toBeUndefined();
+  });
   it("ignores an offset that isn't one", () => {
     expect(parseExifDate("2024:05:01 14:03:09", "   :  ")).toBe(new Date(2024, 4, 1, 14, 3, 9).getTime());
     expect(parseExifDate("2024:05:01 14:03:09.5", "+01:00")).toBe(Date.UTC(2024, 4, 1, 13, 3, 9, 500));

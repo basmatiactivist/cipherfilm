@@ -115,7 +115,8 @@ test.describe.serial("share links", () => {
     await expect(v.page.locator("dialog.lightbox .stage img")).toBeVisible({ timeout: 15_000 });
     const dl = v.page.waitForEvent("download");
     await v.page.locator("dialog.lightbox").getByRole("button", { name: "Download" }).click();
-    expect((await dl).suggestedFilename()).toMatch(/\.png$/);
+    // places are off for links, and a PNG may carry a place the reader can't check: its preview goes, not the original
+    expect((await dl).suggestedFilename()).toBe("one.jpg");
     await v.page.keyboard.press("Escape");
     expect(asked.every((r) => r.path.startsWith("/api/link/") && !r.cookie)).toBe(true);
     expect(asked.some((r) => r.path === "/api/me")).toBe(false);

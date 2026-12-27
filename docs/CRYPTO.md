@@ -173,6 +173,7 @@ KDF contexts (all 8 bytes, unique with the ones above):
 | `LINKLOOK` | link secret `f`, 1 | a link's lookup value |
 | `LINKKEY1` | link secret `f`, 1 | a link key's base |
 | `LINKAUTH` | link key `K_L`, 1 | a link's access proof |
+| `SHARECMT` | share key `K_S`, epoch | the comment key of that epoch (comments in shared albums) |
 
 ```
 signing key   sig_pubkey = 0x01 || Ed25519 pk(32) || ML-DSA-44 pk(1312)                      1345 B, derived, not stored
@@ -192,6 +193,11 @@ grant         0x03 || ct(1120) || nonce(24) || AEAD(K_S || u32(epoch) || id16(sh
 item key      wrap(itemKey, K_S, "wrap/share/item", share_id ":" epoch ":" item_id)                     73 B
 share name    wrap(pad(name, 64), KDF(K_S, "SHARENAM", epoch), "share/name", share_id ":" epoch)
 shared meta   wrap(pad(JSON, 256), KDF(itemKey, "SHAREMET", 0), "share/meta", share_id ":" item_id)
+comment       ct = wrap(pad(UTF-8 text, 64), KDF(K_S, "SHARECMT", epoch), "share/comment",
+                   share_id ":" epoch ":" (item_id | "album") ":" comment_id ":" author_id)
+              signed by the author: "cipherfilm/comment/v1" over id16(share_id) || u32(epoch) || u8(1 album, 2 item)
+                   || id16(item_id or zeros) || id16(comment_id) || id16(author_id) || u64(ts) || H(ct)
+              older epochs: wrap(K_C(e), K_C(e+1), "wrap/share/cprev", share_id ":" e), sent at a new epoch
 roster        P = id16(share_id) || id16(owner_id) || u8(kind 1 album, 2 selection) || u64(seq) || u32(epoch)
                   || H(name blob) || u16(n) || n x [id16(user_id) || fp || H(grant) || u8(role 1 view, 2 add)]
                   || u16(m) || m x [id16(link_id) || H(wrapped key) || u64(expires_at) || u8(has_password)]

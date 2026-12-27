@@ -7,6 +7,12 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+- Comments and hearts in shared albums, on the web and Android: everyone in the album can give a photo or video a
+  heart and comment on it or on the album, with a count of new comments. Comments are end-to-end encrypted and signed
+  by their author; one that doesn't check out shows as "couldn't be verified". Authors delete their own, the owner any;
+  blocked people's comments are hidden, and a comment can be reported. Needs the server and the apps of this version.
+
 ## [2.17.0] - 2026-12-27
 
 **Update the phones with the server:** connecting a phone with a QR code needs the server and the Android app at

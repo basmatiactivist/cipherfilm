@@ -67,8 +67,9 @@ too.
   open them. Places stay private unless you include them (a photo with a place then goes without its original). Keys
   go to members sealed with X-Wing, every change is signed by the album's owner with Ed25519 and ML-DSA-44 together,
   and each person's key is pinned at first contact, with Verify encryption to check it in person (a QR code to scan or a 60-digit number to compare). Removing someone or revoking an
-  album link gives the album a new key. Block a person, or report a person or an album to your server's
-  administrators, who can turn sharing off for the server or for one account. On the web and Android
+  album link gives the album a new key. Everyone in a shared album can give photos a heart and comment on a photo or
+  the album: comments are end-to-end encrypted and signed by their author, so the server can't read, change or forge
+  them. Block a person, or report a person, an album or a comment to your server's administrators, who can turn sharing off for the server or for one account. On the web and Android
   ([docs/SHARING.md](docs/SHARING.md)).
 - **Search and people, on your device.** Find photos by content, by the text in them and with filters in the same
   query ("dog beach May 2025 Anna Rome"), and group faces into people, with one open CLIP model (LAION's ViT-B/32,
@@ -186,7 +187,8 @@ controls the server could deliver modified JavaScript), is in [docs/THREAT_MODEL
 - Sharing has limits ([docs/SHARING.md](docs/SHARING.md) §3.9, [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)):
   removing someone or revoking a link can't take back what they already saw or downloaded. The server learns who
   shares with whom (every administrator sees it in the activity log), how many photos and when, and that an e-mail
-  has an account here; not names, photos or places. A key the server swaps at the very first contact is caught only
+  has an account here, and who hearted or commented on which photo, when and roughly how long (never the text); not
+  names, photos or places. A key the server swaps at the very first contact is caught only
   if the two of you verify encryption in person (QR code or safety number); a member working together with the server can read the full details and
   originals of what is shared with them. A link page is the app's JavaScript from your server, like everything else.
   Sharing works only between people on the same server, both with this version's apps.

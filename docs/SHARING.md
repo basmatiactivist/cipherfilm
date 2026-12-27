@@ -64,6 +64,7 @@ All 8 bytes, added to `CTX` in `web/src/crypto/kdf.ts` and to the "no two labels
 | `LINKLOOK` | link secret `f`, id 1 | link lookup value |
 | `LINKKEY1` | link secret `f`, id 1 | link key base |
 | `LINKAUTH` | link key `K_L`, id 1 | link access proof |
+| `SHARECMT` | `K_S`, id = epoch | the comment key of that epoch (comments, §18) |
 
 ### 2.2 The account's signing key
 
@@ -871,7 +872,7 @@ else 404.
 | `POST /api/shares/{id}/rotate` | owner | `{epoch}` (= current + 1) → 200 `{rotation}`; clears earlier `next_wrap` and replaces an earlier rotation id |
 | `GET /api/shares/{id}/rotate/items` | owner | `?after=<item id>` pages of 2,000 → `{items: [{id, key_wrap}], next}`: every row of the share, photos in the trash and unfinished ones too (added in integration: the rotation needs a new wrap for each). Runs under `listing()`. |
 | `PUT /api/shares/{id}/rotate/items` | owner | `{epoch, rotation, items: [{id, key_wrap}]}` (≤ 2,000) → 200; 409 `rotation_replaced` when another start replaced this rotation |
-| `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, rotation, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig}` → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
+| `POST /api/shares/{id}/rotate/commit` | owner | `{epoch, rotation, name_enc, owner_wrap, grants: {uid: grant}, links: {id: wrapped_key}, roster, roster_sig, prev_wrap?}` (`prev_wrap`: the old epoch's comment key under the new one, §18) → 200, or 409 `{missing: [item ids]}`; also 409 if `grants` doesn't name exactly the current members or `links` exactly the current links |
 | `POST /api/shares/{id}/links` | owner | `{id, lookup, access, kdf: null or {salt, ops, mem}, wrapped_key, owner_copy, expires_at, roster, roster_sig}` → 201. Server stores SHA-256 of `lookup` and `access`. `kdf` must be within the sign-in KDF range. |
 | `DELETE /api/shares/{id}/links/{lid}` | owner | → 200 (with a new `roster`) |
 
@@ -893,7 +894,7 @@ else 404.
 | `POST /api/link/thumbs` | as `/api/items/thumbs` |
 | `GET /api/link/items/{id}/thumb`, `/preview`, `/segments/{n}` | the files; segments only for `orig = 1` |
 
-Blocking and reports have routes of their own (§17). There are no sharing rules to accept (§17.1).
+Blocking and reports have routes of their own (§17), comments and hearts too (§18). There are no sharing rules to accept (§17.1).
 
 Every signed field the server stores (`roster`) it also parses: share id, owner id, kind, epoch must match; `seq` must
 be above the stored `seq` (§2.7); the member list must equal the members after the change; the link list must equal the links
@@ -1509,3 +1510,96 @@ Who blocked whom and since when, and every report with its note (docs/THREAT_MOD
 still hold when each account accepted the old sharing rules. Every administrator sees all reports. A dishonest server can ignore a block or drop a report;
 it still can't make an invitation readable without the owner's signature and the person accepting.
 
+
+## 18. Comments and hearts
+
+Built 2026-12-27 (server `server/comments.go`, shared crypto `web/src/crypto/comment.ts` and `commentview.ts`, web
+`web/src/comments.ts` and `web/src/share/comments.tsx`, Android `mobile/src/comments.ts` and `CommentsSheet.tsx`, Go
+decoder `tools/decrypt/comment.go`, vectors `tools/decrypt/testdata/comments.json`).
+
+**Who.** The owner and every joined member of a shared album (both roles: "can view" members comment too) can give a
+photo or video a heart, and comment on a photo or video or on the album as a whole. The author deletes their own
+comment; the owner deletes any comment in their album. There is no editing (delete and write again). Invited people,
+removed members, other accounts and link holders see none of it and can't post (404; the link routes have no comments).
+Selections (link-only shares) have no comments. A blocked person's comments and hearts are left out for the one who
+blocked them, by the server (the list) and by the apps (their own block list). A comment can be reported through the
+report flow of §17.3 with its id (`comment_id`, with the album's `share_id`); the administrators get the id, never the
+text, so the reporter's note says what it was about.
+
+### 18.1 Format
+
+```
+K_C(e)   = KDF(K_S(e), "SHARECMT", e)                       the comment key of epoch e (new context, §2.1)
+ct       = wrap(pad(UTF-8 text, 64), K_C(e), "share/comment", share_id ":" e ":" target ":" comment_id ":" author_id)
+           target = the item id, or "album"; a fresh random nonce each time; at most 4073 bytes
+P        = id16(share_id) ‖ u32(e) ‖ u8(1 album, 2 item) ‖ id16(item_id; 16 zero bytes for the album) ‖ id16(comment_id)
+           ‖ id16(author_id) ‖ u64(ts) ‖ H(ct)                                                         109 bytes
+sig      = sign("cipherfilm/comment/v1", P)                 the author's hybrid signature (§2.2)
+prev(e)  = wrap(K_C(e), K_C(e+1), "wrap/share/cprev", share_id ":" e)                                  73 bytes
+```
+
+The text has 1 to 1,000 characters (code points), trimmed, no control characters but line breaks, no text-direction
+marks (`cleanCommentText`; a decrypted text that breaks this counts as not verified). The comment id is 16 random
+bytes the author's device makes, so it is signed before the server sees it; `ts` is the author's clock in unix
+seconds (the server refuses one more than 15 minutes from its own, `clock`). So the server can't write a comment, change
+one, give it to another author, move it to another photo, album or epoch, or date it anew: each changes `P` or `ct`.
+It can still withhold or delete comments, and show them in another order than written (the apps sort by the signed
+`ts`).
+
+**Older epochs.** After a member is removed the owner's device makes a new epoch (§3.8). Comments are not encrypted
+again (the author's signature covers the ciphertext): instead the commit carries `prev_wrap` = `prev(n)`, the old
+epoch's comment key under the new one, and the server keeps it (`share_ckeys`). Whoever holds the current `K_S` walks
+back one epoch at a time (`commentKeys`), so remaining members and people who join later read the album's earlier
+comments; a removed member gets no new grant and so no key to anything written after. Only comment keys are chained,
+never share keys, so the chain opens no old item key wrap. A new epoch made by an app before comments (2.17.0) sends no
+`prev_wrap`: comments from before it show as "Written before the album's key changed; it can't be read here" (it
+could only matter for comments written with a newer app before an older app's rotation).
+
+**Checking on display.** Each comment's signature is verified with the key this device trusts for its author: its own
+(from the master key), the owner's pinned key, a member's key when it is the one the owner signed in the roster
+(status ok), else the key pinned for that person in the contacts document (former members). No key, a signature that
+doesn't verify, or a text that doesn't open or isn't clean: the apps show "This comment couldn't be verified" instead
+of the text. Post-quantum: nothing new is sealed to a public key; the texts are symmetric (XChaCha20-Poly1305 under a
+key from the X-Wing-delivered `K_S`), the signatures hybrid.
+
+### 18.2 Server
+
+Tables `share_comments` (id, share, item or NULL for the album, author, epoch, ts, ct, sig, created_at, rev),
+`share_hearts` (share, item, user, at, rev), `share_comment_tombs`, `share_ckeys` (share, epoch, wrap); columns
+`shares.crev`, `shares.ctomb_floor`, `reports.comment_id`. Everything cascades: a share stopped, a photo purged or taken
+out of the album (also when its owner leaves), an account deleted (its comments and hearts go; its comments on others'
+photos too).
+
+| Route | Who | Body → answer |
+|---|---|---|
+| `GET /api/shares/{id}/comments?since=` | owner, joined | → `{comments: [{id, item_id ("" album), author_id, epoch, ts, ct, sig, created_at}], hearts: [{item_id, user_id, at}], removed: ["c:<id>", "h:<item>:<user>"], chain: {"<epoch>": wrap}, cursor, more, reset}`; pages of 500 comments and 2,000 hearts |
+| `POST /api/shares/{id}/comments` | owner, joined | `{id, item_id, epoch, ts, ct, sig}` → 201 `{created_at}`. The server rebuilds `P` and verifies `sig` with the caller's published key (400 `signature`); 409 `epoch_changed`, 409 `needs_rotation` (someone lost access and still holds the current key, as for adding photos), 409 `exists`, 400 `clock`, 400 `too_many` |
+| `DELETE /api/shares/{id}/comments/{cid}` | author, or the album's owner | → 200 |
+| `PUT`/`DELETE /api/shares/{id}/items/{item}/heart` | owner, joined | → 200, again: 200 |
+
+Limits: 10,000 comments per album, 120 comments and 600 hearts per account per hour. Comments cost no storage quota
+(bounded by the cap, like rosters). Sharing turned off (server or account, §16 decision 4) stops new comments and
+hearts; deleting stays possible. Live updates: topic `comments` to the owner and joined members (and to someone who
+blocks or unblocks, whose app then loads again from the start). Notices: `share_comment`, "New comment in a shared
+album", to the others in the album, never with a name, the text or the album; one until it's dismissed; not to someone
+who blocked the author. No activity-log entries for comments or hearts (they would flood the log; the server keeps the
+rows anyway). A restore (§2.7 "Restoring a backup") takes the comments, hearts and key chain of the replaced database
+along with its shares.
+
+### 18.3 What the server learns
+
+Who hearted which photo (an opaque id) and when; who commented on which photo or on the album, when, and roughly how
+long the text is (padded to 64 bytes); who deleted what. Never the text. Administrators see comment ids in reports.
+
+### 18.4 Apps
+
+Web: in a shared album's viewer a heart (with a count) and a Comments button in the top row; the photo's comments at
+the end of its details panel. On the album page a Comments button with the number of new comments (album and photos;
+"new" = by others, taken by the server after the newest one this browser showed), opening the album's comments.
+Android: the same in the shared album screen (a comments button with a badge in the app bar) and in the shared photo
+viewer (heart and comments in the bottom bar, a sheet with the comments), in English and German. Texts live only in
+memory and go at every lock; the "seen" marks (album ids and times) stay on the device until sign-out.
+
+**Export.** `cipherfilm export` and `cipherfilm-decrypt` don't export comments: they export the account's own photos
+(§7.4), and comments need the share key and the authors' pinned keys to be checked. `tools/decrypt/comment.go` can
+open and check a comment (tested against the vectors) for a later `--shared` export (WP8).

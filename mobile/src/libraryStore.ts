@@ -135,6 +135,10 @@ export async function refreshLibrary(opts?: { quiet?: boolean }) {
   }
 }
 
+/** When the server's list last arrived for the account now unlocked (0: only the cached one so far, or none): the
+ *  partner catch-up (partnerCatchUp.ts) never plans from a list that may be incomplete. */
+export const libraryLoadedAt = () => (owner === session().me?.user.id && session().masterKey ? loadedAt : 0);
+
 /** Whether a list is loaded (or loading) for the account: only then does a live update load it again. */
 export const libraryLoaded = () => busy || (items !== null && owner === session().me?.user.id);
 

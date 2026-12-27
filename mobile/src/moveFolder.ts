@@ -6,6 +6,7 @@ import { folderOf, withFolder, type Folder } from "@edit/folders";
 import { forgetPictures, loadLibrary, MetaChanged, writable, writeMeta, type Item } from "./library";
 import { currentUnlock } from "./unlock";
 import { motionPart } from "./motionParts";
+import { partnerItemsLeft } from "./partnerPing";
 
 export type { Folder };
 
@@ -61,5 +62,8 @@ export async function moveTo(picked: Item[], to: Folder, onProgress?: (done: num
       if (it) await one(it, true); else fail(old);
     }
   }
+  // what went into the locked folder or the archive leaves the partner share right away (else at its next pass); the
+  // motion photos' videos moved along with them too
+  if (to !== "library") partnerItemsLeft(moved);
   return { moved: moved.filter((id) => pickedIds.has(id)), failed };
 }

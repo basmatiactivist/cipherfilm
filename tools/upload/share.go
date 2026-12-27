@@ -29,6 +29,7 @@ const (
 	roleAdd      = 2
 	kindAlbum    = 1
 	kindSel      = 2
+	kindPartner  = 3 // the owner's library, view only, no links (docs/SHARING.md section 19)
 )
 
 var shareIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -270,8 +271,19 @@ func parseShareRoster(p []byte) (*shareRoster, error) {
 		l.HasPassword = hp == 1
 		s.Links = append(s.Links, l)
 	}
-	if r.bad || len(r.b) != 0 || (s.Kind != kindAlbum && s.Kind != kindSel) || s.Seq == 0 || s.Epoch == 0 {
+	if r.bad || len(r.b) != 0 || (s.Kind != kindAlbum && s.Kind != kindSel && s.Kind != kindPartner) || s.Seq == 0 || s.Epoch == 0 {
 		return nil, bad
+	}
+	// a partner share is view only and has no links: a roster that says otherwise isn't one
+	if s.Kind == kindPartner {
+		for _, m := range s.Members {
+			if m.Role != roleView {
+				return nil, bad
+			}
+		}
+		if len(s.Links) != 0 {
+			return nil, bad
+		}
 	}
 	return s, nil
 }

@@ -50,6 +50,9 @@ export interface Item {
   /** Not the account's own library: a shared album's photo (shares.ts), whose key, metadata (the shared copy) and
    *  files come from the share (source.ts). Never edited, favorited or moved from there. */
   src?: ItemSource;
+  /** In the account's own timeline but someone else's: a photo of a partner share (partner.ts) shown there by choice,
+   *  with the owner's e-mail. Opened in a viewer of its own, never selected or changed with the library's actions. */
+  theirs?: string;
   /** A shared photo whose original this account may not fetch (an image with a place, shared without places): its
    *  preview stands in for viewing and downloading (docs/SHARING.md §3.6). */
   noOriginal?: boolean;

@@ -408,7 +408,7 @@ func TestRosterRoundTripAndStrictParse(t *testing.T) {
 			t.Fatalf("%s accepted", name)
 		}
 	}
-	bad("kind", func(x *roster) { x.Kind = 3 })
+	bad("kind", func(x *roster) { x.Kind = 4 })
 	bad("role", func(x *roster) { x.Members[0].Role = 0 })
 	bad("order", func(x *roster) { x.Members[0], x.Members[1] = x.Members[1], x.Members[0] })
 	bad("duplicate", func(x *roster) { x.Members[1] = x.Members[0] })

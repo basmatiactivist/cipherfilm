@@ -63,6 +63,8 @@ For a big library the browser is not ideal: the tab has to stay open, and one dr
 - `--include-trash` adds what is in the trash, under `Trash/`. The locked folder is exported with the rest, as by
   `cipherfilm-decrypt`, and the summary says how many of its items there were; `--skip-locked` leaves them out.
   Archived items go to `Library/` too. `--no-albums` skips the album folders.
+- `--shared` also exports the albums and libraries other people share with you, read-only, under `Shared/` (see
+  "Shared albums and share links" below).
 - Run it again later: only new items are downloaded (the list of what is there is in `.cipherfilm-export/` inside the
   folder), and a download that stopped continues at its last whole part. A file you deleted from the folder is
   written again.
@@ -102,12 +104,12 @@ How the apps store them is in docs/MOTION.md; the tools follow it:
 
 ## Shared albums and share links
 
-Both tools export what is **your own**, as before sharing existed (docs/SHARING.md §7.4):
+By default both tools export what is **your own**, as before sharing existed (docs/SHARING.md §7.4):
 
 - Your photos, wherever they are shared: in `Library/` as always. An album of yours that you share is an album folder
   under `Albums/` with **your** photos in it; photos other people added to it are theirs and are not exported.
-- Albums other people share with you, and photos you shared by link only (a selection), are not exported: the
-  selection's photos are in `Library/` anyway, and the people who added the others keep them in their own libraries.
+- Albums and libraries other people share with you are exported only with `cipherfilm export --shared` (below).
+  Photos you shared by link only (a selection) are in `Library/` anyway.
 - `cipherfilm import` adds to your library only, never to a shared album. Add the photos to a shared album in the app
   afterwards.
 - The database of a backup holds the sharing tables too (`shares`, `share_items`, `share_links` and others);
@@ -116,8 +118,30 @@ Both tools export what is **your own**, as before sharing existed (docs/SHARING.
 Both tools already carry the sharing formats (`share.go`, the same file in each): they open a grant, a shared
 album's key, its photos' keys and name, a link's keys and its owner copy (the 73-byte and the 105-byte form), and
 check a roster and its hybrid signature (Ed25519 and ML-DSA-44), byte for byte against the web's test vectors
-(`tools/decrypt/testdata/sharing.json`). Exporting other people's photos of a shared album is planned for a later
-version.
+(`tools/decrypt/testdata/sharing.json`), the partner share of a shared library (kind 3, always view only, no links)
+included.
+
+### Exporting what others share with you (`--shared`)
+
+```bash
+./cipherfilm-darwin-arm64 export --server https://photos.example.com --email you@example.org --out ~/Pictures/Cipherfilm --shared
+```
+
+After your own library, every album and library other people share with you (that you accepted) goes into a folder
+of its own under `Shared/`: `Shared/<album name>/`, a shared library as `Shared/<owner's e-mail> library/`. It is a
+copy to read: the tool never adds, removes or changes anything in a share.
+
+- A share is exported only when it checks out as the apps check it (docs/SHARING.md §2.7): the owner's identity
+  statement and signed roster verify, the roster names you with your own key, and the owner's key is the one this
+  export folder saw first (trust on first use, kept in `.cipherfilm-export/shared.json`; a changed key is refused and
+  reported, as the apps ask you to Verify encryption again). Every photo must open under the share's key.
+- Originals where the share hands them out; where it doesn't (a photo with a place shared without places, a video
+  shared as a still), the preview, as `<name>.jpg`. Dates and places are the share's copy of the details, never more.
+- Your own photos in a share are skipped: they are in `Library/` already.
+- Run it again: only new photos are downloaded (`.cipherfilm-export/shared-done.jsonl`). A renamed album keeps the
+  folder it was first exported into; photos that left a share stay in the export, as for your library.
+- Not exported: photos other people added to **your own** shared albums, and `cipherfilm-decrypt` has no `--shared`
+  (a backup holds no member's keys).
 
 ## Getting your photos back without a server
 

@@ -83,7 +83,8 @@ export function keyDue(
   marks: DueMarks, sh: { id: string; kind: string; epoch: number; hint: boolean; roster?: Pick<Roster, "members" | "links"> | null; listedMembers: Iterable<string>; listedLinks: Iterable<string> }, now: number,
 ): { due: boolean; marks: DueMarks; changed: boolean } {
   let { marks: next, changed } = dropPassed(marks, [sh]);
-  if (sh.kind !== "album" || !sh.roster) return { due: sh.hint, marks: next, changed };
+  // an album or a partner share (section 19) has members; a selection only links, whose holders the server cuts off
+  if ((sh.kind !== "album" && sh.kind !== "partner") || !sh.roster) return { due: sh.hint, marks: next, changed };
   if (anyLost(lostAccess(sh.roster, { members: sh.listedMembers, links: sh.listedLinks }, now)) && !markedDue(next, sh.id, sh.epoch)) {
     next = { ...next, [sh.id]: sh.epoch };
     changed = true;

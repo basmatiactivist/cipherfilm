@@ -23,6 +23,7 @@ import { forgetKemSync, syncKemPubkey } from "./kem";
 import { forgetSigning, syncSigKey } from "./sigkey";
 import { forgetShares, forgetShareDevice } from "./shares";
 import { forgetComments, forgetCommentsDevice } from "./comments";
+import { forgetPartner } from "./partner";
 import { forgetStanding } from "./share/safety";
 import { forgetContacts } from "./contacts";
 
@@ -391,6 +392,7 @@ export function logout(): Promise<void> {
   forgetLocal();
   forgetVersions(); // the person's own sign-out: not when the server ends the session (items.ts)
   forgetCommentsDevice();
+  forgetPartner(true); // this browser's highest version seen of the partner settings (partner.ts)
   forgetShareDevice(); // the same for the rosters' seq and the pinned contacts this browser keeps (shares.ts, contacts.ts)
   return told;
 }
@@ -414,6 +416,7 @@ export function forgetLocal(): void {
   forgetSigning(true);
   forgetShares();
   forgetComments();
+  forgetPartner();
   forgetStanding();
   forgetContacts();
   // what was read and whether the map was agreed to, per account: their keys name the account

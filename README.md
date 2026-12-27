@@ -71,6 +71,12 @@ too.
   the album: comments are end-to-end encrypted and signed by their author, so the server can't read, change or forge
   them. Block a person, or report a person, an album or a comment to your server's administrators, who can turn sharing off for the server or for one account. On the web and Android
   ([docs/SHARING.md](docs/SHARING.md)).
+- **Share your library with a partner.** Let one to five people on your server see your whole library as you take
+  photos, or only from a date, only photos of people you chose, with or without places: view only, kept in step by
+  your own devices (new phone backups are added the next time you unlock), never the archive or the locked folder,
+  and not counted toward their storage. They see it on its own or in their timeline, marked as yours. Anyone can
+  save a copy of a photo or video shared with them into their own library, and `cipherfilm export --shared` exports
+  what others share with you, read-only, a folder per album.
 - **Search and people, on your device.** Find photos by content, by the text in them and with filters in the same
   query ("dog beach May 2025 Anna Rome"), and group faces into people, with one open CLIP model (LAION's ViT-B/32,
   MIT), open face models and a small open text model (PP-OCR, Apache 2.0) that run locally. A search by content lists

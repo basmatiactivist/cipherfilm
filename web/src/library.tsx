@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Fragment, type ComponentChildren } from "preact";
 import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
-import { Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile, type UploadLink } from "./items";
+import { byCapture, Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile, type UploadLink } from "./items";
 import { archived, mainGrid, splitLocked, type Folder } from "./edit/folders";
 import { LIMITS, refusal, type CreateKind } from "./edit/create";
 import { LockedGate } from "./lockedgate";
@@ -44,7 +44,10 @@ import { ReviewsDialog } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
 import { AddDialog, addTargets, addToShared, Invitations, ShareAlbumButton, shareAlbumNow, SharedAlbum, SharedWithMe, ShareTargetDialog, SigKeyWarning, sharingOn, useShares } from "./share/ui";
-import { KeyRenewing, upkeep, type Share } from "./shares";
+import { KeyRenewing, loadShareItems, upkeep, type Share } from "./shares";
+import { catchUpPartner, hookPartner, onPartnerSaved, ownPartnerShare, partnerSharesWithMe } from "./partner";
+import { onPartnerTimeline, partnerInTimeline } from "./share/partnertimeline";
+import { keepable, saveToLibrary } from "./share/keep";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
 import { reloadComments } from "./comments";
@@ -291,6 +294,28 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const live = useMemo(() => new Set((items ?? []).filter((i) => !i.broken).map((i) => i.id)), [items]);
   const byId = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
   const people = usePeople(live);
+  // partner sharing (partner.ts, docs/SHARING.md §19): this account's shared library is kept in step by the unlocked
+  // session: after the upkeep, again when the library, the shares, the face groups or the settings change (debounced)
+  const [partnerRev, setPartnerRev] = useState(0);
+  useEffect(() => { hookPartner(); return onPartnerSaved(() => setPartnerRev((n) => n + 1)); }, []);
+  useEffect(() => {
+    if (!allItems || !shares || !ownPartnerShare(shares) || !albumsLoaded) return;
+    const t = setTimeout(() => { void catchUpPartner(allItems, { all: people.all, ready: people.ready }); }, 2000);
+    return () => clearTimeout(t);
+  }, [allItems, shares, people.all, people.ready, partnerRev, albumsLoaded]);
+  // the libraries others share with this account, in the timeline when chosen (share/partnertimeline.ts)
+  const [partnerOn, setPartnerOn] = useState(partnerInTimeline);
+  useEffect(() => onPartnerTimeline(() => setPartnerOn(partnerInTimeline())), []);
+  const [theirs, setTheirs] = useState<Item[]>([]);
+  const theirIds = useMemo(() => new Set(theirs.map((i) => i.id)), [theirs]);
+  useEffect(() => {
+    const list = partnerOn ? partnerSharesWithMe(shares).filter((x) => x.state === "joined" && !x.problem) : [];
+    if (!list.length) { setTheirs([]); return; }
+    let alive = true;
+    Promise.all(list.map((sh) => loadShareItems(sh).then((xs) => xs.filter((x) => !x.broken).map((x) => ({ ...x, theirs: sh.owner.email })), () => [] as Item[])))
+      .then((parts) => { if (alive) setTheirs(parts.flat()); });
+    return () => { alive = false; };
+  }, [partnerOn, shares]);
   // an unnamed group's key can change when the faces are grouped again: then it is found by its cover face
   const person = view.n === "person" ? people.all.find((g) => g.key === view.key) ?? people.all.find((g) => !!view.cover && g.faces.includes(view.cover)) : undefined;
   // trips and year recaps (memories/auto.tsx), with "On this day" under the Memories setting: worked out in this
@@ -391,7 +416,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const toggleOne = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   // click toggles in select mode; shift-click selects a range; ctrl/cmd-click adds one and starts select mode
   const pick = (id: string, m?: Mods) => {
-    const list = listed().map((i) => i.id);
+    if (theirIds.has(id)) return; // a partner's photo in the timeline: only opened, never selected (partner.ts)
+    const list = listed().filter((i) => !i.theirs).map((i) => i.id);
     setSelectMode(true);
     if (m?.range && lastSel.current && list.includes(lastSel.current) && list.includes(id)) {
       const a = list.indexOf(lastSel.current), b = list.indexOf(id);
@@ -689,7 +715,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     setTextFound(textHits(items ?? [], parsed.text, textOf));
   }, [parsed.text, items, people.all]);
   // the timeline leaves archived items out; a search finds them (edit/folders.ts)
-  const timelineAll = useMemo(() => match(q ? items ?? [] : mainGrid(items ?? [])), [items, q, showBroken, hay, ranked, parsed, facts]);
+  const timelineAll = useMemo(() => match(q ? items ?? [] : theirs.length ? [...mainGrid(items ?? []), ...theirs].sort(byCapture) : mainGrid(items ?? [])), [items, q, showBroken, hay, ranked, parsed, facts, theirs]);
   // the locked folder isn't searched (its items have no place in the search words): typing a search leaves it
   const shownAll = useMemo(() => (view.n === "locked" ? { items: shown, close: shown.length } : match(shown)), [shown, q, showBroken, hay, ranked, view.n, parsed, facts]);
   // the similar photos show when opened, or at once when nothing is a close match; the results and the similar photos
@@ -704,7 +730,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   /** A view's grid in a search: its results, then the photos the image model ranks below its close matches, behind a
    *  button, or at once with "No close matches" when nothing else is found. */
   const results = (list: Item[]) => {
-    const grid = (part: Item[]) => part.length > 0 && <Timeline items={part} flat={!!ranked} selectMode={selectMode} selected={selected} onToggle={pick} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "item", id })} dragIds={dragIds} onOpen={(id) => openLb(list.findIndex((i) => i.id === id))} />;
+    const grid = (part: Item[]) => part.length > 0 && <Timeline items={part} flat={!!ranked} selectMode={selectMode} selected={selected} onToggle={pick} onContext={(id, e) => { if (!theirIds.has(id)) setCtx({ x: e.clientX, y: e.clientY, kind: "item", id }); }} dragIds={dragIds} onOpen={(id) => openLb(list.findIndex((i) => i.id === id))} />;
     if (!ranked) return grid(list);
     const close = Math.min(cutAll.close, list.length), more = cutAll.items.length - cutAll.close;
     return (
@@ -768,7 +794,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   }, [lbList]);
   /** The photos on screen, in order: what select all, a range and the selection work on. */
   function listed() { return view.n === "trash" ? trashItemsShown : view.n === "album" || view.n === "person" || view.n === "favorites" || view.n === "trip" || view.n === "archive" || view.n === "locked" ? shownItems : view.n === "timeline" ? timelineItems : []; }
-  const selectAll = () => { setSelectMode(true); setSelected(new Set(listed().map((i) => i.id))); };
+  const selectAll = () => { setSelectMode(true); setSelected(new Set(listed().filter((i) => !i.theirs).map((i) => i.id))); };
 
   // what is selected must be what is on screen: narrowing the search or changing the view drops the rest
   const visibleIds = listed().map((i) => i.id).join(",");
@@ -1294,7 +1320,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
             ? { label: "Move out of locked folder", icon: "lock", run: async (it) => { await move([it.id], "library"); closeLb(); } }
             : view.n === "trash"
             ? { label: "Restore", run: async (it) => { await restore([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }
-            : { label: "Move to trash", run: async (it) => { await moveToTrash([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }} />
+            : { label: "Move to trash", run: async (it) => { await moveToTrash([it.id]); closeLb(); setTimeout(() => document.getElementById("main")?.focus(), 60); } }}
+          canAct={(it) => !it.theirs}
+          keep={theirs.length ? { can: (it) => !!it.theirs && !!mem.me && keepable(it, mem.me.user.id), run: async (it) => { await saveToLibrary(it); setNote({ text: "Saved to your library." }); await refreshItems(); } } : undefined} />
       )}
       {show && libraryView && (
         <Slideshow items={show.list} start={show.start} locked={show.locked} onClose={(last) => {

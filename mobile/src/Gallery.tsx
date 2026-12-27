@@ -78,6 +78,8 @@ interface Props {
   /** a shared album's photos (shareItems.ts): thumbnails decrypted into memory, the viewer inside the share, and the
    *  selection offers Share, Save to phone and the extra action (Take out) only */
   shared?: string;
+  /** with shared: more selection actions after Save to phone (Save to my library) */
+  sharedActions?: ExtraAction[];
 }
 
 /** What a move says: how many moved, and how many couldn't (partly failed). */
@@ -102,7 +104,7 @@ const Row = memo(function Row(p: { row: Item[]; size: number; selecting: boolean
 /** What the first load of each place says. */
 const opening = (within: string): string | undefined => ({ search: t("Searching…"), trash: t("Opening the trash…"), person: t("Loading people…") } as Record<string, string>)[within];
 
-export function Gallery({ items, error, loading, onRefresh, header, top, empty, bottom = 0, fab, nav, extraAction, actions, album, flat, split, footer, within, folder, shared }: Props) {
+export function Gallery({ items, error, loading, onRefresh, header, top, empty, bottom = 0, fab, nav, extraAction, actions, album, flat, split, footer, within, folder, shared, sharedActions }: Props) {
   const th = useAppTheme();
   const inset = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -382,6 +384,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
                 <Action icon="share" label={t("Share")} onPress={share} />
                 <Action icon="download" label={t("Save to phone")} onPress={save} />
                 <Action icon="slideshow" label={t("Slideshow")} onPress={slideshow} />
+                {sharedActions?.map((a) => <Action key={a.label} icon={a.icon} label={a.label} onPress={() => runAction(a)} />)}
                 {extraAction && extra ? <Action icon={extraAction.icon} label={extraAction.label} onPress={extra} /> : null}
               </>
             ) : locked ? (

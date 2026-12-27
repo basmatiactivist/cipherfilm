@@ -11,11 +11,11 @@ import { locale, t } from "./i18n";
 export type TwoStepChange = "totp_added" | "totp_removed" | "passkey_added" | "passkey_removed" | "passkey_unlock" | "recovery_codes" | "2fa_off";
 /** Shared albums (docs/SHARING.md section 6.3), naming the other person (`actor`, their e-mail; never the album). A new
  *  comment names no one (one notice until it is dismissed). */
-export type ShareNotice = "share_invited" | "share_joined" | "share_left" | "share_removed" | "share_comment";
+export type ShareNotice = "share_invited" | "share_joined" | "share_left" | "share_removed" | "share_comment" | "partner_invited";
 export type NoticeKind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | TwoStepChange | ShareNotice;
 export interface Notice { id: number; kind: NoticeKind; device: string; at: number; actor?: string }
 const CHANGES = new Set<string>(["totp_added", "totp_removed", "passkey_added", "passkey_removed", "passkey_unlock", "recovery_codes", "2fa_off"]);
-const SHARING = new Set<string>(["share_invited", "share_joined", "share_left", "share_removed", "share_comment"]);
+const SHARING = new Set<string>(["share_invited", "share_joined", "share_left", "share_removed", "share_comment", "partner_invited"]);
 const KINDS = new Set<string>(["sign_in", "2fa_reset", "password_used", "recovery_key", ...CHANGES, ...SHARING]);
 export const isShareNotice = (k: NoticeKind): k is ShareNotice => SHARING.has(k);
 /** Whether the notice is a change to two-step sign-in made on a device of the account. */
@@ -60,6 +60,8 @@ export function noticeText(n: Notice): string {
       case "share_left": return t("{email} left an album you share ({time}).", { email: who, time });
       case "share_removed": return t("You were removed from a shared album ({time}).", { time });
       case "share_comment": return t("New comment in a shared album ({time}).", { time });
+      // someone shares their library (docs/SHARING.md section 19)
+      case "partner_invited": return t("{email} wants to share their library with you ({time}). Open Albums to accept or decline.", { email: who, time });
     }
   }
   const device = n.device ? deviceLabel(n.device) : t("an unknown device");
@@ -94,7 +96,7 @@ export function lastActive(sec: number, now = Date.now() / 1000): string {
  *  recovery key are changed in the browser). A new sign-in passkey leads to the list of them. */
 export const noticeOpens = (k: NoticeKind): "devices" | "two-step" | "signin-passkeys" | "albums" | null =>
   (k === "sign_in" ? "devices" : k === "passkey_unlock" ? "signin-passkeys" : k === "2fa_reset" || isTwoStepChange(k) ? "two-step"
-    : k === "share_invited" || k === "share_joined" || k === "share_left" || k === "share_comment" ? "albums" : null);
+    : k === "share_invited" || k === "partner_invited" || k === "share_joined" || k === "share_left" || k === "share_comment" ? "albums" : null);
 
 /** How many of the notices are newer than the last one the person saw in the list (the bell's badge). */
 export const unreadCount = (list: readonly Notice[], lastRead: number): number => list.filter((n) => n.id > lastRead).length;

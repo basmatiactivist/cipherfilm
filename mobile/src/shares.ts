@@ -164,7 +164,7 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
     // a new key due, decided here: the notes, and the roster this account signed against what the server lists (the
     // server's flag only adds to it); what is found is noted by the caller (loadShares), so the next roster at this
     // epoch can't erase it
-    const lost = mine && raw.kind === "album" && anyLost(lostAccess(view.roster, { members: raw.members.map((m) => m.user_id), links: (raw.links ?? []).map((l) => l.id) }, Math.floor(Date.now() / 1000)));
+    const lost = mine && (raw.kind === "album" || raw.kind === "partner") && anyLost(lostAccess(view.roster, { members: raw.members.map((m) => m.user_id), links: (raw.links ?? []).map((l) => l.id) }, Math.floor(Date.now() / 1000)));
     return { share: { ...base, keyDue: base.keyDue || lost, role, canAdd, name, members, key, roster: view.roster }, pins, lost };
   } catch (e) {
     if (!(e instanceof RosterError)) console.warn(`Cipherfilm: shared album ${raw.id} couldn't be opened`);

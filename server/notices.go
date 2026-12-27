@@ -59,23 +59,27 @@ const (
 	noticeShareRemoved = "share_removed" // to the removed member
 	// a new comment in a shared album (comments.go): no actor, never a name; one until it is dismissed
 	noticeShareComment = "share_comment"
+	// to the invitee of a partner share (someone shares their whole library, §19); older apps drop it, as they can't
+	// open such a share either
+	noticePartnerInvited = "partner_invited"
 )
 
 // the kinds a notice can have (checked here; the table has no CHECK, so a new kind needs no table rebuild)
 var noticeKinds = map[string]bool{noticeSignIn: true, noticeTwoFactorReset: true, noticePasswordUsed: true,
 	noticeTOTPAdded: true, noticeTOTPRemoved: true, noticePasskeyAdded: true, noticePasskeyRemoved: true, noticePasskeyUnlock: true,
 	noticeRecoveryCodes: true, noticeTwoFactorOff: true, noticeRecoveryKey: true,
-	noticeShareInvited: true, noticeShareJoined: true, noticeShareLeft: true, noticeShareRemoved: true, noticeShareComment: true}
+	noticeShareInvited: true, noticeShareJoined: true, noticeShareLeft: true, noticeShareRemoved: true, noticeShareComment: true,
+	noticePartnerInvited: true}
 
 // shareKinds are the sharing notices (SQL list). They name another account (actor) and come from what that account
 // does, so they are kept, pruned and listed apart from the others: however many another account causes, they never
 // push out or hide a sign-in, password-used or two-step notice (noticesKept and noticesListed per group).
-const shareKinds = `'share_invited','share_joined','share_left','share_removed','share_comment'`
+const shareKinds = `'share_invited','share_joined','share_left','share_removed','share_comment','partner_invited'`
 
 // isShareKind: kind is one of shareKinds.
 func isShareKind(kind string) bool {
 	return kind == noticeShareInvited || kind == noticeShareJoined || kind == noticeShareLeft || kind == noticeShareRemoved ||
-		kind == noticeShareComment
+		kind == noticeShareComment || kind == noticePartnerInvited
 }
 
 // factorKinds are the notices about the person's own changes to two-step sign-in and the recovery key (SQL list for

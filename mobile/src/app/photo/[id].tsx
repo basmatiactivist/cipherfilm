@@ -33,6 +33,7 @@ import { sharingAllowed } from "../../sigkey";
 import type { Share } from "../../shares";
 import { Icon, type IconName } from "../../icons";
 import { leaving, prepareShare, saveItems } from "../../outbox";
+import { keepable, keepShared, keptNote } from "../../keepShared";
 import { refreshShareItems, shareById, shareItemsNow, useShareItems } from "../../sharesStore";
 import { sharedThumbUri } from "../../shareItems";
 import { takeOut } from "../../shares";
@@ -209,6 +210,8 @@ export default function Viewer() {
     await saveItems([current], p, { original });
     return current.kind === "video" ? t("Saved to Movies › Cipherfilm.") : t("Saved to Pictures › Cipherfilm.");
   });
+  // someone else's photo in a shared album or library: a copy of one's own (keepShared.ts)
+  const keep = () => run(t("Saving to your library"), async () => keptNote(await keepShared([current])));
   const intoAlbum = (a: Album) => run(t("Adding to the album"), async () => {
     setPicker(false);
     await addToAlbum(a.id, [current.id]);
@@ -267,8 +270,10 @@ export default function Viewer() {
   // a shared album's photo: hearts and comments (comments.ts); none on a server without them
   const { entries: commentEntries, blocked: blockedPeople } = useCommentsStore();
   const talkEntry = inShared ? commentEntries.get(shared!) ?? null : null;
-  const social = inShared && !!shareNow?.key && !shareNow.problem && !!talkEntry && !talkEntry.unsupported;
-  useEffect(() => { if (inShared && shareNow?.key && !shareNow.problem) refreshComments(shared!).catch(() => {}); }, [shared]);
+  // only albums have them (a shared library, docs/SHARING.md §19, has none: the server refuses)
+  const talks = inShared && shareNow?.kind === "album" && !!shareNow.key && !shareNow.problem;
+  const social = talks && !!talkEntry && !talkEntry.unsupported;
+  useEffect(() => { if (talks) refreshComments(shared!).catch(() => {}); }, [shared, talks]);
   const hearts = social && current ? heartsOf(talkEntry, current.id, me?.user.id ?? "", blockedPeople) : { count: 0, mine: false, who: [] as string[] };
   const talkCount = social && current ? (talkEntry!.views ?? []).filter((v) => v.itemId === current.id).length : 0;
   const [talk, setTalk] = useState(false);
@@ -361,7 +366,8 @@ export default function Viewer() {
                 </>
               ) : null}
               <Action icon="download" label={t("Save")} onPress={() => save()} />
-              {shareNow?.state === "owner" || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
+              {keepable(current) ? <Action icon="cloud" label={t("To my library")} onPress={keep} /> : null}
+              {(shareNow?.state === "owner" && shareNow.kind !== "partner") || current.share?.own ? <Action icon="minus" label={t("Take out")} onPress={takeOutCurrent} /> : null}
             </>
           ) : inLocked ? (
             <>

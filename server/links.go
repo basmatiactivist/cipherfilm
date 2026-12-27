@@ -438,6 +438,11 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	if !ok {
 		return
 	}
+	// a partner share is for accounts of this server only: no links to the whole library (§19)
+	if sh.Kind == "partner" {
+		writeJSON(w, 400, map[string]string{"error": "a shared library has no links", "code": "partner_no_links"})
+		return
+	}
 	if !a.sharingFor(u.ID) {
 		sharingOff(w)
 		return

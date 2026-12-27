@@ -51,6 +51,12 @@ File: `cipherfilm-android-X.Y.Z.apk`.
 2. Open the downloaded file. Android asks whether your browser or file manager may install apps; allow it.
 3. Install, open Cipherfilm and enter your server's address.
 
+**Signing in with a code from the web:** if you are signed in in the browser, open Account › Connect a phone there,
+then tap **Scan code from the web** on the app's sign-in screen (or point the phone's camera app at the code). Check
+that both screens show the same 6-digit code and press **Allow** in the browser, with your password. The app is then
+signed in and unlocked without typing the password. The code works for 2 minutes and once. The app asks for the
+camera only for this.
+
 Account (in the app) shows the app's and the server's version, sets fingerprint unlock and when the app locks itself
 (immediately, or after 1, 5 or 15 minutes away; optionally also when the screen turns off), and has Delete account.
 

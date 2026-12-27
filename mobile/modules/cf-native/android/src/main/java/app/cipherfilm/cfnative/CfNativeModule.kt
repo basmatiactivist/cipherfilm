@@ -256,6 +256,11 @@ class CfNativeModule : Module() {
     Function("thumbsClearImages") { Thumbs.clearBitmaps() }
     Function("thumbsForget") { ids: List<String> -> Thumbs.forget(ids) }
     Function("forgetThumbs") { Thumbs.clear() }
+    View(CfQrScanner::class) {
+      Name("CfQrScanner")
+      Events("onCode", "onError")
+      Prop("active") { view: CfQrScanner, on: Boolean? -> view.setActive(on ?: true) }
+    }
     View(CfThumbView::class) {
       Name("CfThumbView")
       Events("onFailed", "onShown")

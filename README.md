@@ -103,6 +103,9 @@ too.
   unlocks your photos without the password, on the web and Android. Whoever can use the passkey can open
   the library, so a synced passkey is as safe as the account it syncs with
   ([docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
+- **Connect a phone with a code.** Signed in on the web, show a QR code under Account and scan it with the Android
+  app: after Allow in the browser (with the password) the phone is signed in and unlocked, without typing the
+  password; the key travels sealed to the phone, and the server can't swap in its own.
 - **Two-step sign-in and your devices.** Optional codes from an authenticator app (added in one tap) or a passkey at
   every new sign-in, with one-time recovery codes; the password is still needed and still unlocks the photos; a list of
   signed-in devices to sign out one or all others, and devices not used for 7, 14 or 30 days (your choice) signed out

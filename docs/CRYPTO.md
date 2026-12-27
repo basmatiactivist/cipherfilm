@@ -267,6 +267,47 @@ Failure policy: any AEAD failure aborts decryption for that object, nothing is r
 - Password change: verify current, derive new `authKey`/`KEK` with a fresh salt, re-wrap `masterKey`, and make a new recovery key (as `POST /api/auth/recovery-key` does: `new_wrapped_master_recovery`, `new_recovery_verifier`), shown to the person first; both go in one `POST /api/auth/password`, stored in one transaction (the new key counts as made by this device; open recoveries end; in the activity log and told to the account's devices as a new recovery key is), and the other sessions are invalidated. The old recovery key stops working, whoever made it. The new fields are optional: a client of 2.15.0 or before sends neither, and its change keeps the recovery key as it is (then, if that key was made from another session, the changing device is told again where; the answer has `recovery_key_elsewhere`). The answer's `recovery_key_replaced` says the new key was stored. Data is not re-encrypted.
 - Recovery: user enters e-mail + 24 words; client derives `recoveryAuth`, server verifies, returns `wrapped_master_recovery`; client unwraps `masterKey`, sets a new password (new salt, new wrap), and **rotates the recovery key** (new `wrapped_master_recovery` + new verifier) shown once again.
 
+### Connecting a phone with a QR code (pairing)
+
+A browser that is signed in and unlocked signs the Android app in without the password (web/src/pair.ts,
+web/src/crypto/pair.ts shared with Android, mobile/src/pair.ts, server/pair.go). The server relays and starts the
+session; it never sees the master key and can't put its own key in unnoticed.
+
+1. **Start.** Account › Connect a phone: `POST /api/pair/start` gives a random 128-bit `id` (2 minutes, single use,
+   bound to that browser session; a new one ends the session's earlier one). The browser makes a 32-byte secret `s`,
+   never sent, and shows `cipherfilm://pair?h=<https origin>&p=<id>&s=<b64url(s)>`.
+2. **Join.** The app (signed out) reads it, accepts only an `https://` origin without path and asks "Connect to
+   <host>?". It makes a one-time X-Wing key pair from random bytes (as for the passkey page, `handoff.ts`) and sends
+   `POST /api/pair/{id}/join {pubkey (1216 B), device_name (≤ 100 bytes, no controls), mac}`.
+3. **Check.** The browser polls `GET /api/pair/{id}`, recomputes the MAC with `s` and refuses (and ends the pairing)
+   on any difference; it shows the device name and the code, the app shows the same code.
+4. **Allow.** With the password proof and, with two-step sign-in, the second step (as for adding a sign-in passkey),
+   the browser seals the hand-over to the phone's key and sends `POST /api/pair/{id}/approve {current_auth, code |
+   passkey, box (1242 B), claim_hash = SHA-256(claim)}`. Deny is `DELETE /api/pair/{id}`.
+5. **Hand-over.** The app polls `GET /api/pair/{id}/box`, opens the box, checks the binding, then sends
+   `POST /api/pair/{id}/claim {claim}`. The server compares SHA-256, deletes the pairing (right or wrong), checks the
+   account is still active and the starting session still live, and starts the phone's session as a password
+   sign-in does (device record, sign-in notice, idle limits, the usual bundle). The app accepts the master key only
+   if the bundle is the user id from the box and the key opens `wrapped_privkey`.
+
+```
+join mac   = BLAKE2b-256(key = KDF(s, "PAIRJOIN", 1),
+                         "cipherfilm/pair/join/v1" 0x00 id 0x00 pk || u16(len name) || name)
+code       = BLAKE2b-256(key = KDF(s, "PAIRCODE", 1), "cipherfilm/pair/code/v1" 0x00 id 0x00 pk)
+             first 5 bytes as big-endian integer mod 10^6, 6 digits ("123 456")
+bind       = BLAKE2b-256(key = KDF(s, "PAIRSEAL", 1), "cipherfilm/pair/seal/v1" 0x00 id 0x00 pk)
+box        = 0x03 || ct(1120) || nonce(24) || AEAD(0x01 || masterKey(32) || claim(32) || user id16,
+             ad = "sealed/pair" 0x00 id 0x00 bind, key = KDF(ss, "SEALEDV3", 1))        1242 B
+```
+
+`id` is the 32 hex characters as text, `pk` the phone's X-Wing public key, `claim` 32 random bytes made by the
+browser. Only the holder of `s` can make a MAC the browser accepts or a box the phone accepts, so a server that swaps
+the phone's key is caught by the browser, and one that makes its own box is caught by the phone; the code (≈ 20 bits)
+is an extra check by eye and catches a second phone that photographed the QR code. The session token goes only to the
+request that presents the claim, which only the holder of the phone's secret key can open. Pairings are in memory
+only (a restart ends them), and an unused one goes 2 minutes after its last step. Test vector: `web/src/crypto/pair.test.ts`
+(MAC and code checked with an independent BLAKE2b); the server computes none of these values.
+
 ## 6. Session key storage (web)
 
 `masterKey` lives in the page's memory (`web/src/state.ts`, on the main thread), never in storage in the clear. By

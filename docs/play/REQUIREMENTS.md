@@ -46,6 +46,7 @@ Merged permissions (app plus libraries):
 | `RECEIVE_BOOT_COMPLETED` | expo-task-manager, WorkManager | no |
 | `USE_BIOMETRIC`, `USE_FINGERPRINT` | expo-local-authentication | no |
 | `VIBRATE` | app | no |
+| `CAMERA` (with `uses-feature android.hardware.camera required="false"`) | cf-native (QR code to connect a phone) | no form; asked only on the pairing screen, frames read on the phone and never kept or sent; disclose in the privacy policy and Data safety (no data collected) |
 | `READ_EXTERNAL_STORAGE` with `maxSdkVersion="32"` | `plugins/withStoragePermission.js` | no (Android 7–12 only) |
 | Removed: `WRITE_EXTERNAL_STORAGE`, `RECORD_AUDIO`, `SYSTEM_ALERT_WINDOW`, `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` (from the map library), ONNX Runtime telemetry provider | blockedPermissions / `tools:node="remove"` | n/a |
 | Not present (good): location, `MANAGE_MEDIA`, `SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM`, `USE_FULL_SCREEN_INTENT`, `com.google.android.gms.permission.AD_ID`, `QUERY_ALL_PACKAGES` | | |

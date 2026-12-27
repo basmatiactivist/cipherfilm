@@ -27,6 +27,7 @@ import { AdminReports, reasonLabel } from "./share/adminreports";
 import { BlockedList, RulesSummary } from "./share/safetyui";
 import { Card, ErrorLine, Field, KeepButton, NewPasswordFields, Submit, VersionLine, fmtGB, passwordProblem, useAction } from "./components";
 import { onSigState, replaceSigKey, sigState } from "./sigkey";
+import { PairPanel } from "./pairui";
 import { contactList, contactsBlocked, contactsRolledBack, loadContacts, onContacts, ownFingerprint, startContactsAgain } from "./contacts";
 
 type Nav = (to: string) => void;
@@ -209,6 +210,7 @@ export function Account({ open }: { open?: string }) {
       <ChangePassword open={open === "password" || changed} changed={changed} onKey={(k) => { setChanged(false); setPwKit(k); }} />
       <ReloadPanel />
       <DevicesPanel open={open === "devices"} />
+      <PairPanel />
       {mem.me!.sharing !== undefined && <SharingPanel open={open === "sharing"} />}
       <h2 class="sethead">About</h2>
       <VersionLine server={mem.me!.server_version} />
@@ -503,7 +505,7 @@ function useSecondStep(o: { on?: boolean; passkey?: boolean; eager?: boolean; id
 }
 
 /** The password and, when two-step sign-in is on, a second step: a code (from the app or a recovery code) or a passkey. */
-function ProofForm(p: { intro: string; submit: string; danger?: boolean; second: boolean; passkey: boolean; onSubmit: (proof: pk.Proof) => Promise<void>; onCancel: () => void }) {
+export function ProofForm(p: { intro: string; submit: string; danger?: boolean; second: boolean; passkey: boolean; onSubmit: (proof: pk.Proof) => Promise<void>; onCancel: () => void; cancel?: string }) {
   const [pw, setPw] = useState("");
   const { busy, error, run } = useAction();
   const step = useSecondStep({ on: p.second, passkey: p.second && p.passkey, eager: true, id: "tf-code" });
@@ -518,7 +520,7 @@ function ProofForm(p: { intro: string; submit: string; danger?: boolean; second:
       <div class="row">
         <Submit busy={busy} label={p.submit} busyLabel="Checking…" danger={p.danger} />
         {step.passkey && <button type="button" class="btn secondary" disabled={busy || !pw} onClick={() => go(true)}>{p.submit} with a passkey</button>}
-        <button type="button" class="btn secondary" onClick={p.onCancel}>Cancel</button>
+        <button type="button" class="btn secondary" onClick={p.onCancel}>{p.cancel ?? "Cancel"}</button>
       </div>
     </form>
   );
@@ -976,7 +978,7 @@ function SharingPanel({ open }: { open?: boolean }) {
   );
 }
 
-function Acc(p: { icon: IconName; title: string; sub: string; children: any; open?: boolean }) {
+export function Acc(p: { icon: IconName; title: string; sub: string; children: any; open?: boolean }) {
   // opened (and shown) when a notice led here ("Review devices")
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => { if (p.open) ref.current?.scrollIntoView({ block: "start" }); }, [p.open]);
@@ -1066,6 +1068,7 @@ function describe(a: AuditEntry, myEmail: string): { icon: IconName; text: any; 
     case "made new recovery codes": return { icon: "key", text: <>{who} made new recovery codes for two-step sign-in</> };
     case "made a new recovery key": return { icon: "key", text: <>{who} made a new recovery key</> };
     case "strengthened the password hash": return { icon: "key", text: <>{who}'s password is now stored more strongly</> };
+    case "connected a phone": return { icon: "phone", text: <>{who} connected {a.detail ? <strong>{a.detail}</strong> : "a phone"} with a code</> };
     case "reported someone": return { icon: "flag", text: <>{who} reported {t}{a.detail ? <span class="small"> ({reasonLabel(a.detail)})</span> : null}</>, warn: true };
     case "dismissed a report about": return { icon: "check", text: <>{who} dismissed a report about {t}</> };
     case "turned sharing off": return { icon: "users", text: <>{who} turned off sharing {a.target ? <>for {t}</> : "on this server"}{a.detail === "report" ? " after a report" : ""}</>, warn: true };

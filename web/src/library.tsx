@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { toggleGroup } from "./select";
 import { Fragment, type ComponentChildren } from "preact";
 import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
@@ -423,9 +424,21 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     if (m?.range && lastSel.current && list.includes(lastSel.current) && list.includes(id)) {
       const a = list.indexOf(lastSel.current), b = list.indexOf(id);
       setSelected((s) => { const n = new Set(s); for (const x of list.slice(Math.min(a, b), Math.max(a, b) + 1)) n.add(x); return n; });
+    } else if (selected.size === 1 && selected.has(id)) {
+      // the last one deselected: select mode ends, as it began with the first one
+      setSelected(new Set()); setSelectMode(false); setPicker(false); setConfirmPurge(null);
     } else toggleOne(id);
     lastSel.current = id;
   };
+  /** A day's heading check: the whole day, or none of it when all of it was selected. */
+  const pickDay = (ids: string[]) => {
+    const next = toggleGroup(selected, ids.filter((id) => !theirIds.has(id)));
+    setSelected(next);
+    setSelectMode(next.size > 0 || selectMode);
+    if (!next.size) { setSelectMode(false); setPicker(false); setConfirmPurge(null); }
+    lastSel.current = ids[ids.length - 1] ?? lastSel.current;
+  };
+  const rangeFrom = () => lastSel.current;
   const endSelect = () => { setSelectMode(false); setSelected(new Set()); setPicker(false); setConfirmPurge(null); };
   const go = (v: Page) => { endSelect(); setPage(v); requestAnimationFrame(() => document.querySelector<HTMLElement>(".pagetitle")?.focus()); };
   const openPerson = (key: string) => { const g = people.all.find((x) => x.key === key); go({ n: "person", key, cover: g?.cover?.key }); };
@@ -762,7 +775,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   /** A view's grid in a search: its results, then the photos the image model ranks below its close matches, behind a
    *  button, or at once with "No close matches" when nothing else is found. */
   const results = (list: Item[]) => {
-    const grid = (part: Item[]) => part.length > 0 && <Timeline items={part} flat={!!ranked} selectMode={selectMode} selected={selected} onToggle={pick} onContext={(id, e) => { if (!theirIds.has(id)) setCtx({ x: e.clientX, y: e.clientY, kind: "item", id }); }} dragIds={dragIds} onOpen={(id) => openLb(list.findIndex((i) => i.id === id))} />;
+    const grid = (part: Item[]) => part.length > 0 && <Timeline items={part} flat={!!ranked} selectMode={selectMode} selected={selected} onToggle={pick} onToggleDay={pickDay} rangeFrom={rangeFrom} onContext={(id, e) => { if (!theirIds.has(id)) setCtx({ x: e.clientX, y: e.clientY, kind: "item", id }); }} dragIds={dragIds} onOpen={(id) => openLb(list.findIndex((i) => i.id === id))} />;
     if (!ranked) return grid(list);
     const close = Math.min(cutAll.close, list.length), more = cutAll.items.length - cutAll.close;
     return (
@@ -1137,7 +1150,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
               {shown.length === 0 ? (
                 <section class="panel empty"><span class="emptyicon"><Icon name="lock" size={32} /></span><h2>The locked folder is empty</h2><p>Select photos and choose Move to locked folder. They then show only here, after your password.</p></section>
               ) : (
-                <Timeline items={shownItems} selectMode={selectMode} selected={selected} onToggle={pick} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "item", id })} onOpen={(id) => openLb(shownItems.findIndex((i) => i.id === id))} />
+                <Timeline items={shownItems} selectMode={selectMode} selected={selected} onToggle={pick} onToggleDay={pickDay} rangeFrom={rangeFrom} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "item", id })} onOpen={(id) => openLb(shownItems.findIndex((i) => i.id === id))} />
               )}
             </>
           ))}
@@ -1160,7 +1173,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
               {!trash ? <Loading label="Opening the trash…" /> : trash.length === 0 ? (
                 <section class="panel empty"><span class="emptyicon"><Icon name="trash" size={32} /></span><h2>The trash is empty</h2><p>Items you move to the trash stay here for {retention} days.</p></section>
               ) : (
-                trash && <Timeline items={trashItemsShown} selectMode={selectMode} selected={selected} onToggle={pick} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "item", id })} onOpen={(id) => openLb(trashItemsShown.findIndex((i) => i.id === id))} />
+                trash && <Timeline items={trashItemsShown} selectMode={selectMode} selected={selected} onToggle={pick} onToggleDay={pickDay} rangeFrom={rangeFrom} onContext={(id, e) => setCtx({ x: e.clientX, y: e.clientY, kind: "item", id })} onOpen={(id) => openLb(trashItemsShown.findIndex((i) => i.id === id))} />
               )}
             </>
           )}

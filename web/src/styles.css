@@ -338,6 +338,29 @@ form.inline { max-width: 420px; }
 .badge.theirs { left: auto; right: 8px; top: 8px; bottom: auto; }
 .check-dot { position: absolute; top: 8px; left: 8px; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; color: var(--on-teal); background: var(--dot); border: 2px solid var(--teal); border-radius: var(--radius-round); }
 .tile.on .check-dot { background: var(--teal); }
+/* the check shows only when selected; before select mode a faint one on hover says "this can be selected" */
+.check-dot svg { visibility: hidden; }
+.tile.on .check-dot svg, .check-dot.quick svg { visibility: visible; }
+.check-dot.quick { opacity: 0; color: var(--ink); border-color: var(--dot); background: var(--hover-veil); transition: opacity 120ms ease; }
+.tile:hover .check-dot.quick, .tile:focus-visible .check-dot.quick { opacity: .75; }
+.tile .check-dot.quick:hover { opacity: 1; color: var(--on-teal); background: var(--teal); border-color: var(--teal); }
+@media (hover: none) { .check-dot.quick { display: none; } }
+.check-dot { cursor: pointer; }
+.check-dot::before, .zoom::before { content: ""; position: absolute; inset: -8px; } /* a bigger target than the dot */
+.tile.preview { outline: 3px dashed var(--teal); outline-offset: -3px; }
+.tile.preview .check-dot { background: var(--hover-veil); }
+/* in select mode: the magnifier opens the photo and keeps the selection */
+.zoom { position: absolute; right: 8px; bottom: 8px; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; color: var(--on-badge); background: var(--badge); border-radius: var(--radius-round); opacity: 0; transition: opacity 120ms ease; }
+.tile:hover .zoom, .tile:focus-visible .zoom { opacity: 1; }
+@media (hover: none) { .zoom { opacity: 1; } }
+/* a day's check: on hover of its heading, always while selecting */
+.dayhead { gap: var(--space-2); }
+.daycheck { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-bottom: 2px; padding: 0; color: transparent; background: transparent; border: 2px solid var(--muted); border-radius: var(--radius-round); cursor: pointer; opacity: 0; transition: opacity 120ms ease; }
+.dayhead:hover .daycheck, .dayhead.selecting .daycheck, .daycheck:focus-visible, .daycheck.some, .daycheck.all { opacity: 1; }
+.daycheck:hover { border-color: var(--teal); color: var(--teal); }
+.daycheck.some { border-color: var(--teal); }
+.daycheck.all { color: var(--on-teal); background: var(--teal); border-color: var(--teal); }
+@media (hover: none) { .daycheck { opacity: 1; } }
 .dragghost { position: fixed; top: -100px; left: -100px; padding: var(--space-2) 14px; font-weight: 700; color: var(--on-teal); background: var(--teal); border-radius: var(--radius-control); }
 .scrubber { position: fixed; top: calc(var(--topbar) + 24px); right: 6px; bottom: 24px; z-index: 10; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 2px; width: var(--touch); padding: var(--space-1) 0; overflow: hidden; }
 .scrubber button { min-height: 24px; padding: 0 6px; font: inherit; font-size: var(--text-micro); font-variant-numeric: tabular-nums; color: var(--faint); background: none; border: 0; border-radius: var(--radius-pill); cursor: pointer; }
@@ -716,6 +739,7 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
   .pill, .chip, .badge { border: 1px solid CanvasText; }
   .navitem[aria-current="page"] { outline: 2px solid Highlight; }
   .tile.on { outline-color: Highlight; }
+  .daycheck.all, .tile.on .check-dot { background: Highlight; color: HighlightText; }
 }
 
 /* ---- the map (map/ui.tsx) ---- */

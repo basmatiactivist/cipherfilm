@@ -7,6 +7,13 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+
+- Web: selecting is quicker. A faint check shows on a photo under the pointer; clicking it selects the photo without
+  choosing Select first. Each day's heading has a check that selects or deselects the whole day. With Shift held, the
+  range a click would add is marked before the click. In select mode a magnifier opens a photo and keeps the selection,
+  and deselecting the last photo ends select mode.
+
 ## [2.18.0] - 2026-12-27
 
 **Update the phones with the server:** comments, partner sharing, single sign-on, motion photos, the one Passkeys page

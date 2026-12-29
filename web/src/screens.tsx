@@ -1357,7 +1357,7 @@ export function Admin({ section }: { section: "users" | "reports" | "storage" | 
       {section === "sso" && <AdminSso />}
       {section === "server" && (
       <section class="panel" aria-labelledby="srv-h">
-        <h2 id="srv-h"><Icon name="cloud" />Server</h2>
+        <h2 id="srv-h" class="sr"><Icon name="cloud" />Server</h2>
         {status ? (
           <>
             <dl class="facts">
@@ -1383,7 +1383,7 @@ export function Admin({ section }: { section: "users" | "reports" | "storage" | 
       </section>)}
       {section === "activity" && (
       <section class="panel" aria-labelledby="act-h">
-        <h2 id="act-h"><Icon name="restore" />Activity</h2>
+        <h2 id="act-h" class="sr"><Icon name="restore" />Activity</h2>
         {audit.length === 0 ? <p class="small">Nothing yet. Invites, role and limit changes, and removals show up here.</p> : (
           <div class="activity">
             {byDay(audit).map(([day, list]) => (

@@ -110,7 +110,8 @@ button.link { padding: var(--space-2) 0; font: inherit; color: var(--teal); back
 .iconbtn:hover { background: var(--paper-deep); }
 .row { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
 /* One rule for every place a row of buttons (or a lone button) follows text: it never sits on the text. */
-:is(p, .hint, .small, .note, .check, fieldset) + :is(.row, .btn) { margin-top: var(--space-3); }
+/* space between text and the button after it; .small also names small buttons, which must not get it from each other */
+:is(p, .hint, .small:not(.btn), .note, .check, fieldset) + :is(.row, .btn) { margin-top: var(--space-3); }
 form + :is(.warning, .note, p) { margin-top: var(--space-4); } /* nor does text after a form sit on its button */
 /* a link inside running text is part of the line, not a 44px block that spreads the lines apart */
 :is(p, .hint) button.link { min-height: 0; padding: 0; text-align: inherit; }
@@ -154,6 +155,12 @@ form + :is(.warning, .note, p) { margin-top: var(--space-4); } /* nor does text 
 .emptyicon { display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: var(--space-2); color: var(--teal); background: var(--teal-tint); border-radius: var(--radius-round); }
 .linkbox { position: relative; margin-top: var(--space-5); padding: var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-control); background: var(--paper-deep); }
 .linkbox input { margin-bottom: var(--space-2); }
+/* a link with its Copy button: side by side where there is room */
+@media (min-width: 700px) {
+  .linkbox:has(> input + .btn) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); }
+  .linkbox:has(> input + .btn) > :not(input, .btn) { grid-column: 1 / -1; }
+  .linkbox:has(> input + .btn) > input { margin-bottom: 0; }
+}
 .pill { display: inline-block; padding: 1px 9px; font-size: var(--text-small); font-weight: 600; border-radius: var(--radius-pill); background: var(--teal-tint); color: var(--teal-ink); }
 .pill.disabled, .pill.invited { background: var(--danger-tint); color: var(--danger); }
 .pill.active { background: var(--ok-tint); color: var(--ok); }
@@ -231,6 +238,23 @@ form + :is(.warning, .note, p) { margin-top: var(--space-4); } /* nor does text 
 .acc .accbody { padding: var(--space-1) var(--space-4) var(--space-4); }
 .acc .accbody form { max-width: 420px; }
 .admin { max-width: 760px; }
+/* a long settings form, dense: fields in pairs (or threes), a group's title with its action on one line */
+.panel form.ssoform { max-width: none; }
+.formgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-4); }
+.formgrid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.formgrid > .check, .formgrid > p { grid-column: 1 / -1; margin-top: calc(-1 * var(--space-2)); }
+.formgrid .field { margin-bottom: var(--space-3); }
+.formgrid .hint { font-size: var(--text-small); }
+.subhead.withbtn { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-5) 0 var(--space-1); }
+.subhead.withbtn h3 { margin: 0; font: inherit; font-weight: 700; }
+.subhead.withbtn .btn { min-height: 36px; font-size: var(--text-label); }
+.ssoform .check { margin: var(--space-1) 0 var(--space-2); }
+.ssoform .subhead { margin-bottom: var(--space-2); }
+.facts.inline { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); }
+.facts.inline dt::after { content: ":"; }
+.facts.inline dd + dt { margin-left: var(--space-4); }
+.panel .linkbox:has(> input + .btn):not(.sealed) { margin-top: var(--space-2); padding: 0; border: 0; background: none; }
+@media (max-width: 640px) { .formgrid, .formgrid.three { grid-template-columns: minmax(0, 1fr); } }
 .usage { margin: var(--space-2) 0 0; }
 /* the storage overview (storageui.tsx): what an account is made of, and backup by device */
 .splitbar { display: flex; height: 8px; overflow: hidden; margin: var(--space-3) 0 var(--space-2); background: var(--rule); border-radius: var(--radius-tile); }
@@ -724,7 +748,12 @@ form.inline { max-width: 420px; }
 .helphead h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-family: var(--serif); font-weight: 400; font-size: var(--text-dialog); }
 .helpdlg h3 { margin: var(--space-5) 0 var(--space-2); font-size: var(--text-small); font-weight: 700; color: var(--muted); }
 .helpdlg dl { display: grid; margin: 0; }
-.helpdlg dl > div { display: grid; grid-template-columns: 11rem 1fr; gap: var(--space-3); padding: 7px 0; border-top: 1px solid var(--rule); }
+.helpdlg dl > div { display: grid; grid-template-columns: 9.5rem 1fr; align-items: baseline; gap: var(--space-3); padding: 6px 0; border-top: 1px solid var(--rule); }
+/* a desktop screen: the groups side by side, so the list fits without scrolling */
+@media (min-width: 960px) {
+  .helpdlg { width: min(940px, calc(100vw - 48px)); }
+  .helpgrid { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--space-8); align-items: start; }
+}
 .helpdlg dt, .helpdlg dd { margin: 0; }
 kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--text-caption); font-weight: 600; color: var(--teal-ink); background: var(--card); border: 1px solid var(--rule-strong); border-bottom-width: 2px; border-radius: var(--radius-pill); }
 /* "Report a problem": the details line is what the link fills in, so it stands out to be read before agreeing */
@@ -943,7 +972,26 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 .linklist li .row { margin: 0; }
 .linkinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .linkinfo .warntext { color: var(--danger); font-weight: 600; }
-.newlink { max-width: 420px; margin-top: var(--space-4); }
+.newlink { max-width: 560px; margin-top: var(--space-4); }
+.newlink fieldset { margin: 0 0 var(--space-2); }
+.newlink > .check { margin: 0 0 var(--space-2); }
+.newlink > .btn { width: auto; min-width: 10rem; margin-top: var(--space-3); }
+/* one choice of a few, as one row of joined buttons (the radios stay, for keyboard and screen readers) */
+.segpick { display: inline-flex; flex-wrap: wrap; margin-top: var(--space-1); border: 1px solid var(--rule-strong); border-radius: var(--radius-control); overflow: hidden; background: var(--card); }
+.segpick label { position: relative; display: flex; align-items: center; min-height: 40px; padding: 0 var(--space-4); font-weight: 600; color: var(--teal-ink); cursor: pointer; white-space: nowrap; }
+.segpick label + label { border-left: 1px solid var(--rule-strong); }
+.segpick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.segpick label:hover { background: var(--paper-deep); }
+.segpick label:has(input:checked) { color: var(--on-teal); background: var(--teal); }
+.segpick label:has(input:focus-visible) { outline: var(--focus-ring) solid var(--teal-ink); outline-offset: -5px; }
+@media (max-width: 480px) {
+  .segpick { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .segpick label { justify-content: center; }
+  .segpick label + label { border-left: 0; }
+  .segpick label:nth-child(even) { border-left: 1px solid var(--rule-strong); }
+  .segpick label:nth-child(n + 3) { border-top: 1px solid var(--rule-strong); }
+}
+@media (forced-colors: active) { .segpick label:has(input:checked) { background: Highlight; color: HighlightText; } }
 .linkspanel { margin-top: var(--space-6); }
 .linkspanel h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); }
 

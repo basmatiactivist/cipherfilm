@@ -136,9 +136,9 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
       )}
       <fieldset class="idle">
         <legend>Link works for</legend>
-        <div class="row">
+        <div class="segpick">
           {EXPIRY_CHOICES.map((c) => (
-            <label key={c.days} class="check"><input type="radio" name="link-expiry" checked={days === c.days} onChange={() => setDays(c.days)} /> {c.label}</label>
+            <label key={c.days}><input type="radio" name="link-expiry" checked={days === c.days} onChange={() => setDays(c.days)} />{c.label}</label>
           ))}
         </div>
       </fieldset>

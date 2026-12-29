@@ -98,7 +98,7 @@ test.describe.serial("gallery", () => {
     await signIn(page, DAVE, DAVE_PW);
     await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
 
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await tile(page, 0).click();
     await tile(page, 1).click();
     await expect(page.locator(".selcount")).toHaveText("2 selected");
@@ -117,7 +117,7 @@ test.describe.serial("gallery", () => {
     await expect(page.getByRole("heading", { name: "Best of" })).toBeVisible();
     await page.getByRole("button", { name: "All albums" }).click();
     await page.getByRole("button", { name: "Timeline" }).click();
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await tile(page, 0).click();
     await page.getByRole("button", { name: "Add to album" }).click();
     await page.getByRole("button", { name: "Best of" }).click();

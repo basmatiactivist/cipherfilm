@@ -34,14 +34,14 @@ test.describe.serial("design fixes", () => {
     const { ctx, page } = await newPage(browser, { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     await signIn(page, ERIN, ERIN_PW);
     await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await page.locator("button.tile").first().click();
     const add = page.locator(".selbar").getByRole("button", { name: "Add to album" });
     await expect(add).toBeEnabled();
     await page.waitForTimeout(500); // let the 0.15s colour transition finish before measuring
     expect(await contrast(page, ".selbar .btn.small:not(.secondary)")).toBeGreaterThanOrEqual(4.5);
     await page.locator(".selbar").getByRole("button", { name: "Done" }).click();
-    await page.getByRole("button", { name: "Select" }).click(); // nothing selected: the disabled state must be readable too
+    await page.getByRole("button", { name: "Select", exact: true }).click(); // nothing selected: the disabled state must be readable too
     await page.waitForTimeout(500);
     expect(await contrast(page, ".selbar .btn.small:not(.secondary)")).toBeGreaterThanOrEqual(4.5);
     await page.locator("button.tile").first().click();
@@ -105,7 +105,7 @@ test.describe.serial("design fixes", () => {
     await signIn(page, FRANK, FRANK_PW);
     await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     const before = await page.locator("button.tile").count();
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await page.locator("button.tile").first().click();
     await page.locator(".selbar").getByRole("button", { name: "Move to trash" }).click();
     await expect(page.locator("button.tile")).toHaveCount(before - 1);

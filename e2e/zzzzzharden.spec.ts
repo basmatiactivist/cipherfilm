@@ -116,7 +116,7 @@ test.describe.serial("hardening", () => {
     await expect(page.locator("button.tile").first()).toBeVisible({ timeout: 30_000 });
     const n = await page.locator("button.tile").count();
     await page.route("**/api/items/trash", (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "server error" }) }));
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await page.locator("button.tile").first().click();
     await page.locator(".selbar").getByRole("button", { name: "Move to trash" }).click();
     await expect(page.getByRole("alert")).toContainText("The server had a problem");

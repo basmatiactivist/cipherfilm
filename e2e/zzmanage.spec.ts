@@ -79,7 +79,7 @@ test.describe.serial("manage", () => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FRANK, FRANK_PW);
     await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     for (let i = 0; i < 3; i++) await tile(page, i).click();
     const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), selbar(page).getByRole("button", { name: "Download as ZIP" }).click()]);
     expect(dl.suggestedFilename()).toBe("Cipherfilm.zip");
@@ -95,7 +95,7 @@ test.describe.serial("manage", () => {
     const { ctx, page } = await newPage(browser);
     await signIn(page, FRANK, FRANK_PW);
     await expect(page.locator("button.tile")).toHaveCount(3, { timeout: 30_000 });
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await tile(page, 0).click();
     await tile(page, 1).click();
     await page.getByRole("button", { name: "Add to album" }).click();
@@ -118,7 +118,7 @@ test.describe.serial("manage", () => {
     const ids: string[] = await page.evaluate(async () => (await (await fetch("/api/items")).json()).items.map((i: any) => i.id));
 
     // move one to the trash from the selection bar
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await tile(page, 0).click();
     await selbar(page).getByRole("button", { name: "Move to trash" }).click();
     await expect(page.getByRole("status")).toContainText("1 moved to the trash");
@@ -129,7 +129,7 @@ test.describe.serial("manage", () => {
     await page.getByRole("button", { name: /Trash/ }).click();
     await expect(page.locator(".trashnote")).toContainText("30 days");
     await expect(page.locator("button.tile")).toHaveCount(1);
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await tile(page, 0).click();
     await selbar(page).getByRole("button", { name: "Restore" }).click();
     await expect(page.getByRole("heading", { name: "The trash is empty" })).toBeVisible();
@@ -144,7 +144,7 @@ test.describe.serial("manage", () => {
 
     // delete forever needs a confirmation, and removes the data from the server
     await page.getByRole("button", { name: /Trash/ }).click();
-    await page.getByRole("button", { name: "Select" }).click();
+    await page.getByRole("button", { name: "Select", exact: true }).click();
     await tile(page, 0).click();
     await selbar(page).getByRole("button", { name: "Delete forever…" }).click();
     await selbar(page).getByRole("button", { name: "Delete forever", exact: true }).click();

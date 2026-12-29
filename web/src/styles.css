@@ -255,6 +255,12 @@ form + :is(.warning, .note, p) { margin-top: var(--space-4); } /* nor does text 
 .facts.inline dd + dt { margin-left: var(--space-4); }
 .panel .linkbox:has(> input + .btn):not(.sealed) { margin-top: var(--space-2); padding: 0; border: 0; background: none; }
 @media (max-width: 640px) { .formgrid, .formgrid.three { grid-template-columns: minmax(0, 1fr); } }
+/* admin on a desktop screen: the cards use the width, a form's fields go three abreast */
+@media (min-width: 1100px) {
+  .settings.admin { max-width: 1200px; }
+  .settings.admin .panel { max-width: none; }
+  .admin .formgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .usage { margin: var(--space-2) 0 0; }
 /* the storage overview (storageui.tsx): what an account is made of, and backup by device */
 .splitbar { display: flex; height: 8px; overflow: hidden; margin: var(--space-3) 0 var(--space-2); background: var(--rule); border-radius: var(--radius-tile); }

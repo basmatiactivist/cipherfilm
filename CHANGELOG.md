@@ -18,7 +18,7 @@ version into the GitHub release notes, so a release cannot be published without 
 
 - Web: buttons after a small button no longer sit lower than the first one (selection bar, users list).
 - Web: the share-by-link form is compact: the link's lifetime is one row of joined buttons, the button its own size.
-- Web: the single sign-on page is compact: fields in pairs, Test connection next to its heading, the redirect address
+- Web: admin pages use the width of a desktop screen. The single sign-on page is compact: fields side by side, Test connection next to its heading, the redirect address
   with its Copy button on one line. Admin pages no longer repeat the page title as the first card's heading.
 - Web: the keyboard shortcuts list shows its groups side by side on a wide screen, and lists the new ways to select.
 

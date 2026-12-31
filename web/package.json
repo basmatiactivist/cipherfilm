@@ -13,14 +13,14 @@
     "libheif-js": "1.23.7",
     "libsodium-wrappers": "0.9.0",
     "libsodium-wrappers-sumo": "0.9.0",
-    "maplibre-gl": "6.22.0",
+    "maplibre-gl": "6.23.1",
     "onnxruntime-web": "1.31.1",
     "preact": "11.3.0"
   },
   "devDependencies": {
     "@preact/preset-vite": "2.10.6",
     "typescript": "7.1.2",
-    "vite": "8.4.5",
+    "vite": "8.4.6",
     "vitest": "5.1.2"
   }
 }

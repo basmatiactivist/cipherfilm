@@ -915,7 +915,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
               )}
             </>
           )}
-          {moreLeft && <MoreResults onMore={() => showMore()} />}
+          {moreLeft && <MoreResults onMore={showMore} />}
         </main>
       </div>
 

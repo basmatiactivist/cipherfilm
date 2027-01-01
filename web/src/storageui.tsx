@@ -11,7 +11,7 @@ const seen = (sec: number) => {
 };
 
 /** Used against the limit, then what it is made of: a stacked bar with a legend that says the sizes in words. */
-export function StorageBreakdown({ acc }: { acc: AccountStorage }) {
+function StorageBreakdown({ acc }: { acc: AccountStorage }) {
   const pct = quotaPct(acc);
   const parts = splitParts(acc.split);
   return (

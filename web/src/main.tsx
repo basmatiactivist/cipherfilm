@@ -28,11 +28,11 @@ import { announce, endsHere, onAnnounce } from "./tabs";
 import { parseReturn, type SsoReturn as Ret } from "./sso";
 
 // first-time and recovery screens: most visits never show them
-const Setup = lazy(() => import("./screens").then((m) => m.Setup));
-const Invite = lazy(() => import("./screens").then((m) => m.Invite));
-const Recover = lazy(() => import("./screens").then((m) => m.Recover));
-const RecoveryKey = lazy(() => import("./screens").then((m) => m.RecoveryKey));
-const PasskeyHandoff = lazy(() => import("./screens").then((m) => m.PasskeyHandoff));
+const Setup = lazy(() => import("./screens/onboarding").then((m) => m.Setup));
+const Invite = lazy(() => import("./screens/onboarding").then((m) => m.Invite));
+const Recover = lazy(() => import("./screens/onboarding").then((m) => m.Recover));
+const RecoveryKey = lazy(() => import("./screens/onboarding").then((m) => m.RecoveryKey));
+const PasskeyHandoff = lazy(() => import("./screens/passkeypage").then((m) => m.PasskeyHandoff));
 const SsoReturn = lazy(() => import("./ssoui").then((m) => m.SsoReturn));
 
 type Screen =

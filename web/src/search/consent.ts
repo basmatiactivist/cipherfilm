@@ -41,14 +41,6 @@ export function agreeModels(f: Family) {
   write({ at: Date.now(), sha: [...new Set([...(a?.sha ?? []), ...filesFor(f).map((m) => m.sha256)])] });
 }
 
-/** A model's files were deleted (switching between explicit and standard search): downloading them again asks again. */
-export function unagree(files: ModelFile[]) {
-  const a = read();
-  if (!a) return;
-  const sha = a.sha.filter((x) => !files.some((m) => m.sha256 === x));
-  if (sha.length !== a.sha.length) write(sha.length ? { ...a, sha } : null);
-}
-
 /** Files that were downloaded before this question existed count as a yes (they are here; no nagging). Looks only in
  *  this browser's cache, and only once there is no answer yet: no request goes anywhere. */
 let adopting: Promise<void> | null = null;

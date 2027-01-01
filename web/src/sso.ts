@@ -9,7 +9,7 @@ export interface SsoInfo { enabled: boolean; display_name?: string; mode?: "opti
 /** Whether this server signs in through an identity provider, and what to call it ("single sign-on" by default). */
 export const ssoInfo = (): Promise<SsoInfo> => api<SsoInfo>("GET", "/api/auth/sso").catch(() => ({ enabled: false }));
 
-export const DEFAULT_NAME = "single sign-on";
+const DEFAULT_NAME = "single sign-on";
 export const nameOf = (n?: string): string => (n && n.trim()) || DEFAULT_NAME;
 
 /** The button's words: "Sign in with single sign-on", "Sign in with Company login". */
@@ -22,7 +22,7 @@ export function startSso(link?: string): void {
 
 // ---- where the round trip ends: /sso#done, /sso#linked, /sso#error=<code> ----
 
-export type SsoErrorCode = "expired" | "cancelled" | "failed" | "disabled" | "busy" | "not_allowed" | "unverified_email" | "no_account" | "linked_elsewhere" | "setup";
+type SsoErrorCode = "expired" | "cancelled" | "failed" | "disabled" | "busy" | "not_allowed" | "unverified_email" | "no_account" | "linked_elsewhere" | "setup";
 export type SsoReturn = { t: "done" } | { t: "linked" } | { t: "error"; code: string } | { t: "app"; to: string } | { t: "none" };
 
 /** The Android apps' fixed addresses (as server/sso.go ssoApps): the page sends the browser on to one of these only,
@@ -156,7 +156,7 @@ export const splitGroups = (s: string): string[] => uniq(s.split(","));
 /** Scopes never contain spaces: commas or spaces both separate them. */
 export const splitScopes = (s: string): string[] => uniq(s.split(/[\s,]+/));
 const uniq = (l: string[]): string[] => l.map((x) => x.trim()).filter((x, i, a) => x !== "" && a.indexOf(x) === i);
-export const joinList = (l: string[] | null | undefined): string => (l ?? []).join(", ");
+const joinList = (l: string[] | null | undefined): string => (l ?? []).join(", ");
 
 /** What the admin form holds: lists as typed. */
 export interface SsoForm {

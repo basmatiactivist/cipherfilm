@@ -2,7 +2,7 @@
 // (SearchIndex.kt on Android), so every device shows the same groups.
 // The web never computes vectors itself; it reads what the Android app stored (docs/SEARCH.md).
 
-export const FACE_DIM = 128;
+const FACE_DIM = 128;
 
 /** Decodes float16 little-endian numbers. */
 export function unhalf(b: Uint8Array): Float32Array {

@@ -19,7 +19,6 @@ export interface ModelDownload { phase: "idle" | "downloading" | "ready" | "erro
 let dl: ModelDownload = { phase: "idle", done: 0, total: 0 };
 const dlSubs = new Set<() => void>();
 function setDownload(d: ModelDownload) { dl = d; dlSubs.forEach((f) => f()); }
-export const modelDownload = () => dl;
 /** The download's state, kept current. */
 export function useModelDownload(): ModelDownload {
   const [, set] = useState(0);
@@ -78,8 +77,6 @@ const texts = new Map<string, string>();
 
 /** The text read in a photo, or "" (none, or its entry is from before text in photos). */
 export const textOf = (id: string): string => texts.get(id) ?? "";
-/** How many photos had their text read (with or without any found). */
-export const textCount = () => texts.size;
 
 /** Index entries as they are opened: the image vector (float16), the model tag and the text read in the photo
  *  (undefined: not read yet). Entries without a vector drop out of search by content. */

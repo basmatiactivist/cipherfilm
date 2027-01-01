@@ -92,5 +92,5 @@ export async function saveAllToLibrary(items: Item[], self: string, onProgress?:
   }
   return { saved: n, skipped: items.length - todo.length };
 }
-export const noteSaved = (it: Item) => { if (it.src) saved.add(`${it.src.key}:${it.id}`); };
+const noteSaved = (it: Item) => { if (it.src) saved.add(`${it.src.key}:${it.id}`); };
 export const forgetSaved = () => saved.clear();

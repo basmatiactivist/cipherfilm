@@ -84,7 +84,7 @@ func (a *App) liveIndexer(u *user) string {
 	}
 	var n int
 	now := a.now().Unix()
-	a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE pub=? AND user_id=? AND expires_at>=? AND last_seen>=?`, u.Indexer, u.ID, now, now-idleLimit(u.IdleDays)).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE pub=? AND user_id=? AND expires_at>=? AND last_seen>=?`, u.Indexer, u.ID, now, now-idleLimit(u.IdleDays)).Scan(&n))
 	if n == 0 {
 		return ""
 	}
@@ -220,7 +220,7 @@ func (a *App) backfillLastUpload(w http.ResponseWriter, r *http.Request, u *user
 		return
 	}
 	var stored int64
-	a.db.QueryRow(`SELECT last_upload_at FROM sessions WHERE id_hash=?`, s.IDHash).Scan(&stored)
+	scanned(a.db.QueryRow(`SELECT last_upload_at FROM sessions WHERE id_hash=?`, s.IDHash).Scan(&stored))
 	writeJSON(w, 200, map[string]any{"set": rowsAffected(res, nil) == 1, "last_upload_at": stored})
 }
 
@@ -236,7 +236,7 @@ func (a *App) endSession(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		return
 	}
 	var device string
-	a.db.QueryRow(`SELECT device FROM sessions WHERE pub=? AND user_id=?`, id, u.ID).Scan(&device)
+	scanned(a.db.QueryRow(`SELECT device FROM sessions WHERE pub=? AND user_id=?`, id, u.ID).Scan(&device))
 	a.remember(`pub=? AND user_id=?`, id, u.ID)
 	res, err := a.db.Exec(`DELETE FROM sessions WHERE pub=? AND user_id=?`, id, u.ID)
 	if rowsAffected(res, err) != 1 {

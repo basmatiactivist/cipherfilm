@@ -141,7 +141,7 @@ func (a *App) putIndex(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 	// the entry costs storage like a file; replacing one (and the item's MobileCLIP entry, which goes) costs only the
 	// difference
 	var prev int64
-	a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM item_index WHERE item_id=?`, it.ID).Scan(&prev)
+	scanned(a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM item_index WHERE item_id=?`, it.ID).Scan(&prev))
 	release, ok := a.reserveBytes(u.ID, int64(len(req.DataEnc))-prev)
 	if !ok {
 		fail(w, 413, "this would go over your storage limit")
@@ -259,7 +259,7 @@ func (a *App) listIndex(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	// (another device switched models with an app that dropped them) and fetches everything again.
 	if after == "" {
 		var n int64
-		a.db.QueryRow(`SELECT COUNT(*) FROM item_index WHERE `+where, wargs...).Scan(&n)
+		scanned(a.db.QueryRow(`SELECT COUNT(*) FROM item_index WHERE `+where, wargs...).Scan(&n))
 		res["count"] = n
 	}
 	writeJSON(w, 200, res)
@@ -325,7 +325,7 @@ func (a *App) putUserBlob(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	var prev int64
-	a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM user_blobs WHERE user_id=? AND name=?`, u.ID, name).Scan(&prev)
+	scanned(a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM user_blobs WHERE user_id=? AND name=?`, u.ID, name).Scan(&prev))
 	release, ok := a.reserveBytes(u.ID, int64(len(req.DataEnc))-prev)
 	if !ok {
 		fail(w, 413, "this would go over your storage limit")

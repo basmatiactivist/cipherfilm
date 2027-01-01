@@ -54,7 +54,7 @@ func runBackupReport(dataDir string, args []string) error {
 
 func (a *App) setting(key string) string {
 	var v string
-	a.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	scanned(a.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v))
 	return v
 }
 
@@ -272,7 +272,7 @@ func dirSize(root string) int64 {
 func (a *App) adminStatus(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	free, total := diskSpace(a.dataDir)
 	var sessions int
-	a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE expires_at > ?`, a.now().Unix()).Scan(&sessions)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE expires_at > ?`, a.now().Unix()).Scan(&sessions))
 	var lastBackup int64
 	if fi, err := os.Stat(filepath.Join(a.dataDir, "backup")); err == nil {
 		lastBackup = fi.ModTime().Unix()

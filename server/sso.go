@@ -342,7 +342,7 @@ func (a *App) ssoActive() (*ssoConfig, string) {
 
 // ssoLinkOf is the account's link to the IdP: issuer and subject, "" when it has none.
 func (a *App) ssoLinkOf(userID string) (issuer, subject string, linkedAt int64) {
-	a.db.QueryRow(`SELECT issuer,subject,linked_at FROM sso_links WHERE user_id=?`, userID).Scan(&issuer, &subject, &linkedAt)
+	scanned(a.db.QueryRow(`SELECT issuer,subject,linked_at FROM sso_links WHERE user_id=?`, userID).Scan(&issuer, &subject, &linkedAt))
 	return
 }
 
@@ -909,7 +909,7 @@ func (a *App) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed := len(c.AllowedGroups) == 0 || anyIn(id.groups, c.AllowedGroups)
 	var linked string
-	a.db.QueryRow(`SELECT user_id FROM sso_links WHERE issuer=? AND subject=?`, id.issuer, id.subject).Scan(&linked)
+	scanned(a.db.QueryRow(`SELECT user_id FROM sso_links WHERE issuer=? AND subject=?`, id.issuer, id.subject).Scan(&linked))
 	who := id.email
 	if who == "" {
 		who = "an account of the identity provider"
@@ -996,7 +996,7 @@ func (a *App) ssoCallback(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var n int
-			a.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+			scanned(a.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n))
 			if n == 0 {
 				back(ssoErrSetup)
 				return
@@ -1329,7 +1329,7 @@ func (a *App) ssoView(r *http.Request) map[string]any {
 	}
 	slices.Sort(uris)
 	var linked int
-	a.db.QueryRow(`SELECT COUNT(*) FROM sso_links`).Scan(&linked)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM sso_links`).Scan(&linked))
 	out := map[string]any{"settings": c, "stored": stored, "locked": locked, "secret_set": secret != "",
 		"redirect_uris": uris, "linked_accounts": linked, "active": false}
 	if err := c.validate(a.ssoEnv.allowHTTP); err != nil {

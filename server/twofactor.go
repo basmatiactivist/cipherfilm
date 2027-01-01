@@ -602,7 +602,7 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) recoveryCodesLeft(userID string) int {
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM recovery_codes WHERE user_id=?`, userID).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM recovery_codes WHERE user_id=?`, userID).Scan(&n))
 	return n
 }
 

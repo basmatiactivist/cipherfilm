@@ -71,8 +71,8 @@ type accountStorage struct {
 func (a *App) storageOf(u *user, current string) accountStorage {
 	out := accountStorage{ID: u.ID, Email: u.Email, Role: u.Role, Status: u.Status, Devices: []storageDevice{}}
 	// all counters kept up to date by triggers (usage.go): one row, whatever the size of the library
-	a.db.QueryRow(`SELECT quota_bytes, used_bytes, split_photos, split_videos, split_other, split_aux, ready_items FROM users WHERE id=?`, u.ID).
-		Scan(&out.QuotaBytes, &out.UsedBytes, &out.Split.Photos, &out.Split.Videos, &out.Split.Other, &out.Split.Thumbs, &out.ItemCount)
+	scanned(a.db.QueryRow(`SELECT quota_bytes, used_bytes, split_photos, split_videos, split_other, split_aux, ready_items FROM users WHERE id=?`, u.ID).
+		Scan(&out.QuotaBytes, &out.UsedBytes, &out.Split.Photos, &out.Split.Videos, &out.Split.Other, &out.Split.Thumbs, &out.ItemCount))
 	out.Unlimited = out.QuotaBytes == 0
 	out.Split.Index = max(0, out.UsedBytes-out.Split.Photos-out.Split.Videos-out.Split.Other-out.Split.Thumbs)
 	now := a.now().Unix()

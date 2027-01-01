@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"net/http/httptest"
 	"strings"
@@ -35,5 +37,25 @@ func TestServerErrorLogsSafely(t *testing.T) {
 	}
 	if s := logSafe(errors.New(strings.Repeat("x ", 400))); len(s) > 310 {
 		t.Fatalf("not capped: %d bytes", len(s))
+	}
+}
+
+// scanned: a row read is true, no row is false and quiet, any other error is false and logged safely.
+func TestScannedLogsOnlyRealErrors(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	if !scanned(nil) || scanned(sql.ErrNoRows) || scanned(fmt.Errorf("wrapped: %w", sql.ErrNoRows)) {
+		t.Fatal("nil or no row")
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("no row was logged: %q", buf.String())
+	}
+	if scanned(errors.New("disk I/O error for a@x.org")) {
+		t.Fatal("an error read as a row")
+	}
+	if got := buf.String(); !strings.Contains(got, "logsafe_test.go:") || !strings.Contains(got, "disk I/O error") || strings.Contains(got, "a@x.org") {
+		t.Fatalf("log: %q", got)
 	}
 }

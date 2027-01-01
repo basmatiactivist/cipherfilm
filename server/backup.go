@@ -92,7 +92,7 @@ func runAfterRestore(dataDir string) error {
 		}
 		defer conn.ExecContext(ctx, `DETACH DATABASE prev`)
 		var n int
-		conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='revoked_sessions'`).Scan(&n)
+		scanned(conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='revoked_sessions'`).Scan(&n))
 		carry = n > 0 // a database from before signed-out devices were remembered has none
 		// the accounts' later state only from the same server (same secret): never from a database of another one
 		old, err1 := os.ReadFile(filepath.Join(dataDir, ".previous", "secret"))
@@ -100,8 +100,8 @@ func runAfterRestore(dataDir string) error {
 		accounts = err1 == nil && err2 == nil && len(cur) > 0 && string(old) == string(cur)
 		if accounts {
 			var cols, tables int
-			conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('kdf','auth_hash','wrapped_master_pw','wrapped_master_recovery','recovery_hash','role','status')`).Scan(&cols)
-			conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('invites','audit_log')`).Scan(&tables)
+			scanned(conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('kdf','auth_hash','wrapped_master_pw','wrapped_master_recovery','recovery_hash','role','status')`).Scan(&cols))
+			scanned(conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('invites','audit_log')`).Scan(&tables))
 			accounts = cols == 7 && tables == 2
 		} else {
 			fmt.Println("the replaced data has no secret of this server: accounts are taken as the backup has them")
@@ -619,9 +619,9 @@ func checkDB(db *sql.DB, dataDir string) (*checkResult, error) {
 	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&r.Integrity); err != nil {
 		return nil, err
 	}
-	db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&r.Users)
-	db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NULL`).Scan(&r.Items)
-	db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NOT NULL`).Scan(&r.Trashed)
+	scanned(db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&r.Users))
+	scanned(db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NULL`).Scan(&r.Items))
+	scanned(db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NOT NULL`).Scan(&r.Trashed))
 	rows, err := db.Query(`SELECT id, segment_count FROM items WHERE state='ready'`)
 	if err != nil {
 		return nil, err

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"net/mail"
@@ -92,6 +93,23 @@ func serverError(w http.ResponseWriter, err error) {
 	}
 	log.Printf("server error at %s: %s", where, logSafe(err))
 	fail(w, http.StatusInternalServerError, "server error")
+}
+
+// scanned reports whether a QueryRow's Scan read a row, for the reads whose caller keeps its defaults without one.
+// No row (sql.ErrNoRows) is simply false; any other error is false too and is logged, with where it happened, so a
+// failing database doesn't go unnoticed behind a default.
+func scanned(err error) bool {
+	if err == nil {
+		return true
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		where := "?"
+		if _, file, line, ok := runtime.Caller(1); ok {
+			where = filepath.Base(file) + ":" + strconv.Itoa(line)
+		}
+		log.Printf("database read failed at %s, default kept: %s", where, logSafe(err))
+	}
+	return false
 }
 
 var (

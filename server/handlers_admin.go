@@ -111,7 +111,7 @@ func (a *App) adminGuard(w http.ResponseWriter, caller *user, target *user, remo
 	}
 	if removesAdmin && target.Role == "admin" && target.Status == "active" {
 		var others int
-		a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role='admin' AND status='active' AND id<>?`, target.ID).Scan(&others)
+		scanned(a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role='admin' AND status='active' AND id<>?`, target.ID).Scan(&others))
 		if others < 1 {
 			fail(w, http.StatusConflict, "at least one active administrator must remain")
 			return false
@@ -236,7 +236,7 @@ func (a *App) adminDeleteUser(w http.ResponseWriter, r *http.Request, u *user, s
 // adminRevokeInvite withdraws an open invite so its link stops working.
 func (a *App) adminRevokeInvite(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	var who string
-	a.db.QueryRow(`SELECT email FROM invites WHERE id=? AND used_at IS NULL`, r.PathValue("id")).Scan(&who)
+	scanned(a.db.QueryRow(`SELECT email FROM invites WHERE id=? AND used_at IS NULL`, r.PathValue("id")).Scan(&who))
 	res, err := a.db.Exec(`DELETE FROM invites WHERE id=? AND used_at IS NULL`, r.PathValue("id"))
 	if rowsAffected(res, err) != 1 {
 		fail(w, 404, "not found")

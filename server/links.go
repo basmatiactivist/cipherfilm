@@ -260,7 +260,7 @@ func (a *App) linkOpen(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	a.db.Exec(`UPDATE share_links SET opens=opens+1, last_used_at=? WHERE id=?`, now.Unix(), l.ID)
 	var count int64
-	a.db.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND i.state='ready' AND i.trashed_at IS NULL`, sh.ID).Scan(&count)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND i.state='ready' AND i.trashed_at IS NULL`, sh.ID).Scan(&count))
 	tok := a.linkSess.add(l.ID, l.ShareID, sh.Owner, now)
 	// the share's id goes with it: the name's and every item key's wrap bind it (docs/CRYPTO.md, Sharing), so the page
 	// can't open anything without it; it says nothing about any account
@@ -519,7 +519,7 @@ func (a *App) revokeLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		serverError(w, err)
 		return
 	}
-	tx.QueryRow(`SELECT COUNT(*) FROM share_links WHERE share_id=?`, sh.ID).Scan(&n)
+	scanned(tx.QueryRow(`SELECT COUNT(*) FROM share_links WHERE share_id=?`, sh.ID).Scan(&n))
 	if sh.Kind == "selection" && n == 0 {
 		if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, sh.ID); err != nil {
 			serverError(w, err)

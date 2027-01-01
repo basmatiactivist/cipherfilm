@@ -32,7 +32,7 @@ func (a *App) ownsAlbum(w http.ResponseWriter, r *http.Request, u *user) (string
 		fail(w, 404, "not found")
 		return "", false
 	}
-	a.db.QueryRow(`SELECT COUNT(*) FROM albums WHERE id=? AND user_id=?`, id, u.ID).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM albums WHERE id=? AND user_id=?`, id, u.ID).Scan(&n))
 	if n != 1 {
 		fail(w, 404, "not found")
 		return "", false
@@ -173,7 +173,7 @@ func (a *App) addAlbumItems(w http.ResponseWriter, r *http.Request, u *user, s *
 			return
 		}
 		// only the caller's own, finished items can be added
-		tx.QueryRow(`SELECT COUNT(*) FROM items WHERE id=? AND user_id=? AND state='ready' AND trashed_at IS NULL`, iid, u.ID).Scan(&n)
+		scanned(tx.QueryRow(`SELECT COUNT(*) FROM items WHERE id=? AND user_id=? AND state='ready' AND trashed_at IS NULL`, iid, u.ID).Scan(&n))
 		if n != 1 {
 			fail(w, 404, "not found")
 			return

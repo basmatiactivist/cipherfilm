@@ -105,7 +105,7 @@ func (a *App) sessionBundle(u *user, s *session) map[string]any {
 
 func (a *App) setupStatus(w http.ResponseWriter, r *http.Request) {
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM setup_state`).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM setup_state`).Scan(&n))
 	// no version here: before sign-in nobody learns which release runs, so a scan can't pick its targets by
 	// version. Signed-in clients get it with their session (sessionBundle, /api/me).
 	out := map[string]any{"needs_setup": n > 0}
@@ -743,7 +743,7 @@ func (a *App) newRecoveryKey(w http.ResponseWriter, r *http.Request, u *user, s 
 
 func (a *App) usage(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	var quota, used int64
-	a.db.QueryRow(`SELECT quota_bytes, used_bytes FROM users WHERE id=?`, u.ID).Scan(&quota, &used) // usage.go
+	scanned(a.db.QueryRow(`SELECT quota_bytes, used_bytes FROM users WHERE id=?`, u.ID).Scan(&quota, &used)) // usage.go
 	writeJSON(w, 200, map[string]any{"used_bytes": used, "quota_bytes": quota, "unlimited": quota == 0})
 }
 

@@ -110,33 +110,33 @@ func (a *App) mySharing(w http.ResponseWriter, r *http.Request, u *user, s *sess
 // invited, who never joined, is not related: a block or a report names only people who acted (audit of 2.16).
 func related(q dbtx, me, other string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE
 		(s.owner_id=? AND EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)) OR
 		(EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined') AND
 		 (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)))`,
-		other, me, other, me, me).Scan(&n)
+		other, me, other, me, me).Scan(&n))
 	return n > 0
 }
 
 // actedIn: the account owns the share or joined it (an open invitation alone is not enough).
 func actedIn(q dbtx, shareID, userID string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined'))`,
-		shareID, userID, userID).Scan(&n)
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined'))`,
+		shareID, userID, userID).Scan(&n))
 	return n > 0
 }
 
 // blocked: who blocked whom.
 func (a *App) blocked(q dbtx, blocker, other string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM blocks WHERE user_id=? AND blocked_id=?`, blocker, other).Scan(&n)
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM blocks WHERE user_id=? AND blocked_id=?`, blocker, other).Scan(&n))
 	return n > 0
 }
 
 // blockedActor: userID blocked the account with this e-mail (a sharing notice's actor).
 func (a *App) blockedActor(userID, actorEmail string) bool {
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? AND u.email=?`, userID, actorEmail).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? AND u.email=?`, userID, actorEmail).Scan(&n))
 	return n > 0
 }
 
@@ -250,8 +250,8 @@ func newReportID() string {
 // inShare: the account owns the share or is a member of it (invited or joined).
 func inShare(q dbtx, shareID, userID string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?))`,
-		shareID, userID, userID).Scan(&n)
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?))`,
+		shareID, userID, userID).Scan(&n))
 	return n > 0
 }
 
@@ -346,7 +346,7 @@ func (a *App) adminReports(w http.ResponseWriter, r *http.Request, u *user, s *s
 			"state": state, "handled_by": by, "handled_at": hat, "reporter": from, "reported": about})
 	}
 	open := 0
-	a.db.QueryRow(`SELECT COUNT(*) FROM reports WHERE state='open'`).Scan(&open)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM reports WHERE state='open'`).Scan(&open))
 	writeJSON(w, 200, map[string]any{"reports": out, "open": open})
 }
 

@@ -507,7 +507,7 @@ func migrateNotices(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	var seq int64
-	tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notices'`).Scan(&seq)
+	scanned(tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notices'`).Scan(&seq))
 	for _, q := range []string{
 		`DROP TABLE IF EXISTS notices_new`,
 		`CREATE TABLE notices_new (

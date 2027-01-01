@@ -236,8 +236,8 @@ func (a *App) pingComments(people []string) {
 // sharedItemShown: the photo is in the share, finished and not in the trash.
 func sharedItemShown(q dbtx, shareID, itemID string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND si.item_id=?
-		AND i.state='ready' AND i.trashed_at IS NULL`, shareID, itemID).Scan(&n)
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND si.item_id=?
+		AND i.state='ready' AND i.trashed_at IS NULL`, shareID, itemID).Scan(&n))
 	return n == 1
 }
 
@@ -475,7 +475,7 @@ func (a *App) postComment(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	var pubB64 string
-	a.db.QueryRow(`SELECT sig_pubkey FROM users WHERE id=?`, u.ID).Scan(&pubB64)
+	scanned(a.db.QueryRow(`SELECT sig_pubkey FROM users WHERE id=?`, u.ID).Scan(&pubB64))
 	pub, err := b64.DecodeString(pubB64)
 	if err != nil || !verifyHybrid(pub, labelComment, commentPayload(sh.ID, uint32(req.Epoch), req.ItemID, req.ID, u.ID, uint64(req.TS), ct), sig) {
 		writeJSON(w, 400, map[string]string{"error": "the comment's signature doesn't verify", "code": "signature"})

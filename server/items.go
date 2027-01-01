@@ -220,7 +220,7 @@ func usedBytesSQL(id string) string {
 
 func (a *App) quotaLeft(userID string) (left int64, unlimited bool) {
 	var quota, used sql.NullInt64
-	a.db.QueryRow(`SELECT quota_bytes, used_bytes FROM users WHERE id=?`, userID).Scan(&quota, &used) // O(1): usage.go
+	scanned(a.db.QueryRow(`SELECT quota_bytes, used_bytes FROM users WHERE id=?`, userID).Scan(&quota, &used)) // O(1): usage.go
 	if quota.Int64 == 0 {
 		return 0, true
 	}
@@ -345,7 +345,7 @@ func (a *App) uploadState(w http.ResponseWriter, r *http.Request, u *user, s *se
 		received = got
 	}
 	var hasThumb, hasPreview bool
-	a.db.QueryRow(`SELECT has_thumb,has_preview FROM items WHERE id=?`, it.ID).Scan(&hasThumb, &hasPreview)
+	scanned(a.db.QueryRow(`SELECT has_thumb,has_preview FROM items WHERE id=?`, it.ID).Scan(&hasThumb, &hasPreview))
 	writeJSON(w, 200, map[string]any{"state": it.State, "size": it.Size, "segment_count": it.Count, "received": received, "has_thumb": hasThumb, "has_preview": hasPreview})
 }
 
@@ -361,7 +361,7 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	want := expectedSegmentLen(it.Size, n)
 	var prev int64
-	a.db.QueryRow(`SELECT bytes FROM segments WHERE item_id=? AND n=?`, it.ID, n).Scan(&prev)
+	scanned(a.db.QueryRow(`SELECT bytes FROM segments WHERE item_id=? AND n=?`, it.ID, n).Scan(&prev))
 	// the body is staged in full next to the stored copy until it replaces it, so the whole part is reserved for
 	// that time, not only what it adds: otherwise re-sends of a stored part would put files on disk beyond the quota
 	release, ok := a.reserveBytes(u.ID, want)
@@ -404,7 +404,7 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	// is open it holds one connection and SQLite's write lock, and enough such waits at once would stall every request
 	// the charge is the difference to what is recorded now: two uploads of the same part at once count it once
 	prev = 0
-	tx.QueryRow(`SELECT bytes FROM segments WHERE item_id=? AND n=?`, it.ID, n).Scan(&prev)
+	scanned(tx.QueryRow(`SELECT bytes FROM segments WHERE item_id=? AND n=?`, it.ID, n).Scan(&prev))
 	if _, err := tx.Exec(`INSERT INTO segments(item_id,n,bytes) VALUES (?,?,?) ON CONFLICT(item_id,n) DO UPDATE SET bytes=excluded.bytes`, it.ID, n, got); err != nil {
 		tx.Rollback()
 		a.cleanupIfGone(it.ID) // the item was deleted while the body was streaming: do not leave the file behind
@@ -697,7 +697,7 @@ func (a *App) finalizeItem(w http.ResponseWriter, r *http.Request, u *user, s *s
 	// many tiny items cost what they take on disk
 	extra := int64(len(req.MetaEnc)+len(req.WrappedItemKey)) + itemOverhead
 	var thumb, preview int64
-	a.db.QueryRow(`SELECT thumb_bytes,preview_bytes FROM items WHERE id=?`, it.ID).Scan(&thumb, &preview)
+	scanned(a.db.QueryRow(`SELECT thumb_bytes,preview_bytes FROM items WHERE id=?`, it.ID).Scan(&thumb, &preview))
 	extra += blockSlack(thumb) + blockSlack(preview)
 	if rows, err := a.db.Query(`SELECT bytes FROM segments WHERE item_id=?`, it.ID); err == nil {
 		for rows.Next() {

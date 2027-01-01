@@ -448,7 +448,7 @@ func (a *App) hasPasskeysHere(r *http.Request, u *user) bool {
 		return false
 	}
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=? AND rp_id=?`, u.ID, name).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=? AND rp_id=?`, u.ID, name).Scan(&n))
 	return n > 0
 }
 
@@ -757,7 +757,7 @@ func (a *App) passkeyDelete(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID).Scan(&n))
 	if n != 1 {
 		fail(w, 404, "not found")
 		return

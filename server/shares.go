@@ -722,7 +722,7 @@ func (a *App) shareOut(sh *shareRow, u *user, mine bool) (map[string]any, error)
 	}
 	mrows.Close()
 	var count int64
-	a.db.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND i.state='ready' AND i.trashed_at IS NULL`, sh.ID).Scan(&count)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND i.state='ready' AND i.trashed_at IS NULL`, sh.ID).Scan(&count))
 	open := a.shareOpen(sh)
 	var next any
 	if sh.NextEpoch.Valid {
@@ -789,7 +789,7 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	defer tx.Rollback()
 	var n int
 	if req.Kind == "album" {
-		tx.QueryRow(`SELECT COUNT(*) FROM albums WHERE id=? AND user_id=?`, req.ID, u.ID).Scan(&n)
+		scanned(tx.QueryRow(`SELECT COUNT(*) FROM albums WHERE id=? AND user_id=?`, req.ID, u.ID).Scan(&n))
 		if n != 1 {
 			fail(w, 404, "not found")
 			return
@@ -798,7 +798,7 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 		fail(w, 409, "this id is taken")
 		return
 	}
-	tx.QueryRow(`SELECT COUNT(*) FROM shares WHERE id=?`, req.ID).Scan(&n)
+	scanned(tx.QueryRow(`SELECT COUNT(*) FROM shares WHERE id=?`, req.ID).Scan(&n))
 	if n != 0 {
 		fail(w, 409, "already shared")
 		return
@@ -810,7 +810,7 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 			return
 		}
 	}
-	tx.QueryRow(`SELECT COUNT(*) FROM shares WHERE owner_id=?`, u.ID).Scan(&n)
+	scanned(tx.QueryRow(`SELECT COUNT(*) FROM shares WHERE owner_id=?`, u.ID).Scan(&n))
 	if n >= maxSharesOwned {
 		fail(w, 400, "too many shares")
 		return
@@ -1006,8 +1006,8 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		fail(w, 400, "this person has too many open invitations")
 		return
 	}
-	if tx.QueryRow(`SELECT COUNT(*) FROM share_members m JOIN shares s ON s.id=m.share_id WHERE m.user_id=? AND m.state='invited' AND s.owner_id=?`,
-		req.UserID, u.ID).Scan(&n); n >= maxPendingPair {
+	if scanned(tx.QueryRow(`SELECT COUNT(*) FROM share_members m JOIN shares s ON s.id=m.share_id WHERE m.user_id=? AND m.state='invited' AND s.owner_id=?`,
+		req.UserID, u.ID).Scan(&n)); n >= maxPendingPair {
 		fail(w, 400, "this person has too many open invitations from you")
 		return
 	}
@@ -1092,7 +1092,7 @@ func (a *App) acceptShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	var ownerEmail string
-	a.db.QueryRow(`SELECT email FROM users WHERE id=?`, sh.Owner).Scan(&ownerEmail)
+	scanned(a.db.QueryRow(`SELECT email FROM users WHERE id=?`, sh.Owner).Scan(&ownerEmail))
 	a.notifyActor(sh.Owner, noticeShareJoined, u.Email)
 	a.audit(u.Email, "joined a shared album of", ownerEmail, "")
 	a.pingShares(sh.ID)
@@ -1167,8 +1167,8 @@ func (a *App) removeMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		return
 	}
 	var ownerEmail, otherEmail string
-	a.db.QueryRow(`SELECT email FROM users WHERE id=?`, sh.Owner).Scan(&ownerEmail)
-	a.db.QueryRow(`SELECT email FROM users WHERE id=?`, uid).Scan(&otherEmail)
+	scanned(a.db.QueryRow(`SELECT email FROM users WHERE id=?`, sh.Owner).Scan(&ownerEmail))
+	scanned(a.db.QueryRow(`SELECT email FROM users WHERE id=?`, uid).Scan(&otherEmail))
 	if byOwner {
 		a.notifyActor(uid, noticeShareRemoved, u.Email)
 		a.audit(u.Email, "removed someone from a shared album", otherEmail, "")
@@ -1426,17 +1426,17 @@ func (a *App) addShareItems(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	var inShare, mine int64
-	tx.QueryRow(`SELECT COUNT(*) FROM share_items WHERE share_id=?`, sh.ID).Scan(&inShare)
-	tx.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE i.user_id=?`, u.ID).Scan(&mine)
+	scanned(tx.QueryRow(`SELECT COUNT(*) FROM share_items WHERE share_id=?`, sh.ID).Scan(&inShare))
+	scanned(tx.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE i.user_id=?`, u.ID).Scan(&mine))
 	var fresh int64
 	for _, it := range req.Items {
 		var n int
-		tx.QueryRow(`SELECT COUNT(*) FROM items WHERE id=? AND user_id=? AND state='ready' AND trashed_at IS NULL`, it.ID, u.ID).Scan(&n)
+		scanned(tx.QueryRow(`SELECT COUNT(*) FROM items WHERE id=? AND user_id=? AND state='ready' AND trashed_at IS NULL`, it.ID, u.ID).Scan(&n))
 		if n != 1 {
 			fail(w, 404, "not found")
 			return
 		}
-		tx.QueryRow(`SELECT COUNT(*) FROM share_items WHERE share_id=? AND item_id=?`, sh.ID, it.ID).Scan(&n)
+		scanned(tx.QueryRow(`SELECT COUNT(*) FROM share_items WHERE share_id=? AND item_id=?`, sh.ID, it.ID).Scan(&n))
 		if n == 0 {
 			fresh++
 		}

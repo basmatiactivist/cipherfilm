@@ -130,6 +130,7 @@ vi.mock("./models", async (orig) => ({ ...(await orig<typeof import("./models")>
 vi.mock("./tokenizer", () => ({ Tokenizer: class { encode() { return [1]; } } }));
 
 const engine = await import("./engine");
+const lookup = await import("./lookup");
 const { conceptData, halfs } = await import("@websearch/explicit");
 const lib = (ids: string[]) => ids.map((id) => ({ id, kind: "image", size: 1, segment_count: 1, created_at: 0, has_thumb: true, has_preview: true, itemKey: new Uint8Array(32) })) as never[];
 const A = "a".repeat(32), B = "b".repeat(32), C = "c".repeat(32);
@@ -266,9 +267,9 @@ describe("explicit content in search", () => {
     await engine.startSearch(lib([A]));
     expect(engine.searchFiltered()).toBe(true);
     st.text = textOf(neutral);
-    expect(await engine.textSearch("a photo of a person")).toEqual([{ id: "x", score: 0.3 }]);
+    expect(await lookup.textSearch("a photo of a person")).toEqual([{ id: "x", score: 0.3 }]);
     st.text = textOf(blocked);
-    expect(await engine.textSearch("naked")).toEqual([]);
+    expect(await lookup.textSearch("naked")).toEqual([]);
     expect(st.searches).toEqual([true]); // the blocked words never reached the index
   });
 
@@ -277,7 +278,7 @@ describe("explicit content in search", () => {
     await engine.startSearch(lib([A]));
     expect(engine.searchFiltered()).toBe(false);
     st.text = textOf(blocked);
-    expect(await engine.textSearch("naked")).toHaveLength(1);
+    expect(await lookup.textSearch("naked")).toHaveLength(1);
     expect(st.searches).toEqual([false]);
   });
 
@@ -286,6 +287,6 @@ describe("explicit content in search", () => {
     await engine.startSearch(lib([A]));
     expect(engine.searchFiltered()).toBe(true);
     st.text = textOf(blocked);
-    expect(await engine.textSearch("naked")).toEqual([]);
+    expect(await lookup.textSearch("naked")).toEqual([]);
   });
 });

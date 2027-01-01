@@ -9,10 +9,10 @@ const st = vi.hoisted(() => ({
   groups: [] as { key: string; person?: { name: string; hidden?: boolean }; items: string[] }[],
   places: {} as Record<string, string[]>, // place name -> photos there
 }));
+vi.mock("./lookup", () => ({ textSearch: async (q: string) => { st.clipAsked.push(q); return st.clip; } }));
 vi.mock("./engine", async () => {
   const { textMatch } = await import("@websearch/parse");
   return {
-    textSearch: async (q: string) => { st.clipAsked.push(q); return st.clip; },
     textHits: (ids: Iterable<string>, q: string) => [...ids].map((id) => ({ id, snippet: textMatch(st.texts[id], q) })).filter((x) => x.snippet),
   };
 });

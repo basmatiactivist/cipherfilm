@@ -70,8 +70,11 @@ export function loadComments(share: Share): Promise<void> {
         st = emptyCommentState();
         continue;
       }
-      st = applyCommentsPage(st, page);
-      if (!page.more) break;
+      const next = applyCommentsPage(st, page);
+      // a page that says "more" without moving the cursor on would loop: what came is kept (as sync.ts does)
+      const stuck = next.cursor === st.cursor;
+      st = next;
+      if (!page.more || stuck) break;
     }
     // the keys of former members who wrote here, from the pins (looked up now: the check on display is synchronous)
     for (const c of st.comments.values()) {

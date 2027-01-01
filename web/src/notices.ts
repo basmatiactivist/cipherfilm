@@ -20,6 +20,14 @@ export interface Notice { id: number; kind: Kind; device: string; at: number; ac
 const KINDS = new Set<string>(["sign_in", "2fa_reset", "password_used", "recovery_key", ...TWO_FACTOR, ...SHARING]);
 export const isSharingNotice = (n: Notice) => (SHARING as readonly string[]).includes(n.kind);
 
+// the person named in a sharing notice, as the server sends it: without control or direction characters (which could
+// turn the text around it), as on the phone (mobile/src/notices.ts); the server refuses them too, this doesn't rely on it
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+function actorOf(a: unknown): { actor?: string } {
+  const actor = typeof a === "string" ? a.replace(INVISIBLE, "").slice(0, 254) : "";
+  return actor ? { actor } : {};
+}
+
 /** The notices to show from the server's answer: known kinds only (a newer server may add some), not the ones this
  *  tab already dismissed, newest first. */
 export function usable(raw: unknown, dismissed: ReadonlySet<number> = new Set()): Notice[] {
@@ -27,7 +35,7 @@ export function usable(raw: unknown, dismissed: ReadonlySet<number> = new Set())
   if (!Array.isArray(list)) return [];
   return list
     .filter((n): n is Notice => !!n && typeof n === "object" && typeof n.id === "number" && KINDS.has(n.kind) && typeof n.at === "number")
-    .map((n) => ({ id: n.id, kind: n.kind, device: typeof n.device === "string" ? n.device : "", at: n.at, ...(typeof n.actor === "string" && n.actor ? { actor: n.actor.slice(0, 254) } : {}) }))
+    .map((n) => ({ id: n.id, kind: n.kind, device: typeof n.device === "string" ? n.device : "", at: n.at, ...actorOf(n.actor) }))
     .filter((n) => !dismissed.has(n.id))
     .sort((a, b) => b.at - a.at || b.id - a.id);
 }

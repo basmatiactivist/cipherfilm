@@ -263,6 +263,33 @@ describe("the library on the phone", () => {
   });
 });
 
+describe("what the server's record and the metadata must agree on (as in the web app)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    Object.assign(st, { files: new Map(), answers: {}, asked: [], decrypted: [], keyed: [], forgot: [], wipes: [], own: [], puts: [], refuse: 0, user: "alice", status: 409, pk: new Uint8Array(32).fill(5), foreign: new Set(), kem: false, noted: [], kicked: 0 });
+  });
+
+  it("another size or number of segments, or an id not of the server's form: broken, nothing of it kept", async () => {
+    const lib = await import("./library");
+    st.answers["/api/items"] = { items: [rec(A, 1), rec(B, 2, { segment_count: 0 }), rec(C, 3, { segment_count: 2 }), rec(D, 4, { size: 11 }), rec("../x", 5)], next: "", cursor: "e.1" };
+    const got = new Map((await lib.loadLibrary()).map((x) => [x.id, x]));
+    expect(got.get(A)!.broken).toBeFalsy();
+    for (const id of [B, C, D, "../x"]) expect([got.get(id)!.broken, got.get(id)!.kind, got.get(id)!.meta, got.get(id)!.itemKey], id).toEqual([true, "other", undefined, undefined]);
+    // the same copy again with a lower number of segments: not taken from what was decrypted before
+    st.answers["/api/items?since=e.1"] = { items: [rec(A, 1, { segment_count: 0 })], removed: [], cursor: "e.2", more: false };
+    expect((await lib.loadLibrary()).find((x) => x.id === A)!.broken).toBe(true);
+  });
+
+  it("a name, a type and a date of the expected kind, as the web app checks them", async () => {
+    const { checkedMeta } = await import("./library");
+    const m = checkedMeta({ name: 5, mime: null, size: 1, lastModified: 3, capture_ts: 1e300 } as never, 9);
+    expect([m.name, m.mime, m.capture_ts]).toEqual(["item", "", 3]);
+    expect(checkedMeta({ name: "a", mime: "", size: 1, lastModified: NaN, capture_ts: "2020" } as never, 9).capture_ts).toBe(9000);
+    expect(checkedMeta({ name: "a", mime: "", size: 1, lastModified: 0, capture_ts: 1.6 }).capture_ts).toBe(2);
+    for (const bad of [null, [], "x"]) expect(() => checkedMeta(bad as never)).toThrow();
+  });
+});
+
 describe("the original's SHA-256 in the metadata", () => {
   it("is kept when it is 64 lowercase hex characters, and dropped otherwise", async () => {
     const { checkedMeta } = await import("./library");

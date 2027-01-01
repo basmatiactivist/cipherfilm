@@ -112,7 +112,7 @@ export function candidateOf(x: PartnerLibItem, hasOwnRow = false): PartnerCandid
  *  origFor allows it without asking ("ask", a video that may hold a place while places are off: its still). */
 export function partnerRow(s: Sodium, share: PartnerShare, it: Item, places: boolean) {
   const meta = it.meta as unknown as Record<string, unknown>;
-  const o = origFor(meta as { gps?: unknown; orig?: unknown; gps_read?: unknown }, places, it.kind);
+  const o = origFor(meta, places, it.kind);
   return {
     id: it.id,
     key_wrap: b64(s, wrapShareItemKey(s, it.itemKey!, share.key!, share.id, share.epoch, it.id)),
@@ -171,7 +171,7 @@ export async function partnerPass(inp: PassInput, hooks: PassHooks): Promise<Pas
     if (!it?.meta || !it.itemKey || !r) continue;
     hooks.check();
     const meta = it.meta as unknown as Record<string, unknown>;
-    const withheld = origFor(meta as { gps?: unknown; orig?: unknown; gps_read?: unknown }, false, it.kind) !== 1;
+    const withheld = origFor(meta, false, it.kind) !== 1;
     try {
       await api("PUT", `/api/shares/${share.id}/items/${id}/meta`, {
         meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(meta, false), it.itemKey, share.id, id)), base: metaDigest(r.meta_enc), ...(withheld ? { orig: 0 } : {}),

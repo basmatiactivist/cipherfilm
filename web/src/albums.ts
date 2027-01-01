@@ -14,6 +14,13 @@ const need = () => {
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 export const MAX_NAME = 100;
 
+/** Album and item ids as the server makes them (32 lowercase hex, as on the phone): nothing else goes into a path. */
+const ID = /^[0-9a-f]{32}$/;
+function albumPath(id: string, item?: string): string {
+  if (!ID.test(id) || (item !== undefined && !ID.test(item))) throw new Error("This album couldn't be found.");
+  return item === undefined ? `/api/albums/${id}` : `/api/albums/${id}/items/${item}`;
+}
+
 interface RawAlbum { id: string; name_enc: string; created_at: number; item_ids: string[] }
 
 export function decryptAlbums(s: Sodium, master: Uint8Array, raw: RawAlbum[]): Album[] {
@@ -61,10 +68,10 @@ export async function createAlbum(name: string): Promise<Album> {
 export async function renameAlbum(id: string, name: string): Promise<string> {
   const s = await getSodium();
   const clean = name.trim().slice(0, MAX_NAME);
-  await api("PATCH", `/api/albums/${id}`, { name_enc: b64(s, encryptAlbumName(s, clean, need(), id)) });
+  await api("PATCH", albumPath(id), { name_enc: b64(s, encryptAlbumName(s, clean, need(), id)) });
   return clean;
 }
 
-export const deleteAlbum = (id: string) => api("DELETE", `/api/albums/${id}`);
-export const addToAlbum = (id: string, itemIds: string[]) => inBatches(itemIds, (part) => api("PUT", `/api/albums/${id}/items`, { item_ids: part }));
-export const removeFromAlbum = (id: string, itemId: string) => api("DELETE", `/api/albums/${id}/items/${itemId}`);
+export const deleteAlbum = async (id: string) => api("DELETE", albumPath(id));
+export const addToAlbum = async (id: string, itemIds: string[]) => { const path = `${albumPath(id)}/items`; return inBatches(itemIds, (part) => api("PUT", path, { item_ids: part })); };
+export const removeFromAlbum = async (id: string, itemId: string) => api("DELETE", albumPath(id, itemId));

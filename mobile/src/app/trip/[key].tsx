@@ -14,6 +14,7 @@ import { Problem, useAppTheme } from "../../ui";
 import { space, text } from "../../tokens";
 import { busyIcon } from "../../Loader";
 import { locale, t, tn } from "../../i18n";
+import { errText } from "../../errText";
 
 /** A suggested trip: its photos, and saving it as an ordinary encrypted album (or opening the album it was saved as). */
 export default function TripScreen() {
@@ -35,7 +36,7 @@ export default function TripScreen() {
       await addToAlbum(a.id, trip.items.map((i) => i.id));
       await refreshAlbums();
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : t("Couldn't save the album."));
+      setProblem(errText(e, t("Couldn't save the album.")));
     } finally {
       setBusy(false);
     }

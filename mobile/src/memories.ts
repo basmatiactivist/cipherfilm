@@ -2,7 +2,8 @@
 // decrypted capture dates by the rules the web app uses (web/src/memories/memories.ts, shared through @memories).
 // Nothing about it goes to the server. On by default; Account › Memories turns it off. The setting is this phone's,
 // kept in the app's private files.
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
+import { signal } from "./emitter";
 import { File, Paths } from "expo-file-system";
 import { findMemories, todayKey, type Memory } from "@memories/memories";
 import { mainGrid } from "@edit/folders";
@@ -13,17 +14,15 @@ export type { Memory };
 
 const FILE = () => new File(Paths.document, "memories.json");
 
-let on = true;
-try { const f = FILE(); if (f.exists) on = JSON.parse(f.textSync()).on !== false; } catch { /* default */ }
-const subs = new Set<() => void>();
+const on = signal(true);
+try { const f = FILE(); if (f.exists) on.set(JSON.parse(f.textSync()).on !== false); } catch { /* default */ }
 
-export const memoriesOn = () => on;
-export const useMemoriesOn = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => on);
+export const memoriesOn = on.get;
+export const useMemoriesOn = on.use;
 
 export function setMemoriesOn(v: boolean) {
-  on = v;
+  on.set(v);
   FILE().write(JSON.stringify({ on: v })).catch(() => { /* stays for this run */ });
-  subs.forEach((f) => f());
 }
 
 /** What On this day looks at: the main grid's items only (not archived, never locked: @edit/folders). */

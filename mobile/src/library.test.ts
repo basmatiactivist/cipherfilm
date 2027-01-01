@@ -49,7 +49,7 @@ vi.mock("expo-file-system", () => {
   return { Directory, File, Paths: { cache: "/cache", document: "/doc" } };
 });
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
-  default: { thumbsSetup: () => {}, thumbKeys: (ids: string[]) => { st.keyed.push(...ids); }, thumbsPrefetch: () => {}, thumbsForget: (ids: string[]) => { st.forgot.push(...ids); }, thumbsClearImages: () => {} },
+  default: { thumbsSetup: () => {}, thumbKeys: (ids: string[]) => { st.keyed.push(...ids); }, thumbsPrefetch: () => {}, thumbsForget: (ids: string[]) => { st.forgot.push(...ids); }, thumbsClearImages: () => {}, forgetThumbs: () => {}, forgetVideos: () => {} },
 }));
 vi.mock("./api", () => ({
   newSignIn: () => {},

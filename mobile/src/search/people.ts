@@ -12,6 +12,7 @@ import { thumbBytes } from "../library";
 import { indexVersion, searchProgress, searchReady } from "./engine";
 import { loadSettings } from "./settings";
 import { t } from "../i18n";
+import { emitter } from "../emitter";
 
 export interface Person { id: string; name: string; hidden?: boolean; anchors: string[]; rejects: string[] }
 interface Doc { v: 1; people: Person[]; /** explicit search chosen: search unfiltered (docs/SEARCH.md), only while an admin allows it */ explicit?: boolean }
@@ -140,8 +141,8 @@ export async function forgetPerson(person: Person) {
 let groups: Group[] = [];
 let groupsAt = -1;
 let ver = 0;
-const subs = new Set<() => void>();
-const bump = () => { ver++; groupsAt = -1; subs.forEach((f) => f()); };
+const subs = emitter();
+const bump = () => { ver++; groupsAt = -1; subs.emit(); };
 
 /** Another device changed the people document (live.ts): it is read again when the groups are next needed. */
 export function peopleChanged() {
@@ -226,16 +227,10 @@ export function usePeople(): { groups: Group[] | null; reload: () => void } {
     if (groups.length) setList((l) => (l === null ? l : groups));
     peopleGroups().then((g) => live && setList(g), () => live && setList([]));
     const f = () => setTick((t) => t + 1);
-    subs.add(f);
-    return () => { live = false; subs.delete(f); };
+    const off = subs.subscribe(f);
+    return () => { live = false; off(); };
   }, [tick, indexVersion()]);
   return { groups: list, reload: () => setTick((t) => t + 1) };
-}
-
-/** The people in one photo, by name where they have one. */
-export async function peopleIn(itemId: string): Promise<Group[]> {
-  const gs = await peopleGroups();
-  return gs.filter((g) => g.items.includes(itemId) && !g.person?.hidden);
 }
 
 // ---- face pictures, cropped from the decrypted thumbnail, in memory only ----

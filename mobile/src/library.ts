@@ -126,7 +126,7 @@ let versions: { owner: string; master: Uint8Array; hw: HighWater } | null = null
 const readVersions = (f: File): unknown => {
   try { return f.exists ? JSON.parse(f.textSync()) : null; } catch { return null; } // unreadable: started anew
 };
-function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): HighWater {
+function highWater(master: Uint8Array, me: Me, pair: () => KeyPair): HighWater {
   if (versions?.master === master) return versions.hw;
   const owner = versionStoreId(pair().pk);
   if (versions?.owner === owner) {
@@ -230,7 +230,7 @@ function decryptSome(raw: any[]): Item[] {
   // and those of the version 3 kind to the X-Wing pair, computed from the master key, also only if needed
   let xw: KemPair | undefined;
   const kem = () => (xw ??= kemKeyPair(s, master));
-  const hw = highWater(s, master, me, pair);
+  const hw = highWater(master, me, pair);
   // only a server that knows version 3 (its bundle has kem_pubkey) has POST /api/items/{id}/rewrap
   const rewrap = serverHasKem(me);
   const out = raw.map((x) => decrypt(s, master, pair, kem, x, hw, rewrap)).sort(newest);
@@ -402,7 +402,7 @@ export function forgetPictures(id: string) {
   previews.forget(id);
   const dir = userDir();
   if (dir && ID.test(id)) for (const kind of ["thumb", "preview"]) try { const f = new File(dir, `${kind}-${id}`); if (f.exists) f.delete(); } catch { /* only a cache */ }
-  try { N.thumbsForget?.([id]); } catch { /* an older native module: its bitmaps go at the next lock */ }
+  try { N.thumbsForget([id]); } catch { /* its bitmaps go at the next lock */ }
 }
 const inflight = new Map<string, Promise<string>>();
 
@@ -531,7 +531,7 @@ export async function writeMeta(it: Item, meta: ItemMeta, u: Unlock = currentUnl
   u.check(it.itemKey); // as it is after the waits (locked meanwhile: nothing written)
   const { masterKey: master, me: now } = u;
   let kp: KeyPair | undefined;
-  const hw = highWater(s, master, now, () => (kp ??= accountKeyPair(s, unb64(s, now.wrapped_privkey), master, normEmail(now.user.email))));
+  const hw = highWater(master, now, () => (kp ??= accountKeyPair(s, unb64(s, now.wrapped_privkey), master, normEmail(now.user.email))));
   if (kp) s.memzero(kp.sk);
   // a higher version than any seen here: no device goes back to an older copy the server kept
   const next: ItemMeta = { ...meta, mv: Math.max(metaVersion(meta), metaVersion(it.meta), hw.highest(it.id)) + 1 };
@@ -576,8 +576,8 @@ onWipe(() => { known = new Map(); forgetLists(); });
 
 onWipe((how) => {
   clearImages();
-  N.forgetThumbs?.(); // thumbnail keys and bitmaps
-  N.forgetVideos?.(); // video keys and decrypted segments
+  N.forgetThumbs(); // thumbnail keys and bitmaps
+  N.forgetVideos(); // video keys and decrypted segments
   if (how === "ended") try { const r = ROOT(); if (r.exists) r.delete(); } catch { /* best effort */ }
   // the versions' file stays: a session the server ended is not the person's sign-out (onOwnSignOut)
   if (how === "ended") { versions = null; ahead = new Set(); }

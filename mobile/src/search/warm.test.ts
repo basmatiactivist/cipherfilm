@@ -100,6 +100,7 @@ vi.mock("./models", () => ({
 vi.mock("./tokenizer", () => ({ Tokenizer: class { encode() { return [1]; } } }));
 
 const engine = await import("./engine");
+const lookup = await import("./lookup");
 const lib = (ids: string[]) => ids.map((id) => ({ id, kind: "image", size: 1, segment_count: 1, created_at: 0, has_thumb: true, has_preview: true })) as never[];
 
 describe("search after unlocking", () => {
@@ -116,7 +117,7 @@ describe("search after unlocking", () => {
     expect(engine.searchReady()).toBe(true);
     expect(engine.searchProgress().phase).toBe("ready");
     expect(st.visionOpens).toEqual([false]); // not the image or face models
-    expect(await engine.textSearch("dog")).toEqual([{ id: "a", score: 0.3 }]);
+    expect(await lookup.textSearch("dog")).toEqual([{ id: "a", score: 0.3 }]);
     // bound to this account and model, under a key derived from the master key (not the master key itself)
     expect(st.loads[0].path).toBe("/cache/cf-ct/alice/index-laionb32.bin");
     expect(st.loads[0].ad).toBe("cipherfilm search index copy v1|alice|laionb32");

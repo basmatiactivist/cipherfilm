@@ -170,7 +170,7 @@ async function uploadMotion(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id
 
 /** SHA-256 part by part through the native module (the state crosses back and forth); null once anything fails. */
 function sha256Start(): Uint8Array | null {
-  try { return typeof N.sha256_init === "function" ? N.sha256_init() : null; } catch { return null; }
+  try { return N.sha256_init(); } catch { return null; }
 }
 function sha256Add(state: Uint8Array | null, part: Uint8Array): Uint8Array | null {
   if (!state || !part.length) return state;
@@ -223,7 +223,7 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     const infoWork = f.range ? Promise.resolve({}) : bounded(N.mediaInfo(f.uri, kind === "video"), DECODE_MS).catch(() => ({}));
 
     // the original's SHA-256 for the metadata (finding the same file again, docs/CRYPTO.md): from the parts as they
-    // are read, in native code; without it (an older native build, an error) the field is simply left out
+    // are read, in native code; after an error the field is simply left out
     let hash = sha256Start();
     // a photo's bytes are looked through for an XMP packet on the way (Android's EXIF reader doesn't read a place there)
     const xmp = new XmpScan();

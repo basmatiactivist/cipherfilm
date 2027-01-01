@@ -6,7 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SystemUI from "expo-system-ui";
 import { Image } from "expo-image";
 import { dark, light, paperTheme } from "../theme";
-import { Icon, type IconName } from "../icons";
+import { Icon } from "../icons";
 import { onWipe, start, useSession } from "../session";
 import { clearOutbox, tidyOutbox } from "../outbox";
 import { runBackup, scheduleBackground } from "../backup";

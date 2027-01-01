@@ -21,6 +21,7 @@ import { dayText, loadPartnerSettings, parseDay, savePartnerSettings, settingsFo
 import { runPartnerCatchUp, usePartnerCatchUp } from "../partnerCatchUp";
 import { ownPartnerShare } from "../shareLists";
 import { placesDescription } from "../ShareAddDialog";
+import { errText } from "../errText";
 
 const MAX_PEOPLE = 5;
 
@@ -54,7 +55,7 @@ export default function Partner() {
   const [note, setNote] = useState<string>();
   const allowed = sharingAllowed(me) && !sh?.frozen;
 
-  const reloadSettings = () => loadPartnerSettings().then((l) => { setLoaded(l); setLoadErr(undefined); }, (e) => setLoadErr(e instanceof Error ? e.message : t("That didn't work.")));
+  const reloadSettings = () => loadPartnerSettings().then((l) => { setLoaded(l); setLoadErr(undefined); }, (e) => setLoadErr(errText(e)));
   useEffect(() => {
     refreshShares().catch(() => {});
     reloadSettings();
@@ -72,7 +73,7 @@ export default function Partner() {
   const task = async (name: string, f: () => Promise<string | void>) => {
     setBusy(name); setProblem(undefined);
     try { const m = await f(); if (m) setNote(m); await refreshShares(); }
-    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : e instanceof Error ? e.message : t("That didn't work.")); }
+    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : errText(e)); }
     finally { setBusy(""); }
   };
   const look = () => task("look", async () => { setFound(await lookupPerson(email)); });

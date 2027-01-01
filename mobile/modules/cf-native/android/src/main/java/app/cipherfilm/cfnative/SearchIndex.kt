@@ -61,8 +61,6 @@ internal object SearchIndex {
     return e - neutral
   }
 
-  @Synchronized fun count() = mapOf("items" to ids.size, "faces" to faces.size)
-
   /** clip: float16 vector; per face its box (0..1), score and float16 vector (all vectors in one array). Replaces what
    *  the item had. */
   @Synchronized fun put(item: String, clip: ByteArray?, boxes: List<List<Double>>, scores: List<Double>, embs: ByteArray) {
@@ -102,8 +100,6 @@ internal object SearchIndex {
     }
     ids.removeAt(last)
   }
-
-  @Synchronized fun has(item: String) = rows.containsKey(item)
 
   /** Which of these items have an image vector (duplicates and similar photos compare only those). */
   @Synchronized fun hasAll(items: List<String>): List<Boolean> = items.map { rows.containsKey(it) }

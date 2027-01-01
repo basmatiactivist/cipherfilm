@@ -3,7 +3,7 @@
 // the entry is sealed to the account's public key (version 3, X-Wing, once that key is pinned: docs/CRYPTO.md section 3). No master key is needed, and none of the index can be read here.
 // Photos that exist only on the server are indexed while the app is open (engine.ts).
 import { AppState } from "react-native";
-import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
+import { getSodium, b64, type Sodium } from "@crypto/sodium";
 import { backgroundSealTo, sealIndexEntryTo, type SealTo } from "../crypto/sealed3";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError, remote, type Remote } from "../api";

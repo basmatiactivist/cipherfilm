@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COUNTS, EVERY, MAX_TEXT, type Every } from "@memories/custom";
 import { useLibrary, refreshLibrary } from "../../libraryStore";
 import { editorGate, everyLabel, matchesFor, removeReview, saveReview, useReviews } from "../../reviews";
-import { wordsBlocked } from "../../search/engine";
+import { wordsBlocked } from "../../search/lookup";
 import { isPlayBuild } from "../../store";
 import { Dialog, Field, Problem, SwitchItem, useAppTheme } from "../../ui";
 import { busyIcon } from "../../Loader";

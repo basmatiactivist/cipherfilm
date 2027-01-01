@@ -63,25 +63,12 @@ CREATE INDEX IF NOT EXISTS reports_reporter ON reports(reporter_id, state);
 CREATE INDEX IF NOT EXISTS reports_at ON reports(state, at);
 `
 
-// migrateSafety adds the blocks and reports tables, and the two columns of the sharing rules 2.16.0 asked for; every
-// step can run again.
-// Run from migrateSharing.
+// migrateSafety adds the blocks and reports tables; it can run again. Run from migrateSharing.
+//
+// The sharing rules 2.16.0 asked people to accept are gone, and so are the columns it added for them
+// (users.sharing_rules, sharing_rules_at): a database that has them keeps them, unread.
 func migrateSafety(db *sql.DB) error {
-	ucols, err := tableCols(db, "users")
-	if err != nil {
-		return err
-	}
-	// users.sharing_rules and sharing_rules_at: the version of the sharing rules the account accepted in 2.16.0, and
-	// when. There are no sharing rules to accept any more (removed after 2.16.0); the columns stay so older databases migrate and a
-	// restore can carry them (carrySafety), but nothing reads them.
-	for _, col := range []string{"sharing_rules", "sharing_rules_at"} {
-		if !ucols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
-	}
-	_, err = db.Exec(safetySchema)
+	_, err := db.Exec(safetySchema)
 	return err
 }
 
@@ -402,21 +389,17 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 }
 
 // carrySafety takes over from the replaced database, at a restore (backup.go carryAccounts), the people each account
-// blocked, the reports and what the administrators did with them, and the unused sharing rules columns: a restore must not
-// lift a block made since or lose a report. Only from a replaced database that had them.
+// blocked, and the reports and what the administrators did with them: a restore must not lift a block made since or
+// lose a report. Only from a replaced database that had them.
 func carrySafety(tx *sql.Tx) error {
 	var tables, cols int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('blocks','reports')`).Scan(&tables); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('sharing_rules','sharing_rules_at')`).Scan(&cols); err != nil {
-		return err
-	}
-	if tables != 2 || cols != 2 {
+	if tables != 2 {
 		return nil
 	}
 	for _, q := range []string{
-		`UPDATE main.users SET sharing_rules=p.sharing_rules, sharing_rules_at=p.sharing_rules_at FROM prev.users p WHERE p.id=users.id`,
 		`DELETE FROM main.blocks`,
 		`INSERT OR IGNORE INTO main.blocks(user_id,blocked_id,at) SELECT user_id,blocked_id,at FROM prev.blocks
 			WHERE user_id IN (SELECT id FROM main.users) AND blocked_id IN (SELECT id FROM main.users)`,

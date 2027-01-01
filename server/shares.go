@@ -223,7 +223,7 @@ func migrateSharing(db *sql.DB) error {
 	if err := migratePartnerKind(db); err != nil { // shares.kind takes 'partner' (§19)
 		return err
 	}
-	if err := migrateSafety(db); err != nil { // blocks, reports, the unused sharing rules columns (safety.go)
+	if err := migrateSafety(db); err != nil { // blocks and reports (safety.go)
 		return err
 	}
 	if err := migrateComments(db); err != nil { // comments and hearts in shared albums (comments.go)
@@ -926,7 +926,7 @@ func (a *App) stopSharing(w http.ResponseWriter, r *http.Request, u *user, s *se
 
 // ---- members ----
 
-type inviteReq2 struct {
+type shareInviteReq struct {
 	UserID    string `json:"user_id"`
 	Grant     string `json:"grant"`
 	Roster    string `json:"roster"`
@@ -941,7 +941,7 @@ func validGrant(g string) bool {
 // inviteMember invites an account to the album's share: its grant and the new roster with it. The invitee gets a
 // notice and sees only the invitation until they accept (§3.2).
 func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	var req inviteReq2
+	var req shareInviteReq
 	if !readJSONMax(w, r, &req, 256<<10) {
 		return
 	}

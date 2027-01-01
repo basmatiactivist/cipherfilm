@@ -44,7 +44,6 @@ export const dePartner: Record<string, string> = {
   "{n} item shared": "{n} Element geteilt",
   "{n} items shared": "{n} Elemente geteilt",
   "Saving to your library": "Wird in Ihre Bibliothek gespeichert",
-  "To my library": "In meine Bibliothek",
   "Options": "Optionen",
   "Save all to my library": "Alle in meine Bibliothek",
   "Stop seeing {email}'s library": "Bibliothek von {email} nicht mehr sehen",

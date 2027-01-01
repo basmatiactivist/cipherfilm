@@ -33,8 +33,6 @@ export const deFeedback: Record<string, string> = {
   "Next": "Weiter",
   "Get started": "Los geht's",
   "Encrypted on this phone": "Auf diesem Handy verschlüsselt",
-  "Photos and videos are encrypted here before they leave the phone. The server only stores encrypted data; only your devices can open it. Make a recovery key in Cipherfilm in the browser: without it, nobody can bring your photos back if you forget your password.":
-    "Fotos und Videos werden hier verschlüsselt, bevor sie das Handy verlassen. Der Server speichert nur verschlüsselte Daten; öffnen können sie nur Ihre Geräte. Erstellen Sie in Cipherfilm im Browser einen Wiederherstellungsschlüssel: Ohne ihn kann niemand Ihre Fotos zurückholen, wenn Sie Ihr Passwort vergessen.",
   "Back up and upload": "Sichern und hochladen",
   "Turn on Backup in Account, and new photos from the folders you choose are backed up on their own. Or tap Upload, or share photos to Cipherfilm from any app. Once they are safe, Free up space removes them from this phone if you like.":
     "Schalten Sie im Konto das Backup ein, dann werden neue Fotos aus den gewählten Ordnern von selbst gesichert. Oder tippen Sie auf Hochladen, oder teilen Sie Fotos aus einer beliebigen App mit Cipherfilm. Sind sie sicher, entfernt Speicher freigeben sie auf Wunsch von diesem Handy.",
@@ -45,7 +43,6 @@ export const deFeedback: Record<string, string> = {
     "Cipherfilm sperrt sich, wenn Sie die App eine Weile verlassen; entsperrt wird mit Passwort oder Fingerabdruck. Zweimal kräftig schütteln sperrt und schließt sie sofort. All das lässt sich im Konto ändern.",
   // search tips
   "How search works": "So funktioniert die Suche",
-  "Search tips": "Tipps zur Suche",
   "Explains what you can search for": "Erklärt, wonach Sie suchen können",
   "No tagging needed: search looks at the photos themselves, on this phone. The server never sees what they show.":
     "Verschlagworten ist nicht nötig: Die Suche schaut sich die Fotos selbst an, auf diesem Handy. Der Server sieht nie, was sie zeigen.",

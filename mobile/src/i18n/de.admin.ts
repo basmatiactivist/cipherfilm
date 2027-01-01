@@ -15,7 +15,6 @@ export const deAdmin: Record<string, string> = {
   "(you)": "(Sie)",
   "Server": "Server",
   "Activity": "Aktivität",
-  "Disk, backup, version, and the default storage limit ({limit})": "Speicherplatz, Sicherung, Version und das Standard-Speicherlimit ({limit})",
   "Invites, role and limit changes, and removals": "Einladungen, Rollen- und Limitänderungen und Löschungen",
   "Invite link": "Einladungslink",
   "Invite link for {email}, valid until {date}. It's shown only once: share it now.": "Einladungslink für {email}, gültig bis {date}. Er wird nur einmal angezeigt: Teilen Sie ihn jetzt.",
@@ -63,13 +62,10 @@ export const deAdmin: Record<string, string> = {
   "Their password alone signs in until they turn it on again. Do this only when you're sure it's them asking. Their devices tell them.":
     "Bis die Person sie wieder einschaltet, reicht ihr Passwort zur Anmeldung. Tun Sie das nur, wenn Sie sicher sind, dass sie selbst fragt. Ihre Geräte informieren sie.",
   // server
-  "Disk: {used} of {total} used": "Speicherplatz: {used} von {total} belegt",
   "Default storage limit": "Standard-Speicherlimit",
   "New people get {limit} unless the invite says otherwise. People who already joined keep their limit.":
     "Neue Personen erhalten {limit}, wenn die Einladung nichts anderes sagt. Wer schon dabei ist, behält sein Limit.",
   "Default limit in GB (0 = no limit)": "Standardlimit in GB (0 = kein Limit)",
-  "Disk free": "Freier Speicherplatz",
-  "{free} of {total}": "{free} von {total}",
   "Cipherfilm data": "Cipherfilm-Daten",
   "Signed-in devices": "Angemeldete Geräte",
   "Version": "Version",
@@ -148,7 +144,6 @@ export const deAdmin: Record<string, string> = {
   "{who} signed out every device of {target}": "{who}: alle Geräte von {target} abgemeldet",
   // storage and backup (storage.ts, StorageView.tsx, app/admin/storage.tsx; also in Account)
   "Storage and backup": "Speicher und Sicherung",
-  "What each account takes, and when each phone last uploaded": "Was jedes Konto belegt und wann jedes Handy zuletzt hochgeladen hat",
   "Details under Storage and backup.": "Details unter Speicher und Sicherung.",
   "storage|Other": "Sonstiges",
   "Thumbnails and previews": "Miniaturen und Vorschauen",

@@ -77,8 +77,6 @@ export const deSearch: Record<string, string> = {
   "Videos": "Videos",
   "Screenshots": "Screenshots",
   "Try": "Ideen",
-  "Search in English for what's in a photo, or by names, dates (\"july 2023\"), file names and cameras.":
-    "Suchbegriffe für Bildinhalte vorerst auf Englisch, z. B. „beach“ oder „dog“. Namen, Daten („Juli 2023“), Dateinamen und Kameras funktionieren auch.",
   "Find \"beach\", \"birthday cake\" or the people in your photos. It runs on this phone; the server never sees what your photos show.":
     "Finden Sie „beach“, „birthday cake“ oder die Personen auf Ihren Fotos (Suchbegriffe vorerst auf Englisch). Läuft auf diesem Handy; der Server sieht nie, was Ihre Fotos zeigen.",
   "Set up search": "Suche einrichten",

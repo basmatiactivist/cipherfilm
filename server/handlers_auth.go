@@ -71,34 +71,57 @@ type userView struct {
 	NSFW bool `json:"nsfw"`
 }
 
+// sessionOut is what a signed-in client needs to unlock its keys (sessionBundle). Its fields are in the order of
+// their JSON names, as the map it replaces wrote them; the keys marked omitempty are absent unless set.
+type sessionOut struct {
+	CredID      *string         `json:"cred_id,omitempty"` // passwordless sign-in: the passkey used (signinpasskeys.go)
+	CSRF        string          `json:"csrf"`
+	IdentitySig string          `json:"identity_sig"`
+	IdleDays    int             `json:"idle_days"` // devices unused this many days are signed out
+	Indexer     string          `json:"indexer"`   // the device that computes the search index ("" = none yet)
+	KDF         json.RawMessage `json:"kdf"`
+	KDFUpgrade  bool            `json:"kdf_upgrade,omitempty"` // the password hash is to be strengthened (openRaise)
+	KEMPubkey   string          `json:"kem_pubkey"`            // X-Wing public key for sealed blobs version 3, "" until a client set it
+	Map         *mapConfig      `json:"map,omitempty"`         // the base map's styles; absent when the operator turned the map off
+	// a signed-in Android app of the account is older than 2.15.0 or doesn't say its version: the clients then
+	// don't seal leftover item keys again with version 3, which such an app can't open (appversion.go)
+	OldAndroidApps bool   `json:"old_android_apps"`
+	PRFSaltV       *int   `json:"prf_salt_v,omitempty"` // passwordless sign-in: the passkey's PRF salt version
+	Pubkey         string `json:"pubkey"`
+	ServerVersion  string `json:"server_version"` // shown in the apps' settings
+	SessionID      string `json:"session_id"`     // this device in the device list
+	// sharing (docs/SHARING.md): whether sharing is on for the account, its published signing key and identity
+	// statement ("" until a client set them); their presence says the server can share
+	Sharing          bool     `json:"sharing"`
+	SigPubkey        string   `json:"sig_pubkey"`
+	TwoFactor        bool     `json:"two_factor"`
+	User             userView `json:"user"`
+	WrappedMasterPRF *string  `json:"wrapped_master_prf,omitempty"` // passwordless sign-in: the master key under the PRF
+	WrappedMasterPW  string   `json:"wrapped_master_pw"`
+	WrappedPrivkey   string   `json:"wrapped_privkey"`
+}
+
 // sessionBundle is what a signed-in client needs to unlock its keys.
-func (a *App) sessionBundle(u *user, s *session) map[string]any {
-	b := map[string]any{
-		"user":              userView{u.ID, u.Email, u.Role, u.NSFW},
-		"csrf":              s.CSRF,
-		"session_id":        s.Pub,            // this device in the device list
-		"indexer":           a.liveIndexer(u), // the device that computes the search index ("" = none yet)
-		"kdf":               json.RawMessage(u.KDF),
-		"wrapped_master_pw": u.WrappedMasterPW,
-		"wrapped_privkey":   u.WrappedPrivkey,
-		"pubkey":            u.Pubkey,
-		"kem_pubkey":        u.KEMPubkey, // X-Wing public key for sealed blobs version 3, "" until a client set it
-		"server_version":    version,     // shown in the apps' settings
-		"two_factor":        u.twoFactor(),
-		"idle_days":         idleDays(u.IdleDays), // devices unused this many days are signed out
-		// a signed-in Android app of the account is older than 2.15.0 or doesn't say its version: the clients then
-		// don't seal leftover item keys again with version 3, which such an app can't open (appversion.go)
-		"old_android_apps": a.oldAndroidApps(u.ID),
-		// sharing (docs/SHARING.md): the account's published signing key and identity statement ("" until a client set
-		// them), and whether sharing is on for it; their presence says the server can share
-		"sig_pubkey":   u.SigPubkey,
-		"identity_sig": u.IdentitySig,
-		"sharing":      a.sharingFor(u.ID),
+func (a *App) sessionBundle(u *user, s *session) *sessionOut {
+	return &sessionOut{
+		User:            userView{u.ID, u.Email, u.Role, u.NSFW},
+		CSRF:            s.CSRF,
+		SessionID:       s.Pub,
+		Indexer:         a.liveIndexer(u),
+		KDF:             json.RawMessage(u.KDF),
+		WrappedMasterPW: u.WrappedMasterPW,
+		WrappedPrivkey:  u.WrappedPrivkey,
+		Pubkey:          u.Pubkey,
+		KEMPubkey:       u.KEMPubkey,
+		ServerVersion:   version,
+		TwoFactor:       u.twoFactor(),
+		IdleDays:        idleDays(u.IdleDays),
+		OldAndroidApps:  a.oldAndroidApps(u.ID),
+		SigPubkey:       u.SigPubkey,
+		IdentitySig:     u.IdentitySig,
+		Sharing:         a.sharingFor(u.ID),
+		Map:             a.mapConf,
 	}
-	if a.mapConf != nil {
-		b["map"] = a.mapConf // the base map's styles; absent when the operator turned the map off
-	}
-	return b
 }
 
 // ---- setup ----

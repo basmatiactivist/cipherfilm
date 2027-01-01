@@ -122,9 +122,9 @@ func raiseFor(u *user, newKDF *kdfParams, newAuth string) *kdfRaise {
 }
 
 // openRaise leaves the raise a sign-in brought open for the session it started, and says so in the sign-in's answer.
-func (a *App) openRaise(bundle map[string]any, up *kdfRaise, s *session) map[string]any {
+func (a *App) openRaise(bundle *sessionOut, up *kdfRaise, s *session) *sessionOut {
 	if up != nil && a.raises.put(s.IDHash, up, a.now()) {
-		bundle["kdf_upgrade"] = true
+		bundle.KDFUpgrade = true
 	}
 	return bundle
 }

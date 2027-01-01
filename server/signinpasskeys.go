@@ -682,9 +682,9 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.noticeSignIn(u, ss, r)
 	out := a.sessionBundle(u, ss)
-	out["wrapped_master_prf"] = keys[i].wrapped
-	out["prf_salt_v"] = keys[i].saltV
-	out["cred_id"] = keys[i].CredID
+	out.WrappedMasterPRF = &keys[i].wrapped
+	out.PRFSaltV = &keys[i].saltV
+	out.CredID = &keys[i].CredID
 	writeJSON(w, 200, out)
 }
 

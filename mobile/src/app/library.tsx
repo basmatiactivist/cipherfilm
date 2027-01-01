@@ -14,6 +14,7 @@ import { redate } from "../redate";
 import { Gallery } from "../Gallery";
 import { MemoryRow } from "../MemoryRow";
 import { FreeSpaceCard } from "../FreeSpaceCard";
+import { UploadLine } from "../UploadLine";
 import { useMemories, useMemoriesOn } from "../memories";
 import { useReviewCards } from "../ReviewsRow";
 import { useTrips } from "../trips";
@@ -27,7 +28,7 @@ import { text } from "../tokens";
 import { t } from "../i18n";
 import { introSeen } from "../intro";
 
-/** Android's photo picker, then the same upload screen as sharing. */
+/** Android's photo picker, then the same upload screen as sharing (joining an upload that already runs). */
 async function pick() {
   await askMediaLocation(); // the picker's copies keep where they were taken only with it; the upload works without
   const uris = await away(() => N.pickMedia());
@@ -96,6 +97,8 @@ export default function Library() {
           </View>
         }
         top={<>
+          {/* uploads from Upload or a share, running in the background (uploadJobs.ts) */}
+          <UploadLine />
           <FreeSpaceCard />
           {/* one row of memory cards (On this day, reviews, trips, year recaps), hidden when there is none */}
           {memOn ? <MemoryRow memories={memories} reviews={reviews} trips={trips} items={items} /> : null}

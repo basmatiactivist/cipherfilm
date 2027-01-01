@@ -1130,7 +1130,7 @@ func (a *App) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	}
 	uid, err := insertUser(r.Context(), tx, email, "user", inviteQuota(invQuota, defQuota), req, a.now())
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if isUniqueViolation(err) {
 			fail(w, 409, "an account with this e-mail already exists")
 			return
 		}

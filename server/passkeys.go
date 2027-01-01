@@ -688,7 +688,7 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 	now := a.now().Unix()
 	if _, err := tx.Exec(`INSERT INTO passkeys(id,user_id,cred_id,rp_id,cred,name,created_at,last_used_at) VALUES (?,?,?,?,?,?,?,0)`,
 		id, u.ID, credID, ch.rpID, sealed, name, now); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if isUniqueViolation(err) {
 			fail(w, http.StatusConflict, "this passkey is already added")
 			return
 		}

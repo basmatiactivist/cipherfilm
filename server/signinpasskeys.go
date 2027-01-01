@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
-	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -372,7 +371,7 @@ func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	now := a.now().Unix()
 	if _, err := tx.Exec(`INSERT INTO signin_passkeys(id,user_id,cred_id,rp_id,cred,name,salt_v,wrapped,created_at,last_used_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		id, u.ID, credID, ch.rpID, sealed, ch.name, prfSaltV, req.Wrapped, now, now); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if isUniqueViolation(err) {
 			fail(w, http.StatusConflict, "this passkey is already added")
 			return
 		}
@@ -424,7 +423,7 @@ func (a *App) addSecondStepTx(w http.ResponseWriter, tx *sql.Tx, u *user, credID
 	id := randID()
 	if _, err := tx.Exec(`INSERT INTO passkeys(id,user_id,cred_id,rp_id,cred,name,created_at,last_used_at) VALUES (?,?,?,?,?,?,?,0)`,
 		id, u.ID, credID, rpID, sealed, name, now); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if isUniqueViolation(err) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "this passkey is already a second step", "code": "passkey_already_step"})
 			return nil
 		}

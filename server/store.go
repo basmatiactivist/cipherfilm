@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const schema = `
@@ -532,6 +533,16 @@ func migrateNotices(db *sql.DB) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// isUniqueViolation: err is SQLite refusing a row whose unique key (a UNIQUE column or the primary key) another row
+// has already, for an answer such as "already exists" instead of a server error.
+func isUniqueViolation(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	return se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || se.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
 }
 
 // dbtx is what *sql.DB and *sql.Tx have in common, for code that runs in a transaction or outside one.

@@ -14,6 +14,9 @@ version into the GitHub release notes, so a release cannot be published without 
   range a click would add is marked before the click. In select mode a magnifier opens a photo and keeps the selection,
   and deselecting the last photo ends select mode.
 - Android: while selecting, each day's heading has a check that selects or deselects the whole day.
+- Android: Photos and Favorites can show only photos or only videos. All, Photos and Videos sit under the title, one
+  tap switches, and each screen keeps its choice until you sign out or close the app. Selecting, also a whole day,
+  takes only what is shown.
 - Android: uploads from Upload in Photos or shared from another app keep going while you use the rest of the app. In
   the background closes the upload screen without stopping; a line on Photos shows how far they are and opens it
   again, with Stop. An upload started meanwhile joins the one running. When they are done, the app asks whether to

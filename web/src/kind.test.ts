@@ -16,3 +16,15 @@ describe("the kind of an item", () => {
       expect(kindOfMeta({ mime: type, name })).toBe(kindOf({ type, name }));
   });
 });
+
+// The phone uses the same rule (mobile/src/kind.ts, the same table in mobile/src/kind.test.ts): an item gets one kind
+describe("the kind on the web and on the phone", () => {
+  it("doesn't guess other types from the name alone", () => {
+    const table: [string, string, string][] = [
+      ["", "a.mp4", "video"], ["", "a.MOV", "video"], ["", "a.m4v", "video"], ["", "a.heic", "image"], ["", "a.HEIF", "image"],
+      ["", "a.3gp", "other"], ["", "a.webm", "other"], ["", "a.png", "other"], ["", "a.jpg", "other"], ["", "a.dng", "other"],
+      ["video/3gpp", "a.3gp", "video"], ["image/png", "a.png", "image"], ["image/x-adobe-dng", "a.dng", "image"], ["application/octet-stream", "a.gif", "other"],
+    ];
+    for (const [type, name, kind] of table) expect(kindOf({ type, name }), `${type} ${name}`).toBe(kind);
+  });
+});

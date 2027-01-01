@@ -32,6 +32,16 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web: on a phone the viewer's actions stay on one row; the trash button no longer wraps to a line of its own.
 - Android: Account › Sharing no longer says Loading… for ever when sharing is stopped or the list can't be loaded;
   it says why, with Try again. Your links loads again each time the screen shows, so a new link is there.
+- Web and Android: a file without a file type gets the same kind (photo, video or other) in the browser and on the phone.
+
+### Security
+
+- Android: photos in shared albums and in your library are checked as strictly as in the browser. A photo whose size or
+  number of parts on the server doesn't match its encrypted details shows as not verified instead of opening; whether it
+  is a photo or a video always comes from the encrypted details, and a date that can't be shown no longer breaks the grid.
+- Web and Android: a photo or video uploaded without a file type could be shared with its original file, and so
+  with its place, while "Include places" was off. Such files now go without their original (a video asks first).
+- Web: a few more checks against a misbehaving server (names in notices, comment paging, album addresses, search).
 
 ## [2.18.0] - 2026-12-27
 

@@ -151,8 +151,9 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
       };
     });
     const role = view.role === "owner" ? "owner" : roleName(view.role);
-    // a member's own role is the signed one (the server's word only narrows it)
-    const canAdd = raw.can_add && (role === "owner" || role === "add") && raw.state !== "invited";
+    // a member's own role is the signed one (the server's word only narrows it); not before joining, and never to a
+    // shared library, which the owner's devices fill (partnerSync.ts): the same rule as the web app's
+    const canAdd = !!raw.can_add && (role === "owner" || role === "add") && raw.state !== "invited" && raw.kind !== "partner";
     // everything checked out: the people seen for the first time are pinned now, the owner and the signed members
     // whose key is the one the owner signed (never someone only the server lists, nor a key the roster doesn't name)
     const pins: Identity[] = [];

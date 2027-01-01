@@ -22,7 +22,7 @@ import { newPartnerSettings, type PartnerSettings } from "@crypto/partner";
 import { metaDigest } from "@crypto/metaVersion";
 import { linkMotion } from "@motion/link";
 import { ApiError } from "./api";
-import { candidateOf, judgeRow, partnerPass, type PartnerLibItem, type PartnerShare } from "./partnerSync";
+import { candidateOf, judgeRow, partnerPass, partnerRow, type PartnerLibItem, type PartnerShare } from "./partnerSync";
 import type { Item, ItemMeta } from "./library";
 
 let s: Sodium;
@@ -244,5 +244,17 @@ describe("a catch-up pass", () => {
     expect(candidateOf(x).capture).toBe(1000);
     expect(candidateOf(lib(2)).capture).toBe(10 * DAY);
     expect(candidateOf({ ...lib(3), locked: true }).locked).toBe(true);
+  });
+});
+
+describe("a shared library's rows for files without a file type, places off", () => {
+  it("a photo or video shown as other still goes without its original; one read for a place and a PDF with it", () => {
+    const sh = { id: "a".repeat(32), epoch: 1, key: newShareKey(s) } as unknown as PartnerShare;
+    const it = (mime: string, name: string, extra: object = {}) =>
+      ({ id: "b".repeat(32), kind: "other", size: 1, segment_count: 1, created_at: 1, has_thumb: false, has_preview: false, itemKey: new Uint8Array(32).fill(2),
+        meta: { name, mime, size: 1, lastModified: 0, capture_ts: 1, ...extra } } as unknown as Item);
+    const orig = (x: Item, places = false) => partnerRow(s, sh, x, places).orig;
+    expect([orig(it("application/octet-stream", "IMG_1.jpg")), orig(it("", "a.png")), orig(it("", "a.dng")), orig(it("", "clip.webm"))]).toEqual([0, 0, 0, 0]);
+    expect([orig(it("", "a.jpg", { gps_read: true })), orig(it("application/pdf", "a.pdf")), orig(it("", "a.jpg"), true)]).toEqual([1, 1, 1]);
   });
 });

@@ -85,3 +85,14 @@ describe("albums on the web", () => {
     await expect(loadAlbums()).rejects.toThrow("Unlock");
   });
 });
+
+describe("album ids in request paths", () => {
+  it("only the server's own form goes into a path", async () => {
+    const { deleteAlbum, removeFromAlbum, renameAlbum } = await import("./albums");
+    st.asked = [];
+    await expect(deleteAlbum("../items/x")).rejects.toThrow();
+    await expect(removeFromAlbum("a".repeat(32), "../../x")).rejects.toThrow();
+    await expect(renameAlbum("A".repeat(32), "n")).rejects.toThrow();
+    expect(st.asked).toEqual([]);
+  });
+});

@@ -104,8 +104,9 @@ describe("uploadJobs", () => {
     leave(); // In the background
     await finish("a");
     expect(uploadJobs()).toMatchObject({ finished: true, seen: false }); // the dialog shows it
-    viewUploads()(); // or the upload screen, opened again
+    const again = viewUploads(); // or the upload screen, opened again
     expect(uploadJobs()?.seen).toBe(true);
+    again();
   });
 
   it("the finish counts as seen when the upload screen is open at that moment", async () => {
@@ -114,6 +115,36 @@ describe("uploadJobs", () => {
     await finish("a");
     expect(uploadJobs()?.seen).toBe(true);
     leave();
+  });
+
+  it("left with Back after the finish: the dialog still asks while there is something to decide", async () => {
+    let leave = viewUploads();
+    await startUpload([file("a")]);
+    await finish("a");
+    expect(uploadJobs()?.seen).toBe(true);
+    leave();
+    expect(uploadJobs()?.seen).toBe(false); // Remove from phone still offered
+    leave = viewUploads();
+    await removeFromPhone();
+    leave();
+    expect(uploadJobs()?.seen).toBe(true); // nothing left to decide
+  });
+
+  it("left with Back with nothing to decide: stays seen", async () => {
+    const leave = viewUploads();
+    await startUpload([file("a", false)]);
+    await finish("a");
+    leave();
+    expect(uploadJobs()?.seen).toBe(true);
+  });
+
+  it("Done forgets the finish: leaving then brings nothing back", async () => {
+    const leave = viewUploads();
+    await startUpload([file("a")]);
+    await finish("a");
+    dismissUploads();
+    leave();
+    expect(uploadJobs()).toBeNull();
   });
 
   it("removes from the phone only the deletable files that went up, and only when asked", async () => {

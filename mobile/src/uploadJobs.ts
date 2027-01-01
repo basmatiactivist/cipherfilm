@@ -270,7 +270,11 @@ export function dismissUploads() {
 export function viewUploads(): () => void {
   viewers++;
   if (!run && files.length && !seen) { seen = true; emit(); }
-  return () => { viewers--; };
+  return () => {
+    viewers--;
+    // left with Back (not Done) while there is still something to decide: the dialog asks on the screen underneath
+    if (!viewers && !run && seen && snap && (removable(snap).length || snap.files.some((f) => f.state === "error"))) { seen = false; emit(); }
+  };
 }
 
 /** The files Remove from phone would take: safely on the server, and the phone lets the app delete them. */

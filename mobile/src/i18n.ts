@@ -49,8 +49,8 @@ export function refreshLang(now: () => string | null | undefined = nativeLocale)
 function nativeLocale(): string | null | undefined {
   try {
     // read when needed, not at import: the unit tests (plain Node) load this file
-    const N = require("../modules/cf-native/src/CfNativeModule").default as { appLocale?: () => string | null };
-    return N.appLocale?.();
+    const N = require("../modules/cf-native/src/CfNativeModule").default as { appLocale: () => string | null };
+    return N.appLocale();
   } catch {
     return undefined;
   }

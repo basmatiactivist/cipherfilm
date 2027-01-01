@@ -78,7 +78,6 @@ let textProgress: TextProgress = { phase: "off", done: 0, total: 0 };
 const textSubs = new Set<() => void>();
 const setText = (p: Partial<TextProgress>) => { textProgress = { ...textProgress, ...p }; textSubs.forEach((f) => f()); };
 export const useTextProgress = () => useSyncExternalStore((f) => { textSubs.add(f); return () => textSubs.delete(f); }, () => textProgress);
-export const textProgressNow = () => textProgress;
 let wipes = 0; // counts locks: a copy still loading when the library locks is dropped
 let pair: KeyPair | null = null;
 /** the account's X-Wing pair (docs/CRYPTO.md section 3), computed from the master key: entries made here are sealed
@@ -102,7 +101,6 @@ let indexes = true;
 export const thisPhoneIndexes = () => indexes;
 // the model: one for everyone (docs/SEARCH.md "One model"); entries an older app made with MobileCLIP are made again
 const clip: Clip = CLIP;
-export const activeClip = () => clip;
 const good = (tag: string | undefined, faces: boolean) => tag === modelTag(clip, true) || (!faces && tag === modelTag(clip, false));
 /** What this phone still computes for an item: nothing on a phone that only searches. */
 const missing = (id: string, faces: boolean) => (indexes ? toCompute(tags.get(id), faces, clip) : []);
@@ -868,7 +866,7 @@ onWipe((how) => {
   filtered = true; // until the (next) account's choice is known again (accountFiltered)
   if (how !== "locked" || !downloading) release(); // a download goes on while locked (above)
   wipes++;
-  N.indexClear?.();
+  N.indexClear();
   forgetTags();
   if (pair) { pair.sk.fill(0); pair = null; }
   if (kem) { kem.sk.fill(0); kem = null; }

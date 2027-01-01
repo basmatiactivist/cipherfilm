@@ -9,7 +9,7 @@ import { Dialog, Problem, useAppTheme } from "../../ui";
 import { text } from "../../tokens";
 import { busyIcon, Loading } from "../../Loader";
 import { t, tn } from "../../i18n";
-import { refreshShareItems, refreshShares, shareById, takePendingAdd, hasPendingAdd, useShareItems, useShares } from "../../sharesStore";
+import { refreshShareItems, refreshShares, takePendingAdd, hasPendingAdd, useShareItems, useShares } from "../../sharesStore";
 import { accept, leave, renameShare, stopSharing, takeOut, type Share } from "../../shares";
 import { deleteAlbum, removeFromAlbum, renameAlbum } from "../../albums";
 import { refreshAlbums, useAlbums } from "../../albumsStore";

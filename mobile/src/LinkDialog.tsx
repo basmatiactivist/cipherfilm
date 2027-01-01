@@ -19,8 +19,8 @@ const EXPIRIES: { v: Expiry; label: () => string }[] = [
   { v: "1d", label: () => t("1 day") }, { v: "7d", label: () => t("7 days") }, { v: "30d", label: () => t("30 days") }, { v: "never", label: () => t("Never") },
 ];
 
-export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }: {
-  visible: boolean; onDismiss: () => void; onNote: (m: string) => void;
+export function LinkDialog({ visible, onDismiss, albumShare, selection }: {
+  visible: boolean; onDismiss: () => void;
   /** a link to this shared album */
   albumShare?: Share;
   /** or a selection link of these own photos */

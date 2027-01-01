@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react";
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
-  ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts,
+  ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, encryptContacts, markCompared, mergeContacts,
   noteKeyChanged, noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
   type ContactsDoc, type ContactsProblem, type ContactsSources, type Identity, type PinState, type PublicKeys, type Seen,
 } from "@crypto/contacts";
@@ -21,7 +21,7 @@ import { accountKeyPair } from "@crypto/item";
 import { versionStoreId } from "@crypto/metaVersion";
 import { normEmail } from "@crypto/account";
 import { api, ApiError } from "./api";
-import { onOwnSignOut, onWipe, session } from "./session";
+import { onOwnSignOut, onWipe } from "./session";
 import { currentUnlock, type Unlock } from "./unlock";
 import { ownSigning } from "./sigkey";
 import { t } from "./i18n";
@@ -258,11 +258,6 @@ function noticeChanged(s: Sodium, d: ContactsDoc, id: Identity) {
   change((cur) => noteKeyChanged(s, cur, id, Date.now() / 1000)).catch(() => { /* the next sight */ });
 }
 
-export async function lookPerson(k: PublicKeys): Promise<Person> {
-  const s = await getSodium();
-  return personOf(s, await loadContacts(), k);
-}
-
 /** Pins a key seen for the first time (TOFU), or a changed one after comparing (compared = true). */
 export async function pinPerson(id: Identity, compared = false): Promise<void> {
   const s = await getSodium();
@@ -347,9 +342,6 @@ export function pinnedPeople(s: Sodium, d: ContactsDoc): Person[] {
   }
   return out.sort((a, b) => a.identity!.email.localeCompare(b.identity!.email));
 }
-
-/** The emptied document for a new account (used by the tests). */
-export const freshContacts = emptyContacts;
 
 // the phone's copy goes at the person's own sign-out; the marker (cf-contacts-seen) stays: sealed under a key only
 // the account's master key gives, it says nothing to anyone else, and it keeps a server from treating the next

@@ -410,7 +410,7 @@ describe("a new epoch (section 3.8) and links (section 4.2)", () => {
   });
 
   it("the owner copy is the web's bytes: f || K_L read by the shared opener, and the web's copy read here", () => {
-    const master = s.randombytes_buf(32), f = s.randombytes_buf(32), kl = linkKeyFrom(s, f), nonce = s.randombytes_buf(24);
+    const master = s.randombytes_buf(32), f = s.randombytes_buf(32), kl = linkKeyFrom(s, f);
     // made here with K_L (a password link's form; kl stands in for its key): the shared opener reads it
     const mine = wrapOwnerCopy(s, f, kl, master, hexId(1));
     const web = openLinkOwnerKeys(s, mine, master, hexId(1), true);

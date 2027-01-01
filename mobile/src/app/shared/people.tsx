@@ -11,7 +11,7 @@ import { t, tn } from "../../i18n";
 import { refreshShares, shareItemsNow, useShares } from "../../sharesStore";
 import { useAlbums, refreshAlbums } from "../../albumsStore";
 import { useLibrary } from "../../libraryStore";
-import { createShare, freshShare, invite, leave, lookupPerson, removeMember, setRole, ShareNeedsCheck, stopSharing, type Found, type MemberView, type Share } from "../../shares";
+import { createShare, freshShare, invite, leave, lookupPerson, removeMember, setRole, ShareNeedsCheck, type Found, type MemberView, type Share } from "../../shares";
 import { addRows } from "../../shareAdd";
 import { rotate } from "../../sharesUpkeep";
 import { VerifyButton } from "../../VerifyButton";
@@ -187,7 +187,7 @@ export default function People() {
         <ShareAddDialog visible={starting} share={null} items={albumItems} onDismiss={() => { setStarting(false); setThen(null); }}
           run={async (rows, places, progress) => addRows(await made(), rows, places, progress)}
           onDone={() => { setStarting(false); const next = then; if (next) task(next === "link" ? "start" : "invite", () => afterShared(next)); else refreshShares().catch(() => {}); }} />
-        {sh ? <LinkDialog visible={linking} onDismiss={() => setLinking(false)} albumShare={sh} onNote={setNote} /> : null}
+        {sh ? <LinkDialog visible={linking} onDismiss={() => setLinking(false)} albumShare={sh} /> : null}
         <BlockDialog person={blocking} onDismiss={() => setBlocking(null)}
           onBlocked={() => { const who = blocking!; setBlocking(null); setNote(t("Blocked {email}", { email: who.email })); setAfterBlock(who); }} />
         <ReportDialog person={reporting} shareId={sh?.id} onDismiss={() => setReporting(null)}

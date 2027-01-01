@@ -232,12 +232,6 @@ export function usePeople(): { groups: Group[] | null; reload: () => void } {
   return { groups: list, reload: () => setTick((t) => t + 1) };
 }
 
-/** The people in one photo, by name where they have one. */
-export async function peopleIn(itemId: string): Promise<Group[]> {
-  const gs = await peopleGroups();
-  return gs.filter((g) => g.items.includes(itemId) && !g.person?.hidden);
-}
-
 // ---- face pictures, cropped from the decrypted thumbnail, in memory only ----
 
 const crops = new Map<string, string>();

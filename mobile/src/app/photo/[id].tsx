@@ -370,7 +370,7 @@ export default function Viewer() {
         </Dialog>
         {albumAdd.element}
         <ShareChoices visible={shareMenu} sharing={sharing} onDismiss={() => setShareMenu(false)} onPick={pickShare} />
-        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => setLinkFor(null)} onNote={(m) => setNote({ text: m })} />
+        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => setLinkFor(null)} />
         <Dialog visible={askDelete} onDismiss={() => setAskDelete(false)}>
           <Dialog.Title>{t("Delete this item forever?")}</Dialog.Title>
           <Dialog.Content><Text variant="bodyMedium">{t("It skips the trash and is deleted from the server now, for good.")}</Text></Dialog.Content>

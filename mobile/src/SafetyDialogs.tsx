@@ -1,9 +1,8 @@
 // The dialogs to block a person and to report one (or the album) to the administrators of this server. The calls are in safety.ts.
-import { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ScrollView } from "react-native";
 import { Button, RadioButton, Text } from "react-native-paper";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Dialog, Field, Problem, SwitchItem, Title, useAppTheme } from "./ui";
+import { Dialog, Field, Problem, SwitchItem, useAppTheme } from "./ui";
 import { busyIcon } from "./Loader";
 import { t } from "./i18n";
 import { block, cleanReportText, reasonLabel, report, REPORT_REASONS, REPORT_TEXT_MAX, type ReportReason } from "./safety";

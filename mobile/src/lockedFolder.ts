@@ -88,7 +88,7 @@ export function closeLockedFolder() {
   items = null;
   thumbs.clear();
   inflight.clear();
-  if (was) try { N.forgetVideos?.(); } catch { /* an older native module: they go at the next lock */ }
+  if (was) try { N.forgetVideos(); } catch { /* they go at the next lock */ }
   emit();
 }
 

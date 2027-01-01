@@ -654,8 +654,6 @@ export function backupSummary(done: number, gaveUp: number, problem?: string): {
   return { title: gaveUp || problem ? t("Backup incomplete") : t("Backup done"), text: parts.filter(Boolean).join(" ") };
 }
 
-export const backupRunning = () => running;
-
 /**
  * Photos and videos in the chosen folders from before the backup's place there ("only new ones" when the folder was
  * chosen) that the library doesn't have (by name and size): they are not backed up, and the Backup screen says so

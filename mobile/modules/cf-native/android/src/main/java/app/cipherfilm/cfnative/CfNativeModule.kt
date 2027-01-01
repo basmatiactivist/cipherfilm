@@ -43,9 +43,9 @@ import kotlinx.coroutines.withContext
 private class SodiumFailed(what: String) : CodedException("ERR_SODIUM", "$what failed", null)
 
 /**
- * Thin bindings to libsodium with the same names and arguments as libsodium.js, so the app runs
- * the web client's crypto code unchanged; plus the few phone things only Android does well: reading shared files in
- * ranges, thumbnails, EXIF, and moving photos to the phone's trash with the system's own confirmation.
+ * The app's one native bridge: bindings to libsodium with the same names and arguments as libsodium.js (so the app
+ * runs the web client's crypto code unchanged), and the Android side of backup and uploads, search (vision, OCR, the
+ * index), video, thumbnails, passkeys, notices and the phone's own files (shared files, EXIF, the picker, the trash).
  * No cryptography is implemented here; Sodium.kt maps libsodium's C functions.
  */
 class CfNativeModule : Module() {
@@ -217,8 +217,6 @@ class CfNativeModule : Module() {
       withContext(Lanes.index) { SearchIndex.put(item, clip, boxes, scores, embs) }
     }
     Function("indexRemove") { item: String -> SearchIndex.remove(item) }
-    Function("indexHas") { item: String -> SearchIndex.has(item) }
-    Function("indexCount") { SearchIndex.count() }
     Function("indexClear") { SearchIndex.clear() }
     AsyncFunction("indexSave") Coroutine { path: String, key: ByteArray, ad: ByteArray, extra: String -> withContext(Lanes.index) { SearchIndex.save(path, key, ad, extra) } }
     AsyncFunction("indexLoad") Coroutine { path: String, key: ByteArray, ad: ByteArray, faces: Boolean -> withContext(Lanes.index) { SearchIndex.load(path, key, ad, faces) } }

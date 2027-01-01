@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startSlideshow } from "./slideshowStart";
-import { BackHandler, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, useWindowDimensions, View } from "react-native";
+import { BackHandler, Pressable, RefreshControl, SectionList, StyleSheet, useWindowDimensions, View } from "react-native";
 import { type ReactNode } from "react";
 import { router, useFocusEffect } from "expo-router";
 import { Button, List, Portal, ProgressBar, Snackbar, Text } from "react-native-paper";
@@ -10,7 +10,7 @@ import { Problem, useAppTheme, Dialog } from "./ui";
 import { Tile } from "./Tile";
 import { Icon, type IconName } from "./icons";
 import { when, type Item } from "./library";
-import { libraryItems, refreshLibrary, setFavorite } from "./libraryStore";
+import { refreshLibrary, setFavorite } from "./libraryStore";
 import { api } from "./api";
 import { refreshAlbums } from "./albumsStore";
 import { prepareShare, saveItems } from "./outbox";
@@ -437,7 +437,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
         </Dialog>
         {albumAdd.element}
         <ShareChoices visible={shareMenu} sharing onDismiss={() => setShareMenu(false)} onPick={pickShare} />
-        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => { setLinkFor(null); setSelected(new Set()); }} onNote={(m) => setNote({ text: m })} />
+        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => { setLinkFor(null); setSelected(new Set()); }} />
         <Dialog visible={more} onDismiss={() => setMore(false)}>
           <Dialog.Title>{tn(selected.size, "{n} item", "{n} items")}</Dialog.Title>
           <Dialog.Content style={{ paddingHorizontal: 0 }}>

@@ -221,7 +221,6 @@ onWipe(() => {
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const useCommentsStore = () => useSyncExternalStore(subscribe, () => snap);
 export const commentsNow = (id: string) => entries.get(id) ?? null;
-export const blockedNow = () => blocked;
 
 /** The people this account blocked (GET /api/me/sharing), once per unlock and after every "comments" ping. A block
  *  list that changed loads every album's comments again from the start (the server leaves blocked people's rows out). */

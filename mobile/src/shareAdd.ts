@@ -58,7 +58,7 @@ export function planAdd(items: Item[], includePlaces: boolean, myItems: (it: Ite
   const plan: Plan = { rows: [], ask: [], withheld: 0, skipped: 0 };
   for (const it of items) {
     if (it.broken || it.stale || !it.meta || !it.itemKey || it.share || !myItems(it) || it.meta.locked || inShare.has(it.id)) { plan.skipped++; continue; }
-    const o = origFor(it.meta as { gps?: unknown; orig?: unknown }, includePlaces, it.kind);
+    const o = origFor(it.meta, includePlaces, it.kind);
     if (o === "ask") plan.ask.push(it);
     else { plan.rows.push({ item: it, orig: o }); if (o === 0) plan.withheld++; }
   }

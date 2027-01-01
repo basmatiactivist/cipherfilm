@@ -250,6 +250,16 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     expect(on.ask).toEqual([]);
   });
 
+  it("places off: a photo or video without a file type (shown as other) goes without its original too", () => {
+    const list = [item(1, "other", meta({ mime: "application/octet-stream", name: "IMG_1.jpg" })), item(2, "other", meta({ mime: "application/octet-stream", name: "a.png" })),
+      item(3, "other", meta({ mime: "", name: "a.dng" })), item(4, "other", meta({ mime: "", name: "clip.webm" })),
+      item(5, "other", meta({ mime: "", name: "b.jpg", gps_read: true })), item(6, "other", meta({ mime: "application/pdf", name: "doc.pdf" }))];
+    const p = planAdd(list, false, () => true);
+    expect(p.rows.map((r) => [r.item.id, r.orig])).toEqual([[hexId(1), 0], [hexId(2), 0], [hexId(3), 0], [hexId(5), 1], [hexId(6), 1]]);
+    expect(p.ask.map((i) => i.id)).toEqual([hexId(4)]);
+    expect(planAdd(list, true, () => true).rows.every((r) => r.orig === 1)).toBe(true);
+  });
+
   it("a place removed in the app still counts: the file keeps it", () => {
     expect(fileHasPlace(meta({ orig: { gps: { lat: 1, lon: 2 } } }) as unknown as Item["meta"])).toBe(true);
     expect(fileHasPlace(meta({ orig: { gps: null } }) as unknown as Item["meta"])).toBe(false);

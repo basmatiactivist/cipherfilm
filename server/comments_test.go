@@ -418,7 +418,7 @@ func TestCommentChecks(t *testing.T) {
 	code400("signed as someone else", m.commentSigned(owner.sg, m1.id, it, m.epoch, now, randBytes(minCommentCT)), "signature")
 	other := e.readyItem(owner.c)
 	m.add(owner, 1, other)
-	for k, v := range map[string]any{"item_id": other, "ts": now + 1, "ct": rb(minCommentCT), "id": randID()} {
+	for k, v := range map[string]any{"item_id": other, "ts": now - 60, "ct": rb(minCommentCT), "id": randID()} {
 		b := m.commentBody(owner, it)
 		b[k] = v
 		code400("changed "+k, b, "signature")

@@ -92,11 +92,6 @@ func decryptSegment(itemKey []byte, itemID string, i, count, total int64, blob [
 	return out, nil
 }
 
-// album names: seal(pad(name, 64), KDF(master, "ALBUMNAM", 0), "album/name", album id), web/src/crypto/item.ts
-func encryptAlbumName(name string, master []byte, albumID string) []byte {
-	return seal(pad([]byte(name), 64), kdfDerive(master, "ALBUMNAM", 0), "album/name", albumID)
-}
-
 func decryptAlbumName(blob, master []byte, albumID string) (string, error) {
 	padded, err := open(blob, kdfDerive(master, "ALBUMNAM", 0), "album/name", albumID)
 	if err != nil {

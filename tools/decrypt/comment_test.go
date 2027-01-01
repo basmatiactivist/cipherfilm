@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 )
@@ -113,4 +114,11 @@ func b64d(t *testing.T, s string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func commentKey(shareKey []byte, epoch uint32) ([]byte, error) {
+	if len(shareKey) != shareKeyLen || epoch == 0 || epoch > 0x7fffffff {
+		return nil, errors.New("bad share key or epoch")
+	}
+	return kdfDerive(shareKey, "SHARECMT", uint64(epoch)), nil
 }

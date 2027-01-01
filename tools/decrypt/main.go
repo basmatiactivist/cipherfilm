@@ -558,13 +558,9 @@ func openItem(it itemRow, keys *keyRing) (m meta, itemKey []byte, sealed bool, e
 	return m, itemKey, isSealed(wrapped), nil
 }
 
-// restoreItem decrypts one item and writes it to Library/YYYY/YYYY-MM/name (or Trash/). It returns the relative path.
-func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[string]bool) (string, int64, error) {
-	return restoreItemAs(b, it, keys, o, used, "")
-}
-
-// restoreItemAs is restoreItem; with nextTo (a path relative to --out without extension, a Live Photo's still) the
-// item is written there instead, with its own extension.
+// restoreItemAs decrypts one item and writes it to Library/YYYY/YYYY-MM/name (or Trash/); with nextTo (a path
+// relative to --out without extension, a Live Photo's still) it is written there instead, with its own extension. It
+// returns the relative path.
 func restoreItemAs(b *backupDir, it itemRow, keys *keyRing, o options, used map[string]bool, nextTo string) (string, int64, error) {
 	if !idRe.MatchString(it.ID) {
 		return "", 0, errors.New("unexpected item id")

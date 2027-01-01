@@ -53,11 +53,6 @@ func newXWingKey(seed []byte) (*xwingKey, error) {
 	return &xwingKey{dk: dk, xk: xk, pkX: xk.PublicKey().Bytes()}, nil
 }
 
-// publicKey is the X-Wing encapsulation key (1216 bytes).
-func (k *xwingKey) publicKey() []byte {
-	return append(k.dk.EncapsulationKey().Bytes(), k.pkX...)
-}
-
 // decapsulate is X-Wing's Decaps: SHA3-256(ssM || ssX || ctX || pkX || XWingLabel).
 func (k *xwingKey) decapsulate(ct []byte) ([]byte, error) {
 	if len(ct) != xwingCTLen {

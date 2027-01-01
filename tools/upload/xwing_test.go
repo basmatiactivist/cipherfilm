@@ -145,3 +145,8 @@ func TestSealedV3IndexEntry(t *testing.T) {
 }
 
 const xwingVectorPath = "../decrypt/testdata/xwing.json"
+
+// publicKey is the X-Wing encapsulation key (1216 bytes).
+func (k *xwingKey) publicKey() []byte {
+	return append(k.dk.EncapsulationKey().Bytes(), k.pkX...)
+}

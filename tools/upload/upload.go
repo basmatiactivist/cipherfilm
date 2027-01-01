@@ -187,11 +187,6 @@ func (u *uploader) settle(ctx context.Context, f *localFile, err error) error {
 	return nil
 }
 
-// uploadOne uploads one file on its own; safe to repeat after an interruption.
-func (u *uploader) uploadOne(ctx context.Context, f *localFile) error {
-	return u.uploadUnit(ctx, unit{f: f})
-}
-
 // uploadUnit uploads a file, with the moving part of a motion photo (taken out of the photo's file) or the MOV of a
 // Live Photo: both items are created first, the video is finished first (naming its photo), then the photo (naming the
 // video). If the video fails, the photo is still finished, without the link. It returns only errors that end the run;

@@ -24,13 +24,6 @@ const (
 	maxCommentChars  = 1000
 )
 
-func commentKey(shareKey []byte, epoch uint32) ([]byte, error) {
-	if len(shareKey) != shareKeyLen || epoch == 0 || epoch > 0x7fffffff {
-		return nil, errors.New("bad share key or epoch")
-	}
-	return kdfDerive(shareKey, "SHARECMT", uint64(epoch)), nil
-}
-
 type commentPlace struct {
 	ShareID   string
 	Epoch     uint32

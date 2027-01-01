@@ -122,3 +122,8 @@ func TestRestoreNamesAndModes(t *testing.T) {
 		}
 	}
 }
+
+// restoreItem decrypts one item and writes it to Library/YYYY/YYYY-MM/name (or Trash/). It returns the relative path.
+func restoreItem(b *backupDir, it itemRow, keys *keyRing, o options, used map[string]bool) (string, int64, error) {
+	return restoreItemAs(b, it, keys, o, used, "")
+}

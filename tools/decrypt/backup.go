@@ -16,7 +16,7 @@ import (
 // backupDir is a Cipherfilm backup: a SQLite database and the folder of encrypted blobs.
 type backupDir struct {
 	root, dbPath, blobs, tmp string
-	db                 *sql.DB
+	db                       *sql.DB
 }
 
 func fileExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Mode().IsRegular() }

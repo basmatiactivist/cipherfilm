@@ -155,3 +155,8 @@ func TestMetaAndThumbsRoundTrip(t *testing.T) {
 		t.Fatal("preview round trip")
 	}
 }
+
+// album names: seal(pad(name, 64), KDF(master, "ALBUMNAM", 0), "album/name", album id), web/src/crypto/item.ts
+func encryptAlbumName(name string, master []byte, albumID string) []byte {
+	return seal(pad([]byte(name), 64), kdfDerive(master, "ALBUMNAM", 0), "album/name", albumID)
+}

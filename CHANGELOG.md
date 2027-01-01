@@ -14,6 +14,9 @@ version into the GitHub release notes, so a release cannot be published without 
   range a click would add is marked before the click. In select mode a magnifier opens a photo and keeps the selection,
   and deselecting the last photo ends select mode.
 - Android: while selecting, each day's heading has a check that selects or deselects the whole day.
+- Android: Photos and Favorites can show only photos or only videos. All, Photos and Videos sit under the title, one
+  tap switches, and each screen keeps its choice until you sign out or close the app. Selecting, also a whole day,
+  takes only what is shown.
 - Android: uploads from Upload in Photos or shared from another app keep going while you use the rest of the app. In
   the background closes the upload screen without stopping; a line on Photos shows how far they are and opens it
   again, with Stop. An upload started meanwhile joins the one running. When they are done, the app asks whether to
@@ -23,6 +26,8 @@ version into the GitHub release notes, so a release cannot be published without 
   using mobile data abroad; it waits until the phone is no longer roaming. Back up now still works while roaming.
 
 ### Fixed
+- Web: after a dialog or menu is closed with the mouse, the button that opened it no longer shows the keyboard focus ring (it looked bigger than the buttons beside it).
+- Web: a tall photo such as a phone screenshot is scaled down to fit the viewer instead of overflowing it and scrolling.
 
 - Web: buttons after a small button no longer sit lower than the first one (selection bar, users list).
 - Web: the share-by-link form is compact: the link's lifetime is one row of joined buttons, the button its own size.

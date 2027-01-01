@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import { Icon } from "./icons";
 import { reportUrl, summary, thisBrowser } from "./report";
+import { restoreFocus } from "./focus";
 
 /** Asks before going to GitHub, and shows exactly what the link fills in, so nothing leaves without the person seeing
  *  it. "Without details" opens the empty form. */
@@ -10,7 +11,7 @@ export function ReportDialog({ serverVersion, onClose }: { serverVersion?: strin
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     dlg.current!.showModal();
-    return () => setTimeout(() => (opener?.isConnected ? opener : document.querySelector<HTMLElement>(".avatarbtn"))?.focus());
+    return () => setTimeout(() => restoreFocus(opener?.isConnected ? opener : document.querySelector<HTMLElement>(".avatarbtn")));
   }, []);
   // a new tab, so the library stays open (and unlocked) here; noopener: github.com gets no handle on this page
   const go = (withDetails: boolean) => { window.open(reportUrl(withDetails ? details : undefined), "_blank", "noopener,noreferrer"); onClose(); };

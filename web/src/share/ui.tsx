@@ -32,6 +32,7 @@ import {
 import { blockedInvite } from "./safety";
 import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
 import { AlbumComments, socialFor } from "./comments";
+import { restoreFocus } from "../focus";
 
 const Lightbox = lazy(() => import("../lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
 const Slideshow = lazy(() => import("../slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
@@ -70,7 +71,7 @@ export function Dialog(p: { title: string; onClose: () => void; children: Compon
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     dlg.current!.showModal();
-    return () => setTimeout(() => { if (opener?.isConnected) opener.focus(); });
+    return () => setTimeout(() => { if (opener?.isConnected) restoreFocus(opener); });
   }, []);
   return (
     <dialog ref={dlg} class={"helpdlg sharedlg sheet" + (p.wide ? " wide" : p.cols ? " cols" : "") + (p.class ? " " + p.class : "")} aria-label={p.title} onCancel={(e) => { e.preventDefault(); p.onClose(); }}>

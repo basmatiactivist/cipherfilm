@@ -190,9 +190,10 @@ func segmentCount(total int64) int64 {
 	return (total + segPlain - 1) / segPlain
 }
 
-// segmentPlainLen is the plaintext length of segment i of a file of the given size.
+// segmentPlainLen is the plaintext length of segment i of a file of total bytes: segPlain, less for the last segment,
+// 0 for an empty file or past the end.
 func segmentPlainLen(total, i int64) int64 {
-	return min(segPlain, total-i*segPlain)
+	return max(0, min(segPlain, total-i*segPlain))
 }
 
 func cipherLen(p int64) int64 {
@@ -218,7 +219,7 @@ type ssState struct {
 func ssInit(key, header []byte) *ssState {
 	k, err := chacha20.HChaCha20(key, header[:16])
 	if err != nil {
-		panic(err)
+		panic(err) // only for a key or header of the wrong length, which the callers rule out
 	}
 	s := &ssState{k: k}
 	s.nonce[0] = 1 // counter, little endian

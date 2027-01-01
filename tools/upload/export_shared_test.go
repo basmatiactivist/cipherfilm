@@ -222,7 +222,7 @@ func (f *sharedFixture) photoWith(s *fakeShare, id, name string, data []byte, ca
 	m, _ := json.Marshal(fields)
 	r.meta = b64.EncodeToString(seal(pad(m, 256), kdfDerive(ik, "SHAREMET", 0), "share/meta", s.id+":"+r.id))
 	for i := int64(0); i < r.count; i++ {
-		ct, err := encryptSegment(ik, r.id, i, r.count, r.size, data[i*segPlain:i*segPlain+segLen(r.size, i)])
+		ct, err := encryptSegment(ik, r.id, i, r.count, r.size, data[i*segPlain:i*segPlain+segmentPlainLen(r.size, i)])
 		if err != nil {
 			t.Fatal(err)
 		}

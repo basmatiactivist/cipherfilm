@@ -160,3 +160,41 @@ func TestMetaAndThumbsRoundTrip(t *testing.T) {
 func encryptAlbumName(name string, master []byte, albumID string) []byte {
 	return seal(pad([]byte(name), 64), kdfDerive(master, "ALBUMNAM", 0), "album/name", albumID)
 }
+
+// sealSegmentTags encrypts plain as segment 0 of a one-segment file, 64 KiB per chunk, with the given tag per chunk.
+func sealSegmentTags(key []byte, id string, plain []byte, tags []byte) []byte {
+	total := int64(len(plain))
+	header := randBytes(ssHeader)
+	st := ssInit(kdfDerive(key, "ITEMSEGM", 0), header)
+	ad := segAD(id, 0, 1, total)
+	out := append([]byte{}, header...)
+	for c, off := 0, 0; c < len(tags); c++ {
+		end := min(off+chunkSize, len(plain))
+		out = st.push(out, plain[off:end], ad, tags[c])
+		off = end
+	}
+	return out
+}
+
+// The apps' readers (web/src/crypto/file.ts, VideoVault.kt) take any tag but TAG_FINAL as "more follows"; so do both
+// tools (the same decryptSegment as tools/decrypt). A segment whose last chunk isn't final is truncated.
+func TestSegmentTags(t *testing.T) {
+	key := randBytes(32)
+	id := "00112233445566778899aabbccddeeff"
+	plain := randBytes(2*chunkSize + 7)
+	const tagPush = 1
+	for _, c := range []struct {
+		tags []byte
+		err  error
+	}{
+		{[]byte{tagMessage, tagMessage, tagFinal}, nil},
+		{[]byte{tagPush, tagMessage, tagFinal}, nil},
+		{[]byte{tagMessage, tagMessage, tagMessage}, errSegmentTruncated},
+		{[]byte{tagMessage, tagFinal, tagFinal}, errSegment},
+	} {
+		got, err := decryptSegment(key, id, 0, 1, int64(len(plain)), sealSegmentTags(key, id, plain, c.tags))
+		if err != c.err || (err == nil && !bytes.Equal(got, plain)) {
+			t.Errorf("tags %v: err %v, want %v", c.tags, err, c.err)
+		}
+	}
+}

@@ -163,6 +163,12 @@ func segmentCount(total int64) int64 {
 	return (total + segPlain - 1) / segPlain
 }
 
+// segmentPlainLen is the plaintext length of segment i of a file of total bytes: segPlain, less for the last segment,
+// 0 for an empty file or past the end.
+func segmentPlainLen(total, i int64) int64 {
+	return max(0, min(segPlain, total-i*segPlain))
+}
+
 func cipherLen(p int64) int64 {
 	chunks := (p + chunkSize - 1) / chunkSize
 	if chunks < 1 {
@@ -185,15 +191,15 @@ type ssState struct {
 	nonce [12]byte
 }
 
-func ssInitPull(key, header []byte) (*ssState, error) {
+func ssInit(key, header []byte) *ssState {
 	k, err := chacha20.HChaCha20(key, header[:16])
 	if err != nil {
-		return nil, err
+		panic(err) // only for a key or header of the wrong length, which the callers rule out
 	}
 	s := &ssState{k: k}
 	s.nonce[0] = 1 // counter, little endian
 	copy(s.nonce[4:], header[16:24])
-	return s, nil
+	return s
 }
 
 func (s *ssState) stream(counter uint32) *chacha20.Cipher {
@@ -207,6 +213,7 @@ func (s *ssState) stream(counter uint32) *chacha20.Cipher {
 
 func pad16(n int) []byte { return make([]byte, (16-n%16)%16) }
 
+// pull is crypto_secretstream_xchacha20poly1305_pull: it checks one chunk's tag and decrypts it.
 func (s *ssState) pull(c, ad []byte) (msg []byte, tag byte, err error) {
 	if len(c) < ssABytes {
 		return nil, 0, errors.New("chunk too short")
@@ -253,33 +260,29 @@ func (s *ssState) pull(c, ad []byte) (msg []byte, tag byte, err error) {
 
 const tagFinal = 3
 
-// decryptSegment verifies and decrypts one 4 MiB segment of a file. total is the plaintext size of the whole file.
+var (
+	errSegment          = errors.New("segment failed verification")
+	errSegmentTruncated = errors.New("segment truncated")
+)
+
+// decryptSegment verifies and decrypts segment i of an item whose plaintext is total bytes long. Anything that does not
+// authenticate under the item key, the item id, the index, the count and the total size is refused whole. Like the
+// apps' readers (web/src/crypto/file.ts, VideoVault.kt), it takes any tag but the last chunk's TAG_FINAL as "more
+// follows".
 func decryptSegment(itemKey []byte, itemID string, i, count, total int64, blob []byte) ([]byte, error) {
-	want := total - i*segPlain
-	if want > segPlain {
-		want = segPlain
+	want := segmentPlainLen(total, i)
+	if total < 0 || i < 0 || i >= count || count != segmentCount(total) || int64(len(blob)) != cipherLen(want) {
+		return nil, errSegment
 	}
-	if total == 0 {
-		want = 0
-	}
-	if i < 0 || i >= count || count != segmentCount(total) || want < 0 || int64(len(blob)) != cipherLen(want) {
-		return nil, errors.New("segment failed verification")
-	}
-	st, err := ssInitPull(kdfDerive(itemKey, "ITEMSEGM", uint64(i)), blob[:ssHeader])
-	if err != nil {
-		return nil, err
-	}
+	st := ssInit(kdfDerive(itemKey, "ITEMSEGM", uint64(i)), blob[:ssHeader])
 	ad := segAD(itemID, i, count, total)
 	out := make([]byte, 0, want)
 	o := int64(ssHeader)
 	for {
-		end := o + chunkSize + ssABytes
-		if end > int64(len(blob)) {
-			end = int64(len(blob))
-		}
+		end := min(o+chunkSize+ssABytes, int64(len(blob)))
 		m, tag, err := st.pull(blob[o:end], ad)
 		if err != nil {
-			return nil, errors.New("segment failed verification")
+			return nil, errSegment
 		}
 		out = append(out, m...)
 		o = end
@@ -287,11 +290,11 @@ func decryptSegment(itemKey []byte, itemID string, i, count, total int64, blob [
 			break
 		}
 		if o >= int64(len(blob)) {
-			return nil, errors.New("segment truncated")
+			return nil, errSegmentTruncated
 		}
 	}
 	if o != int64(len(blob)) || int64(len(out)) != want {
-		return nil, errors.New("segment failed verification")
+		return nil, errSegment
 	}
 	return out, nil
 }

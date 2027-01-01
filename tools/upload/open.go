@@ -1,8 +1,8 @@
 package main
 
-// The decrypting side of the file format (docs/CRYPTO.md §4), for `cipherfilm export`. It follows tools/decrypt/crypto.go
-// line for line; tools/decrypt keeps its own copy on purpose (it must build and run with nothing else). Both are
-// checked against the vectors the web app wrote (tools/decrypt/testdata/vectors.json).
+// The decrypting side of the file format (docs/CRYPTO.md §4), for `cipherfilm export`. tools/decrypt keeps its own
+// copy on purpose (it must build and run with nothing else): pull and decryptSegment are the same code there, its
+// crypto.go, and both tools are checked against the vectors the web app wrote (tools/decrypt/testdata/vectors.json).
 
 import (
 	"crypto/subtle"
@@ -12,7 +12,10 @@ import (
 	"golang.org/x/crypto/poly1305"
 )
 
-var errSegment = errors.New("segment failed verification")
+var (
+	errSegment          = errors.New("segment failed verification")
+	errSegmentTruncated = errors.New("segment truncated")
+)
 
 // pull is crypto_secretstream_xchacha20poly1305_pull: it checks one chunk's tag and decrypts it.
 func (s *ssState) pull(c, ad []byte) (msg []byte, tag byte, err error) {
@@ -34,7 +37,9 @@ func (s *ssState) pull(c, ad []byte) (msg []byte, tag byte, err error) {
 	mac.Write(pad16(len(ad)))
 	mac.Write(tb)
 	mac.Write(c[1 : 1+mlen])
-	mac.Write(make([]byte, mlen&0xf)) // libsodium's (0x10 - 64 + mlen) & 0xf, see tools/decrypt/crypto.go
+	// libsodium pads with (0x10 - 64 + mlen) & 0xf zero bytes, which equals mlen & 0xf. It is not the usual
+	// "round up to 16" rule, and it is part of the format, so it has to be copied exactly.
+	mac.Write(make([]byte, mlen&0xf))
 	var l [16]byte
 	binary.LittleEndian.PutUint64(l[0:], uint64(len(ad)))
 	binary.LittleEndian.PutUint64(l[8:], uint64(64+mlen))
@@ -48,7 +53,7 @@ func (s *ssState) pull(c, ad []byte) (msg []byte, tag byte, err error) {
 	for i := 0; i < 8; i++ {
 		s.nonce[4+i] ^= sum[i]
 	}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 4; i++ { // increment the 32-bit little-endian counter
 		s.nonce[i]++
 		if s.nonce[i] != 0 {
 			break
@@ -58,13 +63,12 @@ func (s *ssState) pull(c, ad []byte) (msg []byte, tag byte, err error) {
 }
 
 // decryptSegment verifies and decrypts segment i of an item whose plaintext is total bytes long. Anything that does not
-// authenticate under the item key, the item id, the index, the count and the total size is refused whole.
+// authenticate under the item key, the item id, the index, the count and the total size is refused whole. Like the
+// apps' readers (web/src/crypto/file.ts, VideoVault.kt), it takes any tag but the last chunk's TAG_FINAL as "more
+// follows".
 func decryptSegment(itemKey []byte, itemID string, i, count, total int64, blob []byte) ([]byte, error) {
-	want := int64(0)
-	if total > 0 && i >= 0 && i < count {
-		want = segmentPlainLen(total, i)
-	}
-	if total < 0 || i < 0 || i >= count || count != segmentCount(total) || want < 0 || int64(len(blob)) != cipherLen(want) {
+	want := segmentPlainLen(total, i)
+	if total < 0 || i < 0 || i >= count || count != segmentCount(total) || int64(len(blob)) != cipherLen(want) {
 		return nil, errSegment
 	}
 	st := ssInit(kdfDerive(itemKey, "ITEMSEGM", uint64(i)), blob[:ssHeader])
@@ -82,8 +86,8 @@ func decryptSegment(itemKey []byte, itemID string, i, count, total int64, blob [
 		if tag == tagFinal {
 			break
 		}
-		if tag != tagMessage || o >= int64(len(blob)) {
-			return nil, errSegment
+		if o >= int64(len(blob)) {
+			return nil, errSegmentTruncated
 		}
 	}
 	if o != int64(len(blob)) || int64(len(out)) != want {

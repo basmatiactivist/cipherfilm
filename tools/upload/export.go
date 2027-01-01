@@ -677,7 +677,7 @@ func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
 		return err
 	}
 	for i := k; i < e.Count; i++ {
-		b := &capped{max: cipherLen(segLen(e.Size, i))}
+		b := &capped{max: cipherLen(segmentPlainLen(e.Size, i))}
 		if err := x.c.do(ctx, "GET", fmt.Sprintf("%s/segments/%d", e.src(), i), nil, b); err != nil {
 			return fmt.Errorf("part %d: %w", i+1, err)
 		}

@@ -517,8 +517,8 @@ func (u *uploader) sendSegments(ctx context.Context, f *localFile, id string, it
 	}
 	for n := range received {
 		if n >= 0 && n < count {
-			u.stats.bytesDone.Add(segLen(f.Size, n))
-			sentHere.Add(segLen(f.Size, n))
+			u.stats.bytesDone.Add(segmentPlainLen(f.Size, n))
+			sentHere.Add(segmentPlainLen(f.Size, n))
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -586,15 +586,8 @@ func fileSHA256(ctx context.Context, path string, size int64) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func segLen(total, n int64) int64 {
-	if total == 0 {
-		return 0
-	}
-	return segmentPlainLen(total, n)
-}
-
 func (u *uploader) sendSegment(ctx context.Context, h *os.File, f *localFile, id string, itemKey []byte, n, count int64, sentHere *atomic.Int64) error {
-	l := segLen(f.Size, n)
+	l := segmentPlainLen(f.Size, n)
 	plain := make([]byte, l)
 	if _, err := h.ReadAt(plain, n*segPlain); err != nil && !(errors.Is(err, io.EOF) && l == 0) {
 		return fmt.Errorf("reading the file: %w", err)

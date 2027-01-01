@@ -120,6 +120,19 @@ func TestShortNamesAndExistingFilesAreNeverWrittenOver(t *testing.T) {
 	if got, _ := os.ReadFile(mine); string(got) != "mine" {
 		t.Fatal("the existing file was changed")
 	}
+	// a temp file a stopped run left behind is neither reused nor replaced: the item gets another name
+	left := filepath.Join(dir, "IMG_0002.JPG.partial")
+	os.WriteFile(left, []byte("half"), 0o600)
+	rel, _, err = restoreItem(b, item("IMG_0002.JPG"), keys, options{out: out}, map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(rel) == "IMG_0002.JPG" {
+		t.Fatalf("restored next to a leftover temp file under its name: %s", rel)
+	}
+	if got, _ := os.ReadFile(left); string(got) != "half" {
+		t.Fatal("the leftover temp file was changed")
+	}
 	// a short-form name is restored under a long one
 	rel, _, err = restoreItem(b, item("IMG_00~1.JPG"), keys, options{out: out}, map[string]bool{})
 	if err != nil {

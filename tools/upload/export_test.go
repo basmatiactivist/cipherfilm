@@ -131,7 +131,7 @@ func (f *exportFake) add(name string, data []byte, capture time.Time, o itemOpt)
 	it := &fakeExportItem{id: id, wrapped: b64.EncodeToString(wrapped), meta: b64.EncodeToString(encryptMeta(mj, ik, id)),
 		size: size, count: count, created: int64(1000 + len(f.items)), trashed: o.trashed, data: data, name: name}
 	for i := int64(0); i < count; i++ {
-		l := segLen(size, i)
+		l := segmentPlainLen(size, i)
 		ct, err := encryptSegment(ik, id, i, count, size, data[i*segPlain:i*segPlain+l])
 		if err != nil {
 			f.t.Fatal(err)

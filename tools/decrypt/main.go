@@ -330,13 +330,14 @@ func nameKey(rel string) string {
 }
 
 // freeName gives rel, or rel with the item id's start before the extension, so that no two items of one run land on
-// the same file there (nor on the other's ".partial" temp name), and marks the result as used. taken reports a name
-// that is in use outside the map (a file already in --out): it is never replaced, the item gets another name.
+// the same file (nor on another's ".partial" name, the temp file cipherfilm-decrypt writes next to it), and marks the
+// result as used. taken reports a name that is in use outside the map (a file already there): it is never replaced,
+// the item gets another name.
 func freeName(rel, id string, used map[string]bool, taken func(string) bool) string {
-	for n := 0; used[nameKey(rel)] || used[nameKey(rel+".partial")] || (taken != nil && (taken(rel) || taken(rel+".partial"))); n++ {
+	for n := 0; used[nameKey(rel)] || used[nameKey(rel+".partial")] || (taken != nil && taken(rel)); n++ {
 		ext := filepath.Ext(rel)
 		suffix := "-" + id[:6]
-		if n > 0 { // the suffix is taken as well: count on
+		if n > 0 { // the suffix is taken as well (a file of the person's own): count on
 			suffix = "-" + id[:min(len(id), 6+2*n)]
 		}
 		rel = strings.TrimSuffix(rel, ext) + suffix + ext
@@ -470,18 +471,6 @@ func export(b *backupDir, a *account, master []byte, o options) error {
 	return nil
 }
 
-// segWant is the plaintext length of segment i of a file with the given size.
-func segWant(size, i int64) int64 {
-	w := size - i*segPlain
-	if w > segPlain {
-		w = segPlain
-	}
-	if size == 0 || w < 0 {
-		return 0
-	}
-	return w
-}
-
 // readSegment reads exactly want bytes from a regular file. A backup is not trusted: a symlink, FIFO, device or
 // oversized file in blobs/ must not hang the tool or exhaust memory.
 func readSegment(path string, want int64) ([]byte, error) {
@@ -597,7 +586,10 @@ func restoreItemAs(b *backupDir, it itemRow, keys *keyRing, o options, used map[
 		if err := mkdirUnder(o.out, dir); err != nil {
 			return "", 0, err
 		}
-		taken = func(rel string) bool { return exists(filepath.Join(o.out, rel)) }
+		// a file in --out, or the temp file of an earlier run that stopped halfway (written next to it, see below)
+		taken = func(rel string) bool {
+			return exists(filepath.Join(o.out, rel)) || exists(filepath.Join(o.out, rel+".partial"))
+		}
 	}
 	rel := freeName(filepath.Join(dir, name), it.ID, used, taken)
 	dst := filepath.Join(o.out, rel)
@@ -624,7 +616,7 @@ func restoreItemAs(b *backupDir, it itemRow, keys *keyRing, o options, used map[
 		return fail(errors.New("segment count does not match the file size"))
 	}
 	for i := int64(0); i < count; i++ {
-		blob, err := readSegment(b.segmentPath(it.ID, i), cipherLen(segWant(it.Size, i)))
+		blob, err := readSegment(b.segmentPath(it.ID, i), cipherLen(segmentPlainLen(it.Size, i)))
 		if err != nil {
 			return fail(fmt.Errorf("encrypted data is missing from the backup (part %d)", i+1))
 		}

@@ -88,8 +88,10 @@ func nameKey(rel string) string {
 	return norm.NFC.String(cases.Fold().String(norm.NFD.String(rel)))
 }
 
-// freeName gives rel, or rel with the item id's start before the extension, so that no two items land on the same
-// file (nor on another's ".partial" name, as cipherfilm-decrypt has it), and marks the result as used. taken reports a name that is in use outside the map (a file already there).
+// freeName gives rel, or rel with the item id's start before the extension, so that no two items of one run land on
+// the same file (nor on another's ".partial" name, the temp file cipherfilm-decrypt writes next to it), and marks the
+// result as used. taken reports a name that is in use outside the map (a file already there): it is never replaced,
+// the item gets another name.
 func freeName(rel, id string, used map[string]bool, taken func(string) bool) string {
 	for n := 0; used[nameKey(rel)] || used[nameKey(rel+".partial")] || (taken != nil && taken(rel)); n++ {
 		ext := filepath.Ext(rel)

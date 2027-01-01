@@ -30,6 +30,10 @@ object NewMedia {
 
   private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+  /** The network the jobs wait for: not a roaming one while the backup's "Not while roaming" is on (src/backup.ts
+   *  blocker has the same rule), so Android doesn't start them abroad only for the run to wait. */
+  private fun network(ctx: Context) = if (prefs(ctx).getBoolean("notRoaming", false)) NetworkType.NOT_ROAMING else NetworkType.CONNECTED
+
   /** The newest photo or video's MediaStore id (ids only grow); -1 without access. */
   private fun newest(ctx: Context): Long = runCatching {
     ctx.contentResolver.query(MediaStore.Files.getContentUri("external"), arrayOf(MediaStore.Files.FileColumns._ID),
@@ -43,7 +47,7 @@ object NewMedia {
     val now = newest(ctx)
     if (now <= p.getLong("seen", Long.MAX_VALUE)) return
     val req = OneTimeWorkRequestBuilder<Work>().setInputData(workDataOf("catchUp" to true))
-      .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+      .setConstraints(Constraints.Builder().setRequiredNetworkType(network(ctx)).build()).build()
     runCatching { WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, req) }
   }
 
@@ -52,14 +56,18 @@ object NewMedia {
     if (!prefs(ctx).getBoolean("on", false)) return
     val req = OneTimeWorkRequestBuilder<Work>().setInputData(workDataOf("catchUp" to true))
       .setInitialDelay(minutes, TimeUnit.MINUTES) // not java.time: Android 7 has none
-      .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+      .setConstraints(Constraints.Builder().setRequiredNetworkType(network(ctx)).build()).build()
     runCatching { WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, req) }
   }
 
-  fun watch(ctx: Context, on: Boolean, next: Boolean = false) {
+  fun watch(ctx: Context, on: Boolean, notRoaming: Boolean? = null, next: Boolean = false) {
     val wm = WorkManager.getInstance(ctx)
     val p = prefs(ctx)
-    p.edit().putBoolean("on", on).apply()
+    // the setting changed: the job that waits has the old network rule, so it is replaced
+    val changed = notRoaming != null && notRoaming != p.getBoolean("notRoaming", false)
+    val edit = p.edit().putBoolean("on", on)
+    if (notRoaming != null) edit.putBoolean("notRoaming", notRoaming)
+    edit.apply()
     if (on && !p.contains("seen")) p.edit().putLong("seen", newest(ctx)).apply()
     if (!on) { wm.cancelUniqueWork(WORK); wm.cancelUniqueWork(NOW); return }
     val constraints = Constraints.Builder()
@@ -67,11 +75,11 @@ object NewMedia {
       .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
       .setTriggerContentUpdateDelay(3, TimeUnit.SECONDS) // a burst of photos starts one run
       .setTriggerContentMaxDelay(20, TimeUnit.SECONDS)
-      .setRequiredNetworkType(NetworkType.CONNECTED)
+      .setRequiredNetworkType(network(ctx))
       .build()
     val req = OneTimeWorkRequestBuilder<Work>().setConstraints(constraints).build()
     // from the running job: after it; from the app: keep one that already waits
-    wm.enqueueUniqueWork(WORK, if (next) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, req)
+    wm.enqueueUniqueWork(WORK, when { next -> ExistingWorkPolicy.APPEND_OR_REPLACE; changed -> ExistingWorkPolicy.REPLACE; else -> ExistingWorkPolicy.KEEP }, req)
   }
 
   class Work(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {

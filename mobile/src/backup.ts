@@ -45,6 +45,8 @@ export interface Config {
    *  since), backup pauses until the next unlock pins it (never version 2) */
   kemPubkey?: string;
   wifiOnly: boolean; chargingOnly: boolean;
+  /** with mobile data allowed: none while roaming. Absent (a config saved before the setting existed) means on. */
+  noRoaming?: boolean;
   /** when a folder is added: also its photos already on the phone, or only new ones */
   includeExisting: boolean;
   /** chosen folders by Android's bucket id, each with the last MediaStore id done */
@@ -190,12 +192,16 @@ const CANT_CONNECT = () => t("Can't connect to the server. Trying again in a few
 const SERVER_OLD = () => t("The server doesn't support the newer encryption. Backup is paused until it does.");
 const NOT_PINNED = () => t("Open Cipherfilm and unlock it once to finish setting up the newer encryption. Backup is paused until then.");
 
-/** Whether a run may start now, and if not, why (in plain words). Manual runs ignore Wi-Fi and charging. */
+/** "Not while roaming", on unless the person switched it off (configs from before the setting have none: on). */
+export const avoidsRoaming = (c: Pick<Config, "noRoaming">) => c.noRoaming !== false;
+
+/** Whether a run may start now, and if not, why (in plain words). Manual runs ignore Wi-Fi, roaming and charging. */
 export function blocker(c: Config, manual: boolean): string | undefined {
   const st = N.backupState();
   if (st.media === "none") return t("Cipherfilm can't see your photos. Allow access in Backup.");
   if (!st.online) return t("Waiting for an internet connection.");
   if (!manual && c.wifiOnly && !st.unmetered) return t("Waiting for Wi-Fi.");
+  if (!manual && avoidsRoaming(c) && st.roaming) return t("Waiting until you're no longer roaming.");
   if (!manual && c.chargingOnly && !st.charging) return t("Waiting for the phone to charge.");
   return undefined;
 }
@@ -695,7 +701,8 @@ export async function scheduleBackground() {
     if (want) await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 });
     else await BackgroundTask.unregisterTaskAsync(TASK);
   } catch { /* already in that state */ }
-  N.watchNewMedia(media); // and seconds after a new photo or video
+  // and seconds after a new photo or video; not on a roaming network while the backup avoids it
+  N.watchNewMedia(media, !!c?.enabled && avoidsRoaming(c));
 }
 
 // A session end, another sign-in or another server: a run still going stops before its next request.

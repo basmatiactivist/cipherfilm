@@ -202,4 +202,9 @@ export const deBackup: Record<string, string> = {
   "After 1 minute": "Nach 1 Minute",
   "After 5 minutes": "Nach 5 Minuten",
   "After 15 minutes": "Nach 15 Minuten",
+
+  // "Not while roaming" (backup.ts blocker, app/backup.tsx)
+  "Not while roaming": "Nicht beim Roaming",
+  "No mobile data is used abroad": "Im Ausland werden keine mobilen Daten genutzt",
+  "Waiting until you're no longer roaming.": "Warten, bis Sie nicht mehr im Roaming sind.",
 };

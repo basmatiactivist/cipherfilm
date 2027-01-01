@@ -14,6 +14,8 @@ version into the GitHub release notes, so a release cannot be published without 
   range a click would add is marked before the click. In select mode a magnifier opens a photo and keeps the selection,
   and deselecting the last photo ends select mode.
 - Android: while selecting, each day's heading has a check that selects or deselects the whole day.
+- Android: with Only on Wi-Fi off, a new switch Not while roaming (on by default) keeps the automatic backup from
+  using mobile data abroad; it waits until the phone is no longer roaming. Back up now still works while roaming.
 
 ### Fixed
 

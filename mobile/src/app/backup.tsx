@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Appbar, Button, Divider, List, ProgressBar, RadioButton, Switch, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N, { type BackupState } from "../../modules/cf-native/src/CfNativeModule";
-import { backupProgress, blocker, chooseFolders, disableBackup, enableBackup, loadConfig, loadStatus, notBackedUp, onBackupChange, onBackupProgress, rememberLibrary, runBackup, saveConfig, startAfter, waitingCount, type Config, type Status } from "../backup";
+import { avoidsRoaming, backupProgress, blocker, chooseFolders, disableBackup, enableBackup, loadConfig, loadStatus, notBackedUp, onBackupChange, onBackupProgress, rememberLibrary, runBackup, saveConfig, scheduleBackground, startAfter, waitingCount, type Config, type Status } from "../backup";
 import { existingChoice, folderLine, headline, lastLine, liveLine, tooLarge } from "../backupText";
 import { coalesce } from "../coalesce";
 import { server } from "../api";
@@ -25,7 +25,7 @@ import { locale, t } from "../i18n";
 type MediaFolder = Awaited<ReturnType<typeof N.mediaFolders>>[number];
 const fmtTime = { format: (d: number) => new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(d) };
 
-const DEFAULTS = { wifiOnly: true, chargingOnly: false, includeExisting: false };
+const DEFAULTS = { wifiOnly: true, noRoaming: true, chargingOnly: false, includeExisting: false };
 
 /** Automatic backup: which folders, when, and the Android settings it needs, each with its state and a button. */
 export default function Backup() {
@@ -55,7 +55,7 @@ export default function Backup() {
     const c = await loadConfig();
     setConfig(c);
     setStatus(await loadStatus());
-    if (c) { setPrefs({ wifiOnly: c.wifiOnly, chargingOnly: c.chargingOnly, includeExisting: c.includeExisting }); setChosen(new Set(Object.keys(c.folders))); }
+    if (c) { setPrefs({ wifiOnly: c.wifiOnly, noRoaming: avoidsRoaming(c), chargingOnly: c.chargingOnly, includeExisting: c.includeExisting }); setChosen(new Set(Object.keys(c.folders))); }
     if (st.media !== "none") {
       // the app's own saved copies (Pictures/Cipherfilm) are already in the library
       const f = (await N.mediaFolders().catch(() => [])).filter((x) => !/^Pictures\/Cipherfilm\/?$/.test(x.path));
@@ -96,6 +96,7 @@ export default function Backup() {
     setWaiting(c.enabled ? await waitingCount() : null);
     setOlder(c.enabled && !c.includeExisting ? await notBackedUp().catch(() => 0) : 0);
     if (c.enabled && p.includeExisting && !cur.includeExisting) runBackup("app").catch(() => {});
+    if (avoidsRoaming(c) !== avoidsRoaming(cur)) await scheduleBackground(); // the jobs' network rule (NewMedia.kt)
   };
 
   // the disclosure first, then Android's prompt (on Android 14, with "only some" again: it lets the person change which)
@@ -233,6 +234,7 @@ export default function Backup() {
         <Divider style={{ marginTop: 8 }} />
         <List.Subheader>{t("When")}</List.Subheader>
         <SwitchItem title={t("Only on Wi-Fi")} description={t("No mobile data is used")} value={prefs.wifiOnly} onValueChange={(v) => apply(chosen, { ...prefs, wifiOnly: v })} />
+        {!prefs.wifiOnly && <SwitchItem title={t("Not while roaming")} description={t("No mobile data is used abroad")} value={prefs.noRoaming} onValueChange={(v) => apply(chosen, { ...prefs, noRoaming: v })} />}
         <SwitchItem title={t("Only while charging")} value={prefs.chargingOnly} onValueChange={(v) => apply(chosen, { ...prefs, chargingOnly: v })} />
 
         {status?.skipped.length ? (

@@ -348,53 +348,17 @@ func (c *challengeStore) take(key string, now time.Time) *waChallenge {
 }
 
 // putFrom stores a challenge from ch.source. A source that has perSource open ones has its oldest replaced, so one
-// source holds only a small share of the store. When the store holds max open ones, the new one takes the place of
-// the oldest of the source that holds the most, as long as that is more than the new one's source holds: so filling
-// the store from many sources never shuts out a new source, the sources only end up with equal shares. It refuses
-// (false) only when no source holds more than the new one's.
+// source holds only a small share of the store; a full store makes room source-fairly (putHeld). It refuses (false)
+// only when no source holds more than the new one's.
 func (c *challengeStore) putFrom(key string, ch *waChallenge, now time.Time, max, perSource int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	bySource := map[string][]string{}
-	for k, x := range c.m {
-		if now.After(x.expires) {
-			delete(c.m, k)
-		} else {
-			bySource[x.source] = append(bySource[x.source], k)
-		}
-	}
-	oldest := func(keys []string) string {
-		o := keys[0]
-		for _, k := range keys[1:] {
-			if c.m[k].expires.Before(c.m[o].expires) {
-				o = k
-			}
-		}
-		return o
-	}
-	mine := bySource[ch.source]
-	switch {
-	case len(mine) >= perSource:
-		for len(mine) >= perSource {
-			o := oldest(mine)
-			delete(c.m, o)
-			mine = slices.DeleteFunc(mine, func(k string) bool { return k == o })
-		}
-	case len(c.m) >= max:
-		heavy := ""
-		for src, keys := range bySource {
-			if len(keys) > len(bySource[heavy]) || (len(keys) == len(bySource[heavy]) && src < heavy) {
-				heavy = src
-			}
-		}
-		if len(bySource[heavy]) <= len(mine) {
-			return false
-		}
-		delete(c.m, oldest(bySource[heavy]))
-	}
-	c.m[key] = ch
-	return true
+	sweepMap(c.m, func(x *waChallenge) bool { return now.After(x.expires) })
+	return putHeld(c.m, key, ch, max, perSource, 0)
 }
+
+func (ch *waChallenge) heldBy() (string, string) { return ch.source, "" }
+func (ch *waChallenge) expiry() time.Time        { return ch.expires }
 
 // live drops expired challenges and returns how many are still open, so a full store frees itself after waTTL.
 func (c *challengeStore) live(now time.Time) int {

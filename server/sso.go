@@ -486,70 +486,6 @@ type ssoResult struct {
 func (r *ssoResult) heldBy() (string, string) { return r.source, r.issuer + "\x00" + r.subject }
 func (r *ssoResult) expiry() time.Time        { return r.expires }
 
-// ssoHeld is what the round-trip and result stores hold: whose it is (a source, and for a result the IdP's account)
-// and until when.
-type ssoHeld interface {
-	heldBy() (source, subject string)
-	expiry() time.Time
-}
-
-// putHeld stores v under k in m (swept already), as challengeStore.putFrom does: a source holds at most perSource
-// entries and an IdP account at most perSubject (0: no such cap), a newer one replacing its oldest. When m holds max,
-// the new one takes the place of the oldest of the source that holds the most, as long as that is more than the new
-// one's source holds: so many sources filling the store never shut out another source, they only end up with equal
-// shares. False only when no source holds more than the new one's.
-func putHeld[T ssoHeld](m map[string]T, k string, v T, max, perSource, perSubject int) bool {
-	src, sub := v.heldBy()
-	oldest := func(match func(T) bool) (string, int) {
-		o, n := "", 0
-		for key, x := range m {
-			if match(x) {
-				if n++; n == 1 || x.expiry().Before(m[o].expiry()) {
-					o = key
-				}
-			}
-		}
-		return o, n
-	}
-	bySource := func(s string) func(T) bool { return func(x T) bool { xs, _ := x.heldBy(); return xs == s } }
-	if sub != "" && perSubject > 0 {
-		for {
-			o, n := oldest(func(x T) bool { _, xs := x.heldBy(); return xs == sub })
-			if n < perSubject {
-				break
-			}
-			delete(m, o)
-		}
-	}
-	for {
-		o, n := oldest(bySource(src))
-		if n < perSource {
-			break
-		}
-		delete(m, o)
-	}
-	if len(m) >= max {
-		counts := map[string]int{}
-		for _, x := range m {
-			s, _ := x.heldBy()
-			counts[s]++
-		}
-		heavy, most := "", -1
-		for s, n := range counts {
-			if n > most || (n == most && s < heavy) {
-				heavy, most = s, n
-			}
-		}
-		if most <= counts[src] {
-			return false
-		}
-		o, _ := oldest(bySource(heavy))
-		delete(m, o)
-	}
-	m[k] = v
-	return true
-}
-
 // ssoConfKey sums up the settings an SSO result is decided under (who may sign in, who is an administrator, whether
 // sign-up is open): a result made under other settings is not used (ssoBeforeSession, ssoSignup).
 func ssoConfKey(c *ssoConfig) string {
@@ -571,14 +507,6 @@ type ssoStore struct {
 
 func newSSOStore() *ssoStore {
 	return &ssoStore{flows: map[string]*ssoFlow{}, results: map[string]*ssoResult{}, intents: map[string]*ssoIntent{}}
-}
-
-func sweepMap[T any](m map[string]*T, expired func(*T) bool) {
-	for k, v := range m {
-		if expired(v) {
-			delete(m, k)
-		}
-	}
 }
 
 func (s *ssoStore) sweep(now time.Time) {

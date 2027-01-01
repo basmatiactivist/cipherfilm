@@ -13,6 +13,7 @@ version into the GitHub release notes, so a release cannot be published without 
   choosing Select first. Each day's heading has a check that selects or deselects the whole day. With Shift held, the
   range a click would add is marked before the click. In select mode a magnifier opens a photo and keeps the selection,
   and deselecting the last photo ends select mode.
+- Android: while selecting, each day's heading has a check that selects or deselects the whole day.
 
 ### Fixed
 
@@ -21,6 +22,9 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web: admin pages use the width of a desktop screen. The single sign-on page is compact: fields side by side, Test connection next to its heading, the redirect address
   with its Copy button on one line. Admin pages no longer repeat the page title as the first card's heading.
 - Web: the keyboard shortcuts list shows its groups side by side on a wide screen, and lists the new ways to select.
+- Web: on a phone the viewer's actions stay on one row; the trash button no longer wraps to a line of its own.
+- Android: Account › Sharing no longer says Loading… for ever when sharing is stopped or the list can't be loaded;
+  it says why, with Try again. Your links loads again each time the screen shows, so a new link is there.
 
 ## [2.18.0] - 2026-12-27
 

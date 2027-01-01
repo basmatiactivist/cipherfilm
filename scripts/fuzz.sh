@@ -3,7 +3,7 @@
 # same time budget. A target that finds a failing input fails, and Go writes that input to
 # <package>/testdata/fuzz/FuzzX/<hash>: commit it (it becomes a seed that `go test` runs every time) once the bug is
 # fixed. The remaining targets still run; the exit status is 1 if any target failed.
-#   scripts/fuzz.sh [-t 3m] server tools/decrypt tools/upload
+#   scripts/fuzz.sh [-t 3m] server tools
 # Used by `make fuzz` (Docker, 30s per target) and .github/workflows/fuzz.yml (weekly, 3m per target).
 set -eu
 time=30s

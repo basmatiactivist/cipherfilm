@@ -7,6 +7,21 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+### Added
+
+- Web: selecting is quicker. A faint check shows on a photo under the pointer; clicking it selects the photo without
+  choosing Select first. Each day's heading has a check that selects or deselects the whole day. With Shift held, the
+  range a click would add is marked before the click. In select mode a magnifier opens a photo and keeps the selection,
+  and deselecting the last photo ends select mode.
+
+### Fixed
+
+- Web: buttons after a small button no longer sit lower than the first one (selection bar, users list).
+- Web: the share-by-link form is compact: the link's lifetime is one row of joined buttons, the button its own size.
+- Web: admin pages use the width of a desktop screen. The single sign-on page is compact: fields side by side, Test connection next to its heading, the redirect address
+  with its Copy button on one line. Admin pages no longer repeat the page title as the first card's heading.
+- Web: the keyboard shortcuts list shows its groups side by side on a wide screen, and lists the new ways to select.
+
 ## [2.18.0] - 2026-12-27
 
 **Update the phones with the server:** comments, partner sharing, single sign-on, motion photos, the one Passkeys page

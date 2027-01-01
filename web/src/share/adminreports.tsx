@@ -52,7 +52,7 @@ export function AdminReports() {
   );
   return (
     <section class="panel" aria-labelledby="rep-h">
-      <h2 id="rep-h"><Icon name="flag" />Reports</h2>
+      <h2 id="rep-h" class="sr"><Icon name="flag" />Reports</h2>
       <p class="small">People can report someone they share with. You see who reported whom, the reason and their note; not the photos, which stay encrypted. Turning off sharing for an account stops new shares, invitations and links from it; albums shared before stay readable.</p>
       {error && <p class="error" role="alert">{error}</p>}
       {list === null ? (!error && <Loading inline label="Loading reports…" />) : (

@@ -58,7 +58,7 @@ for (const size of SIZES) {
       await scan(page, `${size.name} timeline`);
       await noHorizontalScroll(page, `${size.name} timeline`);
 
-      await page.getByRole("button", { name: "Select" }).click();
+      await page.getByRole("button", { name: "Select", exact: true }).click();
       await page.locator("button.tile").first().click();
       await expect(page.locator(".selbar").getByRole("button", { name: "Add to album" })).toBeEnabled();
       await page.waitForTimeout(500); // let the 0.15s colour transition finish so axe doesn't measure a half-faded button

@@ -107,30 +107,26 @@ export function AdminSso() {
   const status = view.active ? "On" : view.settings.enabled ? "On, but not working" : "Off";
   return (
     <section class="panel" aria-labelledby="sso-h">
-      <h2 id="sso-h"><Icon name="key" />Sign-in with SSO</h2>
+      <h2 id="sso-h" class="sr"><Icon name="key" />Sign-in with SSO</h2>
       <p>People sign in through your identity provider. Their own password still unlocks their photos: the identity provider and this server can never open them.</p>
-      <dl class="facts">
+      <dl class="facts inline">
         <dt>Status</dt><dd class={view.settings.enabled && !view.active ? "bad" : undefined}>{status}</dd>
         <dt>Linked accounts</dt><dd>{view.linked_accounts}</dd>
       </dl>
       {view.problem && <p class="warning small" role="alert">{view.problem}</p>}
 
-      <h3 class="subhead">Register this address at your identity provider</h3>
-      <p class="hint">Redirect address{view.redirect_uris.length === 1 ? "" : "es"} for the client:</p>
+      <h3 class="subhead">Redirect address{view.redirect_uris.length === 1 ? "" : "es"} to register at your identity provider</h3>
       {view.redirect_uris.map((u) => (
         <div class="linkbox" key={u}>
           <input readOnly value={u} aria-label="Redirect address" onFocus={(e) => (e.target as HTMLInputElement).select()} />
           <button type="button" class="btn secondary" onClick={() => copy(u)}><Icon name={copied === u ? "check" : "copy"} size={18} />{copied === u ? "Copied" : "Copy"}</button>
         </div>
       ))}
-
-      <form onSubmit={(e) => { e.preventDefault(); setSaved(false); setSaving(true); }}>
-        <h3 class="subhead">Identity provider</h3>
-        {check("enabled", "Turn on single sign-on")}
-        {text("issuer")}
-        <div class="row">
+      <form class="ssoform" onSubmit={(e) => { e.preventDefault(); setSaved(false); setSaving(true); }}>
+        <div class="subhead withbtn"><h3>Identity provider</h3>
           <button type="button" class="btn secondary" disabled={tester.busy} onClick={() => tester.run(async () => { setTest(null); setTest(await sso.adminTest(form.issuer)); })}>{tester.busy ? "Testing…" : "Test connection"}</button>
         </div>
+        {check("enabled", "Turn on single sign-on")}
         <ErrorLine text={tester.error} />
         {test && (test.ok ? (
           <div role="status">
@@ -144,7 +140,9 @@ export function AdminSso() {
             {test.warning && <p class="warning small">{test.warning}</p>}
           </div>
         ) : <p class="error" role="alert">{test.error || "The identity provider didn't answer."}</p>)}
-        {text("client_id")}
+        <div class="formgrid">
+          {text("issuer")}
+          {text("client_id")}
         {view.locked.client_secret ? (
           <div class="field"><p><strong>Client secret</strong></p><p class="hint">A secret is set on the server ({sso.envName("client_secret")}).</p></div>
         ) : (
@@ -156,15 +154,19 @@ export function AdminSso() {
         )}
         {text("scopes")}
         {text("display_name")}
+        </div>
 
         <h3 class="subhead">Who may sign in</h3>
+        <div class="formgrid three">
         {text("groups_claim")}
         {text("allowed_groups")}
         {text("admin_groups")}
+        </div>
         {check("signup", "People without an account can create one")}
         {warn.openSignup && <p class="warning" role="alert"><strong>Anyone who can sign in at your identity provider can create an account here.</strong> Add allowed groups to limit who can.</p>}
 
         <h3 class="subhead">How people sign in</h3>
+        <div class="formgrid">
         <div class="field">
           <label for="sso-mode">Mode</label>
           <select id="sso-mode" value={form.mode} disabled={locked("mode")} onChange={(e) => set("mode", (e.target as HTMLSelectElement).value)}>
@@ -172,6 +174,7 @@ export function AdminSso() {
             <option value="required">Required for linked accounts</option>
           </select>
           {locked("mode") && <p class="hint">{onServer("mode")}</p>}
+        </div>
         </div>
         {warn.required && <p class="warning small">People linked to single sign-on can't sign in with their password alone any more; accounts without a link (and the server console, <code>cipherfilm sso-unlink EMAIL</code>) are the way back in.</p>}
         {check("second_step", "Single sign-on counts as the second step")}

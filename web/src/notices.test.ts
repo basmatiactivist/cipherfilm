@@ -128,3 +128,12 @@ describe("unread notices", () => {
     expect(() => markRead("a", [n(5)])).not.toThrow();
   });
 });
+
+describe("the person named in a notice", () => {
+  it("loses control and direction characters, as on the phone", () => {
+    const raw = { notices: [{ id: 1, kind: "share_joined", at: 1, actor: "\u202Emoc.elpmaxe@bob\u202C\u0007\u200E" }, { id: 2, kind: "share_joined", at: 0, actor: "\u2066\u0000" }] };
+    const [a, b] = usable(raw);
+    expect(a.actor).toBe("moc.elpmaxe@bob");
+    expect(b).not.toHaveProperty("actor"); // nothing visible left: none
+  });
+});

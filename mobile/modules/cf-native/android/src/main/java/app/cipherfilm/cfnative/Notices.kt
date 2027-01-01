@@ -22,18 +22,21 @@ internal object Notices {
   private const val CHANNEL = "security"
   private const val TAG = "notice"
 
-  private fun channel(ctx: Context) {
+  /** A channel of these notifications, secret on the lock screen: created once; created again (which renames it in
+   *  place) when the phone's language changed since. Its importance is the person's after that (Android keeps what
+   *  they chose). */
+  private fun ensureChannel(ctx: Context, id: String, name: String, about: String, importance: Int) {
     val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-    // created once; created again (which renames it in place) when the phone's language changed since. Its importance
-    // is the person's after that (Android keeps what they chose).
-    val name = de("Security", "Sicherheit")
-    val about = de("New sign-ins to your account and other changes you should know about", "Neue Anmeldungen bei Ihrem Konto und andere Änderungen, die Sie kennen sollten")
-    if (nm.getNotificationChannel(CHANNEL)?.let { it.name == name && it.description == about } == true) return
-    nm.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_HIGH).apply {
+    if (nm.getNotificationChannel(id)?.let { it.name == name && it.description == about } == true) return
+    nm.createNotificationChannel(NotificationChannel(id, name, importance).apply {
       description = about
       lockscreenVisibility = NotificationCompat.VISIBILITY_SECRET
     })
   }
+
+  private fun channel(ctx: Context) = ensureChannel(ctx, CHANNEL, de("Security", "Sicherheit"),
+    de("New sign-ins to your account and other changes you should know about", "Neue Anmeldungen bei Ihrem Konto und andere Änderungen, die Sie kennen sollten"),
+    NotificationManager.IMPORTANCE_HIGH)
 
   /** Allowed by Android: notifications for the app, and this channel not switched off (not made yet counts as on). */
   fun allowed(ctx: Context): Boolean {
@@ -81,16 +84,8 @@ internal object Notices {
   private const val REVIEWS = "reviews"
   private const val REVIEW_TAG = "review"
 
-  private fun reviewChannel(ctx: Context) {
-    val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-    val name = de("Reviews", "Rückblicke")
-    val about = de("When one of your custom reviews is ready to watch", "Wenn einer Ihrer eigenen Rückblicke bereit ist")
-    if (nm.getNotificationChannel(REVIEWS)?.let { it.name == name && it.description == about } == true) return
-    nm.createNotificationChannel(NotificationChannel(REVIEWS, name, NotificationManager.IMPORTANCE_DEFAULT).apply {
-      description = about
-      lockscreenVisibility = NotificationCompat.VISIBILITY_SECRET
-    })
-  }
+  private fun reviewChannel(ctx: Context) = ensureChannel(ctx, REVIEWS, de("Reviews", "Rückblicke"),
+    de("When one of your custom reviews is ready to watch", "Wenn einer Ihrer eigenen Rückblicke bereit ist"), NotificationManager.IMPORTANCE_DEFAULT)
 
   /** Shows the one review notification (replacing the one up, if any); false when Android doesn't allow it. The text
    *  is generic (never what a review is about), and secret on the lock screen like the notices. A tap opens the app as

@@ -27,6 +27,8 @@ import { NoticesButton } from "../NoticesButton";
 import { text } from "../tokens";
 import { t } from "../i18n";
 import { introSeen } from "../intro";
+import { KindEmpty, KindFilter, useKindFilter } from "../KindFilter";
+import { byKind } from "../kinds";
 
 /** Android's photo picker, then the same upload screen as sharing (joining an upload that already runs). */
 async function pick() {
@@ -47,6 +49,9 @@ export default function Library() {
   const memOn = useMemoriesOn();
   // archived items stay in the shared list (albums, search, the map) but not in this grid (@edit/folders)
   const grid = useMemo(() => (items ? mainGrid(items) : null), [items]);
+  // All, Photos or Videos (KindFilter.tsx): the grid, its days and the selection get only what the filter shows
+  const [kind, setKind] = useKindFilter("library");
+  const shown = useMemo(() => byKind(grid, kind), [grid, kind]);
   useEffect(() => { if (!items) refreshLibrary(); }, []);
   // while the map is on: what this phone uploaded without where it was taken gets it (relocate.ts, every few minutes)
   const mapOn = useMapOn();
@@ -86,7 +91,9 @@ export default function Library() {
         </Dialog>
       </Portal>
       <Gallery
-        items={grid} error={error} loading={loading} onRefresh={refreshLibrary} bottom={NAV_HEIGHT}
+        items={shown} error={error} loading={loading} onRefresh={refreshLibrary} bottom={NAV_HEIGHT}
+        // filtered, the viewer swipes through what the grid shows (viewerList.ts)
+        within={kind !== "all" ? "photos" : undefined}
         header={
           <View>
             <Appbar.Header style={{ backgroundColor: th.colors.background }}>
@@ -94,6 +101,7 @@ export default function Library() {
               <NoticesButton />
               <Appbar.Action icon="user" accessibilityLabel={t("Account")} onPress={() => router.push("/account")} />
             </Appbar.Header>
+            {grid?.length ? <KindFilter value={kind} onChange={setKind} /> : null}
           </View>
         }
         top={<>
@@ -103,7 +111,7 @@ export default function Library() {
           {/* one row of memory cards (On this day, reviews, trips, year recaps), hidden when there is none */}
           {memOn ? <MemoryRow memories={memories} reviews={reviews} trips={trips} items={items} /> : null}
         </>}
-        empty={<Empty />}
+        empty={kind !== "all" && grid?.length ? <KindEmpty kind={kind} onAll={() => setKind("all")} /> : <Empty />}
         fab={<FAB icon="upload" label={t("Upload")} onPress={pick} accessibilityLabel={t("Upload photos and videos from this phone")}
           style={[st.fab, { right: 16 + inset.right, bottom: 16 + inset.bottom + NAV_HEIGHT, backgroundColor: th.colors.primary }]} color={th.colors.onPrimary} />}
         nav={<NavBar current="library" />}

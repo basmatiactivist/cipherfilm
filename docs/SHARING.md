@@ -93,7 +93,7 @@ holds while either Ed25519 or ML-DSA-44 holds. ML-DSA-44 (NIST category 2) is th
 has; that is enough next to the 256-bit symmetric layer, because a signature only has to resist forgery at the time it
 is checked and pinned, not for decades of stored data. Labels: `cipherfilm/identity/v1`, `cipherfilm/roster/v1`.
 
-Built in WP0 (`web/src/crypto/sign.ts`, `tools/*/sign.go`). A label is printable ASCII without NUL, so it can't run
+Built in WP0 (`web/src/crypto/sign.ts`, `tools/upload/sign.go`). A label is printable ASCII without NUL, so it can't run
 into the payload. Integers in all payloads of this spec (`u16`, `u32`, `u64`) are **big-endian**, as in the segment
 associated data (docs/CRYPTO.md). libsodium's ML-DSA-44 signing is hedged (randomised, FIPS 204's default): the same
 message signed twice gives two different ML-DSA halves, both valid. Only the Ed25519 half is deterministic, so the
@@ -1306,7 +1306,7 @@ where users see something.
 Files: `web/package.json`, `web/package-lock.json`, `web/src/crypto/sodium.ts` (adapter if needed),
 `web/src/vendor.d.ts`, `web/src/crypto/sign.ts` + test, `web/src/crypto/kdf.ts` (new contexts),
 `mobile/modules/cf-native/scripts/build-libsodium.sh`, `…/Sodium.kt`, `…/CfNativeModule.kt`, mobile shim types,
-`tools/decrypt/sign.go`, `tools/upload/sign.go` (verify only), vectors (`sign` part).
+`tools/upload/sign.go` (verify only; `cipherfilm-decrypt` reads no shares), vectors (`sign` part).
 Done: all existing web, Android and Go tests pass on 1.0.23; sign/verify round trip on web and Android; Go verifies the
 web's vector signature; the ML-DSA key-from-seed check of §11.3 done and written down; bundle size noted.
 
@@ -1327,7 +1327,7 @@ Done: vectors byte-exact on web and Go, all failure cases rejected.
 **Done (2026-12-26).** `web/src/crypto/share.ts`, `link.ts`, `contacts.ts` with tests; the vectors' `share`, `link`
 and `contacts` parts (fixed keys and nonces, the deterministic X-Wing encapsulation; every byte pinned but the ML-DSA
 halves) are checked byte-exact on the web, on Android's libsodium stand-in (`mobile/src/crypto/share.test.ts`), in
-both Go tools (`share.go`, the same file in each, with `share_test.go`) and against the server's own code
+the `cipherfilm` tool (`tools/upload/share.go` with `share_test.go`) and against the server's own code
 (`server/sharingvectors_test.go`: `identityPayload`, `verifyHybrid`, `fingerprint`, `parseRoster`/`encode`, the
 lengths it checks). Alignments made: the roster's role byte written into §2.7; the server's roster parser now also
 refuses the owner as a member and `seq`/`epoch` 0, as the clients do; `GET /api/shares` hands out `pubkey` and
@@ -1535,7 +1535,7 @@ it still can't make an invitation readable without the owner's signature and the
 
 Built 2026-12-27 (server `server/comments.go`, shared crypto `web/src/crypto/comment.ts` and `commentview.ts`, web
 `web/src/comments.ts` and `web/src/share/comments.tsx`, Android `mobile/src/comments.ts` and `CommentsSheet.tsx`, Go
-decoder `tools/decrypt/comment.go`, vectors `tools/decrypt/testdata/comments.json`).
+decoder `tools/upload/commentopen_test.go` (test only), vectors `tools/decrypt/testdata/comments.json`).
 
 **Who.** The owner and every joined member of a shared album (both roles: "can view" members comment too) can give a
 photo or video a heart, and comment on a photo or video or on the album as a whole. The author deletes their own
@@ -1621,8 +1621,8 @@ viewer (heart and comments in the bottom bar, a sheet with the comments), in Eng
 memory and go at every lock; the "seen" marks (album ids and times) stay on the device until sign-out.
 
 **Export.** `cipherfilm export` and `cipherfilm-decrypt` don't export comments: they export the account's own photos
-(§7.4), and comments need the share key and the authors' pinned keys to be checked. `tools/decrypt/comment.go` can
-open and check a comment (tested against the vectors); `cipherfilm export --shared` (§19.5) doesn't export comments
+(§7.4), and comments need the share key and the authors' pinned keys to be checked. `tools/upload/commentopen_test.go`
+opens and checks a comment against the vectors; `cipherfilm export --shared` (§19.5) doesn't export comments
 yet.
 
 ## 19. Partner sharing: sharing a whole library (built 2026-12-27)
@@ -1641,7 +1641,7 @@ byte 3), next to `album` (1) and `selection` (2):
 
 - At most one per owner (`POST /api/shares` with `kind: "partner"` → 409 `partner_exists` for a second), at most 5
   members (the server's `maxPartnerMembers`), each with role 1 ("can view"). A roster of kind 3 with role 2 or with
-  links is refused by the server (`errRoster`), the web, Android and both tools (`share.go`). No links: `POST
+  links is refused by the server (`errRoster`), the web, Android and the `cipherfilm` tool (`share.go`). No links: `POST
   /api/shares/{id}/links` → 400 `partner_no_links`.
 - The name is `"Library"`, encrypted like any share name; the apps show "<owner e-mail>'s library".
 - The per-share cap of 2000 rows (`maxShareItems`) doesn't apply; the owner's total of shared rows

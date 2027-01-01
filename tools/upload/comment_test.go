@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// testdata/comments.json was written by the web app's code (web/src/crypto/vectors.gen.test.ts): Go derives the
+// ../decrypt/testdata/comments.json was written by the web app's code (web/src/crypto/vectors.gen.test.ts): Go derives the
 // comment keys, walks the chain back one epoch, opens every comment, rebuilds the signed payload byte for byte and
 // verifies both signature halves, and refuses a comment that was altered, moved or attributed to someone else.
 
@@ -25,7 +25,7 @@ type commentVec struct {
 }
 
 func TestCommentVectors(t *testing.T) {
-	raw, err := os.ReadFile("testdata/comments.json")
+	raw, err := os.ReadFile("../decrypt/testdata/comments.json")
 	if err != nil {
 		t.Fatal(err)
 	}

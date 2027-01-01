@@ -10,7 +10,8 @@ import (
 
 // Comments in shared albums (docs/SHARING.md section 18), the reading side: the comment key of an epoch, the chain to
 // older epochs' keys, opening a comment and checking its author's signature. The byte formats equal
-// web/src/crypto/comment.ts; testdata/comments.json pins them.
+// web/src/crypto/comment.ts; ../decrypt/testdata/comments.json pins them. No command of the tools reads comments: this
+// is the Go check of that vector (comment_test.go), next to the sharing code it builds on.
 //   K_C(e)  = KDF(K_S(e), "SHARECMT", e)
 //   ct      = wrap(pad(UTF-8 text, 64), K_C(e), "share/comment", share_id ":" e ":" (item_id | "album") ":" comment_id ":" author_id)
 //   P       = id16(share_id) || u32(e) || u8(1 album, 2 item) || id16(item_id or zeros) || id16(comment_id) || id16(author_id)

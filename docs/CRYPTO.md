@@ -164,8 +164,9 @@ docs/SEARCH.md.
 
 The full design is docs/SHARING.md; these are the formats, as built in `web/src/crypto/sign.ts`, `share.ts`,
 `link.ts` and `contacts.ts` (shared with Android through `@crypto/*`) and read by the server
-(`server/sharekeys.go`) and both Go tools (`sign.go`, `share.go`). Integers are big-endian; an epoch inside an
-associated-data string is decimal; `H(x)` = BLAKE2b-256 without a key; `id16` = the 16 raw bytes of a server id.
+(`server/sharekeys.go`) and the `cipherfilm` command-line tool (`tools/upload/sign.go`, `share.go`). Integers are
+big-endian; an epoch inside an associated-data string is decimal; `H(x)` = BLAKE2b-256 without a key;
+`id16` = the 16 raw bytes of a server id.
 
 KDF contexts (all 8 bytes, unique with the ones above):
 

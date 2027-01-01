@@ -117,11 +117,11 @@ By default both tools export what is **your own**, as before sharing existed (do
 - The database of a backup holds the sharing tables too (`shares`, `share_items`, `share_links` and others);
   `cipherfilm-decrypt` reads around them, and restoring a backup restores them with the rest.
 
-Both tools already carry the sharing formats (`share.go`, the same file in each): they open a grant, a shared
-album's key, its photos' keys and name, a link's keys and its owner copy (the 73-byte and the 105-byte form), and
-check a roster and its hybrid signature (Ed25519 and ML-DSA-44), byte for byte against the web's test vectors
-(`tools/decrypt/testdata/sharing.json`), the partner share of a shared library (kind 3, always view only, no links)
-included.
+The `cipherfilm` tool carries the sharing formats (`tools/upload/share.go`, used by `export --shared`): it opens a
+grant, a shared album's key, its photos' keys and name, a link's keys and its owner copy (the 73-byte and the 105-byte
+form), and checks a roster and its hybrid signature (Ed25519 and ML-DSA-44), byte for byte against the web's test
+vectors (`tools/decrypt/testdata/sharing.json`), the partner share of a shared library (kind 3, always view only, no
+links) included.
 
 ### Exporting what others share with you (`--shared`)
 

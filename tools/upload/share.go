@@ -15,7 +15,7 @@ import (
 
 // Shared albums and share links (docs/SHARING.md sections 2.4 to 2.7 and 4.2), the reading side: opening what the
 // web app and Android make, and checking rosters. The byte formats equal web/src/crypto/share.ts, link.ts and
-// contacts.ts; testdata/sharing.json pins both. This file is the same in tools/decrypt and tools/upload. Integers are
+// contacts.ts; tools/decrypt/testdata/sharing.json pins both (cipherfilm-decrypt reads no shares). Integers are
 // big-endian; "epoch" inside an associated data string is decimal.
 
 const (

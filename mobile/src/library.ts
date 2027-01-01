@@ -24,6 +24,7 @@ import { kindOf } from "./kind";
 import { ListSync, type Page } from "./sync";
 import { normEdit, normOrig, pictureKey, type Edit, type Orig } from "@edit/edit";
 import { SHA256_HEX } from "@crypto/sha256";
+import { isTime, sizeMatches } from "./itemChecks";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "@crypto/metaVersion";
 import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
 import { normCreatedIn, type Created } from "@edit/create";
@@ -53,12 +54,20 @@ export interface ItemMeta {
   motion_of?: string;
 }
 
-/** What an edit says is checked like the rest: what doesn't make sense is dropped, not trusted. */
-export function checkedMeta(m: ItemMeta): ItemMeta {
+/** Decrypted metadata comes from whichever client (or, for a key sealed to the account's public key, whoever) wrote it:
+ *  the fields the app relies on get the expected type, as in the web app (web/src/items.ts wellFormed); what isn't an
+ *  object at all marks the item unreadable. What an edit says is checked like the rest: what doesn't make sense is
+ *  dropped, not trusted. */
+export function checkedMeta(m: ItemMeta, createdAt = 0): ItemMeta {
+  if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("bad metadata");
+  if (typeof m.name !== "string") m.name = "item";
+  if (typeof m.mime !== "string") m.mime = "";
+  // a date must also be one a Date can hold (±8.64e15 ms), or formatting it throws and takes the timeline with it
+  if (!isTime(m.capture_ts)) m.capture_ts = isTime(m.lastModified) ? m.lastModified : createdAt * 1000;
+  m.capture_ts = Math.round(m.capture_ts);
   const edit = normEdit(m.edit), orig = normOrig(m.orig);
   if (edit) m.edit = edit; else delete m.edit;
   if (orig) m.orig = orig; else delete m.orig;
-  if (Number.isFinite(m.capture_ts)) m.capture_ts = Math.round(m.capture_ts);
   if (m.sha256 !== undefined && !(typeof m.sha256 === "string" && SHA256_HEX.test(m.sha256))) delete m.sha256;
   if (m.mv !== undefined && metaVersion(m) !== m.mv) delete m.mv;
   normFolders(m);
@@ -98,8 +107,8 @@ export interface Item {
 
 export interface SharedFrom { id: string; orig: boolean; addedBy: string; addedAt: number; own: boolean; metaEnc: string }
 
-export { itemBase } from "./itemPath";
-import { itemBase } from "./itemPath";
+export { itemBase, isItemId } from "./itemPath";
+import { itemBase, isItemId } from "./itemPath";
 
 // what was decrypted already, by id: the server's list after the cached one (and every reload after an upload)
 // decrypts only what is new or changed instead of the whole library again; dropped at every lock and sign-out
@@ -142,20 +151,24 @@ function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): 
 }
 
 function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => KemPair, x: any, hw?: HighWater, rewrap = false): Item {
-  const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
+  // the kind comes from the metadata only (kind.ts); until then, and for a broken item, none
+  const it: Item = { id: x.id, kind: "other", size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
   const k = known.get(x.id);
   // the same copy as decrypted before, and still not older than the newest seen here (this phone's own write since
   // raised it: the copy from before is then checked below and handled as any older copy)
-  if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && k.meta.size === x.size && (!hw || hw.accepts(x.id, metaVersion(k.meta), k.d))) {
+  if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && sizeMatches(k.meta, x.size, x.segment_count) && (!hw || hw.accepts(x.id, metaVersion(k.meta), k.d))) {
     it.itemKey = k.key; it.meta = k.meta; it.kind = kindOf(k.meta); it.base = k.d;
     return it;
   }
   try {
+    // the id goes into the paths of its files: only one of the server's own form
+    if (!isItemId(x.id)) throw new Error("bad item id");
     it.base = metaDigest(x.meta_enc);
     const wrapped = unb64(s, x.wrapped_item_key);
     it.itemKey = unwrapAnyItemKey(s, wrapped, master, pair, x.id, kem);
-    it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id));
-    if (it.meta.size !== it.size) throw new Error("size mismatch");
+    it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id), x.created_at);
+    // the size and the number of segments are the server's plain record: both must match what the metadata says
+    if (!sizeMatches(it.meta, it.size, it.segment_count)) throw new Error("size mismatch");
     // sealed to X25519 alone, and the key opened the metadata: moved off X25519 (rewrap.ts) where the server can, under
     // the master key if this phone uploaded it, else sealed again to the X-Wing key
     // sealed as version 3 by this phone's own background backup: under the master key too (rewrap.ts checks it is)
@@ -179,6 +192,9 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     if (k?.meta && (pictureKey(x.id, k.meta) !== pictureKey(x.id, it.meta) || (isLocked(it.meta) && !isLocked(k.meta)))) forgetPictures(x.id);
     known.set(x.id, { w: x.wrapped_item_key, m: x.meta_enc, d: it.base, master, key: it.itemKey, meta: it.meta });
   } catch {
+    // shown as a plain tile, never trusted: nothing of what was opened stays with it
+    it.itemKey?.fill(0);
+    delete it.itemKey; delete it.meta;
     it.broken = true;
   }
   return it;

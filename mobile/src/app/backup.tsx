@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import N, { type BackupState } from "../../modules/cf-native/src/CfNativeModule";
 import { avoidsRoaming, backupProgress, blocker, chooseFolders, disableBackup, enableBackup, loadConfig, loadStatus, notBackedUp, onBackupChange, onBackupProgress, rememberLibrary, runBackup, saveConfig, scheduleBackground, startAfter, waitingCount, type Config, type Status } from "../backup";
 import { existingChoice, folderLine, headline, lastLine, liveLine, tooLarge } from "../backupText";
-import { coalesce } from "../coalesce";
+import { serialize } from "../serialize";
 import { server } from "../api";
 import { libraryItems, lockedItems, refreshLibrary } from "../libraryStore";
 import { libraryParts } from "../motionParts";
@@ -48,9 +48,9 @@ export default function Backup() {
   useOnReturn(() => setDevice(N.backupState()));
   const xiaomi = ownBatteryRules();
 
-  // The whole screen: folders and counts query the phone's photo library. One at a time (coalesce): a running backup
+  // The whole screen: folders and counts query the phone's photo library. One at a time (serialize): a running backup
   // changes its status several times per file.
-  const refresh = useMemo(() => coalesce(async () => {
+  const refresh = useMemo(() => serialize(async () => {
     const st = N.backupState();
     setDevice(st);
     const c = await loadConfig();
@@ -69,7 +69,7 @@ export default function Backup() {
   }), []);
   // While a run goes on only its status, which is cheap: the counts again once it is over. Before, every change
   // reloaded the whole screen and its library queries held up the run they were showing.
-  const follow = useMemo(() => coalesce(async () => {
+  const follow = useMemo(() => serialize(async () => {
     const st = await loadStatus();
     setStatus(st);
     if (!st.running) await refresh();

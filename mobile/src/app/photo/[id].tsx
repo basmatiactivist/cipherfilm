@@ -46,6 +46,7 @@ import { coords, placeName } from "../../places";
 import { useSession } from "../../session";
 import { mapCacheReady, useMapOn } from "../../mapConsent";
 import { errText } from "../../errText";
+import { useProgressRun } from "../../useAction";
 
 const fmtWhen = (ms: number) => new Intl.DateTimeFormat(locale(), { dateStyle: "full", timeStyle: "short" }).format(new Date(ms));
 const one = (n: number) => n.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -119,8 +120,8 @@ export default function Viewer() {
     requestAnimationFrame(() => pager.current?.scrollToIndex({ index: indexRef.current, animated: false }));
   }, [width]);
   const [info, setInfo] = useState(false);
-  const [busy, setBusy] = useState<{ label: string; progress: number; copies?: boolean } | null>(null);
   const [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null);
+  const { busy, run } = useProgressRun(setNote);
   const pager = useRef<FlatList<Item>>(null);
   const [zoomed, setZoomed] = useState(false);
   const current = list[Math.min(index, list.length - 1)];
@@ -157,18 +158,6 @@ export default function Viewer() {
     return () => sub.remove();
   }, []);
 
-  // copies: the task makes copies that leave the app (Share, Save), so the wait says once that those aren't encrypted
-  const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>, copies?: boolean) => {
-    setBusy({ label, progress: 0, copies });
-    try {
-      const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0, copies }));
-      if (msg) setNote({ text: msg });
-    } catch (e) {
-      setNote({ text: errText(e) });
-    } finally {
-      setBusy(null);
-    }
-  };
   // an edited photo leaves the app as edited; its original from the details (Info)
   const share = async (original?: boolean) => {
     let ready: { send: () => Promise<boolean> } | undefined;

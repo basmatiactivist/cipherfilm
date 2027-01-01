@@ -23,3 +23,24 @@ export function useAction() {
   }, []);
   return { busy, error, run, setError };
 }
+
+export interface ProgressBusy { label: string; progress: number; copies?: boolean }
+
+/** The grid's and the viewer's longer tasks (share, save, move, trash): one at a time behind a progress dialog (busy),
+ *  their result or error as a note. copies: the task makes copies that leave the app (Share, Save), so the wait says
+ *  once that those aren't encrypted. */
+export function useProgressRun(setNote: (n: { text: string }) => void) {
+  const [busy, setBusy] = useState<ProgressBusy | null>(null);
+  const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>, copies?: boolean) => {
+    setBusy({ label, progress: 0, copies });
+    try {
+      const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0, copies }));
+      if (msg) setNote({ text: msg });
+    } catch (e) {
+      setNote({ text: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return { busy, run };
+}

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { coalesce } from "./coalesce";
+import { serialize } from "./serialize";
 
-describe("coalesce", () => {
+describe("serialize", () => {
   it("runs once at a time, and once more for all the calls that came meanwhile", async () => {
     let runs = 0, open = 0, most = 0;
     let release: () => void = () => {};
-    const f = coalesce(async () => {
+    const f = serialize(async () => {
       runs++; most = Math.max(most, ++open);
       await new Promise<void>((r) => { release = r; });
       open--;
@@ -24,7 +24,7 @@ describe("coalesce", () => {
 
   it("a failing run doesn't keep the next calls from running", async () => {
     let runs = 0;
-    const f = coalesce(async () => { runs++; if (runs === 1) throw new Error("x"); });
+    const f = serialize(async () => { runs++; if (runs === 1) throw new Error("x"); });
     await expect(f()).rejects.toThrow("x");
     await f();
     expect(runs).toBe(2);

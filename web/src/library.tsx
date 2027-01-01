@@ -51,6 +51,7 @@ import { keepable, saveToLibrary } from "./share/keep";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
 import { reloadComments } from "./comments";
+import { restoreFocus } from "./focus";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
 const Lightbox = lazy(() => import("./lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -134,7 +135,7 @@ function MoreSheet(p: { places: Place[]; foot?: ComponentChildren; onClose: () =
     const mq = matchMedia("(min-width: 861px)");
     const wide = () => { if (mq.matches) p.onClose(); };
     mq.addEventListener("change", wide);
-    return () => { mq.removeEventListener("change", wide); setTimeout(() => { if (opener?.isConnected) opener.focus(); }); };
+    return () => { mq.removeEventListener("change", wide); setTimeout(() => { if (opener?.isConnected) restoreFocus(opener); }); };
   }, []);
   return (
     <dialog ref={dlg} class="helpdlg sheet navsheet" aria-labelledby="more-h" onCancel={(e) => { e.preventDefault(); p.onClose(); }}

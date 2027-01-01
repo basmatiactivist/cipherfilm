@@ -58,8 +58,8 @@ const PeopleList = lazy(() => import("./people/ui").then((m) => m.PeopleList));
 const PersonHeader = lazy(() => import("./people/ui").then((m) => m.PersonHeader), () => null);
 // the map (MapLibre, a few hundred KB) loads only when the tab is opened
 const MapPage = lazy(() => import("./map/ui").then((m) => m.MapPage));
-const Account = lazy(() => import("./screens").then((m) => m.Account));
-const Admin = lazy(() => import("./screens").then((m) => m.Admin));
+const Account = lazy(() => import("./screens/account").then((m) => m.Account));
+const Admin = lazy(() => import("./screens/admin").then((m) => m.Admin));
 const Story = lazy(() => import("./memories/storyplayer").then((m) => m.Story), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const Slideshow = lazy(() => import("./slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
 const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.ReviewStory), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);

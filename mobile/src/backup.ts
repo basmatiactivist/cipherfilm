@@ -6,7 +6,6 @@
 // foreground service (N.keepRunning) keeps it going until it is done: off the screen, with the notification swiped
 // away or the app swiped out of the recent apps. The Google Play build holds it only for "Back up now" (Play's rules
 // for data transfers). Without it, a run stops after a few minutes and the next one goes on where it stopped.
-import { Directory, File, Paths } from "expo-file-system";
 import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
@@ -18,7 +17,7 @@ import { api, ApiError, remote, type Remote } from "./api";
 import { uploadFile, type Shared, type UploadLink } from "./upload";
 import { livePairsOf } from "./livePairs";
 import { keepRunning, letGo } from "./keepAlive";
-import { RunProgress, type LiveProgress } from "./backupProgress";
+import { RunProgress } from "./backupProgress";
 import { progressText, waitingText } from "./notifyText";
 import { noteSafe, updateOffer } from "./freeSpaceOffer";
 import { isPlayBuild } from "./store";
@@ -30,87 +29,12 @@ import { onSessionChange, onSignOut, savedServer } from "./session";
 import { checkNotices, noticeCheckWanted } from "./noticeCheck";
 import { checkReviews, reviewNoticesWanted } from "./reviewSchedule";
 import { t, tn } from "./i18n";
+import { changed, DIR, KNOWN, loadConfig, loadStatus, readJson, runningHere, saveConfig, setLive, setRunning, STATUS, writeJson, type Config, type Folder, type Status } from "./backupStore";
 
 export const TASK = "cipherfilm-backup";
 
-export interface Folder { name: string; after: number }
-export interface Config {
-  enabled: boolean;
-  server: string; userId: string; email: string;
-  /** the account's public key, checked against its private key when backup was turned on */
-  pubkey: string;
-  /** the account's X-Wing public key, computed from the master key (never taken from the server), pinned only where
-   *  this server knows version 3 (its bundle has kem_pubkey): new item keys are sealed to it with version 3
-   *  (docs/CRYPTO.md section 3); absent (an older server, or backup turned on by an older version and not unlocked
-   *  since), backup pauses until the next unlock pins it (never version 2) */
-  kemPubkey?: string;
-  wifiOnly: boolean; chargingOnly: boolean;
-  /** with mobile data allowed: none while roaming. Absent (a config saved before the setting existed) means on. */
-  noRoaming?: boolean;
-  /** when a folder is added: also its photos already on the phone, or only new ones */
-  includeExisting: boolean;
-  /** chosen folders by Android's bucket id, each with the last MediaStore id done */
-  folders: Record<string, Folder>;
-}
-export interface Status {
-  running: boolean;
-  lastRun?: number; lastDone?: number; uploaded: number;
-  /** what keeps it from running right now, in plain words, and when that was */
-  problem?: string;
-  problemAt?: number;
-  current?: string;
-  /** the media ids a run was working on; still set at the next run means that run died on them (the app was killed or
-   *  hung). One id (a string) from versions that went one file at a time. */
-  attempt?: string[] | string;
-  /** the file the last run stopped on that way, shown on the Backup screen until a run gets through */
-  stalled?: string;
-  skipped: { name: string; reason: string }[];
-  failures: Record<string, number>;
-  /** files too big for a run without the foreground service (the Google Play build's automatic runs): skipped there,
-   *  uploaded by the next "Back up now" */
-  needsYou?: { id: number; bucket: string; name: string }[];
-  /** files uploaded and finalized but not yet confirmed by an account check (they are counted in batches): a run that
-   *  dies before the check leaves them here, and the next one confirms them instead of uploading them again */
-  unconfirmed?: { userId: string; print: string }[];
-}
-
-const DIR = () => new Directory(Paths.document, "backup");
-const CONFIG = () => new File(DIR(), "config.json");
-const STATUS = () => new File(DIR(), "status.json");
-const KNOWN = () => new File(DIR(), "known.json");
-
-async function readJson<T>(f: File, fallback: T): Promise<T> {
-  try {
-    if (!f.exists) return fallback;
-    const v = JSON.parse(await f.text());
-    // objects get the defaults for fields added later; lists come back as they are
-    return fallback && typeof fallback === "object" && !Array.isArray(fallback) ? { ...fallback, ...v } : v;
-  } catch {
-    return fallback;
-  }
-}
-async function writeJson(f: File, v: unknown) {
-  DIR().create({ intermediates: true, idempotent: true });
-  await f.write(JSON.stringify(v));
-}
-
-export const loadConfig = () => readJson<Config | null>(CONFIG(), null);
-// "running" from this process: a run that Android ended mid-way left true in the file
-export const loadStatus = async () => ({ ...(await readJson<Status>(STATUS(), { running: false, uploaded: 0, skipped: [], failures: {} })), running });
-export const saveConfig = (c: Config) => writeJson(CONFIG(), c);
-
-// ---- what changes the screen listens to ----
-const subs = new Set<() => void>();
-export const onBackupChange = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-const changed = () => subs.forEach((f) => f());
-
-// ---- how far the run going on now is (for the Backup screen: only in memory, never written) ----
-let live: LiveProgress | null = null;
-const progressSubs = new Set<() => void>();
-/** While a run uploads: n of m, what is left and how fast; null otherwise. */
-export const backupProgress = () => live;
-export const onBackupProgress = (f: () => void) => { progressSubs.add(f); return () => { progressSubs.delete(f); }; };
-const setLive = (p: LiveProgress | null) => { live = p; progressSubs.forEach((f) => f()); };
+export type { Config, Folder, Status } from "./backupStore";
+export { backupProgress, loadConfig, loadStatus, onBackupChange, onBackupProgress, saveConfig } from "./backupStore";
 
 // ---- turning it on and off (only while the library is unlocked) ----
 
@@ -173,8 +97,8 @@ export async function rememberLibrary(userId: string, items: { meta?: { name: st
 // ---- the run ----
 
 
-let running = false;
 let generation = 0; // bumped at sign-out and whenever the session changes hands: a run still going stops and keeps nothing
+type Trigger = "background" | "app" | "manual";
 const OTHER_ACCOUNT = "another account";
 const HALTED = "halted";
 const ANOTHER = () => t("Signed in with another account. Backup continues when this account signs in again.");
@@ -218,13 +142,70 @@ async function reach(to: Remote): Promise<{ user: { id: string }; csrf: string }
   }
 }
 
-export async function runBackup(trigger: "background" | "app" | "manual"): Promise<void> {
-  if (running) return;
-  running = true; // before the first await: the app calls this on start and on becoming active, at once
+/** A run's checks before it uploads anything: its settings allow it now, there is something new on the phone, the
+ *  server is reached and is still this account's, and the new item keys can be sealed with version 3. Then what the
+ *  library already has (known.json, and what a run that died uploaded). null when the run ends here: status says why
+ *  (or that all is done). */
+async function prepare(c: Config, status: Status, save: () => Promise<void>, trigger: Trigger) {
+  const why = blocker(c, trigger === "manual");
+  if (why) { status.problem = why; return null; }
+  // "Back up now" (it may run until done): the big files the automatic runs left go first, by moving each folder's
+  // place back to before them; what is already in the library on the way is skipped as known
+  if (trigger === "manual" && status.needsYou?.length) {
+    for (const w of status.needsYou) { const f = c.folders[w.bucket]; if (f && f.after >= w.id) f.after = w.id - 1; }
+    await saveConfig(c).catch(() => {});
+    status.needsYou = undefined;
+    await save();
+  }
+
+  // nothing new on the phone: no request at all (a run every 15 minutes), and a server that is down then is no problem
+  let waiting = 0;
+  for (const [bucket, f] of Object.entries(c.folders)) waiting += await N.countFolderAfter(bucket, f.after);
+  if (!waiting) { if (!status.needsYou?.length) status.lastDone = Date.now(); return null; } // all done: say so, as of now
+  if (c.server !== (await savedServer())) { status.problem = t("Cipherfilm now uses another server. Turn backup on again."); await disableBackup(); return null; }
+  // the run's own server and token: the app's are left alone
+  const to = remote(c.server);
+  let me: { user: { id: string }; csrf: string; kem_pubkey?: string };
+  try {
+    me = await reach(to);
+  } catch (e) {
+    if (e instanceof ApiError) console.log(`backup: server not reached (${e.status}) ${e.detail}`);
+    status.problem = e instanceof ApiError && e.status === 401 ? SIGNED_OUT() : CANT_CONNECT();
+    if (e instanceof ApiError && e.status === 401) N.backupNotify(t("Backup paused"), t("Sign in to Cipherfilm to continue."), 0, false);
+    return null;
+  }
+  if (me.user.id !== c.userId) { status.problem = t("Signed in with another account. Turn backup on again for this one."); await disableBackup(); return null; }
+  to.csrf = me.csrf;
+  const s = await getSodium();
+  // only version 3, to the pinned X-Wing key; without one, or with a server that can't take version 3, nothing is
+  // uploaded (never version 2), and the Backup screen says why (crypto/sealed3.ts backgroundSealTo)
+  const sealTo = backgroundSealTo(s, c.kemPubkey, me);
+  if (typeof sealTo === "string") {
+    console.log(`backup: paused, no version 3 (${sealTo})`);
+    status.problem = sealTo === "server" ? SERVER_OLD() : NOT_PINNED();
+    return null;
+  }
+  const kept = await readJson<{ userId?: string; prints?: string[] }>(KNOWN(), {});
+  const known = new Set(kept.userId === c.userId && Array.isArray(kept.prints) ? kept.prints : []);
+  // uploaded by a run that died before its account check: confirmed now (this session still belongs to c.userId,
+  // checked above), so they are skipped as known instead of uploaded twice
+  const left = (status.unconfirmed ?? []).filter((u) => u.userId === c.userId && typeof u.print === "string");
+  if (status.unconfirmed?.length) {
+    left.forEach((u) => known.add(u.print));
+    status.unconfirmed = undefined;
+    if (left.length) await writeJson(KNOWN(), { userId: c.userId, prints: [...known] });
+    await save();
+  }
+  return { waiting, to, s, sealTo, known };
+}
+
+export async function runBackup(trigger: Trigger): Promise<void> {
+  if (runningHere()) return;
+  setRunning(true); // before the first await: the app calls this on start and on becoming active, at once
   const gen = generation;
   const current = () => gen === generation;
   const c = await loadConfig();
-  if (!c?.enabled) { running = false; return; }
+  if (!c?.enabled) { setRunning(false); return; }
   const status = await loadStatus();
   const save = async () => { if (current()) { await writeJson(STATUS(), status); changed(); } };
   /** "stop" when backup was turned off or now belongs to another account; "gone" when the folder is no longer chosen. */
@@ -251,35 +232,10 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
   await save();
   let done = 0, gaveUp = 0;
   try {
-    const why = blocker(c, trigger === "manual");
-    if (why) { status.problem = why; return; }
-    // "Back up now" (it may run until done): the big files the automatic runs left go first, by moving each folder's
-    // place back to before them; what is already in the library on the way is skipped as known
-    if (trigger === "manual" && status.needsYou?.length) {
-      for (const w of status.needsYou) { const f = c.folders[w.bucket]; if (f && f.after >= w.id) f.after = w.id - 1; }
-      await saveConfig(c).catch(() => {});
-      status.needsYou = undefined;
-      await save();
-    }
-
-    // nothing new on the phone: no request at all (a run every 15 minutes), and a server that is down then is no problem
-    let waiting = 0;
-    for (const [bucket, f] of Object.entries(c.folders)) waiting += await N.countFolderAfter(bucket, f.after);
-    if (!waiting) { if (!status.needsYou?.length) status.lastDone = Date.now(); return; } // all done: say so, as of now
-    if (c.server !== (await savedServer())) { status.problem = t("Cipherfilm now uses another server. Turn backup on again."); await disableBackup(); return; }
-    // the run's own server and token: the app's are left alone
-    const to = remote(c.server);
-    let me: { user: { id: string }; csrf: string; kem_pubkey?: string };
-    try {
-      me = await reach(to);
-    } catch (e) {
-      if (e instanceof ApiError) console.log(`backup: server not reached (${e.status}) ${e.detail}`);
-      status.problem = e instanceof ApiError && e.status === 401 ? SIGNED_OUT() : CANT_CONNECT();
-      if (e instanceof ApiError && e.status === 401) N.backupNotify(t("Backup paused"), t("Sign in to Cipherfilm to continue."), 0, false);
-      return;
-    }
-    if (me.user.id !== c.userId) { status.problem = t("Signed in with another account. Turn backup on again for this one."); await disableBackup(); return; }
-    to.csrf = me.csrf;
+    const ready = await prepare(c, status, save, trigger);
+    if (!ready) return;
+    const { to, s, sealTo, known } = ready;
+    let { waiting } = ready;
     // the session may change hands while the run goes on: uploads go only to c.userId
     const stillMine = async () => {
       const who = await api<{ user: { id: string }; csrf: string }>("GET", "/api/me", undefined, to);
@@ -287,26 +243,6 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
       to.csrf = who.csrf;
     };
 
-    const s = await getSodium();
-    // only version 3, to the pinned X-Wing key; without one, or with a server that can't take version 3, nothing is
-    // uploaded (never version 2), and the Backup screen says why (crypto/sealed3.ts backgroundSealTo)
-    const sealTo = backgroundSealTo(s, c.kemPubkey, me);
-    if (typeof sealTo === "string") {
-      console.log(`backup: paused, no version 3 (${sealTo})`);
-      status.problem = sealTo === "server" ? SERVER_OLD() : NOT_PINNED();
-      return;
-    }
-    const kept = await readJson<{ userId?: string; prints?: string[] }>(KNOWN(), {});
-    const known = new Set(kept.userId === c.userId && Array.isArray(kept.prints) ? kept.prints : []);
-    // uploaded by a run that died before its account check: confirmed now (this session still belongs to c.userId,
-    // checked above), so they are skipped as known instead of uploaded twice
-    const left = (status.unconfirmed ?? []).filter((u) => u.userId === c.userId && typeof u.print === "string");
-    if (status.unconfirmed?.length) {
-      left.forEach((u) => known.add(u.print));
-      status.unconfirmed = undefined;
-      if (left.length) await writeJson(KNOWN(), { userId: c.userId, prints: [...known] });
-      await save();
-    }
     const total = waiting;
     // The foreground service keeps a run going off screen. Google Play allows it (dataSync, "backup and restore") only for
     // a transfer the person started: there only "Back up now" holds it, and automatic runs work in WorkManager's time
@@ -628,17 +564,23 @@ export async function runBackup(trigger: "background" | "app" | "manual"): Promi
     setLive(null);
     if (!status.attempt) status.stalled = undefined; // got past it (a run that dies never gets here)
     await save();
-    running = false;
+    setRunning(false);
     if (holding) letGo("backup");
-    N.backupNotifyCancel();
-    const summary = backupSummary(done, gaveUp, status.problem);
-    if (summary && current()) N.backupNotify(summary.title, summary.text, 0, false);
-    // the originals are still in the gallery: the Photos and Backup screens suggest Free up space (freeSpaceOffer.ts)
-    if (done && current()) await updateOffer((o) => noteSafe(o, c.userId, done));
-    const big = status.needsYou?.length ?? 0;
-    if (big && current() && trigger !== "manual") {
-      N.backupNotify(tn(big, "A large video is waiting", "{n} large videos are waiting"), tn(big, "Open Cipherfilm › Backup and tap Back up now to upload it.", "Open Cipherfilm › Backup and tap Back up now to upload them."), 0, false);
-    }
+    await announce(status, done, gaveUp, c.userId, trigger, current);
+  }
+}
+
+/** After a run: its progress notification goes, the one summary comes (unless signed out meanwhile), Free up space is
+ *  offered for what was backed up, and the large videos an automatic run left wait for "Back up now". */
+async function announce(status: Status, done: number, gaveUp: number, userId: string, trigger: Trigger, current: () => boolean) {
+  N.backupNotifyCancel();
+  const summary = backupSummary(done, gaveUp, status.problem);
+  if (summary && current()) N.backupNotify(summary.title, summary.text, 0, false);
+  // the originals are still in the gallery: the Photos and Backup screens suggest Free up space (freeSpaceOffer.ts)
+  if (done && current()) await updateOffer((o) => noteSafe(o, userId, done));
+  const big = status.needsYou?.length ?? 0;
+  if (big && current() && trigger !== "manual") {
+    N.backupNotify(tn(big, "A large video is waiting", "{n} large videos are waiting"), tn(big, "Open Cipherfilm › Backup and tap Back up now to upload it.", "Open Cipherfilm › Backup and tap Back up now to upload them."), 0, false);
   }
 }
 
@@ -726,7 +668,7 @@ TaskManager.defineTask(TASK, async () => {
   try {
     await runBackup("background");
     // a backup still going from an earlier run (in the service) uses the models itself
-    if (!running) await runBackgroundIndex();
+    if (!runningHere()) await runBackgroundIndex();
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;

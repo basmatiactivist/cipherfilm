@@ -16,6 +16,7 @@ import { t, tn } from "../../i18n";
 import { refreshShares, useShares } from "../../sharesStore";
 import { sharingAllowed } from "../../sigkey";
 import { useSession } from "../../session";
+import { errText } from "../../errText";
 
 /** One album: the same timeline, only its photos; Share, Remove from album, rename and delete (the photos stay).
  *  Once shared, the album has one screen, the shared album's (app/shared/[id].tsx): this one hands over to it. */
@@ -46,7 +47,7 @@ export default function AlbumScreen() {
       setDeleting(false);
       router.back();
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : t("Couldn't delete the album."));
+      setDeleteError(errText(e, t("Couldn't delete the album.")));
     } finally {
       setDeleteBusy(false);
     }

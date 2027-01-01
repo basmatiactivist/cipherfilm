@@ -17,6 +17,7 @@ import { stage } from "../../tokens";
 import { t } from "../../i18n";
 import { useSession } from "../../session";
 import { mapCacheReady, useMapOn } from "../../mapConsent";
+import { errText } from "../../errText";
 
 const FULL: Rect = { x: 0, y: 0, w: 1, h: 1 };
 const WORK_PX = 1600;
@@ -188,7 +189,7 @@ export default function EditScreen() {
       setSaved(true);
       setTimeout(() => router.back(), 0); // once the screen knows it may go
     } catch (e) {
-      setErr(e instanceof Error ? e.message : t("Couldn't save the changes."));
+      setErr(errText(e, t("Couldn't save the changes.")));
     } finally {
       setBusy(null);
     }

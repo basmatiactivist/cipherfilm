@@ -4,7 +4,7 @@
 // e-mail, the X25519 key and the X-Wing key, all computed here, never taken from the server); different, it says so
 // ("Your sharing key on the server isn't the one your devices make") and offers to put the right one back, which the
 // server takes only with the password (and the second step).
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { fingerprint, identityPayload, possessionProof, sign, signingKeys, SIGN_LABEL, wipeSigningKeys, type SigningKeys } from "@crypto/sign";
 import { kemKeyPair } from "@crypto/sealed";
@@ -59,10 +59,10 @@ export async function possessionFor(s: Sodium, master: Uint8Array, me: Me): Prom
 
 export type KeyState = "unknown" | "ok" | "mismatch" | "off";
 let state: KeyState = "unknown";
-const subs = new Set<() => void>();
-const setState = (k: KeyState) => { if (k !== state) { state = k; subs.forEach((f) => f()); } };
+const subs = emitter();
+const setState = (k: KeyState) => { if (k !== state) { state = k; subs.emit(); } };
 onWipe((how) => { if (how === "ended") setState("unknown"); });
-export const useSigKeyState = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state);
+export const useSigKeyState = () => subs.use(() => state);
 export const sigKeyState = () => state;
 
 /** Once per unlock (postQuantum.ts afterUnlock, after the X-Wing key is set): publishes the signing key where the

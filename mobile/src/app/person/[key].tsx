@@ -11,6 +11,7 @@ import { forgetPerson, mergeInto, nameGroup, removeFromPerson, sameFaces, setHid
 import { useAppTheme } from "../../ui";
 import { text } from "../../tokens";
 import { t, tn } from "../../i18n";
+import { errText } from "../../errText";
 
 /** One person's photos, newest first. Name them, say who else they are, hide them, or take photos out. */
 export default function PersonScreen() {
@@ -52,7 +53,7 @@ export default function PersonScreen() {
   const name = (found ? undefined : settling?.name) ?? group?.person?.name;
   const others = (groups ?? []).filter((g) => g.person?.name && g.key !== group?.key);
   const act = async (f: () => Promise<void>, msg?: string) => {
-    try { await f(); reload(); if (msg) setNote(msg); } catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); }
+    try { await f(); reload(); if (msg) setNote(msg); } catch (e) { setNote(errText(e)); }
   };
 
   return (

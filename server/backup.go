@@ -630,12 +630,16 @@ func checkDB(db *sql.DB, dataDir string) (*checkResult, error) {
 	for rows.Next() {
 		var id string
 		var n int64
-		if rows.Scan(&id, &n) != nil || !idRe.MatchString(id) {
+		if rows.Scan(&id, &n) != nil {
+			continue
+		}
+		dir, err := blobDir(dataDir, id)
+		if err != nil { // not an item id: no path is built from it
 			continue
 		}
 		r.BlobDirs++
 		for i := int64(0); i < n; i++ {
-			if _, err := os.Stat(filepath.Join(blobDir(dataDir, id), segName(i))); err != nil {
+			if _, err := os.Stat(filepath.Join(dir, segName(i))); err != nil {
 				r.MissingBlobs = append(r.MissingBlobs, id)
 				break
 			}

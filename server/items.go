@@ -95,16 +95,20 @@ func (a *App) itemRoutes(m *http.ServeMux) {
 
 // ---- blob files ----
 
-func (a *App) itemDir(id string) string {
+func (a *App) itemDir(id string) (string, error) {
 	return blobDir(a.dataDir, id)
 }
 
+// errItemID: an item id that isn't one (idRe); no path is built from it.
+var errItemID = errors.New("invalid item id")
+
 // blobDir is where an item's files are kept under the data directory: blobs/<first two characters of the id>/<id>.
-func blobDir(dataDir, id string) string {
+// Callers check the id first; one that still isn't valid gets errItemID, never a path built from unchecked input.
+func blobDir(dataDir, id string) (string, error) {
 	if !idRe.MatchString(id) {
-		panic("invalid item id") // callers validate; never build a path from unchecked input
+		return "", errItemID
 	}
-	return filepath.Join(dataDir, "blobs", id[:2], id)
+	return filepath.Join(dataDir, "blobs", id[:2], id), nil
 }
 
 // segName is the file name of an item's segment n.
@@ -119,8 +123,8 @@ func parseSeg(s string, count int64) (int64, bool) {
 }
 
 func (a *App) removeBlobs(id string) {
-	if idRe.MatchString(id) {
-		os.RemoveAll(a.itemDir(id))
+	if dir, err := a.itemDir(id); err == nil {
+		os.RemoveAll(dir)
 	}
 }
 
@@ -373,7 +377,12 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	defer release()
 	bodyDeadline(w, uploadReadTime)
 	r.Body = http.MaxBytesReader(w, r.Body, want+1)
-	got, err := writeAtomic(a.itemDir(it.ID), segName(n), r.Body, func(n int64) bool { return n == want })
+	dir, err := a.itemDir(it.ID)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	got, err := writeAtomic(dir, segName(n), r.Body, func(n int64) bool { return n == want })
 	if err != nil {
 		// nothing was written: a copy of this segment stored by an earlier attempt stays as it is, and so does its row
 		a.cleanupIfGone(it.ID)
@@ -424,6 +433,11 @@ func (a *App) putAux(name string, max int64, col string) func(http.ResponseWrite
 		if !ok {
 			return
 		}
+		dir, err := a.itemDir(it.ID)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
 		if it.State != "uploading" {
 			fail(w, 409, "this upload is already finished")
 			return
@@ -438,7 +452,7 @@ func (a *App) putAux(name string, max int64, col string) func(http.ResponseWrite
 		defer release()
 		bodyDeadline(w, uploadReadTime)
 		r.Body = http.MaxBytesReader(w, r.Body, max+1)
-		tmp, got, err := writeStaged(a.itemDir(it.ID), r.Body, func(n int64) bool { return n >= 1+24+16 && n <= max })
+		tmp, got, err := writeStaged(dir, r.Body, func(n int64) bool { return n >= 1+24+16 && n <= max })
 		if err != nil { // nothing was written; an earlier thumbnail or preview stays
 			a.cleanupIfGone(it.ID)
 			fail(w, 400, "invalid upload")
@@ -455,7 +469,7 @@ func (a *App) putAux(name string, max int64, col string) func(http.ResponseWrite
 			fail(w, 409, "this upload is no longer open")
 			return
 		}
-		if err := os.Rename(tmp, filepath.Join(a.itemDir(it.ID), name)); err != nil {
+		if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
 			serverError(w, err)
 			return
 		}
@@ -471,7 +485,11 @@ func (a *App) auxBytes(itemID, userID, name, bytesCol string) (int64, error) {
 		return 0, err
 	}
 	if counted == 0 {
-		if fi, err := os.Stat(filepath.Join(a.itemDir(itemID), name)); err == nil && fi.Mode().IsRegular() {
+		dir, err := a.itemDir(itemID)
+		if err != nil {
+			return 0, err
+		}
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
 			return fi.Size(), nil
 		}
 	}
@@ -487,6 +505,11 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 	return func(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 		it, ok := a.owned(w, r, u)
 		if !ok {
+			return
+		}
+		dir, err := a.itemDir(it.ID)
+		if err != nil {
+			serverError(w, err)
 			return
 		}
 		if it.State != "ready" {
@@ -521,7 +544,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 		var got int64
 		if ok {
 			defer release()
-			tmp, got, err = writeStaged(a.itemDir(it.ID), r.Body, valid)
+			tmp, got, err = writeStaged(dir, r.Body, valid)
 			if err != nil { // nothing was written; the earlier one stays
 				a.cleanupIfGone(it.ID)
 				fail(w, 400, "invalid upload")
@@ -540,7 +563,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 				return
 			}
 			got = int64(len(body))
-			if tmp, _, err = writeStaged(a.itemDir(it.ID), bytes.NewReader(body), valid); err != nil {
+			if tmp, _, err = writeStaged(dir, bytes.NewReader(body), valid); err != nil {
 				a.cleanupIfGone(it.ID)
 				serverError(w, err)
 				return
@@ -558,7 +581,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 		// an item finished before the column existed has 0 there, but its file is on disk and in stored_bytes
 		old := counted
 		if old == 0 {
-			if fi, err := os.Stat(filepath.Join(a.itemDir(it.ID), name)); err == nil && fi.Mode().IsRegular() {
+			if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
 				old = fi.Size()
 			}
 		}
@@ -579,7 +602,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 			fail(w, 409, "the item changed meanwhile")
 			return
 		}
-		if err := os.Rename(tmp, filepath.Join(a.itemDir(it.ID), name)); err != nil {
+		if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
 			serverError(w, err)
 			return
 		}
@@ -614,9 +637,13 @@ func atLimitTurn(ctx context.Context, userID string) (done func(), ok bool) {
 // must agree. A part whose file is missing or has the wrong length loses its row (and its bytes), so the client's
 // resume uploads it again instead of the app reporting a damaged file as done.
 func (a *App) segmentsOnDisk(it *ownedItem) bool {
+	dir, err := a.itemDir(it.ID)
+	if err != nil {
+		return false // not ready, and no row is touched
+	}
 	complete := true
 	for n := int64(0); n < it.Count; n++ {
-		fi, err := os.Stat(filepath.Join(a.itemDir(it.ID), segName(n)))
+		fi, err := os.Stat(filepath.Join(dir, segName(n)))
 		if err == nil && fi.Mode().IsRegular() && fi.Size() == expectedSegmentLen(it.Size, n) {
 			continue
 		}
@@ -992,6 +1019,11 @@ func (a *App) getBlob(kind string) func(http.ResponseWriter, *http.Request, *use
 		if !ok {
 			return
 		}
+		dir, err := a.itemDir(it.ID)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
 		name := kind
 		if kind == "seg" {
 			n, ok := parseSeg(r.PathValue("n"), it.Count)
@@ -1001,7 +1033,7 @@ func (a *App) getBlob(kind string) func(http.ResponseWriter, *http.Request, *use
 			}
 			name = segName(n)
 		}
-		f, err := os.Open(filepath.Join(a.itemDir(it.ID), name))
+		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
 			fail(w, 404, "not found")
 			return
@@ -1067,8 +1099,6 @@ func (a *App) sweepStale() {
 		log.Printf("removed %d abandoned uploads", len(ids))
 	}
 }
-
-var _ = errors.New
 
 // ---- trash ----
 

@@ -1560,7 +1560,11 @@ func (a *App) shareItemFile(shareID, iid, kind, nStr, viewer string) (string, bo
 		}
 		name = segName(n)
 	}
-	return filepath.Join(a.itemDir(iid), name), true
+	dir, err := a.itemDir(iid)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(dir, name), true
 }
 
 func serveFile(w http.ResponseWriter, r *http.Request, path string) {
@@ -1597,8 +1601,8 @@ func (a *App) writeThumbs(w http.ResponseWriter, ids []string, have map[string]b
 	var buf bytes.Buffer
 	for _, id := range ids {
 		var b []byte
-		if have[id] {
-			b = readSmall(filepath.Join(a.itemDir(id), "thumb"), maxThumbBytes)
+		if dir, err := a.itemDir(id); err == nil && have[id] {
+			b = readSmall(filepath.Join(dir, "thumb"), maxThumbBytes)
 		}
 		if b == nil {
 			buf.Write([]byte{0xFF, 0xFF, 0xFF, 0xFF})

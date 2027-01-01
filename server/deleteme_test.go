@@ -32,7 +32,7 @@ func TestDeleteOwnAccount(t *testing.T) {
 	if code, out := bob.do("DELETE", "/api/me", map[string]any{"current_auth": bb["auth"]}, true); code != 200 {
 		t.Fatalf("delete: %d %v", code, out)
 	}
-	if _, err := os.Stat(e.app.itemDir(id)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(id)); !os.IsNotExist(err) {
 		t.Fatal("blobs left on disk")
 	}
 	var n int

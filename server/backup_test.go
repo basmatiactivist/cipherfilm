@@ -146,7 +146,7 @@ func TestCheckFindsMissingBlobs(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.setupAdmin("admin@x.org")
 	id := e.readyItem(admin)
-	os.RemoveAll(e.app.itemDir(id))
+	os.RemoveAll(e.app.testItemDir(id))
 	r, err := runCheck(e.app.dataDir)
 	if err != nil || len(r.MissingBlobs) != 1 || r.MissingBlobs[0] != id {
 		t.Fatalf("%+v %v", r, err)

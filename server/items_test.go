@@ -208,13 +208,13 @@ func TestAbortStaleAndUserDeletionRemoveBlobs(t *testing.T) {
 	// abort removes the blob directory
 	id := e.newItem(bob, 10)
 	bob.put("/api/items/"+id+"/segments/0", randBytes(int(cipherLen(10))))
-	if _, err := os.Stat(e.app.itemDir(id)); err != nil {
+	if _, err := os.Stat(e.app.testItemDir(id)); err != nil {
 		t.Fatal("blob dir missing")
 	}
 	if code, _ := bob.do("DELETE", "/api/items/"+id, nil, true); code != 200 {
 		t.Fatalf("abort: %d", code)
 	}
-	if _, err := os.Stat(e.app.itemDir(id)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(id)); !os.IsNotExist(err) {
 		t.Fatal("blob dir left behind after abort")
 	}
 
@@ -224,7 +224,7 @@ func TestAbortStaleAndUserDeletionRemoveBlobs(t *testing.T) {
 	e.app.now = func() time.Time { return time.Now().Add(49 * time.Hour) }
 	e.app.sweepStale()
 	e.app.now = time.Now
-	if _, err := os.Stat(e.app.itemDir(stale)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(stale)); !os.IsNotExist(err) {
 		t.Fatal("stale upload not swept")
 	}
 
@@ -237,7 +237,7 @@ func TestAbortStaleAndUserDeletionRemoveBlobs(t *testing.T) {
 	if code, _ := admin.do("DELETE", "/api/admin/users/"+bobID, nil, true); code != 200 {
 		t.Fatal("delete user")
 	}
-	if _, err := os.Stat(e.app.itemDir(keep)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(keep)); !os.IsNotExist(err) {
 		t.Fatal("deleted user's blobs left on disk")
 	}
 	var n int
@@ -382,5 +382,17 @@ func TestListPagesAreBoundedInBytes(t *testing.T) {
 	<-turn
 	if code, _ := admin.do("GET", "/api/items", nil, false); code != 200 {
 		t.Fatalf("with a free turn: %d", code)
+	}
+}
+
+// An id that isn't one never becomes a path: itemDir and blobDir refuse it instead of panicking.
+func TestItemDirRefusesBadIDs(t *testing.T) {
+	for _, id := range []string{"", "..", "../../etc", "0123456789abcdef0123456789abcdeF", "0123456789abcdef0123456789abcde", "0123456789abcdef0123456789abcdef/"} {
+		if dir, err := blobDir("/data", id); err == nil || dir != "" {
+			t.Errorf("%q: %q, %v", id, dir, err)
+		}
+	}
+	if dir, err := blobDir("/data", "0123456789abcdef0123456789abcdef"); err != nil || dir != "/data/blobs/01/0123456789abcdef0123456789abcdef" {
+		t.Fatalf("a valid id: %q, %v", dir, err)
 	}
 }

@@ -61,8 +61,8 @@ func (a *App) thumbs(w http.ResponseWriter, r *http.Request, u *user, s *session
 	var hdr [4]byte
 	for _, id := range req.ItemIDs {
 		var b []byte
-		if mine[id] {
-			b = readSmall(filepath.Join(a.itemDir(id), "thumb"), maxThumbBytes)
+		if dir, err := a.itemDir(id); err == nil && mine[id] {
+			b = readSmall(filepath.Join(dir, "thumb"), maxThumbBytes)
 		}
 		if b == nil {
 			binary.BigEndian.PutUint32(hdr[:], 0xFFFFFFFF)

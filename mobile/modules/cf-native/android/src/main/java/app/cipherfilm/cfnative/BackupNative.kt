@@ -51,6 +51,7 @@ internal object BackupNative {
     val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
     val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     val unmetered = online && caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    val roaming = online && roaming(cm, caps)
     val bm = ctx.getSystemService(BatteryManager::class.java)
     val pm = ctx.getSystemService(PowerManager::class.java)
     // the person's "Restricted" (Android 9+; "Allow background usage" off from Android 14): Android stops the app's
@@ -62,6 +63,7 @@ internal object BackupNative {
     return mapOf(
       "online" to online,
       "unmetered" to unmetered,
+      "roaming" to roaming,
       "charging" to charging(ctx, bm),
       "battery" to (bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1),
       "batteryExempt" to (pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true),
@@ -73,6 +75,13 @@ internal object BackupNative {
       "sdk" to Build.VERSION.SDK_INT,
     )
   }
+
+  /** On mobile data abroad: the network lacks NOT_ROAMING (Android 9+); before, the older network info's own flag, so
+   *  an old phone abroad doesn't upload over roaming either. Wi-Fi is never roaming. */
+  @Suppress("DEPRECATION")
+  private fun roaming(cm: ConnectivityManager?, caps: NetworkCapabilities?): Boolean =
+    if (Build.VERSION.SDK_INT >= 28) caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) == false
+    else cm?.activeNetworkInfo?.isRoaming == true
 
   /** Plugged in (AC, USB or wireless), from the battery broadcast Android keeps; the battery manager's own flag as fallback. */
   private fun charging(ctx: Context, bm: BatteryManager?): Boolean {

@@ -19,6 +19,8 @@ version into the GitHub release notes, so a release cannot be published without 
   again, with Stop. An upload started meanwhile joins the one running. When they are done, the app asks whether to
   remove the uploaded photos from the phone (at once, or when you come back to the app); failed ones can be tried
   again.
+- Android: with Only on Wi-Fi off, a new switch Not while roaming (on by default) keeps the automatic backup from
+  using mobile data abroad; it waits until the phone is no longer roaming. Back up now still works while roaming.
 
 ### Fixed
 

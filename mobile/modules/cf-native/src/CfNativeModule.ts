@@ -4,7 +4,10 @@ import { NativeModule, requireNativeModule, requireNativeView } from "expo";
 type Bytes = Uint8Array;
 
 export interface BackupState {
-  online: boolean; unmetered: boolean; charging: boolean; battery: number; batteryExempt: boolean; powerSave: boolean;
+  online: boolean; unmetered: boolean;
+  /** on mobile data abroad (the network isn't "not roaming"; before Android 9, the network info's own flag) */
+  roaming: boolean;
+  charging: boolean; battery: number; batteryExempt: boolean; powerSave: boolean;
   /** the person chose "Restricted" for the app's battery use (Android 9+): Android stops its background work */
   backgroundRestricted: boolean;
   media: "full" | "partial" | "none"; location: boolean; notifications: boolean; sdk: number;
@@ -111,7 +114,8 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   /** Android ended the service before letGo (its time limit). */
   keepRunningLost(): boolean;
   /** Runs the background task seconds after a new photo or video appears (NewMedia.kt), or stops watching. */
-  watchNewMedia(on: boolean): void;
+  /** notRoaming: the jobs wait for a network that isn't roaming (the backup's "Not while roaming") */
+  watchNewMedia(on: boolean, notRoaming?: boolean): void;
   /** Runs the background task once more in a few minutes (after the server couldn't be reached). */
   retryBackupSoon(minutes: number): void;
   /** The installed app's version (versionName) and build number (versionCode). */

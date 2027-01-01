@@ -151,7 +151,7 @@ class CfNativeModule : Module() {
       val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
       mapOf("name" to (info.versionName ?: ""), "code" to (if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()).toDouble())
     }
-    Function("watchNewMedia") { on: Boolean -> NewMedia.watch(appContext.reactContext!!, on) }
+    Function("watchNewMedia") { on: Boolean, notRoaming: Boolean? -> NewMedia.watch(appContext.reactContext!!, on, notRoaming) }
     Function("retryBackupSoon") { minutes: Int -> NewMedia.retrySoon(appContext.reactContext!!, minutes.toLong().coerceIn(1, 60)) }
     Function("clearCookies") {
       android.webkit.CookieManager.getInstance().apply { removeAllCookies(null); flush() }

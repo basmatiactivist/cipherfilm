@@ -171,7 +171,7 @@ BEGIN DELETE FROM share_items WHERE share_id=OLD.album_id AND item_id=OLD.item_i
 	`CREATE TRIGGER share_tomb_user AFTER DELETE ON users BEGIN DELETE FROM share_tombstones WHERE share_id NOT IN (SELECT id FROM shares); END`,
 }
 
-// migrateSharing adds the sharing tables and columns (§6.1); every step can run again. Run from migrate().
+// migrateSharing adds the sharing tables and columns (§6.1); every step can run again. Run from openDB, after migrate().
 func migrateSharing(db *sql.DB) error {
 	ucols, err := tableCols(db, "users")
 	if err != nil {

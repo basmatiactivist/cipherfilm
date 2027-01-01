@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"sync"
 	"time"
 	"unicode"
@@ -44,8 +43,6 @@ const (
 
 	pairGoneMsg = "this code expired or was already used; show a new one on the web"
 )
-
-var pairIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type pairState int
 
@@ -304,7 +301,7 @@ func (a *App) pairJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	pk, e1 := b64.DecodeString(req.Pubkey)
 	mac, e2 := b64.DecodeString(req.MAC)
-	if !pairIDRe.MatchString(r.PathValue("id")) || e1 != nil || e2 != nil || len(pk) != kemPubkeyLen || len(mac) != pairMacLen || !pairName(req.Name) {
+	if !idRe.MatchString(r.PathValue("id")) || e1 != nil || e2 != nil || len(pk) != kemPubkeyLen || len(mac) != pairMacLen || !pairName(req.Name) {
 		fail(w, 400, "invalid request")
 		return
 	}

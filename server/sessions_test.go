@@ -207,7 +207,7 @@ func TestMigrationKeepsIndexAndSessions(t *testing.T) {
 	// only the migration: the schema's other tables don't matter here
 	db, _ = sql.Open("sqlite", "file:"+path)
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE invites (id TEXT)`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE invites (id TEXT); CREATE TABLE revoked_sessions (id_hash TEXT PRIMARY KEY, at INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrate(db); err != nil {

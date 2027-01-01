@@ -108,13 +108,6 @@ type App struct {
 	now        func() time.Time
 }
 
-type ctxKey int
-
-const (
-	userKey ctxKey = iota
-	sessKey
-)
-
 type user struct {
 	ID, Email, Role, Status                string
 	KDF, AuthHash, Pubkey                  string

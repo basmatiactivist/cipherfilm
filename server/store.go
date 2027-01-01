@@ -375,7 +375,7 @@ func migrate(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	if len(rcols) > 0 && !rcols["reason"] { // a database from before the table gets it whole from the schema
+	if !rcols["reason"] {
 		if _, err := db.Exec(`ALTER TABLE revoked_sessions ADD COLUMN reason TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}

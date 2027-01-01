@@ -149,10 +149,3 @@ func migrateUsage(db *sql.DB) error {
 	}
 	return tx.Commit()
 }
-
-// usedBytes is the account's counter: one row read, whatever the size of its library.
-func (a *App) usedBytes(userID string) int64 {
-	var used int64
-	a.db.QueryRow(`SELECT used_bytes FROM users WHERE id=?`, userID).Scan(&used)
-	return used
-}

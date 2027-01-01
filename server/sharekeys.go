@@ -175,31 +175,6 @@ func parseRoster(p []byte) (*roster, error) {
 	return r, nil
 }
 
-// encode writes the roster's payload (used by the tests, and so they and parseRoster agree on the layout).
-func (r *roster) encode() []byte {
-	p := append([]byte{}, id16(r.ShareID)...)
-	p = append(p, id16(r.OwnerID)...)
-	p = append(p, r.Kind)
-	p = binary.BigEndian.AppendUint64(p, r.Seq)
-	p = binary.BigEndian.AppendUint32(p, r.Epoch)
-	p = append(p, r.NameHash[:]...)
-	p = binary.BigEndian.AppendUint16(p, uint16(len(r.Members)))
-	for _, m := range r.Members {
-		p = append(p, id16(m.UserID)...)
-		p = append(p, m.FP[:]...)
-		p = append(p, m.GrantHash[:]...)
-		p = append(p, m.Role)
-	}
-	p = binary.BigEndian.AppendUint16(p, uint16(len(r.Links)))
-	for _, l := range r.Links {
-		p = append(p, id16(l.LinkID)...)
-		p = append(p, l.KeyHash[:]...)
-		p = binary.BigEndian.AppendUint64(p, l.ExpiresAt)
-		p = append(p, l.HasPassword)
-	}
-	return p
-}
-
 type byteReader struct {
 	b   []byte
 	bad bool

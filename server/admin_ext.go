@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -108,15 +110,92 @@ func forgetEmail(x dbtx, email string) error {
 // with sharing (ownSharing), which any account can repeat as often as it likes (making and revoking links). In the
 // two parts people write themselves, one account keeps at most auditPerActor rows, so one account alone can't push
 // every other account's entries out of its part either.
-const ownSignIn = `action IN ('signed out a device','signed out other devices','signed out unused devices','turned on two-step sign-in','turned off two-step sign-in','made new recovery codes','made a new recovery key','added a passkey','removed a passkey','added an authenticator app','removed the authenticator app','added a sign-in passkey','removed a sign-in passkey','recovered the account',
-	'strengthened the password hash','changed their sharing key','connected a phone',
-	'signed in with single sign-on','linked single sign-on','unlinked single sign-on','single sign-on refused (groups)')`
+// auditPart is the part of the log an action is filed under.
+type auditPart int
 
-const ownSharing = `action IN ('shared an album with','removed someone from a shared album','left a shared album of','joined a shared album of','stopped sharing an album',
-	'made a share link','revoked a share link','reported someone','shared their library with','stopped sharing their library')`
+const (
+	auditAdmin   auditPart = iota // the administrators' actions (and anything else not people's own)
+	auditSignIn                   // changes people make to their own account's sign-in
+	auditSharing                  // what people do with sharing
+)
 
-// selfService matches the entries people write about their own account (both of their parts).
-const selfService = `(` + ownSignIn + ` OR ` + ownSharing + `)`
+// auditActions is every action the server writes, with its part. The parts' conditions below are built from it, and
+// TestAuditActionsListed checks that every action a call writes is here, so a mistyped one can't land in the wrong
+// part unnoticed.
+var auditActions = map[string]auditPart{
+	"role changed":                    auditAdmin,
+	"explicit search allowed":         auditAdmin,
+	"explicit search turned off":      auditAdmin,
+	"turned sharing on":               auditAdmin,
+	"turned sharing off":              auditAdmin,
+	"two-step sign-in turned off":     auditAdmin,
+	"storage limit changed":           auditAdmin,
+	"single sign-on settings changed": auditAdmin,
+	"single sign-on link removed":     auditAdmin,
+	"invited":                         auditAdmin,
+	"deleted":                         auditAdmin,
+	"enabled":                         auditAdmin,
+	"disabled":                        auditAdmin,
+	"joined":                          auditAdmin,
+	"joined with single sign-on":      auditAdmin,
+	"invite revoked":                  auditAdmin,
+	"dismissed a report about":        auditAdmin,
+	"deleted own account":             auditAdmin,
+	"default limit changed":           auditAdmin,
+	"signed out every device":         auditAdmin,
+
+	"signed out a device":             auditSignIn,
+	"signed out other devices":        auditSignIn,
+	"signed out unused devices":       auditSignIn,
+	"turned on two-step sign-in":      auditSignIn,
+	"turned off two-step sign-in":     auditSignIn,
+	"made new recovery codes":         auditSignIn,
+	"made a new recovery key":         auditSignIn,
+	"added a passkey":                 auditSignIn,
+	"removed a passkey":               auditSignIn,
+	"added an authenticator app":      auditSignIn,
+	"removed the authenticator app":   auditSignIn,
+	"added a sign-in passkey":         auditSignIn,
+	"removed a sign-in passkey":       auditSignIn,
+	"recovered the account":           auditSignIn,
+	"strengthened the password hash":  auditSignIn,
+	"changed their sharing key":       auditSignIn,
+	"connected a phone":               auditSignIn,
+	"signed in with single sign-on":   auditSignIn,
+	"linked single sign-on":           auditSignIn,
+	"unlinked single sign-on":         auditSignIn,
+	"single sign-on refused (groups)": auditSignIn,
+
+	"shared an album with":                auditSharing,
+	"removed someone from a shared album": auditSharing,
+	"left a shared album of":              auditSharing,
+	"joined a shared album of":            auditSharing,
+	"stopped sharing an album":            auditSharing,
+	"made a share link":                   auditSharing,
+	"revoked a share link":                auditSharing,
+	"reported someone":                    auditSharing,
+	"shared their library with":           auditSharing,
+	"stopped sharing their library":       auditSharing,
+}
+
+// auditIn is the SQL condition for the entries of one part of the log (ownSignIn, ownSharing).
+func auditIn(part auditPart) string {
+	var in []string
+	for action, p := range auditActions {
+		if p == part {
+			in = append(in, "'"+action+"'")
+		}
+	}
+	slices.Sort(in)
+	return "action IN (" + strings.Join(in, ",") + ")"
+}
+
+var (
+	ownSignIn  = auditIn(auditSignIn)
+	ownSharing = auditIn(auditSharing)
+	// selfService matches the entries people write about their own account (both of their parts).
+	selfService = `(` + ownSignIn + ` OR ` + ownSharing + `)`
+)
 
 // auditPerActor: the most rows one account keeps in each of the parts people write themselves
 const auditPerActor = 100

@@ -5,6 +5,7 @@ import { Fragment, type ComponentChildren } from "preact";
 import { splitNav, currentInMore, type NavEntry } from "../navsplit";
 import { Item } from "../items";
 import { Icon, IconName } from "../icons";
+import { restoreFocus } from "../focus";
 
 export type View = { n: "timeline" } | { n: "favorites" } | { n: "archive" } | { n: "locked" } | { n: "albums" } | { n: "album"; id: string } | { n: "people" } | { n: "person"; key: string; cover?: string } | { n: "map" } | { n: "trash" } | { n: "trip"; key: string } | { n: "recap"; year: number } | { n: "shared"; id: string };
 export type Page = View | { n: "account"; open?: string } | { n: "admin" } | { n: "duplicates" };
@@ -56,7 +57,7 @@ function MoreSheet(p: { places: Place[]; foot?: ComponentChildren; onClose: () =
     const mq = matchMedia("(min-width: 861px)");
     const wide = () => { if (mq.matches) p.onClose(); };
     mq.addEventListener("change", wide);
-    return () => { mq.removeEventListener("change", wide); setTimeout(() => { if (opener?.isConnected) opener.focus(); }); };
+    return () => { mq.removeEventListener("change", wide); setTimeout(() => { if (opener?.isConnected) restoreFocus(opener); }); };
   }, []);
   return (
     <dialog ref={dlg} class="helpdlg sheet navsheet" aria-labelledby="more-h" onCancel={(e) => { e.preventDefault(); p.onClose(); }}

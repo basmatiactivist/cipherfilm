@@ -172,53 +172,28 @@ BEGIN DELETE FROM share_items WHERE share_id=OLD.album_id AND item_id=OLD.item_i
 
 // migrateSharing adds the sharing tables and columns (§6.1); every step can run again. Run from openDB, after migrate().
 func migrateSharing(db *sql.DB) error {
-	ucols, err := tableCols(db, "users")
-	if err != nil {
+	if err := ensureCols(db, "users",
+		colDef{"sig_pubkey", "TEXT NOT NULL DEFAULT ''"},
+		colDef{"identity_sig", "TEXT NOT NULL DEFAULT ''"},
+		// the administrator turned sharing off for this account (§16 decision 4)
+		colDef{"sharing_off", "INTEGER NOT NULL DEFAULT 0"},
+	); err != nil {
 		return err
 	}
-	for _, col := range []string{"sig_pubkey", "identity_sig"} {
-		if !ucols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return err
-			}
-		}
-	}
-	// users.sharing_off: the administrator turned sharing off for this account (§16 decision 4)
-	if !ucols["sharing_off"] {
-		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN sharing_off INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	icols, err := tableCols(db, "items")
-	if err != nil {
+	// what the item's rows in shares take (share_items_bytes_*), counted toward its owner
+	if err := ensureCols(db, "items", colDef{"share_bytes", "INTEGER NOT NULL DEFAULT 0"}); err != nil {
 		return err
 	}
-	if !icols["share_bytes"] { // what the item's rows in shares take (share_items_bytes_*), counted toward its owner
-		if _, err := db.Exec(`ALTER TABLE items ADD COLUMN share_bytes INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	ncols, err := tableCols(db, "notices")
-	if err != nil {
+	// the other person's e-mail, for share notices
+	if err := ensureCols(db, "notices", colDef{"actor", "TEXT NOT NULL DEFAULT ''"}); err != nil {
 		return err
-	}
-	if !ncols["actor"] { // the other person's e-mail, for share notices
-		if _, err := db.Exec(`ALTER TABLE notices ADD COLUMN actor TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
 	}
 	if _, err := db.Exec(sharingSchema); err != nil {
 		return err
 	}
-	// shares.rotation_id: the one new epoch under way, from its start; another start replaces it (§3.8)
-	scols, err := tableCols(db, "shares")
-	if err != nil {
+	// the one new epoch under way, from its start; another start replaces it (§3.8)
+	if err := ensureCols(db, "shares", colDef{"rotation_id", "TEXT"}); err != nil {
 		return err
-	}
-	if !scols["rotation_id"] {
-		if _, err := db.Exec(`ALTER TABLE shares ADD COLUMN rotation_id TEXT`); err != nil {
-			return err
-		}
 	}
 	if err := migratePartnerKind(db); err != nil { // shares.kind takes 'partner' (§19)
 		return err

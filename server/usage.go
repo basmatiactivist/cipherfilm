@@ -109,16 +109,12 @@ func splitChange(r, sign string) string {
 // migrateUsage adds users.used_bytes and the split counters, (re)makes their triggers and sets every account's counters from the full sums, all
 // in one transaction (taken with the write lock, so no change slips in between).
 func migrateUsage(db *sql.DB) error {
-	ucols, err := tableCols(db, "users")
-	if err != nil {
-		return err
-	}
+	var cols []colDef
 	for _, col := range append([]string{"used_bytes"}, splitCols...) {
-		if !ucols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
+		cols = append(cols, colDef{col, "INTEGER NOT NULL DEFAULT 0"})
+	}
+	if err := ensureCols(db, "users", cols...); err != nil {
+		return err
 	}
 	tx, err := db.Begin()
 	if err != nil {

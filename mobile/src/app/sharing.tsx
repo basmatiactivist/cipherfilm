@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Appbar, Button, Divider, List, Portal, Snackbar, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getSodium, type Sodium } from "@crypto/sodium";
@@ -10,9 +10,9 @@ import { text } from "../tokens";
 import { busyIcon, Loading } from "../Loader";
 import { t, tn } from "../i18n";
 import { ownPartnerShare } from "../shareLists";
-import { loadContacts, ownFingerprint, pinnedPeople, startContactsAgain, useContacts, type Person } from "../contacts";
+import { contactsBlocked, loadContacts, ownFingerprint, pinnedPeople, startContactsAgain, useContacts, type Person } from "../contacts";
 import type { ContactsDoc } from "@crypto/contacts";
-import { putKeyBack, sharingAllowed, useSigKeyState } from "../sigkey";
+import { putKeyBack, serverShares, sharingAllowed, useSigKeyState } from "../sigkey";
 import { refreshShares, useShares } from "../sharesStore";
 import { LinkRow } from "../LinkDialog";
 import { linksOf } from "../shareLinks";
@@ -34,7 +34,8 @@ export default function Sharing() {
   const { doc, blocked } = useContacts();
   const [restart, setRestart] = useState(false);
   const [restartErr, setRestartErr] = useState<string>();
-  const { shares } = useShares();
+  const { shares, error: sharesErr } = useShares();
+  const [contactsErr, setContactsErr] = useState<string>();
   const [fp, setFp] = useState("");
   const [s, setS] = useState<Sodium | null>(null);
   const [opening, setOpening] = useState("");
@@ -54,10 +55,14 @@ export default function Sharing() {
   useEffect(() => {
     ownFingerprint().then(setFp, () => {});
     getSodium().then(setS);
-    loadContacts().catch(() => {});
-    refreshShares().catch(() => {});
     loadBlocked();
   }, []);
+  // the list of people and the links, again each time the screen shows (a link made in an album, a sign-in finished late)
+  const reload = () => {
+    loadContacts().then(() => setContactsErr(undefined), (e) => setContactsErr(contactsBlocked() ? undefined : e instanceof Error ? e.message : t("That didn't work.")));
+    refreshShares().catch(() => {});
+  };
+  useFocusEffect(useCallback(() => { reload(); }, [me?.sig_pubkey]));
   const people = useMemo(() => (s && doc ? pinnedPeople(s, doc) : null), [s, doc]);
   const links = shares ? linksOf(shares) : [];
 
@@ -108,7 +113,9 @@ export default function Sharing() {
         })()}
         <Divider />
         <List.Subheader>{t("People you share with")}</List.Subheader>
-        {!people ? <Loading inline label={t("Loading…")} /> : !people.length
+        {blocked ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("Not shown while sharing is stopped.")}</Text>
+          : contactsErr && !people ? <View style={{ paddingHorizontal: 16, gap: 8 }}><Problem>{contactsErr}</Problem><Button mode="outlined" onPress={reload} style={{ alignSelf: "flex-start" }}>{t("Try again")}</Button></View>
+          : !people ? <Loading inline label={t("Loading…")} /> : !people.length
           ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("No one yet. People are added here the first time you share with them.")}</Text>
           : people.map((p) => (
             <List.Item key={p.identity!.userId} title={p.identity!.email} description={personLine(doc, p)}
@@ -119,7 +126,9 @@ export default function Sharing() {
           ))}
         <Divider style={{ marginTop: 16 }} />
         <List.Subheader>{t("Your links")}</List.Subheader>
-        {!links.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("Make a link from an album's People and links, or select photos and choose More › Make a link.")}</Text> : null}
+        {!shares && sharesErr ? <View style={{ paddingHorizontal: 16, gap: 8 }}><Problem>{sharesErr}</Problem><Button mode="outlined" onPress={reload} style={{ alignSelf: "flex-start" }}>{t("Try again")}</Button></View>
+          : !shares && serverShares(me) ? <Loading inline label={t("Loading…")} />
+          : !links.length ? <Text variant="bodySmall" style={{ paddingHorizontal: 16, color: th.colors.onSurfaceVariant }}>{t("Make a link from an album's People and links, or select photos and choose More › Make a link.")}</Text> : null}
         {links.map(({ share, link }) => <LinkRow key={link.id} share={share} link={link} title={share.kind === "selection" ? share.name || t("Shared photos") : share.name} onNote={setNote} />)}
         <Divider style={{ marginTop: 16 }} />
         <List.Subheader>{t("Blocked people")}</List.Subheader>

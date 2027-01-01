@@ -25,6 +25,7 @@ import { useAddToAlbum } from "./AlbumAdd";
 import { sharingAllowed } from "./sigkey";
 import { session } from "./session";
 import { text } from "./tokens";
+import { dayState, toggleDay } from "./daySelect";
 import { Loading } from "./Loader";
 import { Veil } from "./veil";
 import { GridLayout, keepGridPositions, metricsOf } from "./gridLayout";
@@ -88,6 +89,18 @@ function movedNote(to: Folder, moved: number, failed: number): string {
   return failed ? `${done} ${tn(failed, "{n} item couldn't be moved. Try again.", "{n} items couldn't be moved. Try again.")}` : done;
 }
 
+function DayCheck({ title, state, onPress }: { title: string; state: "none" | "some" | "all"; onPress: () => void }) {
+  const th = useAppTheme();
+  const on = state === "all";
+  return (
+    <Pressable onPress={onPress} hitSlop={12} accessibilityRole="checkbox" accessibilityState={{ checked: on ? true : state === "some" ? "mixed" : false }}
+      accessibilityLabel={on ? t("Deselect {day}", { day: title }) : t("Select {day}", { day: title })}
+      style={[st.daycheck, on ? { backgroundColor: th.colors.primary, borderColor: th.colors.primary } : { borderColor: th.colors.primary, backgroundColor: state === "some" ? th.colors.primaryContainer : "transparent" }]}>
+      {on ? <Icon name="check" size={16} color={th.colors.onPrimary} /> : state === "some" ? <View style={{ width: 10, height: 2, borderRadius: 1, backgroundColor: th.colors.primary }} /> : null}
+    </Pressable>
+  );
+}
+
 /** The timeline: day headings, square tiles, and selection as in Google Photos (long press, then tap; Back ends it)
  *  with the actions Share, Add to album, Save to phone, Trash and an optional extra one. */
 /** One row of tiles; renders again only when its items, the tile size or their selection change. */
@@ -138,7 +151,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
 
   const cols = width >= 900 ? 6 : width >= 600 ? 4 : 3;
   const size = Math.floor((width - inset.left - inset.right - GAP * (cols + 1)) / cols);
-  const sections = useMemo((): { title: string; data: Item[][]; heading?: boolean }[] => {
+  const sections = useMemo((): { title: string; data: Item[][]; heading?: boolean; ids?: string[] }[] => {
     if (flat) {
       const rowsOf = (list: Item[]) => {
         const rows: Item[][] = [];
@@ -161,7 +174,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
     return [...days.entries()].map(([day, list]) => {
       const rows: Item[][] = [];
       for (let i = 0; i < list.length; i += cols) rows.push(list.slice(i, i + cols));
-      return { title: dayFmt.format(new Date(day)), data: rows };
+      return { title: dayFmt.format(new Date(day)), data: rows, ids: list.filter((i) => !i.broken).map((i) => i.id) };
     });
   }, [items, cols, flat, split?.at]);
 
@@ -169,7 +182,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   const layout = useRef<GridLayout | null>(null);
   layout.current ??= new GridLayout();
   layout.current.set(sections, size + GAP);
-  const list = useCallback((l: SectionList<Item[], { title: string; heading?: boolean }> | null) => {
+  const list = useCallback((l: SectionList<Item[], { title: string; heading?: boolean; ids?: string[] }> | null) => {
     const metrics = l && metricsOf(l);
     if (metrics) keepGridPositions(metrics, layout.current!);
   }, []);
@@ -359,7 +372,12 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
         extraData={selected}
         contentContainerStyle={{ paddingHorizontal: GAP + inset.left, paddingBottom: inset.bottom + bottom + (selecting ? 160 : 96), flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={loading && !!items} onRefresh={onRefresh} enabled={!selecting} colors={[th.colors.primary]} progressBackgroundColor={th.colors.elevation.level1} />}
-        renderSectionHeader={({ section }) => (section.heading ? <>{split?.heading}</> : section.title ?<Text style={[st.day, text.heading]}>{section.title}</Text> : <View style={{ height: 8 }} />)}
+        renderSectionHeader={({ section }) => (section.heading ? <>{split?.heading}</> : section.title ? (
+          <View style={st.dayrow}>
+            <Text style={[st.day, text.heading, { flex: 1 }]}>{section.title}</Text>
+            {selecting && section.ids?.length ? <DayCheck title={section.title} state={dayState(selected, section.ids)} onPress={() => setSelected((s) => toggleDay(s, section.ids!))} /> : null}
+          </View>
+        ) : <View style={{ height: 8 }} />)}
         renderItem={({ item: row }) => (
           <Row row={row} size={size} selecting={selecting} sel={row.map((it) => (selected.has(it.id) ? "1" : "0")).join("")} onPress={press} onLongPress={hold} onShown={shown} thumb={locked ? lockedThumbUri : shared ? sharedThumbUri : undefined} />
         )}
@@ -487,6 +505,9 @@ const VEIL_MAX = 12_000;
 const st = StyleSheet.create({
   veil: { justifyContent: "center", alignItems: "center" },
   day: { paddingTop: 20, paddingBottom: 8, paddingHorizontal: 4 },
+  dayrow: { flexDirection: "row", alignItems: "flex-end" },
+  // the check of a whole day: no taller than the heading's text, so the grid's measured heights stay as they are
+  daycheck: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, marginBottom: 8, marginRight: 4, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", gap: GAP, marginBottom: GAP },
   selhead: { paddingBottom: 12, flexDirection: "row", alignItems: "center" },
   countpill: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", height: 48, borderRadius: 24, gap: 12 },

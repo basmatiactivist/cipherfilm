@@ -100,6 +100,7 @@ export const deSharing: Record<string, string> = {
   "People you share with": "Personen, mit denen Sie teilen",
   "No one yet. People are added here the first time you share with them.": "Noch niemand. Personen erscheinen hier, sobald Sie zum ersten Mal mit ihnen teilen.",
   "Your links": "Ihre Links",
+  "Not shown while sharing is stopped.": "Wird nicht angezeigt, solange das Teilen gestoppt ist.",
   "Make a link from an album's People and links, or select photos and choose More › Make a link.": "Erstellen Sie einen Link unter „Personen und Links“ eines Albums, oder wählen Sie Fotos aus und tippen Sie auf Mehr › Link erstellen.",
   "Your sharing key is set again.": "Ihr Teilen-Schlüssel ist wieder gesetzt.",
   "Put it back": "Wiederherstellen",

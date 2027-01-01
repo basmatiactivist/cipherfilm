@@ -24,6 +24,8 @@ export const deApp: Record<string, string> = {
   "End selection": "Auswahl beenden",
   "Select none": "Keine auswählen",
   "Select all": "Alle auswählen",
+  "Select {day}": "{day} auswählen",
+  "Deselect {day}": "Auswahl von {day} aufheben",
   "Opening the album…": "Album wird geöffnet…",
   "Opening your library…": "Ihre Bibliothek wird geöffnet…",
   "Share": "Teilen",

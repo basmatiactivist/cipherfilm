@@ -96,10 +96,26 @@ func (a *App) itemRoutes(m *http.ServeMux) {
 // ---- blob files ----
 
 func (a *App) itemDir(id string) string {
+	return blobDir(a.dataDir, id)
+}
+
+// blobDir is where an item's files are kept under the data directory: blobs/<first two characters of the id>/<id>.
+func blobDir(dataDir, id string) string {
 	if !idRe.MatchString(id) {
 		panic("invalid item id") // callers validate; never build a path from unchecked input
 	}
-	return filepath.Join(a.dataDir, "blobs", id[:2], id)
+	return filepath.Join(dataDir, "blobs", id[:2], id)
+}
+
+// segName is the file name of an item's segment n.
+func segName(n int64) string {
+	return fmt.Sprintf("seg%06d", n)
+}
+
+// parseSeg reads a segment number from a path: a whole number from 0 to count-1.
+func parseSeg(s string, count int64) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n >= 0 && n < count
 }
 
 func (a *App) removeBlobs(id string) {
@@ -334,8 +350,8 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	if !ok {
 		return
 	}
-	n, err := strconv.ParseInt(r.PathValue("n"), 10, 64)
-	if err != nil || n < 0 || n >= it.Count || it.State != "uploading" {
+	n, ok := parseSeg(r.PathValue("n"), it.Count)
+	if !ok || it.State != "uploading" {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -357,7 +373,7 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	defer release()
 	bodyDeadline(w, uploadReadTime)
 	r.Body = http.MaxBytesReader(w, r.Body, want+1)
-	got, err := writeAtomic(a.itemDir(it.ID), fmt.Sprintf("seg%06d", n), r.Body, func(n int64) bool { return n == want })
+	got, err := writeAtomic(a.itemDir(it.ID), segName(n), r.Body, func(n int64) bool { return n == want })
 	if err != nil {
 		// nothing was written: a copy of this segment stored by an earlier attempt stays as it is, and so does its row
 		a.cleanupIfGone(it.ID)
@@ -600,7 +616,7 @@ func atLimitTurn(ctx context.Context, userID string) (done func(), ok bool) {
 func (a *App) segmentsOnDisk(it *ownedItem) bool {
 	complete := true
 	for n := int64(0); n < it.Count; n++ {
-		fi, err := os.Stat(filepath.Join(a.itemDir(it.ID), fmt.Sprintf("seg%06d", n)))
+		fi, err := os.Stat(filepath.Join(a.itemDir(it.ID), segName(n)))
 		if err == nil && fi.Mode().IsRegular() && fi.Size() == expectedSegmentLen(it.Size, n) {
 			continue
 		}
@@ -978,12 +994,12 @@ func (a *App) getBlob(kind string) func(http.ResponseWriter, *http.Request, *use
 		}
 		name := kind
 		if kind == "seg" {
-			n, err := strconv.ParseInt(r.PathValue("n"), 10, 64)
-			if err != nil || n < 0 || n >= it.Count {
+			n, ok := parseSeg(r.PathValue("n"), it.Count)
+			if !ok {
 				fail(w, 404, "not found")
 				return
 			}
-			name = fmt.Sprintf("seg%06d", n)
+			name = segName(n)
 		}
 		f, err := os.Open(filepath.Join(a.itemDir(it.ID), name))
 		if err != nil {

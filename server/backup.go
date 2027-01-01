@@ -629,13 +629,13 @@ func checkDB(db *sql.DB, dataDir string) (*checkResult, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var n int
+		var n int64
 		if rows.Scan(&id, &n) != nil || !idRe.MatchString(id) {
 			continue
 		}
 		r.BlobDirs++
-		for i := 0; i < n; i++ {
-			if _, err := os.Stat(filepath.Join(dataDir, "blobs", id[:2], id, fmt.Sprintf("seg%06d", i))); err != nil {
+		for i := int64(0); i < n; i++ {
+			if _, err := os.Stat(filepath.Join(blobDir(dataDir, id), segName(i))); err != nil {
 				r.MissingBlobs = append(r.MissingBlobs, id)
 				break
 			}

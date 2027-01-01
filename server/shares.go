@@ -1554,11 +1554,11 @@ func (a *App) shareItemFile(shareID, iid, kind, nStr, viewer string) (string, bo
 		if !orig && owner != viewer {
 			return "", false
 		}
-		n, err := strconv.ParseInt(nStr, 10, 64)
-		if err != nil || n < 0 || n >= count {
+		n, ok := parseSeg(nStr, count)
+		if !ok {
 			return "", false
 		}
-		name = fmt.Sprintf("seg%06d", n)
+		name = segName(n)
 	}
 	return filepath.Join(a.itemDir(iid), name), true
 }

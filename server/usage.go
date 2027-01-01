@@ -3,6 +3,9 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"hash/fnv"
+	"net/http"
+	"sync"
 )
 
 // users.used_bytes is the storage an account takes (usedBytesSQL), kept up to date by the triggers below in the same
@@ -144,4 +147,86 @@ func migrateUsage(db *sql.DB) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// usedBytesSQL is the storage an account takes: its files plus its encrypted index entries and documents, which live
+// in app.db. id is the SQL expression for the account's id. It sums the whole library, so requests read the counter
+// users.used_bytes instead (usage.go); this full sum sets the counter at start and serves the admin reports.
+//
+// An item's rows in shares (its key wrap and shared metadata, and a new wrap during a key change, docs/SHARING.md
+// §6.1) count toward the item's owner, inside the items sum so the account's id appears there only once.
+func usedBytesSQL(id string) string {
+	return `(COALESCE((SELECT SUM(stored_bytes + COALESCE((SELECT SUM(` + shareRowBytes("si") + `) FROM share_items si WHERE si.item_id=items.id),0))
+		FROM items WHERE user_id=` + id + `),0)
+		+ COALESCE((SELECT SUM(LENGTH(data_enc)) FROM item_index WHERE user_id=` + id + `),0)
+		+ COALESCE((SELECT SUM(LENGTH(data_enc)) FROM user_blobs WHERE user_id=` + id + `),0))`
+}
+
+func (a *App) quotaLeft(userID string) (left int64, unlimited bool) {
+	var quota, used sql.NullInt64
+	scanned(a.db.QueryRow(`SELECT quota_bytes, used_bytes FROM users WHERE id=?`, userID).Scan(&quota, &used)) // O(1): usage.go
+	if quota.Int64 == 0 {
+		return 0, true
+	}
+	return quota.Int64 - used.Int64, false
+}
+
+// reserveBytes holds `want` bytes of the user's quota while an upload body is being written, so concurrent
+// uploads cannot all pass the quota check before any of them is counted. Call release when the upload is done
+// (after stored_bytes has been updated, or on failure).
+//
+// The check reads the account's counter (usage.go) under a lock of that account only (one of quotaStripes), so a
+// check and its reservation are one step for that account; resMu guards just the map.
+func (a *App) reserveBytes(userID string, want int64) (release func(), ok bool) {
+	if want <= 0 {
+		return func() {}, true
+	}
+	acct := quotaLock(userID)
+	acct.Lock()
+	defer acct.Unlock()
+	left, unlimited := a.quotaLeft(userID)
+	a.resMu.Lock()
+	defer a.resMu.Unlock()
+	if !unlimited && left-a.reserved[userID] < want {
+		return nil, false
+	}
+	a.reserved[userID] += want
+	return func() {
+		// under the account's lock too, so a check never sees the bytes neither stored nor reserved
+		acct.Lock()
+		a.resMu.Lock()
+		a.reserved[userID] -= want
+		if a.reserved[userID] == 0 {
+			delete(a.reserved, userID)
+		}
+		a.resMu.Unlock()
+		acct.Unlock()
+	}, true
+}
+
+// roomLeft is what the account could still reserve now (a bound only: reserveBytes decides).
+func (a *App) roomLeft(userID string) int64 {
+	left, unlimited := a.quotaLeft(userID)
+	if unlimited {
+		return 1 << 62
+	}
+	a.resMu.Lock()
+	defer a.resMu.Unlock()
+	return max(0, left-a.reserved[userID])
+}
+
+// quotaStripes: per-account locks for the quota check. Accounts share a stripe only by hash; that costs nothing but
+// a little waiting.
+var quotaStripes [64]sync.Mutex
+
+func quotaLock(userID string) *sync.Mutex {
+	h := fnv.New32a()
+	h.Write([]byte(userID))
+	return &quotaStripes[h.Sum32()%uint32(len(quotaStripes))]
+}
+
+func (a *App) usage(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	var quota, used int64
+	scanned(a.db.QueryRow(`SELECT quota_bytes, used_bytes FROM users WHERE id=?`, u.ID).Scan(&quota, &used)) // usage.go
+	writeJSON(w, 200, map[string]any{"used_bytes": used, "quota_bytes": quota, "unlimited": quota == 0})
 }

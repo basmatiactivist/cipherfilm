@@ -29,7 +29,7 @@ describe("mergePasskeys", () => {
   });
 });
 
-const files = import.meta.glob<string>(["./screens/*.tsx", "./auth.ts"], { query: "?raw", import: "default", eager: true });
+const files = import.meta.glob<string>(["./screens/*.tsx", "./auth/passkey.ts"], { query: "?raw", import: "default", eager: true });
 // the passkey panels are in screens/security.tsx; every screen is read for what must not be anywhere
 const screens = files["./screens/security.tsx"];
 const allScreens = Object.entries(files).filter(([f]) => f.startsWith("./screens/")).map(([, t]) => t).join("\n");
@@ -56,7 +56,7 @@ describe("Account › Passkeys", () => {
     expect(panel).toContain('if (chosen) return <AddSigninPasskey both={what === "both"}');
     expect(screens).toContain("auth.finishSigninPasskey(made, !!p.both)");
     expect(screens).toContain("make(await pk.signinBegin(pr))");
-    expect(files["./auth.ts"]).toContain("const wrapped = wrapForPasskey(s, me.user.email, made.credId, mem.masterKey, secret);");
+    expect(files["./auth/passkey.ts"]).toContain("const wrapped = wrapForPasskey(s, me.user.email, made.credId, mem.masterKey, secret);");
   });
 
   it("adds and removes each use with the proof it needs", () => {

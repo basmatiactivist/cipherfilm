@@ -23,6 +23,7 @@ version into the GitHub release notes, so a release cannot be published without 
   using mobile data abroad; it waits until the phone is no longer roaming. Back up now still works while roaming.
 
 ### Fixed
+- Web: a tall photo such as a phone screenshot is scaled down to fit the viewer instead of overflowing it and scrolling.
 
 - Web: buttons after a small button no longer sit lower than the first one (selection bar, users list).
 - Web: the share-by-link form is compact: the link's lifetime is one row of joined buttons, the button its own size.

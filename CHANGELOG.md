@@ -23,6 +23,7 @@ version into the GitHub release notes, so a release cannot be published without 
   using mobile data abroad; it waits until the phone is no longer roaming. Back up now still works while roaming.
 
 ### Fixed
+- Web: after a dialog or menu is closed with the mouse, the button that opened it no longer shows the keyboard focus ring (it looked bigger than the buttons beside it).
 - Web: a tall photo such as a phone screenshot is scaled down to fit the viewer instead of overflowing it and scrolling.
 
 - Web: buttons after a small button no longer sit lower than the first one (selection bar, users list).

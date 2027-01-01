@@ -190,7 +190,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null);
   const [query, setQuery] = useState("");
   const [showBroken, setShowBroken] = useState(false);
-  const [announce, setAnnounce] = useState("");
   const avatarBtn = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [adminSection, setAdminSection] = useState<"users" | "reports" | "storage" | "defaults" | "server" | "activity" | "sso">("users");
@@ -290,7 +289,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   useEffect(() => {
     if (upkept.current || !items || !albumsLoaded || !shares?.length) return;
     upkept.current = true;
-    upkeep(items, albums).then((r) => { if (r.rotations.length) setError(`“${r.rotations[0].share.name}” still needs its new key: ${r.rotations[0].error}`); }, () => {});
+    upkeep(items).then((r) => { if (r.rotations.length) setError(`“${r.rotations[0].share.name}” still needs its new key: ${r.rotations[0].error}`); }, () => {});
   }, [items, albumsLoaded, shares]);
   // the people the Android app found in the library (not the trash): grouped in a worker, kept current
   const live = useMemo(() => new Set((items ?? []).filter((i) => !i.broken).map((i) => i.id)), [items]);
@@ -871,10 +870,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   }, [menuOpen]);
 
   useEffect(() => { document.title = `${title} · Cipherfilm`; }, [title]);
-  useEffect(() => { setAnnounce(selectMode ? `Select mode on. ${selected.size} selected.` : ""); }, [selectMode, selected.size]);
   useEffect(() => {
     if (!note) return;
-    setAnnounce(note.text);
     const t = setTimeout(() => setNote((n) => (n === note ? null : n)), note.undo ? 12000 : 6000);
     return () => clearTimeout(t);
   }, [note]);

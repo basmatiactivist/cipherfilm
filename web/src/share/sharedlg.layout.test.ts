@@ -54,7 +54,7 @@ describe("one Share", () => {
     const people = between(ui, "export function PeoplePanel(", "\n}\n");
     expect(people).toContain('share.kind === "album" ? `Share “${share.name}”` : "People"');
     expect(people).toContain("<InviteForm share={share}");
-    expect(people).toContain("linksPanel(share, () => {})");
+    expect(people).toContain("<AlbumLinksPanel album={{ id: share.id, name: share.name }}");
     expect(between(ui, "export function SharedAlbum(", "\n}\n")).toContain('{owner ? (partner ? "People" : "Share…") : "Who\'s in it"}');
   });
 

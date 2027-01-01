@@ -10,7 +10,7 @@ import { Loading } from "../loader";
 import { loadPlaces } from "../map/locations";
 import type { Places } from "../places/places";
 import { findTrips, savedAs, tripDates, whereText, type Lookup, type Trip } from "./trips";
-import { highlights, recapYears, yearRecap } from "./recap";
+import { highlights, yearRecap } from "./recap";
 import type { Cover } from "../people/faces";
 
 const monthFmt = new Intl.DateTimeFormat("en", { month: "long" });

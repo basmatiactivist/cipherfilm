@@ -25,6 +25,7 @@ import { forgetShares, forgetShareDevice } from "./shares";
 import { forgetComments, forgetCommentsDevice } from "./comments";
 import { forgetPartner } from "./partner";
 import { forgetStanding } from "./share/safety";
+import { forgetSaved } from "./share/keep";
 import { forgetContacts } from "./contacts";
 import { claimProblem, signupProblem, SsoEnded, ssoRequired, TOO_MANY } from "./sso";
 
@@ -446,6 +447,7 @@ export function forgetLocal(): void {
   forgetPartner();
   forgetStanding();
   forgetContacts();
+  forgetSaved(); // "Save all" in a shared album: what this tab saved belongs to the account signing out
   // what was read and whether the map was agreed to, per account: their keys name the account
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith("cf-notices-read:") || k.startsWith("cf-map-on:")) localStorage.removeItem(k);

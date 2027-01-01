@@ -171,8 +171,6 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 // ---- loading and checking ----
 
 let list: Share[] | null = null;
-let listMaster: Uint8Array | null = null;
-let supported: boolean | null = null;
 /** each share's K_S of the epoch loaded, by share id; wiped at lock */
 const keys = new Map<string, { epoch: number; key: Uint8Array }>();
 let loadingList: Promise<Share[]> | null = null;
@@ -181,8 +179,6 @@ const changed = () => { for (const f of listeners) f(); };
 export function onShares(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }
 /** The shares as last loaded (null before the first load). */
 export const sharesNow = (): Share[] | null => list;
-/** false: the server has no sharing (an older one); null: not known yet */
-export const sharingSupported = (): boolean | null => supported;
 
 const roleName = (r: Role | "owner"): Share["role"] => (r === "owner" ? "owner" : r === ROLE.add ? "add" : "view");
 
@@ -281,10 +277,9 @@ export function loadShares(): Promise<Share[]> {
     try {
       r = await api<{ shares?: RawShare[] }>("GET", "/api/shares");
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) { supported = false; list = []; changed(); return []; }
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) { list = []; changed(); return []; }
       throw e;
     }
-    supported = true;
     await loadContacts();
     if (mem.masterKey !== master) throw new Error("Unlock your library first.");
     let kem: Uint8Array | null = null;
@@ -312,7 +307,6 @@ export function loadShares(): Promise<Share[]> {
     // a share whose epoch changed: its photos load whole again under the new key
     for (const [id, it] of items) if (fresh.get(id)?.epoch !== it.epoch) { it.sync.forget(); items.delete(id); }
     list = out.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
-    listMaster = master;
     changed();
     for (const id of pins) await pinContact(id).catch(() => {}); // first sight; a later load finds them pinned
     return list;
@@ -325,7 +319,8 @@ export function shareById(id: string): Share | undefined {
   return list?.find((x) => x.id === id);
 }
 
-function keyOf(share: Share): Uint8Array {
+/** The share's K_S of its current epoch (also the owner's link management, WP5: wrapping it for a new link). */
+export function shareKeyOf(share: Share): Uint8Array {
   const k = keys.get(share.id);
   if (!k || k.epoch !== share.epoch || share.problem) throw new ShareError("This shared album couldn't be opened. Reload the page and try again.");
   return k.key;
@@ -370,7 +365,7 @@ export async function loadShareItems(share: Share): Promise<Item[]> {
 async function loadShareRows(share: Share): Promise<Item[]> {
   if (share.state === "invited" || share.problem) return [];
   const s = await getSodium();
-  keyOf(share);
+  shareKeyOf(share);
   let e = items.get(share.id);
   if (!e || e.epoch !== share.epoch) {
     e?.sync.forget();
@@ -418,9 +413,6 @@ export function signedRoster(s: Sodium, r: Roster): { roster: string; roster_sig
   return { roster: b64(s, p), roster_sig: b64(s, sign(s, ownSigning(s).keys, SIGN_LABEL.roster, p)) };
 }
 
-/** The share's K_S of its current epoch, for the owner's link management (WP5: wrapping it for a new link). */
-export const shareKeyOf = (share: Share): Uint8Array => keyOf(share);
-
 // ---- the owner ----
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -448,7 +440,7 @@ export async function createShare(album: { id: string; name: string }): Promise<
 export async function invite(share: Share, id: Identity, role: Role): Promise<void> {
   const s = await getSodium();
   if (share.raw.members.some((m) => m.user_id === id.userId)) throw new ShareError(`${id.email} is already in this album.`);
-  const grant = sealGrant(s, keyOf(share), id.kemPubkey, share.id, id.userId, share.epoch);
+  const grant = sealGrant(s, shareKeyOf(share), id.kemPubkey, share.id, id.userId, share.epoch);
   const r = nextRoster(share);
   const roster = { ...r, members: [...r.members, { userId: id.userId, fp: id.fp, grantHash: hash32(s, grant), role }] };
   await api("POST", `/api/shares/${share.id}/members`, { user_id: id.userId, grant: b64(s, grant), ...signedRoster(s, roster) });
@@ -469,7 +461,7 @@ export async function setRole(share: Share, userId: string, role: Role): Promise
 /** The owner renames the album: the share's own name copy (the private album is renamed by the caller). */
 export async function renameShare(share: Share, name: string): Promise<void> {
   const s = await getSodium();
-  const nameEnc = encryptShareName(s, name, keyOf(share), share.id, share.epoch);
+  const nameEnc = encryptShareName(s, name, shareKeyOf(share), share.id, share.epoch);
   const r = nextRoster(share, { nameEnc }, s);
   await api("PATCH", `/api/shares/${share.id}`, { name_enc: b64(s, nameEnc), ...signedRoster(s, r) });
   noteSeq(s, share.id, r.seq);
@@ -518,10 +510,8 @@ export async function leave(share: Share): Promise<void> {
 // ---- a new epoch (§3.8) ----
 
 /** The key a link's holders open K_S with, for a new epoch: from the owner's copy of the link (a password link's holds
- *  f ‖ K_L, so it comes along too; one without a password holds f, which K_L comes from). linkowner.ts's ownerLinkKey;
- *  a test can set another. */
-export let linkKeyForEpoch: (s: Sodium, link: RawLink) => Promise<Uint8Array> = (s, link) => import("./share/linkowner").then((m) => m.ownerLinkKey(s, link));
-export function setLinkKeyForEpoch(f: typeof linkKeyForEpoch) { linkKeyForEpoch = f; }
+ *  f ‖ K_L, so it comes along too; one without a password holds f, which K_L comes from). linkowner.ts's ownerLinkKey. */
+const linkKeyForEpoch = (s: Sodium, link: RawLink): Promise<Uint8Array> => import("./share/linkowner").then((m) => m.ownerLinkKey(s, link));
 
 const ROTATE_BATCH = 2000;
 const ADD_BATCH = 500;
@@ -614,7 +604,7 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
     if (!again || again.problem || again.state !== "owner") throw new ShareError("This album isn't shared any more.");
     share = again;
   }
-  keyOf(share);
+  shareKeyOf(share);
   const next = share.epoch + 1;
   if (next > MAX_EPOCH) throw new ShareError("This album can't get a new key any more.");
   // every member the server lists now gets a grant, sealed to the key the owner signed for them before
@@ -638,7 +628,7 @@ async function rotateOnce(share: Share, done: Rotated, onProgress?: (done: numbe
   // the links' keys first: one that can't be opened stops the rotation before anything is sent
   const linkKeys = new Map<string, Uint8Array>();
   // a copy: a list load meanwhile (live updates) wipes the stored key, and this one is needed until the commit
-  const old = keyOf(share).slice();
+  const old = shareKeyOf(share).slice();
   const k2 = newShareKey(s);
   try {
     for (const { l } of signedLinks) {
@@ -786,7 +776,7 @@ export async function addPlanned(share: Share, plan: AddPlan, places: boolean): 
     sh = again;
   }
   for (let tries = 0; ; tries++) {
-    const key = keyOf(sh);
+    const key = shareKeyOf(sh);
     const rows = [...plan.add, ...(plan.parts ?? [])].map(({ it, orig }) => ({
       id: it.id, orig,
       key_wrap: b64(s, wrapShareItemKey(s, it.itemKey!, key, sh.id, sh.epoch, it.id)),
@@ -911,7 +901,7 @@ const hookEdits = () => { if (!hooked) { hooked = true; metaWritten.add((it, met
  * here: the album's list of photos comes from the server unauthenticated, so a server could name any photo of the
  * library. missingFromShare finds them, and the album screen offers to add them with the usual question.
  */
-export async function upkeep(library: Item[], _albums: { id: string; itemIds: string[] }[] = [], onRotate?: (share: Share, done: number, total: number) => void): Promise<{ rotations: { share: Share; error: string }[] }> {
+export async function upkeep(library: Item[], onRotate?: (share: Share, done: number, total: number) => void): Promise<{ rotations: { share: Share; error: string }[] }> {
   const rotations = await runRotations(onRotate);
   const s = await getSodium();
   const self = need().self;
@@ -961,7 +951,7 @@ export function forgetShares(): void {
   keys.clear();
   for (const e of items.values()) { e.sync.forget(); for (const k of e.known.values()) k.item.itemKey?.fill(0); }
   items.clear();
-  list = null; listMaster = null; loadingList = null; seqs = null; dues = null;
+  list = null; loadingList = null; seqs = null; dues = null;
   changed();
 }
 
@@ -974,6 +964,4 @@ export function forgetShareDevice(): void {
   forgetDeviceContacts();
 }
 
-/** For tests and the album list: the master key the list was loaded with is still the one open. */
-export const sharesCurrent = (): boolean => !!list && listMaster === mem.masterKey;
 export { newId as newShareId, inBatches as shareBatches };

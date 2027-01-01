@@ -53,11 +53,11 @@ export class TestServer {
     this.calls.push({ method, path: url.pathname + url.search, init });
     const body = typeof init.body === "string" && init.body ? JSON.parse(init.body) : undefined;
     const p = url.pathname.split("/").filter(Boolean); // ["api", ...]
-    if (p[1] === "link") return this.link(method, p.slice(2), url, body, init);
-    return this.session(method, p.slice(1), url, body);
+    if (p[1] === "link") return this.link(method, p.slice(2), body, init);
+    return this.session(method, p.slice(1), body);
   };
 
-  private session(method: string, p: string[], url: URL, body: any): Response {
+  private session(method: string, p: string[], body: any): Response {
     const u = this.users.get(this.me)!;
     if (method === "POST" && p.join("/") === "me/kem-pubkey/challenge") {
       this.kemSecret = this.s.randombytes_buf(32);
@@ -232,7 +232,7 @@ export class TestServer {
     return null;
   }
 
-  private link(method: string, p: string[], url: URL, body: any, init: RequestInit): Response {
+  private link(method: string, p: string[], body: any, init: RequestInit): Response {
     if (p[0] === "params") {
       const x = this.liveLink(body.lookup);
       return x ? ok({ link_id: x.l.id, kdf: x.l.kdf ?? null }) : err(404, "not found");

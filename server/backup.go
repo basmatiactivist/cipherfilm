@@ -223,19 +223,11 @@ func bumpNoticeIDs(tx *sql.Tx, now time.Time) error {
 // administrator's reset of two-step sign-in is, until dismissed). The authenticator secrets are sealed under this
 // server's secret, which the caller checked is the same (so are the passkey records).
 func carryAccounts(tx *sql.Tx) error {
-	disabled := []string{}
-	rows, err := tx.Query(`SELECT email FROM main.users m WHERE status='active' AND (NOT EXISTS (SELECT 1 FROM prev.users p WHERE p.id=m.id)
+	disabled, err := queryCol[string](tx, `SELECT email FROM main.users m WHERE status='active' AND (NOT EXISTS (SELECT 1 FROM prev.users p WHERE p.id=m.id)
 		OR EXISTS (SELECT 1 FROM prev.users p WHERE p.id=m.id AND p.status<>'active'))`)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var e string
-		if rows.Scan(&e) == nil {
-			disabled = append(disabled, e)
-		}
-	}
-	rows.Close()
 	for _, q := range []string{
 		`UPDATE main.users SET kdf=p.kdf, auth_hash=p.auth_hash, wrapped_master_pw=p.wrapped_master_pw,
 			wrapped_master_recovery=p.wrapped_master_recovery, recovery_hash=p.recovery_hash, role=p.role, status=p.status
@@ -466,7 +458,7 @@ func carrySharing(tx *sql.Tx) error {
 		}
 	}
 	// the shares that get a new key: changed since the backup, waiting for one there, or not carried whole
-	due, err := queryIDs(tx, `SELECT m.id FROM main.shares m JOIN prev.shares p ON p.id=m.id
+	due, err := queryCol[string](tx, `SELECT m.id FROM main.shares m JOIN prev.shares p ON p.id=m.id
 		WHERE p.needs_rotation<>0 OR p.seq<>m.seq OR p.epoch<>m.epoch
 		OR EXISTS (SELECT 1 FROM prev.share_members pm WHERE pm.share_id=m.id AND pm.user_id NOT IN (SELECT id FROM main.users))`)
 	if err != nil {
@@ -557,23 +549,6 @@ func commonCols(tx *sql.Tx, table string, only ...string) ([]string, error) {
 		if len(only) == 0 || slices.Contains(only, c) {
 			out = append(out, c)
 		}
-	}
-	return out, rows.Err()
-}
-
-func queryIDs(tx *sql.Tx, q string) ([]string, error) {
-	rows, err := tx.Query(q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
 	}
 	return out, rows.Err()
 }

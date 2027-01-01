@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -298,7 +297,7 @@ func migratePartnerKind(db *sql.DB) error {
 		}
 	}
 	for _, q := range append(steps,
-		`INSERT INTO shares_new(` + cols + `) SELECT ` + cols + ` FROM shares`,
+		`INSERT INTO shares_new(`+cols+`) SELECT `+cols+` FROM shares`,
 		`DROP TABLE shares`,
 		`ALTER TABLE shares_new RENAME TO shares`,
 		`CREATE INDEX IF NOT EXISTS shares_owner ON shares(owner_id)`,
@@ -345,19 +344,6 @@ func (a *App) shareRoutes(m *http.ServeMux) {
 	a.commentRoutes(m)
 }
 
-// readJSONMax is readJSON with a larger body cap, for the share requests that carry many rows or a roster.
-func readJSONMax(w http.ResponseWriter, r *http.Request, v any, max int64) bool {
-	bodyDeadline(w, 2*jsonReadTime)
-	r.Body = http.MaxBytesReader(w, r.Body, max)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		fail(w, http.StatusBadRequest, "invalid request")
-		return false
-	}
-	return true
-}
-
 type shareRow struct {
 	ID, Owner, Kind              string
 	Epoch                        int64
@@ -380,7 +366,7 @@ func scanShare(row interface{ Scan(...any) error }) (*shareRow, error) {
 	return &s, nil
 }
 
-func loadShare(q queryRower, id string) (*shareRow, error) {
+func loadShare(q dbtx, id string) (*shareRow, error) {
 	return scanShare(q.QueryRow(`SELECT `+shareCols+` FROM shares WHERE id=?`, id))
 }
 
@@ -397,7 +383,7 @@ func (a *App) shareAccess(w http.ResponseWriter, r *http.Request, u *user) (*sha
 	return a.shareAccessIn(w, a.db, r.PathValue("id"), u)
 }
 
-func (a *App) shareAccessIn(w http.ResponseWriter, q queryRower, id string, u *user) (*shareRow, string, int, bool) {
+func (a *App) shareAccessIn(w http.ResponseWriter, q dbtx, id string, u *user) (*shareRow, string, int, bool) {
 	if !idRe.MatchString(id) {
 		fail(w, 404, "not found")
 		return nil, "", 0, false
@@ -467,7 +453,7 @@ const maxRosterSeq = 1<<53 - 1
 // signed it: share id, owner, kind, epoch, seq above the stored one (want.seq is the lowest taken), the name, exactly the members after the
 // change (a member added now with their current key's fingerprint, the others with the one they had, every grant's
 // hash), exactly the links after the change. Returns the parsed roster, whose roles the caller stores.
-func (a *App) checkRoster(q queryRower, want rosterWant, rosterB64, sigB64 string) (*roster, error) {
+func (a *App) checkRoster(q dbtx, want rosterWant, rosterB64, sigB64 string) (*roster, error) {
 	p, err1 := b64.DecodeString(rosterB64)
 	sig, err2 := b64.DecodeString(sigB64)
 	if err1 != nil || err2 != nil || len(sig) != hybridSigLen {
@@ -560,7 +546,7 @@ func failRoster(w http.ResponseWriter, err error) {
 }
 
 // currentMembers and currentLinks read the share's members and links (inside the change's transaction).
-func currentMembers(q queryer, shareID string) ([]memberAfter, error) {
+func currentMembers(q dbtx, shareID string) ([]memberAfter, error) {
 	rows, err := q.Query(`SELECT user_id, grant_enc FROM share_members WHERE share_id=?`, shareID)
 	if err != nil {
 		return nil, err
@@ -577,7 +563,7 @@ func currentMembers(q queryer, shareID string) ([]memberAfter, error) {
 	return out, rows.Err()
 }
 
-func currentLinks(q queryer, shareID string) ([]linkAfter, error) {
+func currentLinks(q dbtx, shareID string) ([]linkAfter, error) {
 	rows, err := q.Query(`SELECT id, wrapped_key, expires_at, kdf<>'' FROM share_links WHERE share_id=?`, shareID)
 	if err != nil {
 		return nil, err
@@ -603,12 +589,8 @@ func storedRoster(sh *shareRow) *roster {
 	return r
 }
 
-type txer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
-
 // saveRoster stores a checked roster (only over the seq it was checked against) and the members' roles from it.
-func saveRoster(tx txer, sh *shareRow, r *roster, rosterB64, sigB64 string) error {
+func saveRoster(tx dbtx, sh *shareRow, r *roster, rosterB64, sigB64 string) error {
 	res, err := tx.Exec(`UPDATE shares SET roster=?, roster_sig=?, seq=? WHERE id=? AND seq=?`, rosterB64, sigB64, int64(r.Seq), sh.ID, sh.Seq)
 	if rowsAffected(res, err) != 1 {
 		return errRosterSeq
@@ -684,7 +666,7 @@ func (a *App) listShares(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	rows, err := a.db.Query(`SELECT `+shareCols+` FROM shares WHERE owner_id=? OR id IN (SELECT m.share_id FROM share_members m JOIN shares s ON s.id=m.share_id
 		WHERE m.user_id=? AND `+notBlockedOwner+`) ORDER BY created_at, id`, u.ID, u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var list []*shareRow
@@ -694,8 +676,8 @@ func (a *App) listShares(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		}
 	}
 	rows.Close()
-	if rows.Err() != nil {
-		fail(w, 500, "server error")
+	if err := rows.Err(); err != nil {
+		serverError(w, err)
 		return
 	}
 	mine := a.sharingFor(u.ID)
@@ -703,7 +685,7 @@ func (a *App) listShares(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	for _, sh := range list {
 		x, err := a.shareOut(sh, u, mine)
 		if err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		if x != nil {
@@ -801,7 +783,7 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -844,7 +826,7 @@ func (a *App) createShare(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.changed(u.ID, tShares)
@@ -870,7 +852,7 @@ func (a *App) patchShare(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -889,7 +871,7 @@ func (a *App) patchShare(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	members, err1 := currentMembers(tx, sh.ID)
 	links, err2 := currentLinks(tx, sh.ID)
 	if err1 != nil || err2 != nil {
-		fail(w, 500, "server error")
+		serverError(w, errors.Join(err1, err2))
 		return
 	}
 	want := rosterWant{shareID: sh.ID, ownerID: u.ID, kind: sh.Kind, epoch: sh.Epoch, seq: sh.Seq + 1, nameEnc: name, members: members, links: links, prev: storedRoster(sh)}
@@ -899,7 +881,7 @@ func (a *App) patchShare(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		return
 	}
 	if _, err := tx.Exec(`UPDATE shares SET name_enc=? WHERE id=?`, name, sh.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if err := saveRoster(tx, sh, ro, req.Roster, req.RosterSig); err != nil {
@@ -908,7 +890,7 @@ func (a *App) patchShare(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.pingPeople(people)
@@ -972,7 +954,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1046,7 +1028,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	links, err2 := currentLinks(tx, sh.ID)
 	sp, err3 := b64.DecodeString(sigPub)
 	if err1 != nil || err2 != nil || err3 != nil {
-		fail(w, 500, "server error")
+		serverError(w, errors.Join(err1, err2, err3))
 		return
 	}
 	members = append(members, memberAfter{userID: req.UserID, grant: req.Grant, sigPub: sp})
@@ -1057,7 +1039,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		return
 	}
 	if _, err := tx.Exec(`INSERT INTO share_members(share_id,user_id,state,grant_enc,invited_at) VALUES (?,?,'invited',?,?)`, sh.ID, req.UserID, req.Grant, a.now().Unix()); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if err := saveRoster(tx, sh, ro, req.Roster, req.RosterSig); err != nil {
@@ -1066,7 +1048,7 @@ func (a *App) inviteMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	sent = true // counts every invitation sent, not only refused ones
@@ -1135,7 +1117,7 @@ func (a *App) removeMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1155,18 +1137,18 @@ func (a *App) removeMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if _, err := tx.Exec(`DELETE FROM share_items WHERE share_id=? AND item_id IN (SELECT id FROM items WHERE user_id=?)`, sh.ID, uid); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if _, err := tx.Exec(`DELETE FROM share_members WHERE share_id=? AND user_id=?`, sh.ID, uid); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if byOwner {
 		members, err1 := currentMembers(tx, sh.ID)
 		links, err2 := currentLinks(tx, sh.ID)
 		if err1 != nil || err2 != nil {
-			fail(w, 500, "server error")
+			serverError(w, errors.Join(err1, err2))
 			return
 		}
 		want := rosterWant{shareID: sh.ID, ownerID: u.ID, kind: sh.Kind, epoch: sh.Epoch, seq: sh.Seq + 1, nameEnc: sh.NameEnc, members: members, links: links, prev: storedRoster(sh)}
@@ -1181,7 +1163,7 @@ func (a *App) removeMember(w http.ResponseWriter, r *http.Request, u *user, s *s
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var ownerEmail, otherEmail string
@@ -1248,7 +1230,7 @@ func (a *App) listShareItems(w http.ResponseWriter, r *http.Request, u *user, s 
 	}
 	rows, err := a.db.QueryContext(r.Context(), q+` ORDER BY si.added_at, si.item_id LIMIT ?`, append(args, listPage)...)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -1296,7 +1278,7 @@ func (a *App) shareItemsSince(w http.ResponseWriter, r *http.Request, sh *shareR
 	var nt int
 	if err := a.db.QueryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM share_tombstones WHERE share_id=? AND rev>? AND rev<=? LIMIT ?)`,
 		sh.ID, since, sh.Rev, maxShareRemovals+1).Scan(&nt); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if nt > maxShareRemovals {
@@ -1307,7 +1289,7 @@ func (a *App) shareItemsSince(w http.ResponseWriter, r *http.Request, sh *shareR
 	rows, err := a.db.QueryContext(r.Context(), `SELECT `+shareItemCols+`, si.rev, (i.state='ready' AND i.trashed_at IS NULL) FROM share_items si JOIN items i ON i.id=si.item_id
 		WHERE si.share_id=? AND si.rev>? AND si.rev<=? ORDER BY si.rev LIMIT ?`, sh.ID, since, sh.Rev, listPage)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	items, removed := []map[string]any{}, []string{}
@@ -1333,12 +1315,12 @@ func (a *App) shareItemsSince(w http.ResponseWriter, r *http.Request, sh *shareR
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	trows, err := a.db.QueryContext(r.Context(), `SELECT DISTINCT item_id FROM share_tombstones WHERE share_id=? AND rev>? AND rev<=?`, sh.ID, since, upto)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	for trows.Next() {
@@ -1349,7 +1331,7 @@ func (a *App) shareItemsSince(w http.ResponseWriter, r *http.Request, sh *shareR
 	}
 	trows.Close()
 	if err := trows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	out["items"], out["removed"] = items, removed
@@ -1420,7 +1402,7 @@ func (a *App) addShareItems(w http.ResponseWriter, r *http.Request, u *user, s *
 	a.expireAlbumLinks(sh.ID)
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1469,13 +1451,13 @@ func (a *App) addShareItems(w http.ResponseWriter, r *http.Request, u *user, s *
 		if _, err := tx.Exec(`INSERT INTO share_items(share_id,item_id,key_wrap,meta_enc,orig,added_at) VALUES (?,?,?,?,?,?)
 			ON CONFLICT(share_id,item_id) DO UPDATE SET key_wrap=excluded.key_wrap, meta_enc=excluded.meta_enc, orig=excluded.orig`,
 			sh.ID, it.ID, it.KeyWrap, it.MetaEnc, *it.Orig, now); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.pingPeople(people)
@@ -1689,7 +1671,7 @@ func (a *App) shareThumbs(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	have, err := a.sharedWithThumb(sh.ID, ids)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.writeThumbs(w, ids, have)
@@ -1698,7 +1680,7 @@ func (a *App) shareThumbs(w http.ResponseWriter, r *http.Request, u *user, s *se
 // ---- a new epoch (§3.8) ----
 
 // ownedShare loads the share of the path for its owner only (404 for everyone else).
-func (a *App) ownedShare(w http.ResponseWriter, q queryRower, r *http.Request, u *user) (*shareRow, bool) {
+func (a *App) ownedShare(w http.ResponseWriter, q dbtx, r *http.Request, u *user) (*shareRow, bool) {
 	sh, state, _, ok := a.shareAccessIn(w, q, r.PathValue("id"), u)
 	if !ok {
 		return nil, false
@@ -1723,7 +1705,7 @@ func (a *App) rotateStart(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1736,16 +1718,16 @@ func (a *App) rotateStart(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	if _, err := tx.Exec(`UPDATE share_items SET next_wrap=NULL WHERE share_id=? AND next_wrap IS NOT NULL`, sh.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	rot := randID()
 	if _, err := tx.Exec(`UPDATE shares SET next_epoch=?, rotation_id=? WHERE id=?`, req.Epoch, rot, sh.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "rotation": rot})
@@ -1781,7 +1763,7 @@ func (a *App) rotateRows(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	rows, err := a.db.QueryContext(r.Context(), `SELECT item_id, key_wrap FROM share_items WHERE share_id=? AND item_id > ? ORDER BY item_id LIMIT ?`, sh.ID, after, rotateListPage)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -1828,7 +1810,7 @@ func (a *App) rotateItems(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1844,13 +1826,13 @@ func (a *App) rotateItems(w http.ResponseWriter, r *http.Request, u *user, s *se
 		// a row taken out meanwhile (its owner left) is simply not there any more
 		res, err := tx.Exec(`UPDATE share_items SET next_wrap=? WHERE share_id=? AND item_id=?`, it.KeyWrap, sh.ID, it.ID)
 		if err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		updated += int(rowsAffected(res, nil))
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]int{"updated": updated})
@@ -1896,7 +1878,7 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1907,19 +1889,11 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	if !rotationUnderWay(w, sh, req.Epoch, req.Rotation) {
 		return
 	}
-	mrows, err := tx.Query(`SELECT item_id FROM share_items WHERE share_id=? AND next_wrap IS NULL ORDER BY item_id LIMIT ?`, sh.ID, rotateBatch)
+	missing, err := queryCol[string](tx, `SELECT item_id FROM share_items WHERE share_id=? AND next_wrap IS NULL ORDER BY item_id LIMIT ?`, sh.ID, rotateBatch)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
-	missing := []string{}
-	for mrows.Next() {
-		var id string
-		if mrows.Scan(&id) == nil {
-			missing = append(missing, id)
-		}
-	}
-	mrows.Close()
 	if len(missing) > 0 {
 		writeJSON(w, 409, map[string]any{"error": "some photos have no new key yet", "code": "missing", "missing": missing})
 		return
@@ -1927,7 +1901,7 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	members, err1 := currentMembers(tx, sh.ID)
 	links, err2 := currentLinks(tx, sh.ID)
 	if err1 != nil || err2 != nil {
-		fail(w, 500, "server error")
+		serverError(w, errors.Join(err1, err2))
 		return
 	}
 	if len(members) != len(req.Grants) || len(links) != len(req.Links) {
@@ -1964,19 +1938,19 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 		{`UPDATE shares SET epoch=?, next_epoch=NULL, rotation_id=NULL, needs_rotation=0, name_enc=?, owner_wrap=? WHERE id=?`, []any{req.Epoch, req.NameEnc, req.OwnerWrap, sh.ID}},
 	} {
 		if _, err := tx.Exec(q.sql, q.args...); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	for uid, g := range req.Grants {
 		if _, err := tx.Exec(`UPDATE share_members SET grant_enc=? WHERE share_id=? AND user_id=?`, g, sh.ID, uid); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	for lid, k := range req.Links {
 		if _, err := tx.Exec(`UPDATE share_links SET wrapped_key=? WHERE share_id=? AND id=?`, k, sh.ID, lid); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
@@ -1987,13 +1961,13 @@ func (a *App) rotateCommit(w http.ResponseWriter, r *http.Request, u *user, s *s
 	// the chain to the old epoch's comments: its comment key under the new epoch's (comments.go)
 	if req.PrevWrap != nil {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO share_ckeys(share_id,epoch,wrap) VALUES (?,?,?)`, sh.ID, sh.Epoch, *req.PrevWrap); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.pingPeople(people)

@@ -102,7 +102,7 @@ func (a *App) mySharing(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	blocked := []map[string]any{}
 	rows, err := a.db.Query(`SELECT b.blocked_id, u.email, b.at FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? ORDER BY u.email`, u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -121,7 +121,7 @@ func (a *App) mySharing(w http.ResponseWriter, r *http.Request, u *user, s *sess
 // related: the other account did something toward this one in a share: it owns a share this account is in (an
 // invitation counts: it was sent), or it joined a share this account owns or is in. Someone this account only
 // invited, who never joined, is not related: a block or a report names only people who acted (audit of 2.16).
-func related(q queryRower, me, other string) bool {
+func related(q dbtx, me, other string) bool {
 	var n int
 	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE
 		(s.owner_id=? AND EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)) OR
@@ -132,7 +132,7 @@ func related(q queryRower, me, other string) bool {
 }
 
 // actedIn: the account owns the share or joined it (an open invitation alone is not enough).
-func actedIn(q queryRower, shareID, userID string) bool {
+func actedIn(q dbtx, shareID, userID string) bool {
 	var n int
 	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined'))`,
 		shareID, userID, userID).Scan(&n)
@@ -140,7 +140,7 @@ func actedIn(q queryRower, shareID, userID string) bool {
 }
 
 // blocked: who blocked whom.
-func (a *App) blocked(q queryRower, blocker, other string) bool {
+func (a *App) blocked(q dbtx, blocker, other string) bool {
 	var n int
 	q.QueryRow(`SELECT COUNT(*) FROM blocks WHERE user_id=? AND blocked_id=?`, blocker, other).Scan(&n)
 	return n > 0
@@ -188,21 +188,15 @@ func (a *App) block(w http.ResponseWriter, r *http.Request, u *user, s *session)
 			return
 		}
 		if _, err := a.db.Exec(`INSERT OR IGNORE INTO blocks(user_id,blocked_id,at) VALUES (?,?,?)`, u.ID, req.UserID, a.now().Unix()); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	// their open invitations to the caller: declined, exactly as the caller declining them would (the owner is told
 	// the person left, as for any decline)
 	var open []string
-	if rows, err := a.db.Query(`SELECT m.share_id FROM share_members m JOIN shares s ON s.id=m.share_id WHERE m.user_id=? AND m.state='invited' AND s.owner_id=?`, u.ID, req.UserID); err == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				open = append(open, id)
-			}
-		}
-		rows.Close()
+	if got, err := queryCol[string](a.db, `SELECT m.share_id FROM share_members m JOIN shares s ON s.id=m.share_id WHERE m.user_id=? AND m.state='invited' AND s.owner_id=?`, u.ID, req.UserID); err == nil {
+		open = got
 	}
 	for _, id := range open {
 		people := a.sharePeople(a.db, id)
@@ -227,7 +221,7 @@ func (a *App) unblock(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 		return
 	}
 	if _, err := a.db.Exec(`DELETE FROM blocks WHERE user_id=? AND blocked_id=?`, u.ID, uid); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.changed(u.ID, tShares)
@@ -267,7 +261,7 @@ func newReportID() string {
 }
 
 // inShare: the account owns the share or is a member of it (invited or joined).
-func inShare(q queryRower, shareID, userID string) bool {
+func inShare(q dbtx, shareID, userID string) bool {
 	var n int
 	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?))`,
 		shareID, userID, userID).Scan(&n)
@@ -326,7 +320,7 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u *user, s *session
 	if rowsAffected(res, err) == 0 {
 		if _, err := a.db.Exec(`INSERT INTO reports(id,reporter_id,reported_id,reporter_email,reported_email,share_id,comment_id,reason,text,at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 			newReportID(), u.ID, req.UserID, u.Email, email, req.ShareID, req.CommentID, req.Reason, text, now.Unix()); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
@@ -349,7 +343,7 @@ func (a *App) adminReports(w http.ResponseWriter, r *http.Request, u *user, s *s
 		LEFT JOIN shares s ON s.id=r.share_id LEFT JOIN users o ON o.id=s.owner_id
 		ORDER BY r.state<>'open', r.at DESC, r.id LIMIT ?`, adminReportsListed)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -390,7 +384,7 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 		state = "sharing_off"
 		res, err := a.db.Exec(`UPDATE users SET sharing_off=1 WHERE id=? AND sharing_off=0`, reported)
 		if err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		if rowsAffected(res, nil) == 1 {
@@ -398,7 +392,7 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 		}
 	}
 	if _, err := a.db.Exec(`UPDATE reports SET state=?, handled_by=?, handled_at=? WHERE id=?`, state, u.Email, a.now().Unix(), id); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if req.Action == "dismiss" {

@@ -148,7 +148,7 @@ func (a *App) listSince(w http.ResponseWriter, r *http.Request, u *user, trash b
 	}
 	st, err := a.syncState(u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	out := map[string]any{"items": []map[string]any{}, "removed": []string{}, "cursor": st.cursor(st.rev), "more": false, "reset": false}
@@ -164,7 +164,7 @@ func (a *App) listSince(w http.ResponseWriter, r *http.Request, u *user, trash b
 	rows, err := a.db.QueryContext(r.Context(), `SELECT rev,id,kind,size_bytes,segment_count,wrapped_item_key,meta_enc,has_thumb,has_preview,created_at,favorite,trashed_at
 		FROM items WHERE user_id=? AND state='ready' AND rev>? AND rev<=? ORDER BY rev LIMIT ?`, u.ID, since, st.rev, listPage+1)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	type change struct {
@@ -199,7 +199,7 @@ func (a *App) listSince(w http.ResponseWriter, r *http.Request, u *user, trash b
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	upto := st.rev
@@ -208,7 +208,7 @@ func (a *App) listSince(w http.ResponseWriter, r *http.Request, u *user, trash b
 	}
 	trows, err := a.db.QueryContext(r.Context(), `SELECT rev,item_id FROM item_tombstones WHERE user_id=? AND rev>? AND rev<=? ORDER BY rev LIMIT ?`, u.ID, since, upto, listPage+1)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var gone []change
@@ -220,7 +220,7 @@ func (a *App) listSince(w http.ResponseWriter, r *http.Request, u *user, trash b
 	}
 	trows.Close()
 	if err := trows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// both in number order; every number belongs to one change, so the page can end between any two

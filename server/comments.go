@@ -206,7 +206,7 @@ func commentCTOK(ct []byte) bool {
 
 // commentShare loads the share of the path for comments: an album, its owner or a joined member (either role).
 // Anyone else, a selection, or a share that doesn't exist: 404.
-func (a *App) commentShare(w http.ResponseWriter, q queryRower, id string, u *user) (*shareRow, string, bool) {
+func (a *App) commentShare(w http.ResponseWriter, q dbtx, id string, u *user) (*shareRow, string, bool) {
 	sh, state, _, ok := a.shareAccessIn(w, q, id, u)
 	if !ok {
 		return nil, "", false
@@ -219,18 +219,10 @@ func (a *App) commentShare(w http.ResponseWriter, q queryRower, id string, u *us
 }
 
 // commentPeople: the owner and the joined members of the share (who read its comments).
-func commentPeople(q queryer, shareID string) []string {
-	rows, err := q.Query(`SELECT owner_id FROM shares WHERE id=? UNION SELECT user_id FROM share_members WHERE share_id=? AND state='joined'`, shareID, shareID)
+func commentPeople(q dbtx, shareID string) []string {
+	out, err := queryCol[string](q, `SELECT owner_id FROM shares WHERE id=? UNION SELECT user_id FROM share_members WHERE share_id=? AND state='joined'`, shareID, shareID)
 	if err != nil {
 		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
-		}
 	}
 	return out
 }
@@ -242,7 +234,7 @@ func (a *App) pingComments(people []string) {
 }
 
 // sharedItemShown: the photo is in the share, finished and not in the trash.
-func sharedItemShown(q queryRower, shareID, itemID string) bool {
+func sharedItemShown(q dbtx, shareID, itemID string) bool {
 	var n int
 	q.QueryRow(`SELECT COUNT(*) FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND si.item_id=?
 		AND i.state='ready' AND i.trashed_at IS NULL`, shareID, itemID).Scan(&n)
@@ -317,7 +309,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 			var nt int
 			if err := a.db.QueryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM share_comment_tombs WHERE share_id=? AND rev>? AND rev<=? LIMIT ?)`,
 				sh.ID, since, crev, maxCommentRemoved+1).Scan(&nt); err != nil {
-				fail(w, 500, "server error")
+				serverError(w, err)
 				return
 			}
 			reset = nt > maxCommentRemoved
@@ -336,7 +328,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 		FROM share_comments c WHERE c.share_id=? AND c.rev>? AND c.rev<=?
 		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=? AND b.blocked_id=c.author_id) ORDER BY c.rev LIMIT ?`, sh.ID, since, crev, u.ID, commentsPage+1)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	comments := []commentOut{}
@@ -348,7 +340,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	crows.Close()
 	if err := crows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if len(comments) > commentsPage {
@@ -357,7 +349,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 	hrows, err := a.db.QueryContext(ctx, `SELECT h.item_id, h.user_id, h.at, h.rev FROM share_hearts h WHERE h.share_id=? AND h.rev>? AND h.rev<=?
 		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=? AND b.blocked_id=h.user_id) ORDER BY h.rev LIMIT ?`, sh.ID, since, crev, u.ID, heartsPage+1)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	hearts := []heartOut{}
@@ -369,7 +361,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	hrows.Close()
 	if err := hrows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if len(hearts) > heartsPage {
@@ -384,7 +376,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 		trows, err := a.db.QueryContext(ctx, `SELECT rev, key FROM share_comment_tombs WHERE share_id=? AND rev>? AND rev<=? ORDER BY rev LIMIT ?`,
 			sh.ID, since, crev, maxCommentRemoved+1)
 		if err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		for trows.Next() {
@@ -395,7 +387,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 		}
 		trows.Close()
 		if err := trows.Err(); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		if len(tombs) > maxCommentRemoved {
@@ -421,7 +413,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 	chain := map[string]string{}
 	krows, err := a.db.QueryContext(ctx, `SELECT epoch, wrap FROM share_ckeys WHERE share_id=?`, sh.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	for krows.Next() {
@@ -433,7 +425,7 @@ func (a *App) listComments(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	krows.Close()
 	if err := krows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	out["comments"], out["hearts"], out["removed"], out["chain"] = outC, outH, removed, chain
@@ -504,7 +496,7 @@ func (a *App) postComment(w http.ResponseWriter, r *http.Request, u *user, s *se
 	a.expireAlbumLinks(sh.ID)
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -547,7 +539,7 @@ func (a *App) postComment(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	people := commentPeople(tx, cur.ID)
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	posted = true
@@ -559,19 +551,11 @@ func (a *App) postComment(w http.ResponseWriter, r *http.Request, u *user, s *se
 // notifyComment leaves the share_comment notice (no actor, never a name) for every other owner or joined member who
 // didn't block the author, unless they still have one they haven't dismissed: one notice until it is dismissed.
 func (a *App) notifyComment(shareID, authorID string) {
-	rows, err := a.db.Query(`SELECT p.id FROM (SELECT owner_id AS id FROM shares WHERE id=? UNION SELECT user_id FROM share_members WHERE share_id=? AND state='joined') p
+	to, err := queryCol[string](a.db, `SELECT p.id FROM (SELECT owner_id AS id FROM shares WHERE id=? UNION SELECT user_id FROM share_members WHERE share_id=? AND state='joined') p
 		WHERE p.id<>? AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=p.id AND b.blocked_id=?)`, shareID, shareID, authorID, authorID)
 	if err != nil {
 		return
 	}
-	var to []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			to = append(to, id)
-		}
-	}
-	rows.Close()
 	for _, id := range to {
 		var n int
 		if a.db.QueryRow(`SELECT COUNT(*) FROM notices WHERE user_id=? AND kind=? AND dismissed=0 AND at>=?`,
@@ -636,7 +620,7 @@ func (a *App) putHeart(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 		AND (EXISTS (SELECT 1 FROM shares WHERE id=? AND owner_id=?) OR EXISTS (SELECT 1 FROM share_members WHERE share_id=? AND user_id=? AND state='joined'))`,
 		sh.ID, iid, u.ID, a.now().Unix(), sh.ID, iid, sh.ID, u.ID, sh.ID, u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) == 1 {
@@ -658,7 +642,7 @@ func (a *App) deleteHeart(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	res, err := a.db.Exec(`DELETE FROM share_hearts WHERE share_id=? AND item_id=? AND user_id=?`, sh.ID, iid, u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) == 1 {

@@ -534,7 +534,7 @@ func (a *App) loginPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if opts == nil {
@@ -557,7 +557,7 @@ func (a *App) proofPasskeyBegin(w http.ResponseWriter, r *http.Request, u *user,
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if opts == nil {
@@ -581,7 +581,7 @@ type passkeyView struct {
 func (a *App) passkeyList(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	l, err := a.passkeysOf(u.ID, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	name, _, rpErr := a.rpName(r)
@@ -609,7 +609,7 @@ func (a *App) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request, u *us
 	}
 	all, err := a.passkeysOf(u.ID, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if len(all) >= passkeyMax {
@@ -626,7 +626,7 @@ func (a *App) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request, u *us
 	}
 	opts, sd, err := rp.BeginRegistration(waUser{u, nil}, webauthn.WithExclusions(exclude))
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.waReg.put(s.IDHash, &waChallenge{sd: *sd, rpID: rp.Config.RPID, userID: u.ID, authHash: u.AuthHash, twoFactorAtBegin: u.twoFactor(),
@@ -682,12 +682,12 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 	credID := base64.RawURLEncoding.EncodeToString(cred.ID)
 	sealed, err := a.sealPasskey(u.ID, credID, cred)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -701,7 +701,7 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 	for _, k := range ch.keysAtBegin {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE id=? AND user_id=?`, k, u.ID).Scan(&n); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		kept += n
@@ -728,25 +728,25 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 			fail(w, http.StatusConflict, "this passkey is already added")
 			return
 		}
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// an authenticator setup still open is dropped: it was begun under other conditions (see twoFactorEnable)
 	if _, err := tx.Exec(`UPDATE users SET totp_pending='' WHERE id=?`, u.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var codes []string
 	first := !on
 	if first {
 		codes = newRecoveryCodes()
-		if a.replaceCodes(tx, u.ID, codes) != nil {
-			fail(w, 500, "server error")
+		if err := a.replaceCodes(tx, u.ID, codes); err != nil {
+			serverError(w, err)
 			return
 		}
 	}
-	if tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	if first {
@@ -807,7 +807,7 @@ func (a *App) passkeyDelete(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if off {

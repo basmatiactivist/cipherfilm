@@ -153,17 +153,9 @@ func writeStaged(dir string, r io.Reader, valid func(int64) bool) (string, int64
 }
 
 func (a *App) itemIDs(userID string) []string {
-	rows, err := a.db.Query(`SELECT id FROM items WHERE user_id=?`, userID)
+	out, err := queryCol[string](a.db, `SELECT id FROM items WHERE user_id=?`, userID)
 	if err != nil {
 		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
-		}
 	}
 	return out
 }
@@ -313,7 +305,7 @@ func (a *App) createItem(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		WHERE (SELECT COUNT(*) FROM items WHERE user_id=? AND state='uploading') < ?`,
 		id, u.ID, req.Kind, req.Size, req.SegmentCount, a.now().Unix(), u.ID, maxOpenUploads)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {
@@ -329,14 +321,8 @@ func (a *App) uploadState(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return
 	}
 	received := []int64{}
-	if rows, err := a.db.Query(`SELECT n FROM segments WHERE item_id=? ORDER BY n`, it.ID); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var n int64
-			if rows.Scan(&n) == nil {
-				received = append(received, n)
-			}
-		}
+	if got, err := queryCol[int64](a.db, `SELECT n FROM segments WHERE item_id=? ORDER BY n`, it.ID); err == nil {
+		received = got
 	}
 	var hasThumb, hasPreview bool
 	a.db.QueryRow(`SELECT has_thumb,has_preview FROM items WHERE id=?`, it.ID).Scan(&hasThumb, &hasPreview)
@@ -385,7 +371,7 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	tx, err := a.db.Begin()
 	if err != nil {
 		a.cleanupIfGone(it.ID)
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -397,7 +383,7 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	if _, err := tx.Exec(`INSERT INTO segments(item_id,n,bytes) VALUES (?,?,?) ON CONFLICT(item_id,n) DO UPDATE SET bytes=excluded.bytes`, it.ID, n, got); err != nil {
 		tx.Rollback()
 		a.cleanupIfGone(it.ID) // the item was deleted while the body was streaming: do not leave the file behind
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	res, err := tx.Exec(`UPDATE items SET stored_bytes = stored_bytes + ? WHERE id=? AND state='uploading'`, got-prev, it.ID)
@@ -409,7 +395,7 @@ func (a *App) putSegment(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	if err := tx.Commit(); err != nil {
 		a.cleanupIfGone(it.ID)
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -454,7 +440,7 @@ func (a *App) putAux(name string, max int64, col string) func(http.ResponseWrite
 			return
 		}
 		if err := os.Rename(tmp, filepath.Join(a.itemDir(it.ID), name)); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
@@ -540,7 +526,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 			got = int64(len(body))
 			if tmp, _, err = writeStaged(a.itemDir(it.ID), bytes.NewReader(body), valid); err != nil {
 				a.cleanupIfGone(it.ID)
-				fail(w, 500, "server error")
+				serverError(w, err)
 				return
 			}
 		}
@@ -578,7 +564,7 @@ func (a *App) replaceAux(name string, max int64, col string) func(http.ResponseW
 			return
 		}
 		if err := os.Rename(tmp, filepath.Join(a.itemDir(it.ID), name)); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		a.changed(u.ID, tItems)
@@ -657,7 +643,7 @@ func (a *App) finalizeItem(w http.ResponseWriter, r *http.Request, u *user, s *s
 	}
 	var have int64
 	if err := a.db.QueryRow(`SELECT COUNT(*) FROM segments WHERE item_id=?`, it.ID).Scan(&have); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if have != it.Count || !a.segmentsOnDisk(it) {
@@ -932,7 +918,7 @@ func (a *App) listItems(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	// read before the rows: whatever changes while the pages load comes with the client's first ?since
 	st, err := a.syncState(u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// items_lib holds only the library's rows in its order, and the cursor is a range of it: a page reads its own
@@ -944,7 +930,7 @@ func (a *App) listItems(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	}
 	rows, err := a.db.QueryContext(r.Context(), q+` ORDER BY created_at DESC, id LIMIT ?`, append(args, listPage)...)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -977,8 +963,8 @@ func (a *App) listItems(w http.ResponseWriter, r *http.Request, u *user, s *sess
 // the few pooled database connections: it goes back before any further query and before the (possibly slow) write.
 func donePage(w http.ResponseWriter, rows *sql.Rows) bool {
 	rows.Close()
-	if rows.Err() != nil {
-		fail(w, 500, "server error")
+	if err := rows.Err(); err != nil {
+		serverError(w, err)
 		return false
 	}
 	return true
@@ -1050,18 +1036,10 @@ func (a *App) janitor() {
 
 func (a *App) sweepStale() {
 	cutoff := a.now().Add(-staleUpload).Unix()
-	rows, err := a.db.Query(`SELECT id FROM items WHERE state='uploading' AND created_at < ?`, cutoff)
+	ids, err := queryCol[string](a.db, `SELECT id FROM items WHERE state='uploading' AND created_at < ?`, cutoff)
 	if err != nil {
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
 	for _, id := range ids {
 		// the condition again, in the delete itself: the upload may have been finalized since the select
 		res, err := a.db.Exec(`DELETE FROM items WHERE id=? AND state='uploading' AND created_at < ?`, id, cutoff)
@@ -1104,7 +1082,7 @@ func (a *App) trashItems(toTrash bool) func(http.ResponseWriter, *http.Request, 
 		}
 		tx, err := a.db.BeginTx(r.Context(), nil)
 		if err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		defer tx.Rollback()
@@ -1121,7 +1099,7 @@ func (a *App) trashItems(toTrash bool) func(http.ResponseWriter, *http.Request, 
 			}
 		}
 		if err := tx.Commit(); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		// albums list only what is not in the trash; nor do shares (docs/SHARING.md §3.5)
@@ -1144,7 +1122,7 @@ func (a *App) listTrash(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	}
 	st, err := a.syncState(u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	q, args := `SELECT id,kind,size_bytes,segment_count,wrapped_item_key,meta_enc,has_thumb,has_preview,created_at,trashed_at FROM items WHERE user_id=? AND state='ready' AND trashed_at IS NOT NULL`, []any{u.ID}
@@ -1153,7 +1131,7 @@ func (a *App) listTrash(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	}
 	rows, err := a.db.QueryContext(r.Context(), q+` ORDER BY trashed_at DESC, id LIMIT ?`, append(args, listPage)...)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()

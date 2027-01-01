@@ -242,7 +242,7 @@ func (a *App) pairApprove(w http.ResponseWriter, r *http.Request, u *user, s *se
 	var still bool
 	if err := a.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM users WHERE id=? AND auth_hash=? AND status='active' AND (? OR `+noSecondStep+`))`,
 		u.ID, u.AuthHash, checked).Scan(&still); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if !still {
@@ -397,7 +397,7 @@ func (a *App) pairClaimSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.noticeSignIn(u, ss, r)

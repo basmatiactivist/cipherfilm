@@ -161,7 +161,7 @@ func (a *App) finishRaise(w http.ResponseWriter, r *http.Request, u *user, s *se
 		AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=?) AND (? OR `+noSecondStep+`)`,
 		up.newKDF, ah, req.NewWrappedMasterPW, u.ID, up.authHash, up.kdf, s.IDHash, u.ID, up.checked)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {

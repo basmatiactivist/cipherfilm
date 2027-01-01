@@ -45,7 +45,7 @@ func (a *App) thumbs(w http.ResponseWriter, r *http.Request, u *user, s *session
 	}
 	rows, err := a.db.Query(`SELECT id FROM items WHERE user_id=? AND has_thumb=1 AND id IN (?`+strings.Repeat(",?", len(req.ItemIDs)-1)+`)`, args...)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	mine := map[string]bool{}

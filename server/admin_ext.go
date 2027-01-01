@@ -86,9 +86,7 @@ func inviteQuota(q sql.NullInt64, def int64) int64 {
 // forgetEmail removes what the server keeps of a deleted account's e-mail address outside its own rows: the invite
 // it came with and its mentions in the activity log (its own device entries go, its name in others' entries is
 // replaced). Only the entry of the deletion itself, written afterwards, names it, as the delete-account page says.
-func forgetEmail(x interface {
-	Exec(string, ...any) (sql.Result, error)
-}, email string) error {
+func forgetEmail(x dbtx, email string) error {
 	for _, q := range []string{
 		`DELETE FROM invites WHERE email=?`,
 		`DELETE FROM audit_log WHERE ` + selfService + ` AND actor=?`,
@@ -151,7 +149,7 @@ func (a *App) adminPatchSettings(w http.ResponseWriter, r *http.Request, u *user
 	}
 	if _, err := a.db.Exec(`INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 		settingDefaultQuota, strconv.FormatInt(*req.DefaultQuotaBytes, 10)); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.audit(u.Email, "default limit changed", "", strconv.FormatInt(*req.DefaultQuotaBytes, 10))
@@ -165,7 +163,7 @@ func (a *App) adminAudit(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE ` + ownSharing + ` ORDER BY id DESC LIMIT 100))
 		ORDER BY id DESC`)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()

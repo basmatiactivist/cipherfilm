@@ -13,7 +13,7 @@ func (a *App) adminListUsers(w http.ResponseWriter, r *http.Request, u *user, s 
 		(SELECT COUNT(*) FROM signin_passkeys k WHERE k.user_id=u.id), EXISTS (SELECT 1 FROM sso_links l WHERE l.user_id=u.id)
 		FROM users u ORDER BY u.created_at`)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -82,7 +82,7 @@ func (a *App) adminCreateInvite(w http.ResponseWriter, r *http.Request, u *user,
 	a.db.Exec(`DELETE FROM invites WHERE email=? AND used_at IS NULL`, email)
 	if _, err := a.db.Exec(`INSERT INTO invites(id,token_hash,email,created_by,created_at,expires_at,quota_bytes,created_session) VALUES (?,?,?,?,?,?,?,?)`,
 		randID(), sha256hex(tok), email, u.ID, a.now().Unix(), exp, quota, s.Pub); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.audit(u.Email, "invited", email, "")

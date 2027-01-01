@@ -1275,7 +1275,7 @@ func (a *App) ssoSignup(w http.ResponseWriter, r *http.Request) {
 	defer a.acceptMu.Unlock()
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1285,7 +1285,7 @@ func (a *App) ssoSignup(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "an account with this e-mail already exists")
 			return
 		}
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if _, err := tx.Exec(`INSERT INTO sso_links(user_id,issuer,subject,linked_at,last_used_at) VALUES (?,?,?,?,?)`,
@@ -1294,12 +1294,12 @@ func (a *App) ssoSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	ss, err := a.startSession(w, r, uid, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	u, _ := a.userByID(uid)
@@ -1468,14 +1468,14 @@ func (a *App) ssoAdminPut(w http.ResponseWriter, r *http.Request, u *user, s *se
 		return err
 	}
 	if err := set(settingSSO, string(b)); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if req.ClearSecret {
 		a.db.Exec(`DELETE FROM settings WHERE key=?`, settingSSOSecret)
 	} else if req.ClientSecret != "" {
 		if err := set(settingSSOSecret, a.sealSSOSecret(req.ClientSecret)); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}

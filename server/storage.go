@@ -116,19 +116,11 @@ func diskSpace(dir string) (free, total uint64) {
 
 // adminStorage is every account's overview plus the server's totals and its free disk space.
 func (a *App) adminStorage(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	rows, err := a.db.Query(`SELECT id FROM users ORDER BY created_at`)
+	ids, err := queryCol[string](a.db, `SELECT id FROM users ORDER BY created_at`)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
 	accounts := []accountStorage{}
 	var used, items, stale int64
 	for _, id := range ids {

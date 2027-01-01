@@ -159,7 +159,7 @@ type signinView struct {
 func (a *App) signinList(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	l, err := a.signinKeysOf(u.ID, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	name, _, rpErr := a.rpName(r)
@@ -190,7 +190,7 @@ func (a *App) signinAddBegin(w http.ResponseWriter, r *http.Request, u *user, s 
 	// the second steps it is checked against, so that one removed before the passkey is stored ends this (signinAdd)
 	steps, err := a.passkeysOf(u.ID, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var keys []string
@@ -199,7 +199,7 @@ func (a *App) signinAddBegin(w http.ResponseWriter, r *http.Request, u *user, s 
 	}
 	all, err := a.signinKeysOf(u.ID, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if len(all) >= passkeyMax {
@@ -219,7 +219,7 @@ func (a *App) signinAddBegin(w http.ResponseWriter, r *http.Request, u *user, s 
 		}),
 		webauthn.WithExtensions(webauthn.WithExtensionPRFSupport()))
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.waSignin.put(s.IDHash, &waChallenge{sd: *sd, rpID: rp.Config.RPID, userID: u.ID, authHash: u.AuthHash, twoFactorAtBegin: u.twoFactor(),
@@ -274,7 +274,7 @@ func (a *App) signinAddCheck(w http.ResponseWriter, r *http.Request, u *user, s 
 	credID := base64.RawURLEncoding.EncodeToString(cred.ID)
 	var n int
 	if err := a.db.QueryRow(`SELECT COUNT(*) FROM signin_passkeys WHERE cred_id=?`, credID).Scan(&n); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if n > 0 {
@@ -283,7 +283,7 @@ func (a *App) signinAddCheck(w http.ResponseWriter, r *http.Request, u *user, s 
 	}
 	opts, sd, err := rp.BeginLogin(waUser{u, []webauthn.Credential{*cred}}, webauthn.WithUserVerification(protocol.VerificationRequired), prfInputs())
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.waSignin.put(s.IDHash, &waChallenge{sd: *sd, rpID: ch.rpID, userID: u.ID, authHash: u.AuthHash, twoFactorAtBegin: ch.twoFactorAtBegin,
@@ -341,12 +341,12 @@ func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	credID := base64.RawURLEncoding.EncodeToString(cred.ID)
 	sealed, err := a.sealPasskey(u.ID, credID, cred)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -376,7 +376,7 @@ func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 			fail(w, http.StatusConflict, "this passkey is already added")
 			return
 		}
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var step *addedStep
@@ -385,8 +385,8 @@ func (a *App) signinAdd(w http.ResponseWriter, r *http.Request, u *user, s *sess
 			return
 		}
 	}
-	if tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	a.audit(u.Email, "added a sign-in passkey", u.Email, "")
@@ -414,7 +414,7 @@ func (a *App) addSecondStepTx(w http.ResponseWriter, tx *sql.Tx, u *user, credID
 	var totp string
 	var count int
 	if err := tx.QueryRow(`SELECT totp_secret, (SELECT COUNT(*) FROM passkeys WHERE user_id=users.id) FROM users WHERE id=?`, u.ID).Scan(&totp, &count); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return nil
 	}
 	if count >= passkeyMax {
@@ -428,18 +428,18 @@ func (a *App) addSecondStepTx(w http.ResponseWriter, tx *sql.Tx, u *user, credID
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "this passkey is already a second step", "code": "passkey_already_step"})
 			return nil
 		}
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return nil
 	}
 	if _, err := tx.Exec(`UPDATE users SET totp_pending='' WHERE id=?`, u.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return nil
 	}
 	st := &addedStep{view: passkeyView{id, credID, name, rpID, true, now, 0}}
 	if totp == "" && count == 0 {
 		st.codes = newRecoveryCodes()
-		if a.replaceCodes(tx, u.ID, st.codes) != nil {
-			fail(w, 500, "server error")
+		if err := a.replaceCodes(tx, u.ID, st.codes); err != nil {
+			serverError(w, err)
 			return nil
 		}
 	}
@@ -485,7 +485,7 @@ func (a *App) signinAsSecondStep(w http.ResponseWriter, r *http.Request, u *user
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -501,8 +501,8 @@ func (a *App) signinAsSecondStep(w http.ResponseWriter, r *http.Request, u *user
 	if st == nil {
 		return
 	}
-	if tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	out := map[string]any{}
@@ -534,7 +534,7 @@ func (a *App) signinDelete(w http.ResponseWriter, r *http.Request, u *user, s *s
 	id := r.PathValue("id")
 	res, err := a.db.Exec(`DELETE FROM signin_passkeys WHERE id=? AND user_id=?`, id, u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {
@@ -569,7 +569,7 @@ func (a *App) unlockLoginBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	opts, sd, err := rp.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired), prfInputs())
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// at most unlockPerSource open ones per source (a newer one replaces its oldest), and a full store makes room by
@@ -668,7 +668,7 @@ func (a *App) unlockLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// the session remembers the passkey that started it, so removing the passkey ends it (signinDelete); a passkey
@@ -718,7 +718,7 @@ func (a *App) reopenBegin(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	l, err := a.signinKeysOf(u.ID, rp.Config.RPID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if len(l) == 0 {
@@ -727,7 +727,7 @@ func (a *App) reopenBegin(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	opts, sd, err := rp.BeginLogin(waUser{u, signinCreds(l)}, webauthn.WithUserVerification(protocol.VerificationRequired), prfInputs())
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.waOpen.put(s.IDHash, &waChallenge{sd: *sd, rpID: rp.Config.RPID, userID: u.ID, expires: a.now().Add(waTTL)}, a.now())

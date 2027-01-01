@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -338,7 +339,7 @@ func (a *App) linkItems(w http.ResponseWriter, r *http.Request, ls *linkSession)
 		FROM share_items si JOIN items i ON i.id=si.item_id WHERE si.share_id=? AND i.state='ready' AND i.trashed_at IS NULL AND si.item_id>?
 		ORDER BY si.item_id LIMIT ?`, ls.shareID, after, listPage)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -373,7 +374,7 @@ func (a *App) linkThumbs(w http.ResponseWriter, r *http.Request, ls *linkSession
 	}
 	have, err := a.sharedWithThumb(ls.shareID, ids)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.writeThumbs(w, ids, have)
@@ -430,7 +431,7 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -459,7 +460,7 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	members, err1 := currentMembers(tx, sh.ID)
 	links, err2 := currentLinks(tx, sh.ID)
 	if err1 != nil || err2 != nil {
-		fail(w, 500, "server error")
+		serverError(w, errors.Join(err1, err2))
 		return
 	}
 	links = append(links, linkAfter{id: req.ID, wrapped: req.WrappedKey, expires: req.ExpiresAt, hasPassword: req.KDF != nil})
@@ -480,7 +481,7 @@ func (a *App) createLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.audit(u.Email, "made a share link", "", "")
@@ -500,7 +501,7 @@ func (a *App) revokeLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	lid := r.PathValue("lid")
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -515,20 +516,20 @@ func (a *App) revokeLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	}
 	people := a.sharePeople(tx, sh.ID)
 	if _, err := tx.Exec(`DELETE FROM share_links WHERE id=? AND share_id=?`, lid, sh.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	tx.QueryRow(`SELECT COUNT(*) FROM share_links WHERE share_id=?`, sh.ID).Scan(&n)
 	if sh.Kind == "selection" && n == 0 {
 		if _, err := tx.Exec(`DELETE FROM shares WHERE id=?`, sh.ID); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	} else {
 		members, err1 := currentMembers(tx, sh.ID)
 		links, err2 := currentLinks(tx, sh.ID)
 		if err1 != nil || err2 != nil {
-			fail(w, 500, "server error")
+			serverError(w, errors.Join(err1, err2))
 			return
 		}
 		want := rosterWant{shareID: sh.ID, ownerID: u.ID, kind: sh.Kind, epoch: sh.Epoch, seq: sh.Seq + 1, nameEnc: sh.NameEnc, members: members, links: links, prev: storedRoster(sh)}
@@ -543,7 +544,7 @@ func (a *App) revokeLink(w http.ResponseWriter, r *http.Request, u *user, s *ses
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.linkSess.dropLink(lid)
@@ -563,7 +564,7 @@ func (a *App) expireAlbumLinks(shareID string) { a.pruneLinksWhere(shareID) }
 
 // expiredLinkIn: the album has a link that has expired but is not deleted yet (expireAlbumLinks ran just before the
 // caller's transaction; this catches one that expired in between). Treated as a new key due.
-func (a *App) expiredLinkIn(q queryRower, sh *shareRow) bool {
+func (a *App) expiredLinkIn(q dbtx, sh *shareRow) bool {
 	var n int
 	return sh.Kind == "album" && q.QueryRow(`SELECT COUNT(*) FROM share_links WHERE share_id=? AND expires_at<>0 AND expires_at<=?`,
 		sh.ID, a.now().Unix()).Scan(&n) == nil && n > 0

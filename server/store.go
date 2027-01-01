@@ -534,6 +534,31 @@ func migrateNotices(db *sql.DB) error {
 	return tx.Commit()
 }
 
+// dbtx is what *sql.DB and *sql.Tx have in common, for code that runs in a transaction or outside one.
+type dbtx interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// queryCol runs a query of one column and returns its values in order (an empty list, not nil, when there are none).
+func queryCol[T any](q dbtx, query string, args ...any) ([]T, error) {
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []T{}
+	for rows.Next() {
+		var v T
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func tableCols(db *sql.DB, table string) (map[string]bool, error) {
 	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {

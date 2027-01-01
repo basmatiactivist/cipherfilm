@@ -135,7 +135,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -152,20 +152,20 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := insertUser(r.Context(), tx, email, "admin", 0, req.keyBundle, a.now())
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if _, err := tx.Exec(`DELETE FROM setup_state`); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	ss, err := a.startSession(w, r, id, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	u, _ := a.userByID(id)
@@ -334,7 +334,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.noticeSignIn(u, ss, r)
@@ -437,7 +437,7 @@ func (a *App) putKEMPubkey(w http.ResponseWriter, r *http.Request, u *user, s *s
 	res, err := a.db.Exec(`UPDATE users SET kem_pubkey=? WHERE id=? AND auth_hash=? AND status='active' AND kem_pubkey=? AND (? OR `+noSecondStep+`)`,
 		req.KEMPubkey, u.ID, u.AuthHash, u.KEMPubkey, checked)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {
@@ -516,7 +516,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	others := a.toRevoke(`user_id=? AND id_hash<>?`, u.ID, s.IDHash)
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -524,7 +524,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	// 2.15.0 and before): whoever made it could use it to take the account back
 	var keyBy, keyOn string
 	if err := tx.QueryRow(`SELECT recovery_made_by, recovery_made_on FROM users WHERE id=?`, u.ID).Scan(&keyBy, &keyOn); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// only if the password is still the one just checked: when two devices change it at the same moment, the second
@@ -534,7 +534,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	res, err := tx.Exec(`UPDATE users SET kdf=?, auth_hash=?, wrapped_master_pw=?, totp_pending='' WHERE id=? AND auth_hash=? AND status='active'
 		AND (? OR `+noSecondStep+`)`, req.NewKDF.json(), ah, req.NewWrappedMasterPW, u.ID, u.AuthHash, checked)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, err) != 1 {
@@ -547,17 +547,17 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, u *user, s 
 	if newKey {
 		if _, err := tx.Exec(`UPDATE users SET wrapped_master_recovery=?, recovery_hash=?, recovery_made_by=?, recovery_made_on=? WHERE id=?`,
 			req.NewWrappedMasterRec, rh, s.Pub, deviceName(r), u.ID); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	// sign out every other session
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=? AND id_hash<>?`, u.ID, s.IDHash); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	at.success()
@@ -630,27 +630,19 @@ func (a *App) deleteMe(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	var ids []string
-	rows, err := tx.Query(`SELECT id FROM items WHERE user_id=?`, u.ID)
+	ids, err := queryCol[string](tx, `SELECT id FROM items WHERE user_id=?`, u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
 	// so the other devices learn they were signed out on purpose (not only that the session ended) and wipe their copy;
 	// this one wipes its own when the answer comes
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO revoked_sessions(id_hash,at) SELECT id_hash,? FROM sessions WHERE user_id=? AND id_hash<>?`, a.now().Unix(), u.ID, s.IDHash); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// only with the password just checked (a change or recovery meanwhile wins), never the last active admin, and, if
@@ -658,7 +650,7 @@ func (a *App) deleteMe(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 	checked := u.twoFactor()
 	res, err := tx.Exec(`DELETE FROM users WHERE id=? AND auth_hash=? AND `+keepsAdmin+` AND (? OR `+noSecondStep+`)`, u.ID, u.AuthHash, checked)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, err) != 1 {
@@ -668,11 +660,11 @@ func (a *App) deleteMe(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 		return
 	}
 	if err := forgetEmail(tx, u.Email); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	at.success()
@@ -731,7 +723,7 @@ func (a *App) newRecoveryKey(w http.ResponseWriter, r *http.Request, u *user, s 
 		WHERE id=? AND auth_hash=? AND status='active' AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=?) AND (? OR `+noSecondStep+`)`,
 		req.WrappedMasterRecovery, rh, s.Pub, deviceName(r), u.ID, u.AuthHash, s.IDHash, u.ID, checked)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {
@@ -889,7 +881,7 @@ func (a *App) recoverPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if opts == nil {
@@ -1014,15 +1006,15 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 		failRecoveryGone(w)
 		return
 	}
-	serverError := func() {
+	failServer := func(err error) {
 		release(false)
-		fail(w, 500, "server error")
+		serverError(w, err)
 	}
 	// every device learns it was signed out on purpose and deletes what it keeps: the account was taken back
 	all := a.toRevoke(`user_id=?`, t.userID)
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		serverError()
+		failServer(err)
 		return
 	}
 	defer tx.Rollback()
@@ -1032,7 +1024,7 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 		AND (? OR (totp_secret='' AND NOT EXISTS (SELECT 1 FROM passkeys WHERE user_id=users.id)))`,
 		req.NewKDF.json(), ah, req.NewWrappedMasterPW, req.NewWrappedMasterRec, rh, t.userID, t.recHash, checked)
 	if err != nil {
-		serverError()
+		failServer(err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 { // the recovery key changed since the ticket was opened
@@ -1041,11 +1033,11 @@ func (a *App) recoverFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, t.userID); err != nil {
-		serverError()
+		failServer(err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		serverError()
+		failServer(err)
 		return
 	}
 	a.tickets.CompareAndDelete(key, t) // single use
@@ -1118,7 +1110,7 @@ func (a *App) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	defer a.acceptMu.Unlock()
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -1142,16 +1134,16 @@ func (a *App) inviteAccept(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "an account with this e-mail already exists")
 			return
 		}
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	ss, err := a.startSession(w, r, uid, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	u, _ := a.userByID(uid)

@@ -109,7 +109,7 @@ func (a *App) mayIndex(u *user, s *session) bool {
 func (a *App) listSessions(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	rows, err := a.db.Query(`SELECT pub,device,created_at,last_seen FROM sessions WHERE user_id=? AND expires_at>=? ORDER BY last_seen DESC`, u.ID, a.now().Unix())
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -172,23 +172,15 @@ func (a *App) setDeviceIdle(w http.ResponseWriter, r *http.Request, u *user, s *
 func (a *App) endUnusedSessions(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	before := a.now().Unix() - idleLimit(u.IdleDays)
 	const where = `user_id=? AND pub<>? AND last_seen<?`
-	rows, err := a.db.Query(`SELECT pub FROM sessions WHERE `+where, u.ID, s.Pub, before)
+	pubs, err := queryCol[string](a.db, `SELECT pub FROM sessions WHERE `+where, u.ID, s.Pub, before)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
-	var pubs []string
-	for rows.Next() {
-		var p string
-		if rows.Scan(&p) == nil {
-			pubs = append(pubs, p)
-		}
-	}
-	rows.Close()
 	a.remember(where, u.ID, s.Pub, before)
 	res, err := a.db.Exec(`DELETE FROM sessions WHERE `+where, u.ID, s.Pub, before)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	n, _ := res.RowsAffected()
@@ -224,7 +216,7 @@ func (a *App) backfillLastUpload(w http.ResponseWriter, r *http.Request, u *user
 	at := min(max(req.At, now-365*24*3600), now)
 	res, err := a.db.Exec(`UPDATE sessions SET last_upload_at=? WHERE id_hash=? AND last_upload_at=0`, at, s.IDHash)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var stored int64
@@ -262,7 +254,7 @@ func (a *App) endOtherSessions(w http.ResponseWriter, r *http.Request, u *user, 
 	a.remember(`user_id=? AND pub<>?`, u.ID, s.Pub)
 	res, err := a.db.Exec(`DELETE FROM sessions WHERE user_id=? AND pub<>?`, u.ID, s.Pub)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	n, _ := res.RowsAffected()
@@ -289,17 +281,9 @@ func (a *App) remember(where string, args ...any) {
 // password change, a recovery): the hashes are read before it and kept only once it committed, so a device whose
 // session survives a failed change isn't later told it was signed out on purpose.
 func (a *App) toRevoke(where string, args ...any) []string {
-	rows, err := a.db.Query(`SELECT id_hash FROM sessions WHERE `+where, args...)
+	out, err := queryCol[string](a.db, `SELECT id_hash FROM sessions WHERE `+where, args...)
 	if err != nil {
 		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var h string
-		if rows.Scan(&h) == nil {
-			out = append(out, h)
-		}
 	}
 	return out
 }

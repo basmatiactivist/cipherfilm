@@ -185,7 +185,7 @@ func (a *App) albumsSince(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	st, err := a.albumSyncState(u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	out := map[string]any{"albums": []*albumOut{}, "removed": []string{}, "cursor": st.cursor(st.rev), "more": false, "reset": false}
@@ -197,7 +197,7 @@ func (a *App) albumsSince(w http.ResponseWriter, r *http.Request, u *user) {
 	var nt int
 	if err := a.db.QueryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM album_tombstones WHERE user_id=? AND rev>? AND rev<=? LIMIT ?)`,
 		u.ID, since, st.rev, maxAlbumRemovals+1).Scan(&nt); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if nt > maxAlbumRemovals {
@@ -208,24 +208,12 @@ func (a *App) albumsSince(w http.ResponseWriter, r *http.Request, u *user) {
 	// bounded above by the number read first: a change committed meanwhile comes with the next request
 	list, err := a.albumsOf(u.ID, true, since, st.rev)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
-	trows, err := a.db.Query(`SELECT DISTINCT album_id FROM album_tombstones WHERE user_id=? AND rev>? AND rev<=?`, u.ID, since, st.rev)
+	removed, err := queryCol[string](a.db, `SELECT DISTINCT album_id FROM album_tombstones WHERE user_id=? AND rev>? AND rev<=?`, u.ID, since, st.rev)
 	if err != nil {
-		fail(w, 500, "server error")
-		return
-	}
-	removed := []string{}
-	for trows.Next() {
-		var id string
-		if trows.Scan(&id) == nil {
-			removed = append(removed, id)
-		}
-	}
-	trows.Close()
-	if err := trows.Err(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	out["albums"], out["removed"] = list, removed

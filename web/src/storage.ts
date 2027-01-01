@@ -19,7 +19,7 @@ export interface ServerStorage {
   disk_free_bytes: number; disk_total_bytes: number;
 }
 
-export const SPLIT_LABELS: [keyof StorageSplit, string][] = [
+const SPLIT_LABELS: [keyof StorageSplit, string][] = [
   ["photos", "Photos"], ["videos", "Videos"], ["other", "Other files"], ["thumbs", "Thumbnails and previews"], ["index", "Search and settings"],
 ];
 

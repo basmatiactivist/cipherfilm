@@ -56,9 +56,9 @@ export function pick(list: Notice[], seen: number[], hidden: boolean, now: numbe
   return { post, seen: all };
 }
 
-export const alertTitle = (n: Notice) => (n.kind === "sign_in" ? "New sign-in to Cipherfilm" : "Security notice from Cipherfilm");
+const alertTitle = (n: Notice) => (n.kind === "sign_in" ? "New sign-in to Cipherfilm" : "Security notice from Cipherfilm");
 /** The body: the same for every notice, nothing of it (no device label, time or name). */
-export const ALERT_BODY = "Open Cipherfilm to see it.";
+const ALERT_BODY = "Open Cipherfilm to see it.";
 
 /** After loading the notices: the new ones as notifications if this tab is hidden and they are on. Every loaded one
  *  is remembered either way (also when off), so turning them on later doesn't bring old ones. open: a click. */

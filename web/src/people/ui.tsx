@@ -8,7 +8,7 @@ import { Loader, Loading } from "../loader";
 import { faceCrop, facesIn, hasIndex, knownNames, MAX_NAME, nameFace, nameGroup, type FaceInPhoto, type Group } from "./people";
 import type { Cover } from "./faces";
 
-export const NO_INDEX = "Turn on search in the Android app to find the faces in your photos.";
+const NO_INDEX = "Turn on search in the Android app to find the faces in your photos.";
 
 /** The decrypted image a face is cut from: the preview when it is at hand (sharper), else the thumbnail. */
 async function imageOf(it: Item): Promise<string> {

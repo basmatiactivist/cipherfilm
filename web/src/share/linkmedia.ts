@@ -44,7 +44,7 @@ export async function streamingAvailable(): Promise<boolean> {
 }
 
 /** What the worker gets for an item: its key, size, segments and the link token. */
-export async function workerParams(link: OpenedLink, it: LinkItem): Promise<Params> {
+async function workerParams(link: OpenedLink, it: LinkItem): Promise<Params> {
   const s = await getSodium();
   if (!it.itemKey) throw new LinkError("broken");
   return { key: b64(s, it.itemKey), size: it.size, count: it.segment_count, mime: playMime(it.meta?.mime ?? "", it.meta?.name ?? ""), link: link.token };

@@ -9,7 +9,7 @@ import { Icon } from "../icons";
 import { type Share } from "../shares";
 import { msg } from "./uploads";
 
-export function NewAlbumForm(p: { onCreated: (a: Album) => void; setError: (m: string) => void; label?: string }) {
+function NewAlbumForm(p: { onCreated: (a: Album) => void; setError: (m: string) => void; label?: string }) {
   const [name, setName] = useState("");
   const { busy, error, run } = useAction();
   return (

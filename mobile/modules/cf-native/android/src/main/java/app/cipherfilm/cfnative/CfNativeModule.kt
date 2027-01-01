@@ -8,30 +8,18 @@ import android.content.pm.PackageManager
 import android.os.Environment
 import androidx.core.content.FileProvider
 import java.io.File
-import android.content.ContentUris
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.exifinterface.media.ExifInterface
-import com.sun.jna.NativeLong
-import com.sun.jna.ptr.NativeLongByReference
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
-import java.io.ByteArrayOutputStream
-import java.io.FileInputStream
-import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,18 +28,16 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 
-private class SodiumFailed(what: String) : CodedException("ERR_SODIUM", "$what failed", null)
-
 /**
  * The app's one native bridge: bindings to libsodium with the same names and arguments as libsodium.js (so the app
  * runs the web client's crypto code unchanged), and the Android side of backup and uploads, search (vision, OCR, the
  * index), video, thumbnails, passkeys, notices and the phone's own files (shared files, EXIF, the picker, the trash).
- * No cryptography is implemented here; Sodium.kt maps libsodium's C functions.
+ * The libsodium functions are in SodiumBindings.kt, the reading of the phone's files in PhoneFiles.kt. No cryptography
+ * is implemented here; Sodium.kt maps libsodium's C functions.
  */
 class CfNativeModule : Module() {
-  private val na get() = Sodium.lib
-  private val sha256State by lazy { na.crypto_hash_sha256_statebytes().toInt() }
   private val resolver get() = appContext.reactContext!!.contentResolver
+  private val phone = PhoneFiles { appContext.reactContext }
   private var pendingTrash: Promise? = null
   private var pendingPick: Promise? = null
   private var pendingShare: Promise? = null
@@ -65,11 +51,7 @@ class CfNativeModule : Module() {
   private val filePool = Executors.newFixedThreadPool(4)
   private val files = CoroutineScope(filePool.asCoroutineDispatcher() + SupervisorJob())
 
-  private fun check(rc: Int, what: String) { if (rc != 0) throw SodiumFailed(what) }
-  private fun n(v: Int) = NativeLong(v.toLong())
-  private fun len(b: ByteArray?) = (b?.size ?: 0).toLong()
   /** Output sizes are checked before the buffer is made, instead of relying on libsodium refusing them afterwards. */
-  private fun bounded(v: Int, range: IntRange, what: String) { if (v !in range) throw SodiumFailed(what) }
 
   override fun definition() = ModuleDefinition {
     Name("CfNative")
@@ -283,100 +265,17 @@ class CfNativeModule : Module() {
       OnViewDestroys { view: CfThumbView -> view.destroy() }
     }
 
-    // ---- libsodium (same names and argument order as libsodium.js): sodiumFunctions() below ----
+    // ---- libsodium (same names and argument order as libsodium.js): SodiumBindings.kt ----
     sodiumFunctions()
 
     // ---- shared files ----
-    AsyncFunction("stat") { uri: String ->
-      val u = Uri.parse(uri)
-      var name: String? = null; var size = -1L
-      // the photo picker names a photo by its number ("812.jpg"): the library entry behind it has the real name
-      val named = original(uri).takeIf { it != u && it.pathSegments.firstOrNull()?.startsWith("picker") != true } ?: u
-      resolver.query(named, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
-        if (it.moveToFirst()) {
-          name = it.getString(0)
-          if (!it.isNull(1)) size = it.getLong(1)
-        }
-      }
-      if (size < 0) resolver.openAssetFileDescriptor(u, "r")?.use { size = it.length }
-      mapOf("name" to (name ?: u.lastPathSegment ?: "file"), "size" to size, "mime" to resolver.getType(u), "deletable" to (mediaUri(u) != null))
-    }.runOnQueue(files)
-    AsyncFunction("readRange") { uri: String, offset: Long, length: Int ->
-      resolver.openFileDescriptor(original(uri), "r")!!.use { pfd ->
-        FileInputStream(pfd.fileDescriptor).channel.use { ch ->
-          ch.position(offset)
-          val buf = ByteBuffer.allocate(length)
-          while (buf.hasRemaining() && ch.read(buf) >= 0) { }
-          if (buf.position() != length) throw CodedException("ERR_SHORT_READ", "the file is shorter than expected", null)
-          buf.array()
-        }
-      }
-    }.runOnQueue(files)
-    AsyncFunction("mediaInfo") { uri: String, isVideo: Boolean ->
-      val u = original(uri)
-      val out = mutableMapOf<String, Any?>()
-      if (isVideo) {
-        MediaMetadataRetriever().apply {
-          try {
-            setDataSource(appContext.reactContext, u)
-            extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { out["duration"] = it / 1000.0 }
-            val w = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-            val h = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-            val rot = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            if (w != null && h != null) { out["width"] = if (rot % 180 == 0) w else h; out["height"] = if (rot % 180 == 0) h else w }
-            // the mvhd date as Android reads it ("20230501T123456.000Z"); which date counts is decided in
-            // JavaScript, by the same rules as on the web (web/src/places/captureDate.ts)
-            extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)?.let { out["videoDate"] = it }
-            // where it was filmed, as the video stores it ("+47.3769+008.5417/", ISO 6709)
-            extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.let { iso6709(it) }?.let { out["lat"] = it.first; out["lon"] = it.second }
-          } catch (_: Exception) { } finally { release() }
-        }
-      } else {
-        try {
-          // through the file descriptor: HEIC needs to seek, which a plain stream may not allow
-          resolver.openFileDescriptor(u, "r")?.use { pfd ->
-            val x = ExifInterface(pfd.fileDescriptor)
-            // the dates as written, with their offsets: which one counts is decided in JavaScript, by the same rules
-            // as on the web (web/src/places/captureDate.ts); the names are exifr's, as there
-            out["exif"] = mapOf(
-              "DateTimeOriginal" to x.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), "OffsetTimeOriginal" to x.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL),
-              "CreateDate" to x.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED), "OffsetTimeDigitized" to x.getAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED),
-              "ModifyDate" to x.getAttribute(ExifInterface.TAG_DATETIME), "OffsetTime" to x.getAttribute(ExifInterface.TAG_OFFSET_TIME),
-            ).filterValues { it != null }
-            x.getAttribute(ExifInterface.TAG_MAKE)?.let { out["make"] = it.trim() }
-            x.getAttribute(ExifInterface.TAG_MODEL)?.let { out["model"] = it.trim() }
-            x.latLong?.let { out["lat"] = it[0]; out["lon"] = it[1] }
-          }
-        } catch (_: Exception) { }
-      }
-      // what the phone's media library knows of the file, for one without a date of its own
-      runCatching { phoneDates(Uri.parse(uri)) }.getOrNull()?.let { out["phone"] = it }
-      out
-    }.runOnQueue(files)
+    AsyncFunction("stat") { uri: String -> phone.stat(uri) }.runOnQueue(files)
+    AsyncFunction("readRange") { uri: String, offset: Long, length: Int -> phone.readRange(uri, offset, length) }.runOnQueue(files)
+    AsyncFunction("mediaInfo") { uri: String, isVideo: Boolean -> phone.mediaInfo(uri, isVideo) }.runOnQueue(files)
     // Whether what the app reads of a picked or backed-up photo keeps where it was taken (ACCESS_MEDIA_LOCATION).
-    Function("mediaLocationAllowed") { locationAllowed() }
+    Function("mediaLocationAllowed") { phone.locationAllowed() }
     // A JPEG no larger than maxPx on its long side, upright; images and video frames. Null if Android can't decode it.
-    AsyncFunction("jpeg") { uri: String, isVideo: Boolean, maxPx: Int, quality: Int ->
-      val u = Uri.parse(uri)
-      val bmp: Bitmap? = try {
-        if (isVideo) MediaMetadataRetriever().run {
-          try {
-            setDataSource(appContext.reactContext, u)
-            if (Build.VERSION.SDK_INT >= 27) getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxPx, maxPx) else getFrameAtTime(1_000_000)
-          } finally { release() }
-        } else ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, original(uri))) { dec, info, _ ->
-          val long = maxOf(info.size.width, info.size.height)
-          if (long > maxPx) { val f = maxPx.toDouble() / long; dec.setTargetSize(maxOf(1, (info.size.width * f).toInt()), maxOf(1, (info.size.height * f).toInt())) }
-          dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        }
-      } catch (_: Exception) { null }
-      if (bmp == null) return@AsyncFunction null
-      val long = maxOf(bmp.width, bmp.height)
-      val scaled = if (long > maxPx) Bitmap.createScaledBitmap(bmp, maxOf(1, bmp.width * maxPx / long), maxOf(1, bmp.height * maxPx / long), true) else bmp
-      val out = ByteArrayOutputStream()
-      scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-      mapOf("bytes" to out.toByteArray(), "width" to bmp.width, "height" to bmp.height)
-    }.runOnQueue(files)
+    AsyncFunction("jpeg") { uri: String, isVideo: Boolean, maxPx: Int, quality: Int -> phone.jpeg(uri, isVideo, maxPx, quality) }.runOnQueue(files)
 
     // ---- choosing from the phone ----
     // Android's own photo picker: no storage permission, the person sees only what they choose to give.
@@ -443,7 +342,7 @@ class CfNativeModule : Module() {
     AsyncFunction("shareFiles") { paths: List<String>, mimes: List<String>, promise: Promise ->
       val activity = appContext.currentActivity ?: run { promise.resolve(false); return@AsyncFunction }
       val ctx = activity.applicationContext
-      val uris = paths.map { FileProvider.getUriForFile(ctx, ctx.packageName + ".SharingFileProvider", outboxFile(it)) }
+      val uris = paths.map { FileProvider.getUriForFile(ctx, ctx.packageName + ".SharingFileProvider", phone.outboxFile(it)) }
       revokeShared()
       shared = uris
       val mime = mimes.distinct().singleOrNull() ?: if (mimes.all { it.startsWith("image/") }) "image/*" else if (mimes.all { it.startsWith("video/") }) "video/*" else "*/*"
@@ -475,7 +374,7 @@ class CfNativeModule : Module() {
       }
       val uri = resolver.insert(collection, values) ?: throw CodedException("ERR_SAVE", "couldn't save to the photo library", null)
       try {
-        resolver.openOutputStream(uri)!!.use { out -> outboxFile(path).inputStream().use { it.copyTo(out) } }
+        resolver.openOutputStream(uri)!!.use { out -> phone.outboxFile(path).inputStream().use { it.copyTo(out) } }
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
       } catch (e: Exception) {
         resolver.delete(uri, null, null)
@@ -488,7 +387,7 @@ class CfNativeModule : Module() {
     // Shared-in photos and "Free up space": into the phone's own trash (Android keeps it 30 days), after the system's
     // own confirmation; resolves true only if the person agreed.
     AsyncFunction("trashFromLibrary") { uris: List<String>, promise: Promise ->
-      val media = uris.mapNotNull { mediaUri(Uri.parse(it)) }
+      val media = uris.mapNotNull { phone.mediaUri(Uri.parse(it)) }
       val activity = appContext.currentActivity
       if (media.isEmpty() || activity == null || Build.VERSION.SDK_INT < 30) { promise.resolve(false); return@AsyncFunction }
       pendingTrash?.resolve(false)
@@ -518,248 +417,6 @@ class CfNativeModule : Module() {
     }
   }
 
-  /** The libsodium functions, apart from definition(): all in one body they make a method larger than the JVM allows
-   *  ("Method too large"). */
-  private fun ModuleDefinitionBuilder.sodiumFunctions() {
-    // ---- libsodium (same names and argument order as libsodium.js) ----
-    Function("sodium_version_string") { na.sodium_version_string() }
-    Function("randombytes_buf") { size: Int -> bounded(size, 0..(16 shl 20), "randombytes"); ByteArray(size).also { na.randombytes_buf(it, n(size)) } }
-    Function("memcmp") { a: ByteArray, b: ByteArray -> a.size == b.size && na.sodium_memcmp(a, b, n(a.size)) == 0 }
-    Function("crypto_hash_sha256") { m: ByteArray -> ByteArray(32).also { check(na.crypto_hash_sha256(it, m, len(m)), "sha256") } }
-    // SHA-256 fed part by part (an upload's original, src/upload.ts): the state crosses into JavaScript and back
-    Function("sha256_init") { ByteArray(sha256State).also { check(na.crypto_hash_sha256_init(it), "sha256_init") } }
-    Function("sha256_update") { state: ByteArray, m: ByteArray ->
-      if (state.size != sha256State) throw SodiumFailed("sha256_update")
-      check(na.crypto_hash_sha256_update(state, m, len(m)), "sha256_update")
-      state
-    }
-    Function("sha256_final") { state: ByteArray ->
-      if (state.size != sha256State) throw SodiumFailed("sha256_final")
-      ByteArray(32).also { check(na.crypto_hash_sha256_final(state, it), "sha256_final") }
-    }
-    Function("crypto_generichash") { outLen: Int, m: ByteArray, key: ByteArray? ->
-      bounded(outLen, 16..64, "generichash")
-      ByteArray(outLen).also { check(na.crypto_generichash(it, n(outLen), m, len(m), key, n(key?.size ?: 0)), "generichash") }
-    }
-    Function("crypto_pwhash") { outLen: Int, password: ByteArray, salt: ByteArray, ops: Long, mem: Long, alg: Int ->
-      if (salt.size != 16) throw SodiumFailed("pwhash salt") // the C function reads exactly 16 bytes
-      bounded(outLen, 16..64, "pwhash")
-      ByteArray(outLen).also { check(na.crypto_pwhash(it, outLen.toLong(), password, len(password), salt, ops, NativeLong(mem), alg), "pwhash") }
-    }
-    Function("crypto_kdf_derive_from_key") { outLen: Int, id: Long, ctx: String, key: ByteArray ->
-      val c = ctx.toByteArray(Charsets.US_ASCII)
-      if (c.size != 8 || key.size != 32) throw SodiumFailed("kdf")
-      bounded(outLen, 16..64, "kdf")
-      ByteArray(outLen).also { check(na.crypto_kdf_derive_from_key(it, n(outLen), id, c, key), "kdf") }
-    }
-    Function("crypto_box_keypair") {
-      val pk = ByteArray(32); val sk = ByteArray(32)
-      check(na.crypto_box_keypair(pk, sk), "box_keypair")
-      mapOf("publicKey" to pk, "privateKey" to sk)
-    }
-    // sealed boxes: item keys from the background backup, sealed to the account's public key (src/backup.ts)
-    Function("crypto_box_seal") { m: ByteArray, pk: ByteArray ->
-      if (pk.size != 32) throw SodiumFailed("box_seal")
-      ByteArray(m.size + 48).also { check(na.crypto_box_seal(it, m, len(m), pk), "box_seal") }
-    }
-    Function("crypto_box_seal_open") { c: ByteArray, pk: ByteArray, sk: ByteArray ->
-      try {
-        if (c.size < 48 || pk.size != 32 || sk.size != 32) throw SodiumFailed("box_seal_open")
-        ByteArray(c.size - 48).also { check(na.crypto_box_seal_open(it, c, len(c), pk, sk), "box_seal_open") }
-      } finally {
-        sk.fill(0) // the bridge's copy of the secret key; JavaScript keeps its own
-      }
-    }
-    // X-Wing: version 3 sealed blobs (docs/CRYPTO.md section 3); the key pair comes from a seed derived from the master key
-    Function("crypto_kem_xwing_seed_keypair") { seed: ByteArray ->
-      if (seed.size != Sodium.XWING_SEED) throw SodiumFailed("xwing_seed_keypair")
-      val pk = ByteArray(Sodium.XWING_PK); val sk = ByteArray(Sodium.XWING_SK)
-      try {
-        check(na.crypto_kem_xwing_seed_keypair(pk, sk, seed), "xwing_seed_keypair")
-        mapOf("publicKey" to pk, "privateKey" to sk) // handed to JavaScript, which wipes its copy
-      } finally {
-        seed.fill(0) // the bridge's copy of the seed
-      }
-    }
-    Function("crypto_kem_xwing_enc") { pk: ByteArray ->
-      if (pk.size != Sodium.XWING_PK) throw SodiumFailed("xwing_enc")
-      val ct = ByteArray(Sodium.XWING_CT); val ss = ByteArray(Sodium.XWING_SS)
-      check(na.crypto_kem_xwing_enc(ct, ss, pk), "xwing_enc")
-      mapOf("ciphertext" to ct, "sharedSecret" to ss) // handed to JavaScript, which wipes its copy
-    }
-    Function("crypto_kem_xwing_enc_deterministic") { pk: ByteArray, seed: ByteArray ->
-      if (pk.size != Sodium.XWING_PK || seed.size != Sodium.XWING_ENC_SEED) throw SodiumFailed("xwing_enc_deterministic")
-      val ct = ByteArray(Sodium.XWING_CT); val ss = ByteArray(Sodium.XWING_SS)
-      try {
-        check(na.crypto_kem_xwing_enc_deterministic(ct, ss, pk, seed), "xwing_enc_deterministic")
-        mapOf("ciphertext" to ct, "sharedSecret" to ss)
-      } finally {
-        seed.fill(0)
-      }
-    }
-    Function("crypto_kem_xwing_dec") { ct: ByteArray, sk: ByteArray ->
-      try {
-        if (ct.size != Sodium.XWING_CT || sk.size != Sodium.XWING_SK) throw SodiumFailed("xwing_dec")
-        ByteArray(Sodium.XWING_SS).also { check(na.crypto_kem_xwing_dec(it, ct, sk), "xwing_dec") }
-      } finally {
-        sk.fill(0) // the bridge's copy of the secret key; JavaScript keeps its own
-      }
-    }
-    // the account's signing key, Ed25519 + ML-DSA-44 (docs/SHARING.md section 2.2): seeds derived from the master key
-    Function("crypto_sign_seed_keypair") { seed: ByteArray ->
-      if (seed.size != Sodium.ED_SEED) throw SodiumFailed("sign_seed_keypair")
-      val pk = ByteArray(Sodium.ED_PK); val sk = ByteArray(Sodium.ED_SK)
-      try {
-        check(na.crypto_sign_seed_keypair(pk, sk, seed), "sign_seed_keypair")
-        mapOf("publicKey" to pk, "privateKey" to sk) // handed to JavaScript, which wipes its copy
-      } finally {
-        seed.fill(0) // the bridge's copy of the seed
-      }
-    }
-    Function("crypto_sign_detached") { m: ByteArray, sk: ByteArray ->
-      try {
-        if (sk.size != Sodium.ED_SK) throw SodiumFailed("sign_detached")
-        ByteArray(Sodium.ED_SIG).also { check(na.crypto_sign_detached(it, null, m, len(m), sk), "sign_detached") }
-      } finally {
-        sk.fill(0)
-      }
-    }
-    Function("crypto_sign_verify_detached") { sig: ByteArray, m: ByteArray, pk: ByteArray ->
-      if (sig.size != Sodium.ED_SIG || pk.size != Sodium.ED_PK) throw SodiumFailed("sign_verify_detached")
-      na.crypto_sign_verify_detached(sig, m, len(m), pk) == 0
-    }
-    Function("crypto_pqsign_mldsa44_seed_keypair") { seed: ByteArray ->
-      if (seed.size != Sodium.MLDSA_SEED) throw SodiumFailed("mldsa44_seed_keypair")
-      val pk = ByteArray(Sodium.MLDSA_PK); val sk = ByteArray(Sodium.MLDSA_SK)
-      try {
-        check(na.crypto_pqsign_mldsa44_seed_keypair(pk, sk, seed), "mldsa44_seed_keypair")
-        mapOf("publicKey" to pk, "privateKey" to sk)
-      } finally {
-        seed.fill(0)
-      }
-    }
-    Function("crypto_pqsign_mldsa44_detached_ctx") { m: ByteArray, ctx: ByteArray, sk: ByteArray ->
-      try {
-        if (sk.size != Sodium.MLDSA_SK || ctx.size > Sodium.MLDSA_CTX_MAX) throw SodiumFailed("mldsa44_detached_ctx")
-        ByteArray(Sodium.MLDSA_SIG).also { check(na.crypto_pqsign_mldsa44_detached_ctx(it, null, m, len(m), ctx, n(ctx.size), sk), "mldsa44_detached_ctx") }
-      } finally {
-        sk.fill(0)
-      }
-    }
-    Function("crypto_pqsign_mldsa44_verify_detached_ctx") { sig: ByteArray, m: ByteArray, ctx: ByteArray, pk: ByteArray ->
-      if (sig.size != Sodium.MLDSA_SIG || pk.size != Sodium.MLDSA_PK || ctx.size > Sodium.MLDSA_CTX_MAX) throw SodiumFailed("mldsa44_verify_detached_ctx")
-      na.crypto_pqsign_mldsa44_verify_detached_ctx(sig, m, len(m), ctx, n(ctx.size), pk) == 0
-    }
-    Function("crypto_scalarmult_base") { n: ByteArray ->
-      if (n.size != 32) throw SodiumFailed("scalarmult_base")
-      ByteArray(32).also { check(na.crypto_scalarmult_base(it, n), "scalarmult_base") }
-    }
-    Function("aead_encrypt") { m: ByteArray, ad: ByteArray?, nonce: ByteArray, key: ByteArray ->
-      if (nonce.size != 24 || key.size != 32) throw SodiumFailed("aead_encrypt")
-      ByteArray(m.size + 16).also { check(na.crypto_aead_xchacha20poly1305_ietf_encrypt(it, null, m, len(m), ad, len(ad), null, nonce, key), "aead_encrypt") }
-    }
-    Function("aead_decrypt") { c: ByteArray, ad: ByteArray?, nonce: ByteArray, key: ByteArray ->
-      if (c.size < 16 || nonce.size != 24 || key.size != 32) throw SodiumFailed("aead_decrypt")
-      ByteArray(c.size - 16).also { check(na.crypto_aead_xchacha20poly1305_ietf_decrypt(it, null, null, c, len(c), ad, len(ad), nonce, key), "aead_decrypt") }
-    }
-    // the 52-byte state crosses into JavaScript and back, like libsodium.js keeps it in its own heap
-    Function("ss_init_push") { key: ByteArray ->
-      if (key.size != 32) throw SodiumFailed("init_push")
-      val st = ByteArray(Sodium.STATE_BYTES); val header = ByteArray(24)
-      check(na.crypto_secretstream_xchacha20poly1305_init_push(st, header, key), "init_push")
-      mapOf("state" to st, "header" to header)
-    }
-    Function("ss_push") { state: ByteArray, m: ByteArray, ad: ByteArray?, tag: Int ->
-      if (state.size != Sodium.STATE_BYTES) throw SodiumFailed("push")
-      val c = ByteArray(m.size + 17)
-      check(na.crypto_secretstream_xchacha20poly1305_push(state, c, null, m, len(m), ad, len(ad), tag.toByte()), "push")
-      mapOf("state" to state, "c" to c)
-    }
-    Function("ss_init_pull") { header: ByteArray, key: ByteArray ->
-      if (header.size != 24 || key.size != 32) throw SodiumFailed("init_pull")
-      ByteArray(Sodium.STATE_BYTES).also { check(na.crypto_secretstream_xchacha20poly1305_init_pull(it, header, key), "init_pull") }
-    }
-    Function("ss_pull") { state: ByteArray, c: ByteArray, ad: ByteArray? ->
-      if (state.size != Sodium.STATE_BYTES || c.size < 17) return@Function null
-      val m = ByteArray(c.size - 17); val tag = ByteArray(1)
-      if (na.crypto_secretstream_xchacha20poly1305_pull(state, m, null, tag, c, len(c), ad, len(ad)) != 0) return@Function null
-      mapOf("state" to state, "message" to m, "tag" to tag[0].toInt())
-    }
-    Function("pad") { buf: ByteArray, block: Int ->
-      bounded(block, 1..65536, "pad")
-      val work = buf.copyOf(buf.size + block); val out = NativeLongByReference()
-      check(na.sodium_pad(out, work, n(buf.size), n(block), n(work.size)), "pad")
-      work.copyOf(out.value.toInt())
-    }
-    Function("unpad") { buf: ByteArray, block: Int ->
-      bounded(block, 1..65536, "unpad")
-      val out = NativeLongByReference()
-      check(na.sodium_unpad(out, buf, n(buf.size), n(block)), "unpad")
-      buf.copyOf(out.value.toInt())
-    }
-  }
-
-  /**
-   * The photo library entry behind a shared or picked URI, for removing it from the phone: the library's own URI, or the
-   * library entry with the local photo picker's id. Only MediaStore's own URIs count; a library URI inside another
-   * app's URI names something that app never gave us. Nothing is removed on this alone: Android's trash request shows
-   * the person previews of exactly these photos and needs their OK.
-   */
-  private fun mediaUri(u: Uri): Uri? {
-    if (u.scheme != "content" || u.authority != MediaStore.AUTHORITY) return null
-    val seg = u.pathSegments
-    if (seg.firstOrNull()?.startsWith("picker") != true) {
-      return u.takeIf { runCatching { ContentUris.parseId(it) }.isSuccess }
-    }
-    // content://media/picker[_get_content]/<user>/<provider>/media/<id>: only this user's photos on the phone itself
-    // (the picker's cloud providers and other profiles number theirs differently)
-    if (seg.size != 5 || seg[1] != (android.os.Process.myUid() / 100_000).toString() || seg[2] != PHOTO_PICKER || seg[3] != "media") return null
-    val id = seg[4].toLongOrNull() ?: return null
-    val video = resolver.getType(u)?.startsWith("video/") == true
-    return ContentUris.withAppendedId((if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)), id)
-  }
-
-  private fun locationAllowed(): Boolean {
-    val ctx = appContext.reactContext ?: return false
-    return Build.VERSION.SDK_INT < 29 || androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-  }
-
-  // a photo's original as the app may read it, by the URI it was given; looked up once per URI
-  private val originals = java.util.concurrent.ConcurrentHashMap<String, Uri>()
-
-  /**
-   * The file to read for a photo or video: from Android 10 the library hands out copies without the location unless the
-   * app asks for the original (ACCESS_MEDIA_LOCATION), and the photo picker's copies lose it the same way. So, where
-   * allowed: the library entry behind a picked photo, or the picked one itself, as the original. Otherwise the URI as
-   * given. Original and copy have the same size; only the location differs.
-   */
-  private fun original(uri: String): Uri {
-    originals[uri]?.let { return it }
-    val u = Uri.parse(uri)
-    if (Build.VERSION.SDK_INT < 29 || u.authority != MediaStore.AUTHORITY || u.getBooleanQueryParameter("requireOriginal", false) || !locationAllowed()) return u
-    val tries = listOfNotNull(mediaUri(u)?.let { MediaStore.setRequireOriginal(it) }, MediaStore.setRequireOriginal(u))
-    val found = tries.firstOrNull { c -> runCatching { resolver.openFileDescriptor(c, "r")?.use { true } ?: false }.getOrDefault(false) } ?: u
-    if (originals.size > 2000) originals.clear()
-    originals[uri] = found
-    return found
-  }
-
-  // "+47.3769+008.5417/", "+47.3769+008.5417+408.000/": latitude and longitude in degrees; none for 0,0 or out of range
-  private fun iso6709(v: String): Pair<Double, Double>? {
-    val m = Regex("^([+-]\\d{1,2}(?:\\.\\d+)?)([+-]\\d{1,3}(?:\\.\\d+)?)").find(v.trim()) ?: return null
-    val lat = m.groupValues[1].toDoubleOrNull() ?: return null
-    val lon = m.groupValues[2].toDoubleOrNull() ?: return null
-    if (lat !in -90.0..90.0 || lon !in -180.0..180.0 || (lat == 0.0 && lon == 0.0)) return null
-    return lat to lon
-  }
-
-  /** Only the decrypted copies in the outbox (src/outbox.ts) ever leave the app, never another of its files. */
-  private fun outboxFile(path: String): File {
-    val root = File(appContext.reactContext!!.cacheDir, "cf-out").canonicalFile
-    val f = File(Uri.parse(path).path ?: "").canonicalFile
-    if (!f.path.startsWith(root.path + File.separator)) throw CodedException("ERR_OUTBOX", "not a file prepared for sharing", null)
-    return f
-  }
 
   private fun revokeShared() {
     val ctx = appContext.reactContext ?: return
@@ -767,28 +424,5 @@ class CfNativeModule : Module() {
     shared = emptyList()
   }
 
-  /** DATE_TAKEN, DATE_MODIFIED and DATE_ADDED (ms) of a file in the phone's media library (also one the photo picker
-   *  handed out: its library entry, else the picker's own date taken), or a document's last change; only those that
-   *  are set. Null when nothing says. */
-  private fun phoneDates(u: Uri): Map<String, Double>? {
-    if (u.scheme != "content") return null
-    fun ask(of: Uri, cols: Array<String>, read: (android.database.Cursor) -> Map<String, Double>): Map<String, Double>? = runCatching {
-      resolver.query(of, cols, null, null, null)?.use { c -> if (c.moveToFirst()) read(c).takeIf { it.isNotEmpty() } else null }
-    }.getOrNull()
-    fun at(c: android.database.Cursor, i: Int, scale: Double): Double? = if (c.isNull(i) || c.getLong(i) <= 0) null else c.getLong(i) * scale
-    val library = arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_ADDED)
-    val fromLibrary: (android.database.Cursor) -> Map<String, Double> = { c ->
-      // DATE_TAKEN is in ms, the other two in seconds
-      listOfNotNull(at(c, 0, 1.0)?.let { "taken" to it }, at(c, 1, 1000.0)?.let { "modified" to it }, at(c, 2, 1000.0)?.let { "added" to it }).toMap()
-    }
-    mediaUri(u)?.let { m -> ask(m, library, fromLibrary)?.let { return it } }
-    if (u.authority == MediaStore.AUTHORITY) {
-      // the picker's copy without access to the library entry: the picker's own date taken ("datetaken")
-      return ask(u, arrayOf(MediaStore.MediaColumns.DATE_TAKEN)) { c -> listOfNotNull(at(c, 0, 1.0)?.let { "taken" to it }).toMap() }
-    }
-    // a file shared from another app's or the Files app's provider: when it was last changed, if the provider says
-    return ask(u, arrayOf(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)) { c -> listOfNotNull(at(c, 0, 1.0)?.let { "modified" to it }).toMap() }
-  }
-
-  companion object { private const val PICK_REQUEST = 0x5057; private const val SHARE_REQUEST = 0x5058; private const val TRASH_REQUEST = 0x5059; private const val PHOTO_PICKER = "com.android.providers.media.photopicker" }
+  companion object { private const val PICK_REQUEST = 0x5057; private const val SHARE_REQUEST = 0x5058; private const val TRASH_REQUEST = 0x5059 }
 }

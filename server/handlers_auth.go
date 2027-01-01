@@ -206,7 +206,7 @@ type loginReq struct {
 	// by the client when the account's are below the default (kdfupgrade.go)
 	NewKDF  *kdfParams `json:"new_kdf"`
 	NewAuth string     `json:"new_auth"`
-	// the token of a single sign-on round trip for this account (sso.go ssoClaim): the password step that follows it
+	// the token of a single sign-on round trip for this account (sso_flow.go ssoClaim): the password step that follows it
 	SSO string `json:"sso"`
 }
 

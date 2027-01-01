@@ -36,7 +36,7 @@ BEGIN ` + splitChange("OLD", "-") + splitChange("NEW", "+") + ` END`,
 	`CREATE TRIGGER split_items_del AFTER DELETE ON items BEGIN ` + splitChange("OLD", "-") + ` END`,
 	`CREATE TRIGGER usage_items_ins AFTER INSERT ON items WHEN NEW.stored_bytes<>0
 BEGIN UPDATE users SET used_bytes=used_bytes+NEW.stored_bytes WHERE id=NEW.user_id; END`,
-	// items.share_bytes is what the item's rows in shares take (shares.go keeps it): counted with the item
+	// items.share_bytes is what the item's rows in shares take (share_schema.go keeps it): counted with the item
 	`CREATE TRIGGER usage_items_upd AFTER UPDATE OF stored_bytes,user_id,share_bytes ON items
 WHEN OLD.stored_bytes IS NOT NEW.stored_bytes OR OLD.user_id IS NOT NEW.user_id OR OLD.share_bytes IS NOT NEW.share_bytes
 BEGIN
@@ -129,7 +129,7 @@ func migrateUsage(db *sql.DB) error {
 			return err
 		}
 	}
-	// each item's share rows (shares.go keeps items.share_bytes) from the rows themselves, before the full sums
+	// each item's share rows (share_schema.go keeps items.share_bytes) from the rows themselves, before the full sums
 	if _, err := tx.Exec(`UPDATE items SET share_bytes=` + itemShareBytesSQL + ` WHERE share_bytes IS NOT ` + itemShareBytesSQL); err != nil {
 		return err
 	}

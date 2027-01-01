@@ -13,7 +13,7 @@ import {
   type LinkOptions, type MyLink,
 } from "./linkowner";
 
-export type LinkTarget =
+type LinkTarget =
   | { kind: "album"; album: { id: string; name: string }; items: Item[] }
   | { kind: "selection"; items: Item[] };
 
@@ -22,7 +22,7 @@ const fmtDate = (sec: number) => new Intl.DateTimeFormat("en", { day: "numeric",
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** One line about a link: expiry, password, use. */
-export function linkFacts(l: MyLink, now = Date.now()): string {
+function linkFacts(l: MyLink, now = Date.now()): string {
   const parts = [l.expiresAt ? (l.expiresAt * 1000 > now ? `Works until ${fmtDate(l.expiresAt)}` : "Expired") : "No expiry"];
   if (l.hasPassword) parts.push("password");
   parts.push(l.opens ? `opened ${plural(l.opens, "time", "times")}` : "not opened yet");
@@ -43,7 +43,7 @@ function CopyButton({ get, label = "Copy link" }: { get: () => Promise<string>; 
 }
 
 /** The links of one album (or all of the account's), each with Copy and Revoke. */
-export function LinkList(p: { shareId?: string; refresh?: number; empty?: string; onChanged?: () => void }) {
+function LinkList(p: { shareId?: string; refresh?: number; empty?: string; onChanged?: () => void }) {
   const [links, setLinks] = useState<MyLink[] | null>(null);
   const [error, setError] = useState("");
   const [asking, setAsking] = useState("");
@@ -97,7 +97,7 @@ export function LinkList(p: { shareId?: string; refresh?: number; empty?: string
 }
 
 /** The form that makes a link. */
-export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => void }) {
+function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => void }) {
   const [days, setDays] = useState<LinkOptions["days"]>(7);
   const [withPw, setWithPw] = useState(false);
   const [pw, setPw] = useState("");

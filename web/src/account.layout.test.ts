@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 // Account's order, read from the source (the tests run without a DOM): grouped as Android's Account, every panel still
 // there, deleting the account last, and the person's own devices listed once (under Devices, not again under Storage).
-const files = import.meta.glob<string>(["./screens.tsx", "./storageui.tsx"], { query: "?raw", import: "default", eager: true });
-const screens = files["./screens.tsx"];
+const files = import.meta.glob<string>(["./screens/account.tsx", "./storageui.tsx"], { query: "?raw", import: "default", eager: true });
+const screens = files["./screens/account.tsx"];
 const storageui = files["./storageui.tsx"];
 const account = screens.slice(screens.indexOf("export function Account("), screens.indexOf("function MapPanel("));
 

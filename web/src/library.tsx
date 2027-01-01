@@ -1,34 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { toggleGroup } from "./select";
-import { Fragment, type ComponentChildren } from "preact";
-import { splitNav, currentInMore, type NavEntry } from "./navsplit";
 import { useMapOn } from "./map/consent";
-import { byCapture, Cancelled, discardUpload, forgetUnfinished, Item, SignedOut, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems, unfinishedUploads, uploadFile, type UploadLink } from "./items";
+import {
+  forgetUnfinished, Item, loadItems, loadTrash, moveToFolder, purgeTrash, restoreItems, setFavorite, trashItems,
+} from "./items";
 import { archived, holdsLocked, mainGrid, splitLocked, type Folder } from "./edit/folders";
 import { LIMITS, refusal, type CreateKind } from "./edit/create";
 import { LockedGate } from "./lockedgate";
 import { clearPlayer } from "./player";
-import { ApiError } from "./api";
 import { mem } from "./state";
-import { uploadQueue } from "./upqueue";
-import { livePairs } from "./motion/web";
 import { parse, removeChip, localDay } from "./search/parse";
-import { chipLabel, textHits } from "./search/combined";
+import { chipLabel } from "./search/combined";
 import { buildFacts, buildHay, findIn } from "./search/find";
 import { contentSearch, textOf, vectorCount } from "./search/content";
-import { agreeModels, askedLater, askLater, NeedsConsent, useModelConsent } from "./search/consent";
+import { agreeModels, askedLater, askLater } from "./search/consent";
 import { ModelConsent, ModelProgress } from "./search/consentui";
-import { FAMILY as family, TEXT_MODELS, type Family, type Hit } from "./search/rank";
+import { FAMILY as family } from "./search/rank";
 import { downloadItems, downloadOriginal } from "./downloads";
 import { dropStored, forgetLocked, prefetchThumbs } from "./cache";
-import { Album, addToAlbum, createAlbum, deleteAlbum, loadAlbums, removeFromAlbum, renameAlbum } from "./albums";
-import { DRAG_TYPE, Mods, Timeline, Tile } from "./grid";
-import { ContextMenu, MenuItem, MoreActions } from "./ctxmenu";
+import { Album, addToAlbum, createAlbum, loadAlbums, removeFromAlbum } from "./albums";
+import { DRAG_TYPE, Timeline } from "./grid";
+import { ContextMenu, MenuItem } from "./ctxmenu";
 import { ShortcutsHelp } from "./shortcuts";
 import { ReportDialog } from "./reportdialog";
-import { Field, KeepButton, Submit, fmtGB, useAction } from "./components";
-import { Icon, IconName, Logo } from "./icons";
-import { checkSession, loadUsage } from "./auth";
+import { KeepButton, fmtGB } from "./components";
+import { Icon, Logo } from "./icons";
+import { checkSession } from "./auth";
+import { loadUsage } from "./storage";
 import { hasIndex, loadPeople, refreshIndex, searchFiltered, usePeople } from "./people/people";
 import { coalesce, startLive } from "./live";
 import { dismissNotice, loadNotices, noticeAction, type Notice } from "./notices";
@@ -43,7 +40,10 @@ import { loadReviews, useReviews, watched } from "./memories/reviews";
 import { ReviewsDialog } from "./memories/reviewsui";
 import { periodOf, pickReview, replayed, seedOf, type Review } from "./memories/custom";
 import { RecapPage, TripCards, TripHeader, tripTitle, useTrips, type RecapPerson } from "./memories/auto";
-import { AddDialog, addTargets, addToShared, Invitations, shareAlbumNow, SharedAlbum, SharedWithMe, SigKeyWarning, sharingOn, useShares } from "./share/ui";
+import {
+  AddDialog, addTargets, addToShared, Invitations, shareAlbumNow, SharedAlbum, SharedWithMe, SigKeyWarning, sharingOn,
+  useShares,
+} from "./share/ui";
 import { KeyRenewing, loadShareItems, upkeep, type Share } from "./shares";
 import { catchUpPartner, hookPartner, onPartnerSaved, ownPartnerShare, partnerSharesWithMe } from "./partner";
 import { onPartnerTimeline, partnerInTimeline } from "./share/partnertimeline";
@@ -51,7 +51,11 @@ import { keepable, saveToLibrary } from "./share/keep";
 import { loadContacts } from "./contacts";
 import { loadStanding, standingNow } from "./share/safety";
 import { reloadComments } from "./comments";
-import { restoreFocus } from "./focus";
+import { Places, useLibraryNav, type Page, type Place } from "./library/nav";
+import { msg, UploadPanel, useUploads } from "./library/uploads";
+import { useSelection } from "./library/selection";
+import { MoreResults, useSearch } from "./library/search";
+import { AlbumHeader, AlbumList, AlbumPicker } from "./library/albums";
 
 // Loaded when first shown; the lightbox is fetched ahead once the grid is up, so the first photo opens at once.
 const Lightbox = lazy(() => import("./lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
@@ -59,8 +63,8 @@ const PeopleList = lazy(() => import("./people/ui").then((m) => m.PeopleList));
 const PersonHeader = lazy(() => import("./people/ui").then((m) => m.PersonHeader), () => null);
 // the map (MapLibre, a few hundred KB) loads only when the tab is opened
 const MapPage = lazy(() => import("./map/ui").then((m) => m.MapPage));
-const Account = lazy(() => import("./screens").then((m) => m.Account));
-const Admin = lazy(() => import("./screens").then((m) => m.Admin));
+const Account = lazy(() => import("./screens/account").then((m) => m.Account));
+const Admin = lazy(() => import("./screens/admin").then((m) => m.Admin));
 const Story = lazy(() => import("./memories/storyplayer").then((m) => m.Story), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
 const Slideshow = lazy(() => import("./slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
 const ReviewStory = lazy(() => import("./memories/storyplayer").then((m) => m.ReviewStory), () => <div class="lightbox lbwait"><Loading stage label="Opening…" /></div>);
@@ -71,15 +75,6 @@ const Creator = lazy(() => import("./edit/creator").then((m) => m.Creator), () =
 const ShareAlbumDialog = lazy(() => import("./share/sharedlg").then((m) => m.ShareAlbumDialog), () => null);
 const SharePhotosDialog = lazy(() => import("./share/sharedlg").then((m) => m.SharePhotosDialog), () => null);
 
-/** after: what happens once the file is in the library (an upload into a shared album adds it there; share/ui.tsx) */
-interface Job { key: number; owner: string; name: string; file: File; done: number; total: number; state: "queued" | "working" | "done" | "error"; error?: string; retryable?: boolean; stop: { cancelled: boolean }; after?: (id: string) => Promise<void>;
-  /** a Live Photo (docs/MOTION.md): the photo's job uploads the MOV of the job `pair` with it; that job waits and is
-   *  marked done with it, or uploads on its own if that failed */
-  pair?: Job; pairedTo?: number }
-type View = { n: "timeline" } | { n: "favorites" } | { n: "archive" } | { n: "locked" } | { n: "albums" } | { n: "album"; id: string } | { n: "people" } | { n: "person"; key: string; cover?: string } | { n: "map" } | { n: "trash" } | { n: "trip"; key: string } | { n: "recap"; year: number } | { n: "shared"; id: string };
-type Page = View | { n: "account"; open?: string } | { n: "admin" } | { n: "duplicates" };
-
-const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 const isMedia = (f: File) => f.type.startsWith("image/") || f.type.startsWith("video/") || /\.(heic|heif)$/i.test(f.name);
 const readDragIds = (e: DragEvent): string[] => {
   try {
@@ -87,77 +82,6 @@ const readDragIds = (e: DragEvent): string[] => {
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && /^[0-9a-f]{32}$/.test(x)) : [];
   } catch { return []; }
 };
-
-function NavItem(p: { icon: IconName; label: string; current: boolean; onClick: () => void; badge?: number; extra?: boolean }) {
-  return (
-    <button class={"navitem" + (p.extra ? " navx" : "")} aria-current={p.current ? "page" : undefined} onClick={p.onClick}>
-      <span class="navicon"><Icon name={p.icon} size={22} /></span>
-      <span class="navlabel">{p.label}{p.badge ? ` (${p.badge})` : ""}</span>
-    </button>
-  );
-}
-
-/** A place in the navigation; rank: how often people go there (navsplit.ts picks the phone's bottom bar by it). */
-interface Place extends NavEntry { icon: IconName; label: string; current: boolean; go: () => void; badge?: number; sep?: boolean }
-
-/** The sections: the sidebar on a desktop shows all; a phone's bottom bar shows four and More, which opens a sheet
- *  with the rest (and the storage line the sidebar has). */
-function Places(p: { places: Place[]; foot?: ComponentChildren }) {
-  const { more } = splitNav(p.places);
-  const extra = new Set(more.map((x) => x.key));
-  const [sheet, setSheet] = useState(false);
-  const here = currentInMore(more);
-  return (
-    <>
-      {p.places.map((x) => (
-        <Fragment key={x.key}>
-          {x.sep && <div class="navsep" />}
-          <NavItem icon={x.icon} label={x.label} badge={x.badge} current={x.current} extra={extra.has(x.key)} onClick={x.go} />
-        </Fragment>
-      ))}
-      {more.length > 0 && (
-        <button class={"navitem navmore" + (here ? " here" : "")} aria-haspopup="dialog" aria-expanded={sheet} aria-label={here ? `More, now ${here.label}` : "More"} onClick={() => setSheet(true)}>
-          <span class="navicon"><Icon name="more" size={22} /></span>
-          <span class="navlabel">More</span>
-        </button>
-      )}
-      {sheet && <MoreSheet places={more} foot={p.foot} onClose={() => setSheet(false)} />}
-    </>
-  );
-}
-
-function MoreSheet(p: { places: Place[]; foot?: ComponentChildren; onClose: () => void }) {
-  const dlg = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    dlg.current!.showModal();
-    // a wider window has no bottom bar: the sheet goes with it
-    const mq = matchMedia("(min-width: 861px)");
-    const wide = () => { if (mq.matches) p.onClose(); };
-    mq.addEventListener("change", wide);
-    return () => { mq.removeEventListener("change", wide); setTimeout(() => { if (opener?.isConnected) restoreFocus(opener); }); };
-  }, []);
-  return (
-    <dialog ref={dlg} class="helpdlg sheet navsheet" aria-labelledby="more-h" onCancel={(e) => { e.preventDefault(); p.onClose(); }}
-      onClick={(e) => { if (e.target === dlg.current) p.onClose(); }}>
-      <div class="helphead"><h2 id="more-h">More</h2><button class="iconbtn" aria-label="Close" onClick={p.onClose}><Icon name="x" /></button></div>
-      <nav aria-label="More sections">
-        <ul class="sheetnav">
-          {p.places.map((x) => (
-            <li key={x.key}>
-              <button class="navitem" aria-current={x.current ? "page" : undefined} onClick={() => { p.onClose(); x.go(); }}>
-                <span class="navicon"><Icon name={x.icon} size={22} /></span>
-                <span class="navlabel">{x.label}</span>
-                {x.badge ? <span class="navbadge" aria-label={`${x.badge} items`}>{x.badge}</span> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      {p.foot}
-    </dialog>
-  );
-}
 
 export function Library(props: { email: string; admin: boolean; onSignOut: () => void; onLock: () => void }) {
   // everything the server lists, decrypted; split at once (edit/folders.ts): `items` is all that any view outside the
@@ -172,24 +96,16 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   // shared albums (shares.ts): the owner's own (one per album, the same id) and those others share with this account
   const { shares, reload: reloadShares } = useShares();
   const ownShare = (id: string): Share | undefined => shares?.find((x) => x.id === id && x.state === "owner" && !x.problem);
-  const [page, setPage] = useState<Page>({ n: "timeline" });
-  const view = page as View;
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const { page, setPage, view, lb, setLb, openLb, closeLb, show, setShow, startShow, go } = useLibraryNav(() => endSelect());
   const [error, setError] = useState("");
-  const [selectMode, setSelectMode] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [picker, setPicker] = useState(false);
-  const [lb, setLb] = useState<number | null>(null);
   const [trashAll, setTrash] = useState<Item[] | null>(null);
   // the trash never shows locked items (an app that doesn't know the locked folder may have trashed one); the locked
   // folder lists them apart
   const trashSplit = useMemo(() => (trashAll ? splitLocked(trashAll) : null), [trashAll]);
   const trash = trashSplit?.open ?? null;
   const [retention, setRetention] = useState(30);
-  const [confirmPurge, setConfirmPurge] = useState<"selected" | "all" | null>(null);
   const [confirmLockedPurge, setConfirmLockedPurge] = useState(false); // locked items found in the trash
   const [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null);
-  const [query, setQuery] = useState("");
   const [showBroken, setShowBroken] = useState(false);
   const avatarBtn = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -197,14 +113,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const [ctx, setCtx] = useState<{ x: number; y: number; kind: "item" | "album"; id: string } | null>(null);
   const [help, setHelp] = useState(false);
   const [report, setReport] = useState(false);
-  const lastSel = useRef<string | null>(null);
   const gPending = useRef(0);
   const [fileDrag, setFileDrag] = useState(false);
   const [tileDrag, setTileDrag] = useState(false);
   const tileDragging = useRef(false); // read by drop handlers, which may run before a state update has rendered
   const [usage, setUsage] = useState<{ used_bytes: number; quota_bytes: number; unlimited: boolean } | null>(null);
-  const lastRefresh = useRef(0);
-  const nextKey = useRef(1);
   const input = useRef<HTMLInputElement>(null);
   // the full search hint doesn't fit on a phone and would be cut mid-word
   const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 600px)").matches);
@@ -266,19 +179,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   }, []);
   // once the grid has its first thumbnails, the lightbox's code comes ahead of the first click
   useEffect(() => { if (items) { const t = setTimeout(() => Lightbox.preload().catch(() => {}), 1500); return () => clearTimeout(t); } }, [!!items]);
-
-  // browser back closes the lightbox
-  useEffect(() => {
-    // back from a slideshow started in the viewer lands on the viewer's entry: the viewer stays
-    const onPop = () => { setShow(null); if (!history.state?.cfLb) setLb(null); };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  const openLb = (i: number) => { history.pushState({ cfLb: true }, ""); setLb(i); };
-  // the slideshow (slideshow.tsx) over the page or the viewer; browser back ends it like Escape
-  const [show, setShow] = useState<{ list: Item[]; start?: string; locked: boolean; fromLb: boolean } | null>(null);
-  const startShow = (list: Item[], start?: string, fromLb = false) => { history.pushState({ cfShow: true }, ""); setShow({ list, start, locked: view.n === "locked", fromLb }); };
-  const closeLb = () => { if (history.state?.cfLb) history.back(); else setLb(null); };
 
   const album = view.n === "album" ? albums.find((a) => a.id === view.id) : undefined;
   const sharedNow = view.n === "shared" ? shares?.find((x) => x.id === view.id) : undefined;
@@ -352,95 +252,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     return items.filter((i) => ids.has(i.id));
   }, [items, album, person, trip, trash, view.n, lockedOpen, folders]);
 
-  const patch = (key: number, p: Partial<Job>) => setJobs((js) => js.map((j) => (j.key === key ? { ...j, ...p } : j)));
-  // Several files at once: a single stream is limited by round trips, not by bandwidth or CPU.
-  const FILES_IN_FLIGHT = 3;
-  const runJob = async (j: Job) => {
-    if (mem.me?.user.id !== j.owner) { patch(j.key, { state: "error", error: new SignedOut().message, retryable: false }); return; }
-    patch(j.key, { state: "working", error: undefined });
-    try {
-      // progress at most 4 times a second: each update renders the upload list
-      let shown = 0;
-      const pair = j.pair && !j.pair.stop.cancelled ? j.pair : undefined;
-      const link: UploadLink = { pair: pair?.file };
-      if (pair) patch(pair.key, { state: "working" });
-      let id: string;
-      try {
-        id = await uploadFile(j.file, (done, total) => { const now = Date.now(); if (now - shown >= 250 || done >= total) { shown = now; patch(j.key, { done, total }); } }, j.stop, link);
-      } catch (e) {
-        // the photo didn't go up: its MOV waits for it (Try again takes both), unless the photo was cancelled
-        if (pair) { patch(pair.key, { state: "queued" }); if (e instanceof Cancelled) pump([{ ...pair, pairedTo: undefined }]); }
-        throw e;
-      }
-      // the MOV went up with its photo, or goes up on its own now, as an ordinary video
-      if (pair && link.pairDone) patch(pair.key, { state: "done", done: pair.file.size, total: pair.file.size });
-      else if (pair) { patch(pair.key, { state: "queued" }); pump([{ ...pair, pairedTo: undefined }]); }
-      patch(j.key, { state: "done", done: j.file.size, total: j.file.size });
-      if (j.after) await j.after(id).catch((e) => setError(msg(e))); // in the library either way
-      // reloading the whole list after every file would grow quadratically on a big import: at most every 5 seconds
-      if (Date.now() - lastRefresh.current > 5000) { lastRefresh.current = Date.now(); await refreshItems(); refreshUsage(); }
-    } catch (e) {
-      if (e instanceof Cancelled) { discardUpload(j.file, j.owner); return; }
-      // a network failure (or the phone pausing the page) is worth retrying by itself; a full quota is not
-      const retryable = !(e instanceof SignedOut) && (!(e instanceof ApiError) || e.status === 0 || e.status >= 500 || e.status === 408 || e.status === 429);
-      patch(j.key, { state: "error", error: msg(e), retryable });
-    }
-  };
-  // bound to the account signed in when the library opened; closed when it leaves the screen (sign-out, lock), so a
-  // file still waiting never starts under the next session in this tab
-  const queue = useRef<ReturnType<typeof uploadQueue<Job>> | null>(null);
-  queue.current ??= uploadQueue<Job>(mem.me!.user.id, FILES_IN_FLIGHT, runJob, async () => { lastRefresh.current = Date.now(); await refreshItems(); refreshUsage(); });
-  useEffect(() => () => queue.current!.close(), []);
-  const pump = (list: Job[]) => queue.current!.push(list);
-  /** Stops a file (at its next part), throws away what it sent, and drops it from the list. */
-  const cancel = (keys: number[]) => {
-    const drop = new Set(keys);
-    for (const j of jobsRef.current) if (drop.has(j.key)) {
-      j.stop.cancelled = true;
-      if (j.state === "error") discardUpload(j.file, j.owner);
-      // a photo's waiting Live Photo MOV goes up on its own then
-      if (j.state !== "working" && j.pair && !drop.has(j.pair.key)) pump([{ ...j.pair, pairedTo: undefined }]);
-    }
-    setJobs((js) => js.filter((j) => !drop.has(j.key)));
-  };
-  const add = (files: FileList | File[], after?: (id: string) => Promise<void>) => {
-    const fresh: Job[] = Array.from(files).map((file) => ({ key: nextKey.current++, owner: mem.me!.user.id, name: file.name, file, done: 0, total: file.size || 1, state: "queued", stop: { cancelled: false }, after }));
-    setJobs((js) => [...js, ...fresh]);
-    // Live Photos chosen together go up as one (docs/MOTION.md): each MOV with its photo; reading what pairs them takes
-    // a moment, only for batches with both HEIC/JPEG photos and MOVs
-    livePairs(fresh.map((j) => j.file)).then((pairs) => {
-      for (const [p, v] of pairs) { fresh[p].pair = fresh[v]; fresh[v].pairedTo = fresh[p].key; }
-      if (pairs.length) setJobs((js) => js.map((j) => fresh.find((x) => x.key === j.key) ?? j));
-      pump(fresh.filter((j) => j.pairedTo === undefined));
-    }, () => pump(fresh));
-  };
+  const { jobs, setJobs, jobsRef, add, cancel, pump, patch, active, uploading, unfinished, setUnfinished } = useUploads({ refreshItems, refreshUsage, setError });
 
-  const toggleOne = (id: string) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  // click toggles in select mode; shift-click selects a range; ctrl/cmd-click adds one and starts select mode
-  const pick = (id: string, m?: Mods) => {
-    if (theirIds.has(id)) return; // a partner's photo in the timeline: only opened, never selected (partner.ts)
-    const list = listed().filter((i) => !i.theirs).map((i) => i.id);
-    setSelectMode(true);
-    if (m?.range && lastSel.current && list.includes(lastSel.current) && list.includes(id)) {
-      const a = list.indexOf(lastSel.current), b = list.indexOf(id);
-      setSelected((s) => { const n = new Set(s); for (const x of list.slice(Math.min(a, b), Math.max(a, b) + 1)) n.add(x); return n; });
-    } else if (selected.size === 1 && selected.has(id)) {
-      // the last one deselected: select mode ends, as it began with the first one
-      setSelected(new Set()); setSelectMode(false); setPicker(false); setConfirmPurge(null);
-    } else toggleOne(id);
-    lastSel.current = id;
-  };
-  /** A day's heading check: the whole day, or none of it when all of it was selected. */
-  const pickDay = (ids: string[]) => {
-    const next = toggleGroup(selected, ids.filter((id) => !theirIds.has(id)));
-    setSelected(next);
-    setSelectMode(next.size > 0 || selectMode);
-    if (!next.size) { setSelectMode(false); setPicker(false); setConfirmPurge(null); }
-    lastSel.current = ids[ids.length - 1] ?? lastSel.current;
-  };
-  const rangeFrom = () => lastSel.current;
-  const endSelect = () => { setSelectMode(false); setSelected(new Set()); setPicker(false); setConfirmPurge(null); };
-  const go = (v: Page) => { endSelect(); setPage(v); requestAnimationFrame(() => document.querySelector<HTMLElement>(".pagetitle")?.focus()); };
+  const { selectMode, setSelectMode, selected, setSelected, picker, setPicker, confirmPurge, setConfirmPurge, pick, pickDay, rangeFrom, endSelect, selectAll } = useSelection({ listed, theirIds });
   const openPerson = (key: string) => { const g = people.all.find((x) => x.key === key); go({ n: "person", key, cover: g?.cover?.key }); };
 
   const pickedItems = () => shown.filter((i) => selected.has(i.id));
@@ -633,46 +447,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     },
   });
 
-  const active = jobs.filter((j) => j.state !== "done");
-  const uploading = active.some((j) => j.state === "working" || j.state === "queued");
-
-  // Phones stop a page that goes to the background or a screen that turns off, and with it the upload. While
-  // files upload: keep the screen on, ask before the tab is closed, and pick stopped files up again when the
-  // page comes back (finished parts are skipped, so this is cheap).
-  useEffect(() => {
-    if (!uploading) return;
-    let lock: { release: () => Promise<void> } | null = null;
-    const wake = async () => {
-      try { if (document.visibilityState === "visible" && "wakeLock" in navigator) lock = await (navigator as any).wakeLock.request("screen"); } catch { /* refused or unsupported */ }
-    };
-    const leave = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    const back = () => { if (document.visibilityState === "visible") wake(); };
-    wake();
-    window.addEventListener("beforeunload", leave);
-    document.addEventListener("visibilitychange", back);
-    return () => {
-      window.removeEventListener("beforeunload", leave);
-      document.removeEventListener("visibilitychange", back);
-      lock?.release().catch(() => {});
-    };
-  }, [uploading]);
-  const jobsRef = useRef(jobs);
-  jobsRef.current = jobs;
-  useEffect(() => {
-    const resume = () => {
-      if (document.visibilityState !== "visible" || !navigator.onLine) return;
-      const stopped = jobsRef.current.filter((j) => j.state === "error" && j.retryable);
-      for (const j of stopped) patch(j.key, { state: "queued", error: undefined });
-      if (stopped.length) pump(stopped);
-    };
-    document.addEventListener("visibilitychange", resume);
-    window.addEventListener("online", resume);
-    // the server can be gone while the network is fine (a restart, an update): no event says it is back, so look again
-    const again = setInterval(resume, 15000);
-    return () => { document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); clearInterval(again); };
-  }, []);
-  const [unfinished, setUnfinished] = useState<string[]>(() => unfinishedUploads());
-  useEffect(() => { if (!uploading) setUnfinished(unfinishedUploads().filter((n) => !active.some((j) => j.name === n))); }, [uploading]);
   const empty = items && items.length === 0 && active.length === 0;
   const libraryView = page.n === "timeline" || page.n === "favorites" || page.n === "archive" || page.n === "locked" || page.n === "albums" || page.n === "album" || page.n === "people" || page.n === "person" || page.n === "map" || page.n === "trash" || page.n === "trip";
   const title = page.n === "trip" ? (trip ? tripTitle(trip) : "Trip") : page.n === "recap" ? `${page.year} in review` : page.n === "timeline" ? "Timeline" : page.n === "favorites" ? "Favorites" : page.n === "archive" ? "Archive" : page.n === "locked" ? "Locked folder" : page.n === "albums" ? "Albums" : page.n === "trash" ? "Trash" : page.n === "people" ? "People" : page.n === "map" ? "Map" : page.n === "person" ? person?.person?.name || "Not named yet" : page.n === "account" ? "Account" : page.n === "duplicates" ? "Duplicates and similar photos" : page.n === "admin" ? { users: "Users", reports: "Reports", storage: "Storage", defaults: "Defaults", server: "Server", activity: "Activity", sso: "Sign-in with SSO" }[adminSection] : page.n === "shared" ? (sharedNow?.problem ? "Shared album" : sharedNow?.name ?? "Shared album") : album?.name ?? "Album";
@@ -685,93 +459,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     </div>
   );
 
-  // the library is filtered 150 ms after typing stops, not on every key: matching a big library takes a moment.
-  // Clearing the box shows everything again at once.
-  const [searched, setSearched] = useState("");
-  useEffect(() => {
-    if (!query.trim()) { setSearched(query); return; }
-    const t = setTimeout(() => setSearched(query), 150);
-    return () => clearTimeout(t);
-  }, [query]);
-  const q = searched.trim().toLowerCase();
-  // what each item can be found by (name, date, camera, type, its albums, the people in it), rebuilt only when the library changes
-  const personNames = useMemo(() => people.all.flatMap((g) => (g.person?.name && !g.person.hidden ? [g.person.name] : [])), [people.all]);
-  // where the photos were taken, as words for search: the place file loads the first time something is searched
-  const [placeWords, setPlaceWords] = useState<Map<string, string> | null>(null);
-  const [placeIdx, setPlaceIdx] = useState<{ byItem: Map<string, string[]>; names: Map<string, string> } | null>(null);
-  const placeWordsFor = useRef<Item[] | null>(null); // the list they were computed for: again only when it changed
-  useEffect(() => {
-    if (q.trim().length < 2 || !items?.length || placeWordsFor.current === items) return;
-    const these = items;
-    let alive = true;
-    import("./map/locations").then((m) => Promise.all([m.placeWords(these), m.placeNames(these)]))
-      .then(([w, n]) => { if (alive) { placeWordsFor.current = these; setPlaceWords(w); setPlaceIdx(n); } }, () => {});
-    return () => { alive = false; };
-  }, [q, items]);
-  const named = useMemo(() => people.all.flatMap((g) => (g.person?.name && !g.person.hidden ? [{ name: g.person.name, items: g.items }] : [])), [people.all]);
-  const hay = useMemo(() => buildHay([...(items ?? []), ...(trash ?? [])], albums, named, placeWords), [items, trash, albums, named, placeWords]);
-
-  // what is in the photos: the words that aren't a date, a kind or a name go to the text model (search/content.ts),
-  // over the image vectors the Android app stored; asked a moment after typing stops
-  // the query taken apart (search/parse.ts): people, dates, places, favorites, videos, screenshots narrow; the words
-  // left are looked for in names and albums, in the text read in the photos, and by the image model (in English)
-  const day0 = localDay(Date.now());
-  const parsed = useMemo(() => parse(q, { people: personNames, today: day0, place: (f) => (f.length >= 3 ? placeIdx?.names.get(f) : undefined) }), [q, personNames, placeIdx, day0]);
-  const facts = useMemo(() => buildFacts(named, placeIdx?.byItem), [named, placeIdx]);
-  const split = { content: parsed.clip };
-  // need: the model isn't here and the person wasn't asked yet (search/consent.ts): the question shows, nothing is fetched
-  const [content, setContent] = useState<{ q: string; hits: Hit[] | null; status: string; need?: Family }>({ q: "", hits: null, status: "" });
-  const filtered = searchFiltered();
-  const searchable = items ? vectorCount(family) : 0;
-  const consentTick = useModelConsent();
-  useEffect(() => {
-    const cq = split.content;
-    if (cq.length < 2 || !searchable || askedLater(family)) { setContent({ q: cq, hits: null, status: "" }); return; }
-    let alive = true;
-    const size = TEXT_MODELS[family].size;
-    const t = setTimeout(() => {
-      setContent((c) => ({ ...c, q: cq, status: "Looking at what's in your photos…" }));
-      // a download on the way shows as a bar (ModelProgress), also when the search box is emptied meanwhile
-      contentSearch(cq, family, filtered).then((hits) => alive && setContent({ q: cq, hits, status: "" }),
-        (e) => alive && setContent(e instanceof NeedsConsent ? { q: cq, hits: null, status: "", need: e.family }
-          : { q: cq, hits: null, status: `Couldn't search photo content. ${e instanceof Error ? e.message : "Try again."}` }));
-    }, size > 1e8 ? 400 : 250);
-    return () => { alive = false; clearTimeout(t); };
-  }, [split.content, filtered, searchable > 0, consentTick]);
-  // ranked by the image model: the close matches are results, the rest "More similar photos" (search/matches.ts,
-  // docs/SEARCH.md "Close matches"), shown page by page when opened
-  const ranked = content.q === split.content && split.content ? content.hits : null;
-  const PAGE = 200;
-  const [limit, setLimit] = useState(PAGE);
-  const [similarOpen, setSimilarOpen] = useState(false);
-  useEffect(() => { setLimit(PAGE); setSimilarOpen(false); }, [split.content]);
-
-  // which photos have the words in their text, and the piece that matched (shown in the photo's details)
-  const [textFound, setTextFound] = useState<Map<string, string>>(new Map());
-  /** The items the search finds in list, in order; close: how many of them are results (the rest are similar photos,
-   *  ranked by the image model below its close matches). */
-  const match = (list: Item[], withContent = true): { items: Item[]; close: number } => {
-    const visible = view.n === "trash" || showBroken ? list : list.filter((i) => !i.broken);
-    if (!q) return { items: visible, close: visible.length };
-    return findIn(visible, parsed, facts, hay, textOf, withContent ? ranked : null);
-  };
-  useEffect(() => {
-    if (!parsed.text) { setTextFound(new Map()); return; }
-    setTextFound(textHits(items ?? [], parsed.text, textOf));
-  }, [parsed.text, items, people.all]);
-  // the timeline leaves archived items out; a search finds them (edit/folders.ts)
-  const timelineAll = useMemo(() => match(q ? items ?? [] : theirs.length ? [...mainGrid(items ?? []), ...theirs].sort(byCapture) : mainGrid(items ?? [])), [items, q, showBroken, hay, ranked, parsed, facts, theirs]);
-  // the locked folder isn't searched (its items have no place in the search words): typing a search leaves it
-  const shownAll = useMemo(() => (view.n === "locked" ? { items: shown, close: shown.length } : match(shown)), [shown, q, showBroken, hay, ranked, view.n, parsed, facts]);
-  // the similar photos show when opened, or at once when nothing is a close match; the results and the similar photos
-  // are one list for the viewer and for selecting
-  const cutAll = view.n === "timeline" ? timelineAll : shownAll;
-  const similarShown = !!ranked && (similarOpen || cutAll.close === 0);
-  const visibleOf = (r: { items: Item[]; close: number }) => (!ranked ? r.items : r.items.slice(0, similarShown ? r.close + limit : r.close));
-  const timelineItems = useMemo(() => visibleOf(timelineAll), [timelineAll, ranked, limit, similarShown]);
-  const shownItems = useMemo(() => visibleOf(shownAll), [shownAll, ranked, limit, similarShown]);
-  const trashItemsShown = useMemo(() => match(trash ?? [], false).items, [trash, q, parsed, facts, hay]);
-  const moreLeft = similarShown && cutAll.items.length > cutAll.close + limit;
+  const { query, setQuery, searched, setSearched, q, personNames, placeWords, placeIdx, named, hay, parsed, split, content, searchable, ranked, similarOpen, setSimilarOpen, textFound, cutAll, similarShown, timelineItems, shownItems, trashItemsShown, moreLeft, showMore } = useSearch({ items, trash, albums, people, view, showBroken, theirs, shown });
   /** A view's grid in a search: its results, then the photos the image model ranks below its close matches, behind a
    *  button, or at once with "No close matches" when nothing else is found. */
   const results = (list: Item[]) => {
@@ -839,7 +527,6 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   }, [lbList]);
   /** The photos on screen, in order: what select all, a range and the selection work on. */
   function listed() { return view.n === "trash" ? trashItemsShown : view.n === "album" || view.n === "person" || view.n === "favorites" || view.n === "trip" || view.n === "archive" || view.n === "locked" ? shownItems : view.n === "timeline" ? timelineItems : []; }
-  const selectAll = () => { setSelectMode(true); setSelected(new Set(listed().filter((i) => !i.theirs).map((i) => i.id))); };
 
   // what is selected must be what is on screen: narrowing the search or changing the view drops the rest
   const visibleIds = listed().map((i) => i.id).join(",");
@@ -1228,7 +915,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
               )}
             </>
           )}
-          {moreLeft && <MoreResults onMore={() => setLimit((l) => l + PAGE)} />}
+          {moreLeft && <MoreResults onMore={showMore} />}
         </main>
       </div>
 
@@ -1380,197 +1067,3 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
     </div>
   );
 }
-
-/** The end of a page of search results: the next page comes when it scrolls into view (or on the button). */
-function MoreResults(p: { onMore: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const more = useRef(p.onMore);
-  more.current = p.onMore;
-  useEffect(() => {
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) more.current(); }, { rootMargin: "600px" });
-    io.observe(ref.current!);
-    return () => io.disconnect();
-  }, []);
-  return <button ref={ref} class="btn secondary moreresults" onClick={() => more.current()}>Show more</button>;
-}
-
-const bytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
-const duration = (sec: number) => (sec < 60 ? "under a minute" : sec < 3600 ? `about ${Math.round(sec / 60)} min` : `about ${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min`);
-const ROWS = 60; // a big import lists the files that matter now, not thousands of rows
-
-/** Uploads in a corner window, as in other apps: one line with the overall state, the files below, collapsible.
- *  Built for long runs: speed and time left come from the last half minute, and any file can be cancelled. */
-function UploadPanel(p: { jobs: Job[]; lifted: boolean; retry: (j: Job) => void; cancel: (keys: number[]) => void; close: () => void }) {
-  const [open, setOpen] = useState(true);
-  const samples = useRef<{ t: number; b: number }[]>([]);
-  const unfinished = p.jobs.filter((j) => j.state !== "done");
-  const running = unfinished.filter((j) => j.state !== "error");
-  const failed = unfinished.filter((j) => j.state === "error");
-  const done = p.jobs.length - unfinished.length;
-  const total = p.jobs.reduce((a, j) => a + j.file.size, 0);
-  const sent = p.jobs.reduce((a, j) => a + (j.state === "done" ? j.file.size : Math.min(j.done, j.file.size)), 0);
-
-  // bytes per second over the last 30 seconds
-  const now = Date.now();
-  const sm = samples.current;
-  if (!sm.length || sm[sm.length - 1].b !== sent) sm.push({ t: now, b: sent });
-  while (sm.length > 2 && now - sm[0].t > 30_000) sm.shift();
-  const rate = running.length && sm.length > 1 && now - sm[0].t > 3000 ? (sent - sm[0].b) / ((now - sm[0].t) / 1000) : 0;
-  const left = rate > 0 ? (total - sent) / rate : 0;
-
-  // when everything finished cleanly, the window goes away by itself after a moment
-  useEffect(() => {
-    if (unfinished.length || !done) return;
-    const t = setTimeout(p.close, 6000);
-    return () => clearTimeout(t);
-  }, [unfinished.length, done]);
-
-  const title = running.length
-    ? `Uploading ${running.length === 1 ? "1 file" : `${running.length} files`}`
-    : failed.length ? `${failed.length === 1 ? "1 upload" : `${failed.length} uploads`} stopped` : `${done === 1 ? "1 file" : `${done} files`} uploaded`;
-  const detail = running.length
-    ? [`${bytes(sent)} of ${bytes(total)}`, rate > 0 && `${bytes(rate)}/s`, rate > 0 && `${duration(left)} left`].filter(Boolean).join(" · ")
-    : done ? "Encrypted and uploaded" : "";
-  const pct = total ? Math.round((sent / total) * 100) : 0;
-  const rows = [...unfinished.filter((j) => j.state === "working"), ...failed, ...unfinished.filter((j) => j.state === "queued")];
-
-  return (
-    <section class={"uploadpanel" + (p.lifted ? " lifted" : "") + (open ? "" : " closed")} aria-label="Uploads">
-      <header class="uphead">
-        <div class="uptitle">
-          <strong>{title}</strong>
-          {detail && <span class="small">{detail}</span>}
-        </div>
-        <button class="iconbtn" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? "Collapse uploads" : "Show uploads"}><span class={"upchev" + (open ? "" : " up")}><Icon name="chevdown" size={20} /></span></button>
-        {running.length ? (
-          <button class="iconbtn" onClick={() => p.cancel(unfinished.map((j) => j.key))} aria-label="Cancel all uploads" title="Cancel all"><Icon name="x" size={20} /></button>
-        ) : (
-          <button class="iconbtn" onClick={() => (failed.length ? p.cancel(failed.map((j) => j.key)) : p.close())} aria-label="Close" title="Close"><Icon name="x" size={20} /></button>
-        )}
-      </header>
-      {running.length > 0 && (
-        <div class="track uptrack" role="progressbar" aria-label="Upload progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div class="fill" style={{ width: `${pct}%` }} /></div>
-      )}
-      {open && unfinished.length > 0 && (
-        <ul class="jobs">
-          {rows.slice(0, ROWS).map((j) => {
-            const jp = Math.round((j.done / j.total) * 100);
-            return (
-              <li key={j.key}>
-                <div class="jobhead">
-                  <span class="jobname" dir="auto" title={j.name}>{j.name}</span>
-                  <button class="iconbtn tiny" onClick={() => p.cancel([j.key])} aria-label={`Cancel ${j.name}`} title="Cancel"><Icon name="x" size={16} /></button>
-                </div>
-                <span class="small jobstate">
-                  {j.state === "queued" ? `Waiting · ${bytes(j.file.size)}` : j.state === "error" ? "Stopped" : `Encrypting and uploading · ${bytes(Math.min(j.done, j.file.size))} of ${bytes(j.file.size)}`}
-                </span>
-                {j.state !== "queued" && (
-                  <div class="track" role="progressbar" aria-label={`Upload progress for ${j.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={jp}>
-                    <div class={"fill" + (j.state === "error" ? " err" : "")} style={{ width: `${jp}%` }} />
-                  </div>
-                )}
-                {j.error && <p class="error" role="alert">{j.error}{j.retryable ? " It continues by itself once the server is reachable." : ""} <button class="link" onClick={() => p.retry(j)}>Try again</button></p>}
-              </li>
-            );
-          })}
-          {rows.length > ROWS && <li class="jobnote small">and {rows.length - ROWS} more waiting</li>}
-          {running.length > 0 && <li class="jobnote small">Keep this page open until uploads finish. A stopped upload resumes where it left off.</li>}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function NewAlbumForm(p: { onCreated: (a: Album) => void; setError: (m: string) => void; label?: string }) {
-  const [name, setName] = useState("");
-  const { busy, error, run } = useAction();
-  return (
-    <form class="inline" onSubmit={(e) => { e.preventDefault(); if (!name.trim()) return; run(async () => { p.onCreated(await createAlbum(name)); setName(""); }); }}>
-      <Field label="New album name" id={"new-album-" + (p.label ?? "x")} value={name} onInput={setName} autocomplete="off" required={false} />
-      {error && <p class="error" role="alert">{error}</p>}
-      <Submit busy={busy} label="Create album" busyLabel="Creating…" />
-    </form>
-  );
-}
-
-function AlbumList(p: { shared: (id: string) => boolean; onContext: (id: string, e: MouseEvent) => void; albums: Album[]; items: Item[]; hidden: Set<string>; dropTarget: (a: Album) => Record<string, unknown>; onOpen: (id: string) => void; onCreated: (a: Album) => void; setError: (m: string) => void }) {
-  const byId = useMemo(() => new Map(p.items.map((i) => [i.id, i])), [p.items]);
-  return (
-    <div>
-      {p.albums.length === 0 ? (
-        <section class="panel empty fit"><span class="emptyicon"><Icon name="albums" size={32} /></span><h2>No albums yet</h2><p>Album names are encrypted too. A photo can be in many albums.</p></section>
-      ) : (
-        <ul class="albums" aria-label="Albums">
-          {p.albums.map((a) => {
-            const cover = a.itemIds.map((id) => byId.get(id)).find((i) => i && !i.broken);
-            // the locked folder's items stay in the album but aren't shown, nor counted
-            const n = a.itemIds.filter((id) => !p.hidden.has(id)).length;
-            return (
-              <li key={a.id}>
-                <button class="albumcard" onClick={() => p.onOpen(a.id)} onContextMenu={(e) => { e.preventDefault(); p.onContext(a.id, e); }} {...(p.dropTarget(a) as object)}>
-                  <span class="cover">{cover ? <Tile plain item={cover} selectMode={false} selected={false} onOpen={() => {}} onToggle={() => {}} /> : <span class="ph" aria-hidden="true" />}</span>
-                  <span class="aname" dir="auto">{a.name}</span>
-                  <span class="small">{p.shared(a.id) && <><Icon name="users" size={14} /><span class="sr">Shared. </span></>}{n} {n === 1 ? "item" : "items"}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <section class="panel"><h2>Create an album</h2><NewAlbumForm onCreated={p.onCreated} setError={p.setError} label="list" /></section>
-    </div>
-  );
-}
-
-function AlbumPicker(p: { albums: Album[]; others: Share[]; onOther: (s: Share) => void; onPick: (a: Album) => void; onCreated: (a: Album) => void; setError: (m: string) => void }) {
-  return (
-    <div class="picker">
-      {p.albums.length + p.others.length > 0 && (
-        <ul class="pickerlist" aria-label="Choose an album">
-          {p.albums.map((a) => <li key={a.id}><button class="btn secondary small" onClick={() => p.onPick(a)}>{a.name}</button></li>)}
-          {p.others.map((s) => <li key={s.id}><button class="btn secondary small" onClick={() => p.onOther(s)}><Icon name="users" size={16} />{s.name}</button></li>)}
-        </ul>
-      )}
-      <NewAlbumForm onCreated={p.onCreated} setError={p.setError} label="picker" />
-    </div>
-  );
-}
-
-function AlbumHeader(p: { album: Album; count: number; onZip: () => void; onShare: () => void; onRename: (n: string) => void; onDeleted: () => void; setError: (m: string) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(p.album.name);
-  const [confirm, setConfirm] = useState(false);
-  const { busy, error, run } = useAction();
-  return (
-    <header class="albumhead">
-      {editing ? (
-        <form class="inline" onSubmit={(e) => { e.preventDefault(); run(async () => { p.onRename(await renameAlbum(p.album.id, name)); setEditing(false); requestAnimationFrame(() => document.querySelector<HTMLElement>(".pagetitle")?.focus()); }); }}>
-          <Field label="Album name" id="rename-album" value={name} onInput={setName} autocomplete="off" autofocus />
-          {error && <p class="error" role="alert">{error}</p>}
-          <div class="row"><Submit busy={busy} label="Save name" busyLabel="Saving…" /><button type="button" class="btn secondary" onClick={() => { setEditing(false); setName(p.album.name); }}>Cancel</button></div>
-        </form>
-      ) : (
-        <>
-          <div class="row">
-            <button class="btn secondary small" onClick={p.onShare}><Icon name="share" size={18} />Share…</button>
-            {p.count > 0 && <button class="btn secondary small" onClick={p.onZip}><Icon name="download" size={18} />Download as ZIP</button>}
-            <MoreActions label="More album actions" items={[
-              { label: "Rename", icon: "edit", run: () => setEditing(true) },
-              { label: "Delete album…", icon: "trash", danger: true, run: () => setConfirm(true) },
-            ]} />
-          </div>
-        </>
-      )}
-      {confirm && (
-        <div class="warning" role="alertdialog" aria-label="Delete this album?">
-          <p><strong>Delete “{p.album.name}”?</strong> The photos and videos stay in your library.</p>
-          <div class="row">
-            <button class="btn danger small" onClick={async () => { try { await deleteAlbum(p.album.id); p.onDeleted(); } catch (e) { p.setError(msg(e)); } }}>Delete album</button>
-            <KeepButton label="Keep it" onClick={() => setConfirm(false)} />
-          </div>
-        </div>
-      )}
-    </header>
-  );
-}
-

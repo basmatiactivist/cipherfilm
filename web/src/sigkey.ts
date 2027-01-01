@@ -13,7 +13,7 @@ import { kemKeyPair } from "./crypto/sealed";
 import { mem, type Me } from "./state";
 
 /** unsupported: the server has no sharing; ok: published and the same; mismatch: the server's copy is another key */
-export type SigState = "unknown" | "unsupported" | "ok" | "mismatch" | "error";
+type SigState = "unknown" | "unsupported" | "ok" | "mismatch" | "error";
 
 let held: { master: Uint8Array; keys: SigningKeys; fp: Uint8Array } | null = null;
 let state: SigState = "unknown";
@@ -55,7 +55,7 @@ function serverKeysFit(s: Sodium, me: Me, own: { pub: Uint8Array; kem: Uint8Arra
 
 /** The identity statement (§2.3) over the keys computed here (the user id and e-mail are the account's: the unlock
  *  is bound to the e-mail), with this signing key. */
-export function identityStatement(s: Sodium, me: Me, keys: SigningKeys, master: Uint8Array): Uint8Array {
+function identityStatement(s: Sodium, me: Me, keys: SigningKeys, master: Uint8Array): Uint8Array {
   const own = ownPublicKeys(s, me, master);
   return sign(s, keys, SIGN_LABEL.identity, identityPayload(me.user.id, normEmail(me.user.email), keys.pk, own.pub, own.kem));
 }

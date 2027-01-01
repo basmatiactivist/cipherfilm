@@ -489,7 +489,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
 
 // ---- a shared album's page ----
 
-export interface SharedAlbumProps {
+interface SharedAlbumProps {
   /** Just shared: open the people panel with the invitation form ready. */
   invite?: boolean;
   onInviteShown?: () => void;

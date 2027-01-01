@@ -17,7 +17,7 @@ interface Share {
   members: Map<string, { state: "invited" | "joined"; grant: string; role: "view" | "add" }>; created_at: number;
 }
 export interface User { id: string; email: string; sig_pubkey: string; identity_sig: string; pubkey: string; kem_pubkey: string }
-export interface Blobs { kind: "image" | "video" | "other"; size: number; segment_count: number; thumb?: Uint8Array; preview?: Uint8Array; segments: Uint8Array[]; trashed?: boolean }
+interface Blobs { kind: "image" | "video" | "other"; size: number; segment_count: number; thumb?: Uint8Array; preview?: Uint8Array; segments: Uint8Array[]; trashed?: boolean }
 
 const ok = (body: unknown, status = 200) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const err = (status: number, error: string, extra: Record<string, unknown> = {}) => ok({ error, ...extra }, status);

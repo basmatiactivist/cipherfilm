@@ -7,6 +7,7 @@ import { File, Paths } from "expo-file-system";
 import { useEffect, useState } from "react";
 import { onSignOut } from "./session";
 import { t } from "./i18n";
+import { emitter } from "./emitter";
 
 export const WEEK = 7 * 86400_000;
 
@@ -77,7 +78,7 @@ export const setNever = (s: OfferState, never: boolean): OfferState => ({ ...s, 
 
 const FILE = () => new File(Paths.document, "free-space-offer.json");
 let cached: OfferState | null = null;
-const subs = new Set<() => void>();
+const subs = emitter();
 
 export async function loadOffer(): Promise<OfferState> {
   if (cached) return cached;
@@ -100,13 +101,13 @@ export function updateOffer(f: (s: OfferState) => OfferState): Promise<void> {
     if (after === before) return;
     cached = after;
     await FILE().write(JSON.stringify(after));
-    subs.forEach((g) => g());
+    subs.emit();
   }).catch(() => {});
   queue = next;
   return next;
 }
 
-export const onOfferChange = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+export const onOfferChange = subs.subscribe;
 
 /** For the screens: the state (null until read), again after each change. */
 export function useOffer(): OfferState | null {

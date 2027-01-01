@@ -31,6 +31,7 @@ import { busyIcon } from "../Loader";
 import { locale, t } from "../i18n";
 import { stepButtons, stepError, stepNeeded } from "../twoStep";
 import { SecondStepFields, stepReady, takeStep, useSecondStep, useStepWays } from "../SecondStep";
+import { errText } from "../errText";
 
 /** GitHub's issue form in the browser: the GitHub app would open its start page and drop the prefilled details. */
 const inBrowser = (url: string) => { let ok = false; try { ok = N.openInBrowser(url); } catch { /* the plain way then */ } if (!ok) Linking.openURL(url); };
@@ -84,7 +85,7 @@ export default function Account() {
     } catch (err) {
       if (stepNeeded(err)) setUnNeedsStep(true);
       const e = stepError(err);
-      setUnError(e instanceof Error ? e.message : t("That didn't work."));
+      setUnError(errText(e));
     } finally {
       setUnBusy(false);
     }
@@ -130,7 +131,7 @@ export default function Account() {
     } catch (err) {
       if (stepNeeded(err)) setDelNeedsStep(true);
       const e = stepError(err);
-      setDelError(e instanceof Error ? e.message : t("That didn't work."));
+      setDelError(errText(e));
     } finally {
       setDelBusy(false);
     }

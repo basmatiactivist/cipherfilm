@@ -30,6 +30,7 @@ import { onSessionChange, onSignOut, savedServer } from "./session";
 import { checkNotices, noticeCheckWanted } from "./noticeCheck";
 import { checkReviews, reviewNoticesWanted } from "./reviewSchedule";
 import { t, tn } from "./i18n";
+import { emitter } from "./emitter";
 
 export const TASK = "cipherfilm-backup";
 
@@ -100,17 +101,17 @@ export const loadStatus = async () => ({ ...(await readJson<Status>(STATUS(), { 
 export const saveConfig = (c: Config) => writeJson(CONFIG(), c);
 
 // ---- what changes the screen listens to ----
-const subs = new Set<() => void>();
-export const onBackupChange = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-const changed = () => subs.forEach((f) => f());
+const subs = emitter();
+export const onBackupChange = subs.subscribe;
+const changed = () => subs.emit();
 
 // ---- how far the run going on now is (for the Backup screen: only in memory, never written) ----
 let live: LiveProgress | null = null;
-const progressSubs = new Set<() => void>();
+const progressSubs = emitter();
 /** While a run uploads: n of m, what is left and how fast; null otherwise. */
 export const backupProgress = () => live;
-export const onBackupProgress = (f: () => void) => { progressSubs.add(f); return () => { progressSubs.delete(f); }; };
-const setLive = (p: LiveProgress | null) => { live = p; progressSubs.forEach((f) => f()); };
+export const onBackupProgress = progressSubs.subscribe;
+const setLive = (p: LiveProgress | null) => { live = p; progressSubs.emit(); };
 
 // ---- turning it on and off (only while the library is unlocked) ----
 

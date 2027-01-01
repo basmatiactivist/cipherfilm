@@ -7,7 +7,8 @@
 // The Play build also hides a review whose search or name is explicit (the filter's word check, which needs the search
 // model on this phone): until this phone has checked it, it isn't listed, played or notified. The document keeps it
 // as it is, so the person's other devices still have it.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
+import { emitter } from "./emitter";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { decryptReviews, encryptReviews } from "@crypto/search";
 import {
@@ -34,8 +35,8 @@ let loaded = false;
 let loading: Promise<ReviewDoc> | null = null;
 let ver = 0;
 let wipes = 0; // a load still going when the library locks is dropped
-const subs = new Set<() => void>();
-const bump = () => { ver++; subs.forEach((f) => f()); };
+const subs = emitter();
+const bump = () => { ver++; subs.emit(); };
 
 const need = () => {
   const { me, masterKey } = session();
@@ -260,7 +261,7 @@ export interface ReviewsState { doc: ReviewDoc; shown: Review[] | null; needsMod
 
 /** The reviews this phone shows, loaded when needed and again when they change (here or on another device). */
 export function useReviews(): ReviewsState {
-  const v = useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => ver);
+  const v = subs.use(() => ver);
   const phase = useSearchProgress().phase;
   const [st, setSt] = useState<{ shown: Review[] | null; needsModel: boolean; error?: string }>({ shown: null, needsModel: false });
   useEffect(() => {

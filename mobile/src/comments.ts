@@ -7,7 +7,7 @@
 // The text stays in memory only, dropped at every lock: never in a file. What this phone keeps of it on disk is the
 // unread marker, per album the highest created_at (the server's clock) seen, in the app's private files like the
 // roster seqs (shares.ts), named by the account's keys, deleted at the person's own sign-out.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { cleanCommentText, commentKey, encryptComment, signComment } from "@crypto/comment";
@@ -198,9 +198,9 @@ let blocked: ReadonlySet<string> = new Set();
 let blockedGen = 0;
 let blockedLoaded: Promise<void> | null = null;
 let gen = 0;
-const subs = new Set<() => void>();
+const subs = emitter();
 let snap = { entries, blocked, seen: {} as Record<string, number> };
-const emit = () => { snap = { entries, blocked, seen: seenMarks().m }; subs.forEach((f) => f()); };
+const emit = () => { snap = { entries, blocked, seen: seenMarks().m }; subs.emit(); };
 function setEntry(id: string, p: Partial<Entry>) {
   const cur = entries.get(id) ?? { st: emptyCommentState(), views: null, loading: false };
   entries = new Map(entries).set(id, { ...cur, ...p });
@@ -218,8 +218,7 @@ onWipe(() => {
   emit();
 });
 
-const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-export const useCommentsStore = () => useSyncExternalStore(subscribe, () => snap);
+export const useCommentsStore = () => subs.use(() => snap);
 export const commentsNow = (id: string) => entries.get(id) ?? null;
 
 /** The people this account blocked (GET /api/me/sharing), once per unlock and after every "comments" ping. A block

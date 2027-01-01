@@ -23,6 +23,7 @@ import { useSession } from "../session";
 import { SecondStepFields, stepReady, takeStep, useSecondStep, useStepWays } from "../SecondStep";
 import { stepButtons } from "../twoStep";
 import { loadSharing, unblock, type BlockedPerson } from "../safety";
+import { errText } from "../errText";
 
 /** Account › Sharing: this account's fingerprint, the people it shares with (pinned keys, each with Verify encryption), its links,
  *  and the warning when the server's copy of its sharing key isn't the one its devices make. */
@@ -46,11 +47,11 @@ export default function Sharing() {
   const [blockedErr, setBlockedErr] = useState<string>();
   const [unblocking, setUnblocking] = useState("");
   const loadBlocked = () => loadSharing().then((st) => { setBlockedPeople(st.blocked); setBlockedErr(undefined); },
-    (e) => setBlockedErr(e instanceof Error ? e.message : t("That didn't work.")));
+    (e) => setBlockedErr(errText(e)));
   const doUnblock = async (p: BlockedPerson) => {
     setUnblocking(p.userId);
     try { await unblock(p.userId); setNote(t("Unblocked {email}.", { email: p.email })); await loadBlocked(); }
-    catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setUnblocking(""); }
+    catch (e) { setNote(errText(e)); } finally { setUnblocking(""); }
   };
   useEffect(() => {
     ownFingerprint().then(setFp, () => {});
@@ -59,7 +60,7 @@ export default function Sharing() {
   }, []);
   // the list of people and the links, again each time the screen shows (a link made in an album, a sign-in finished late)
   const reload = () => {
-    loadContacts().then(() => setContactsErr(undefined), (e) => setContactsErr(contactsBlocked() ? undefined : e instanceof Error ? e.message : t("That didn't work.")));
+    loadContacts().then(() => setContactsErr(undefined), (e) => setContactsErr(contactsBlocked() ? undefined : errText(e)));
     refreshShares().catch(() => {});
   };
   useFocusEffect(useCallback(() => { reload(); }, [me?.sig_pubkey]));
@@ -150,7 +151,7 @@ export default function Sharing() {
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setRestart(false)}>{t("Cancel")}</Button>
-            <Button onPress={() => { startContactsAgain().then(() => setRestart(false), (e) => setRestartErr(e instanceof Error ? e.message : t("Couldn't save. Try again."))); }}>{t("Start a new list")}</Button>
+            <Button onPress={() => { startContactsAgain().then(() => setRestart(false), (e) => setRestartErr(errText(e, t("Couldn't save. Try again.")))); }}>{t("Start a new list")}</Button>
           </Dialog.Actions>
         </Dialog>
         {fixing ? <FixKey onClose={(ok) => { setFixing(false); if (ok) setNote(t("Your sharing key is set again.")); }} /> : null}
@@ -192,7 +193,7 @@ function FixKey({ onClose }: { onClose: (ok: boolean) => void }) {
   const go = async (withPasskey: boolean) => {
     setBusy(true); setError(undefined);
     try { await putKeyBack(pw, second && ways ? () => takeStep(step, withPasskey) : undefined); onClose(true); }
-    catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   return (
     <Dialog visible onDismiss={() => onClose(false)}>

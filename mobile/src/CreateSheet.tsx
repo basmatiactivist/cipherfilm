@@ -17,6 +17,7 @@ import { loadPlaces, localLabel } from "./places";
 import { Problem, useAppTheme, Dialog } from "./ui";
 import { stage } from "./tokens";
 import { t, tn } from "./i18n";
+import { errText } from "./errText";
 
 const SHAPES: { s: Shape; label: string }[] = [{ s: "square", label: "Square" }, { s: "portrait", label: "Portrait" }, { s: "landscape", label: "Landscape" }];
 const LAYOUT_LABEL: Record<LayoutId, string> = { grid: "Grid", stack: "Stacked", bigtop: "Big on top", bigleft: "Big on the left" };
@@ -173,7 +174,7 @@ export function CreateSheet({ kind, items, onClose, onCreated }: { kind: CreateK
       onCreated(r.locked);
       onClose();
     } catch (e) {
-      if (!signal.current.cancelled) setErr(e instanceof Error ? e.message : t("That didn't work."));
+      if (!signal.current.cancelled) setErr(errText(e));
     } finally {
       setBusy(null);
     }

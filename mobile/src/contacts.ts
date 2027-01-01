@@ -7,7 +7,7 @@
 // The phone's copy is in its private files, encrypted like the server's (under the master key, bound to the account),
 // named by the account's public key as computed here (as the metadata versions, library.ts), never by what the server
 // says; deleted at the person's own sign-out.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
@@ -39,12 +39,12 @@ let rolledBack = false; // the server handed out an older document than this pho
 let blocked: ContactsProblem | null = null; // sharing stops until the person decides (Account › Sharing)
 let loading: Promise<ContactsDoc> | null = null;
 let wipes = 0;
-const subs = new Set<() => void>();
+const subs = emitter();
 let snap: { doc: ContactsDoc | null; rolledBack: boolean; blocked: ContactsProblem | null } = { doc: null, rolledBack: false, blocked: null };
-const emit = () => { snap = { doc, rolledBack, blocked }; subs.forEach((f) => f()); };
+const emit = () => { snap = { doc, rolledBack, blocked }; subs.emit(); };
 onWipe(() => { wipes++; doc = null; version = 0; loading = null; rolledBack = false; blocked = null; emit(); });
 export const contactsBlocked = () => blocked;
-export const useContacts = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => snap);
+export const useContacts = () => subs.use(() => snap);
 
 function deviceFile(s: Sodium, u: Unlock): File {
   const pair = accountKeyPair(s, unb64(s, u.me.wrapped_privkey), u.masterKey, normEmail(u.me.user.email));

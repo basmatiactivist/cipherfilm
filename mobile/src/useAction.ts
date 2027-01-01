@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { t } from "./i18n";
+import { errText } from "./errText";
 
 /** Runs one async action at a time and keeps its error message for the screen. */
 export function useAction() {
@@ -14,7 +15,7 @@ export function useAction() {
     try {
       await f();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Something went wrong."));
+      setError(errText(e, t("Something went wrong.")));
     } finally {
       running.current = false;
       setBusy(false);

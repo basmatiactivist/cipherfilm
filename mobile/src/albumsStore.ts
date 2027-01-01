@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { loadAlbums, type Album } from "./albums";
 import { onWipe, session } from "./session";
 import { t } from "./i18n";
+import { errText } from "./errText";
 
 // The decrypted album list, shared by the album overview and the album screens; forgotten at every lock or sign-out.
 let albums: Album[] | null = null;
@@ -12,11 +13,11 @@ let again = false;
 let owner = "";
 // bumped whenever the list is forgotten (every lock): a load still running then ends quietly, as in libraryStore.ts
 let gen = 0;
-const subs = new Set<() => void>();
+const subs = emitter();
 let snap: { albums: Album[] | null; error?: string; loading: boolean } = { albums, error, loading };
-const emit = () => { snap = { albums: owner === session().me?.user.id ? albums : null, error, loading }; subs.forEach((f) => f()); };
+const emit = () => { snap = { albums: owner === session().me?.user.id ? albums : null, error, loading }; subs.emit(); };
 
-export const useAlbums = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => snap);
+export const useAlbums = () => subs.use(() => snap);
 
 /** quiet: for live updates, without the spinner or an error banner (as refreshLibrary). */
 export async function refreshAlbums(opts?: { quiet?: boolean }) {
@@ -34,7 +35,7 @@ export async function refreshAlbums(opts?: { quiet?: boolean }) {
     owner = forUser;
     error = undefined;
   } catch (e) {
-    if (current() && !quiet) error = e instanceof Error ? e.message : t("Couldn't load your albums.");
+    if (current() && !quiet) error = errText(e, t("Couldn't load your albums."));
   } finally {
     if (mine === gen) {
       busy = false; loading = false; emit();

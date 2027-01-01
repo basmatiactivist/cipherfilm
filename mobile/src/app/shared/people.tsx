@@ -21,6 +21,7 @@ import { sharingAllowed } from "../../sigkey";
 import { useSession } from "../../session";
 import { isAlbumId } from "../../albums";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
+import { errText } from "../../errText";
 
 type Who = { userId: string; email: string };
 
@@ -75,7 +76,7 @@ export default function People() {
   const task = async (name: string, f: () => Promise<string | void>) => {
     setBusy(name); setProblem(undefined);
     try { const m = await f(); if (m) setNote(m); await refreshShares(); }
-    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : e instanceof Error ? e.message : t("That didn't work.")); }
+    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : errText(e)); }
     finally { setBusy(""); }
   };
   const look = () => task("look", async () => { setFound(await lookupPerson(email)); setRoleChoice("view"); });
@@ -284,7 +285,7 @@ function AfterBlock({ sh, who, myId, onClose, onRemove }: { sh: Share; who: Who;
   const doLeave = async () => {
     setBusy(true); setError(undefined);
     try { await leave(sh, myId); await refreshShares(); onClose(); router.dismissTo("/albums"); }
-    catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   return (
     <Dialog visible onDismiss={busy ? undefined : onClose} dismissable={!busy}>

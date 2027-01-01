@@ -45,6 +45,7 @@ import { Camera, Map as MapView, ViewAnnotation } from "@maplibre/maplibre-react
 import { coords, placeName } from "../../places";
 import { useSession } from "../../session";
 import { mapCacheReady, useMapOn } from "../../mapConsent";
+import { errText } from "../../errText";
 
 const fmtWhen = (ms: number) => new Intl.DateTimeFormat(locale(), { dateStyle: "full", timeStyle: "short" }).format(new Date(ms));
 const one = (n: number) => n.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -163,7 +164,7 @@ export default function Viewer() {
       const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0, copies }));
       if (msg) setNote({ text: msg });
     } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : t("That didn't work.") });
+      setNote({ text: errText(e) });
     } finally {
       setBusy(null);
     }
@@ -200,7 +201,7 @@ export default function Viewer() {
     N.haptic();
     try { await setFavorite([it.id], next); } catch (e) {
       setFav((f) => ({ ...f, [it.id]: !next }));
-      setNote({ text: e instanceof Error ? e.message : t("That didn't work.") });
+      setNote({ text: errText(e) });
     }
   };
   // archive, unarchive, the locked folder (moveFolder.ts): the item leaves this list when the list is one it no longer
@@ -254,7 +255,7 @@ export default function Viewer() {
   const toggleHeart = async () => {
     const it = current;
     N.haptic();
-    try { await setHeart(shared!, it.id, !hearts.mine); } catch (e) { setNote({ text: e instanceof Error ? e.message : t("That didn't work.") }); }
+    try { await setHeart(shared!, it.id, !hearts.mine); } catch (e) { setNote({ text: errText(e) }); }
   };
 
   const trash = () => run(t("Moving to the trash"), async () => {

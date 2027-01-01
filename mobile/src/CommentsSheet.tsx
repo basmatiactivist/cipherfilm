@@ -16,6 +16,7 @@ import {
   authorName, canDelete, canReport, deleteComment, openFor, markSeen, postComment, refreshComments, seenOf, useCommentsStore, type CommentView,
 } from "./comments";
 import { ReportDialog, reportSentNote } from "./SafetyDialogs";
+import { errText } from "./errText";
 
 const fmtWhen = (sec: number) => new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(sec * 1000));
 
@@ -59,14 +60,14 @@ export function CommentsSheet({ share, itemId, visible, onClose }: { share: Shar
     if (!clean || busy) return;
     setBusy(true); setError(undefined);
     try { await postComment(share.id, itemId, draft); setDraft(""); }
-    catch (x) { setError(x instanceof Error ? x.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (x) { setError(errText(x)); } finally { setBusy(false); }
   };
   const remove = async () => {
     const v = deleting;
     if (!v) return;
     setBusy(true); setError(undefined);
     try { await deleteComment(share.id, v.id); setDeleting(null); setNote(t("Comment deleted.")); }
-    catch (x) { setDeleting(null); setError(x instanceof Error ? x.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (x) { setDeleting(null); setError(errText(x)); } finally { setBusy(false); }
   };
   const who = (id: string) => authorName(id, me, share);
 

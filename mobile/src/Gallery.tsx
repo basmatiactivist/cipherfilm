@@ -32,6 +32,7 @@ import { GridLayout, keepGridPositions, metricsOf } from "./gridLayout";
 import { CreateSheet } from "./CreateSheet";
 import { LIMITS, refusal, type CreateKind } from "@edit/create";
 import { locale, t, tn } from "./i18n";
+import { errText } from "./errText";
 
 const GAP = 4;
 
@@ -228,7 +229,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
       const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0, copies }));
       if (msg) setNote({ text: msg });
     } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : t("That didn't work.") });
+      setNote({ text: errText(e) });
     } finally {
       setBusy(null);
     }

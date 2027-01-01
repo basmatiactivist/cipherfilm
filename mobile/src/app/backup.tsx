@@ -21,6 +21,7 @@ import { backgroundUse, ownBatteryRules, useOnReturn } from "../deviceState";
 import { Loader, Loading } from "../Loader";
 import { FreeSpaceCard } from "../FreeSpaceCard";
 import { locale, t } from "../i18n";
+import { errText } from "../errText";
 
 type MediaFolder = Awaited<ReturnType<typeof N.mediaFolders>>[number];
 const fmtTime = { format: (d: number) => new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(d) };
@@ -133,7 +134,7 @@ export default function Backup() {
       if (!N.backupState().notifications) await askNotifications();
       runBackup("app").catch(() => {});
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("That didn't work."));
+      setError(errText(e));
     } finally {
       setBusy(false);
       refresh();

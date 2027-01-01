@@ -8,7 +8,7 @@
 // after an unlock, is bound to the account and model, and goes with the rest of the account's cache at sign-out or
 // when another account signs in (library.ts). At unlock that copy is loaded first, with only the text model; then
 // only entries that changed since are opened, and the image models load only when there is something to index.
-import { useSyncExternalStore } from "react";
+import { emitter } from "../emitter";
 import { Directory, File, Paths } from "expo-file-system";
 import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, type KeyPair } from "@crypto/item";
@@ -37,11 +37,11 @@ export type Phase = "off" | "consent" | "waitWifi" | "download" | "loading" | "i
 export interface Progress { phase: Phase; done: number; total: number; message?: string }
 
 let progress: Progress = { phase: "off", done: 0, total: 0 };
-const subs = new Set<() => void>();
+const subs = emitter();
 /** Why nothing is indexed while search still works: the server can't take post-quantum (version 3) entries. */
 export const INDEX_PAUSED = () => t("Indexing paused: the server doesn't support the newer encryption.");
-const set = (p: Partial<Progress>) => { progress = { ...progress, ...p }; subs.forEach((f) => f()); };
-export const useSearchProgress = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => progress);
+const set = (p: Partial<Progress>) => { progress = { ...progress, ...p }; subs.emit(); };
+export const useSearchProgress = () => subs.use(() => progress);
 export const searchProgress = () => progress;
 
 /** Which model made each item's entry: those from another model (or without faces, when faces are on) are redone. */
@@ -75,9 +75,9 @@ export function textHits(ids: Iterable<string>, q: string): { id: string; snippe
 export type TextPhase = "off" | "consent" | "waitWifi" | "download" | "reading" | "ready" | "error";
 export interface TextProgress { phase: TextPhase; done: number; total: number; message?: string }
 let textProgress: TextProgress = { phase: "off", done: 0, total: 0 };
-const textSubs = new Set<() => void>();
-const setText = (p: Partial<TextProgress>) => { textProgress = { ...textProgress, ...p }; textSubs.forEach((f) => f()); };
-export const useTextProgress = () => useSyncExternalStore((f) => { textSubs.add(f); return () => textSubs.delete(f); }, () => textProgress);
+const textSubs = emitter();
+const setText = (p: Partial<TextProgress>) => { textProgress = { ...textProgress, ...p }; textSubs.emit(); };
+export const useTextProgress = () => textSubs.use(() => textProgress);
 let wipes = 0; // counts locks: a copy still loading when the library locks is dropped
 let pair: KeyPair | null = null;
 /** the account's X-Wing pair (docs/CRYPTO.md section 3), computed from the master key: entries made here are sealed

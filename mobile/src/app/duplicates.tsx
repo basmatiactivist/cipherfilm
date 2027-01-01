@@ -17,6 +17,7 @@ import { Problem, useAppTheme } from "../ui";
 import { radius, text } from "../tokens";
 import { busyIcon, Loading } from "../Loader";
 import { locale, t, tn } from "../i18n";
+import { errText } from "../errText";
 
 const TILE = 112;
 const gb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB` : `${Math.max(n > 0 ? 1 : 0, Math.round(n / 1e6)).toLocaleString(locale())} MB`);
@@ -47,7 +48,7 @@ export default function Duplicates() {
     if (!items || !fresh) return;
     let live = true;
     findDuplicates(items, { ready: searchReady(), indexedAmong, pairScores })
-      .then((f) => { if (live) { setFound(f); setError(undefined); } }, (e) => live && setError(e instanceof Error ? e.message : t("That didn't work.")));
+      .then((f) => { if (live) { setFound(f); setError(undefined); } }, (e) => live && setError(errText(e)));
     return () => { live = false; };
   }, [items, fresh, ready]);
 
@@ -69,7 +70,7 @@ export default function Duplicates() {
       await refreshLibrary();
       refreshAlbums();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("That didn't work."));
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
@@ -83,7 +84,7 @@ export default function Duplicates() {
       await refreshLibrary();
       refreshAlbums();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("That didn't work."));
+      setError(errText(e));
     } finally {
       setBusy(false);
     }

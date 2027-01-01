@@ -25,6 +25,7 @@ import type { Item } from "../../library";
 import { CommentsButton, CommentsSheet } from "../../CommentsSheet";
 import { openFor, refreshComments, unreadIn, useCommentsStore } from "../../comments";
 import { keepable, keepShared, keptAlready, keptNote } from "../../keepShared";
+import { errText } from "../../errText";
 
 const ID = /^[0-9a-f]{32}$/;
 
@@ -102,7 +103,7 @@ export default function SharedAlbum() {
   const doLeave = async () => {
     setBusy(true);
     try { await leave(sh, me!.user.id); await refreshShares(); setLeaving(false); setAfterBlock(false); router.back(); }
-    catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setNote(errText(e)); } finally { setBusy(false); }
   };
   const ownCount = (list ?? []).filter((i) => i.share?.own).length;
   const owner = sh.state === "owner";
@@ -116,7 +117,7 @@ export default function SharedAlbum() {
       await refreshAlbums();
       setEnding(null);
       if (ending === "delete") router.back(); else router.replace({ pathname: "/album/[id]", params: { id: sh.id } });
-    } catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { setNote(errText(e)); } finally { setBusy(false); }
   };
   // someone's whole library shared with this account (docs/SHARING.md section 19): view only, never re-shared
   const partner = sh.kind === "partner";
@@ -127,7 +128,7 @@ export default function SharedAlbum() {
     keepRun.cancelled = false;
     setKeeping({ done: 0, total: Math.min(toKeep.length, 500) });
     try { setNote(keptNote(await keepShared(toKeep, (done, total) => setKeeping({ done, total }), keepRun))); }
-    catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); }
+    catch (e) { setNote(errText(e)); }
     finally { setKeeping(null); }
   };
 
@@ -283,7 +284,7 @@ function Invitation({ sh }: { sh: Share }) {
       if (how === "accept") await accept(sh); else await leave(sh, me!.user.id);
       await refreshShares();
       if (how === "decline") router.back();
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(""); }
+    } catch (e) { setError(errText(e)); } finally { setBusy(""); }
   };
   // blocked: the server declined the invitation, it is gone from the list
   const blocked = () => { setBlocking(false); refreshShares().catch(() => {}); router.back(); };

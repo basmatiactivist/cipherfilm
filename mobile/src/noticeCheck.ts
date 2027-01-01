@@ -8,7 +8,7 @@
 // While the app is on screen the bell next to Account counts them (NoticesButton) and nothing is posted; what the app
 // loaded is marked seen here, so it doesn't come as a notification later. On by default, Account turns it off; this phone's
 // setting, kept in the app's private files. Which ones and their words: noticeAlerts.ts; showing them: Notices.kt.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { AppState } from "react-native";
 import { Directory, File, Paths } from "expo-file-system";
 import N from "../modules/cf-native/src/CfNativeModule";
@@ -24,16 +24,16 @@ const SEEN = () => new File(DIR(), "seen.json");
 
 let on = true;
 try { const f = SETTING(); if (f.exists) on = JSON.parse(f.textSync()).on !== false; } catch { /* default */ }
-const subs = new Set<() => void>();
+const subs = emitter();
 
-export const useNoticeAlerts = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => on);
+export const useNoticeAlerts = () => subs.use(() => on);
 
 /** Account's switch. The caller schedules the background task again (backup.ts scheduleBackground). */
 export function setNoticeAlerts(v: boolean) {
   on = v;
   SETTING().write(JSON.stringify({ on: v })).catch(() => { /* stays for this run */ });
   if (!v) { try { N.noticeCancelAll(); } catch { /* best effort */ } }
-  subs.forEach((f) => f());
+  subs.emit();
 }
 
 /** Whether the background task should run for the notices: switched on, and the app has loaded the account's notices
@@ -107,5 +107,5 @@ onSignOut(() => {
   try { const f = SETTING(); if (f.exists) f.delete(); } catch { /* gone */ }
   try { N.noticeCancelAll(); } catch { /* best effort */ }
   on = true;
-  subs.forEach((f) => f());
+  subs.emit();
 });

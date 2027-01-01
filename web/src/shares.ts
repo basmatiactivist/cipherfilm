@@ -241,7 +241,7 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
     due = d.due;
   }
   const share: Share = {
-    id: raw.id, kind: raw.kind, state: raw.state, role: roleName(view.role), canAdd: !!raw.can_add && view.role !== ROLE.view && raw.kind !== "partner" /* a shared library is filled by the owner's devices (partner.ts) */,
+    id: raw.id, kind: raw.kind, state: raw.state, role: roleName(view.role), canAdd: mayAdd(raw, view.role !== ROLE.view),
     frozen: !!raw.frozen, epoch: raw.epoch, nextEpoch: raw.next_epoch ?? null, needsRotation: !!raw.needs_rotation, keyDue: due, seq: raw.seq,
     itemCount: raw.item_count, createdAt: raw.created_at, name, members, links: raw.links ?? [], unsigned: view.unsigned, raw, roster: view.roster,
     owner: { userId: raw.owner.user_id, email: raw.state === "owner" ? ctx.selfEmail : ownerId?.email ?? raw.owner.email, id: ownerId, compared: ownerCompared },
@@ -253,6 +253,11 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
 export class ChangedKey extends Error {
   constructor(public readonly id: Identity) { super(`${id.email}'s sharing key has changed. Compare your safety code with ${id.email} before you go on.`); }
 }
+
+/** Whether this account adds photos here: the server allows it, the signed role does, it is joined (or the owner's),
+ *  and it isn't a shared library, which the owner's devices fill (partner.ts). The same rule as the phone's. */
+export const mayAdd = (raw: Pick<RawShare, "can_add" | "state" | "kind">, signedMayAdd: boolean): boolean =>
+  !!raw.can_add && signedMayAdd && raw.state !== "invited" && raw.kind !== "partner";
 
 /** A share that failed its checks: only its plain facts, so it can be declined or left. */
 function refused(s: Sodium, raw: RawShare, problem: Share["problem"], owner: Identity | null): Share {

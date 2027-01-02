@@ -217,9 +217,9 @@ the public repository. Further checks of the code itself:
   build is never shipped). What the module depends on is compiled first, before CodeQL watches, so only the module's
   own code is analysed. CodeQL runs on every pull request, docs only too, because the ruleset requires its results.
 - **Race detector:** the `server`, `decrypt-tool` and `upload-tool` jobs run `go test -race ./...` (cgo on the
-  runner; the server's with `-timeout 30m`, its argon2-heavy tests take about 13 minutes under the detector in
-  Docker on an arm64 Mac). Tests that hold the server to a wall-clock budget scale it by `raceSlowdown`
-  (`server/race_on_test.go`). Locally: `make test-server-race` (both modules, in the Debian `golang` image, which has gcc).
+  runner; the server's with `-timeout 55m`, its argon2-heavy tests take about 26 to 31 minutes under the detector on
+  the CI runner). Tests that hold the server to a wall-clock budget scale it by `raceSlowdown`
+  (`server/race_on_test.go`). Locally: `make test-server-race` (server and tools, in the Debian `golang` image, which has gcc).
 - **govulncheck** (`govulncheck.yml`, job `govulncheck`) on every pull request, every push to master and every
   Monday: the Go team's checker, at a fixed version (`go run golang.org/x/vuln/cmd/govulncheck@vX.Y.Z`; `pins.yml`
   reports a newer one), over `server` and `tools`. It fails when the code reaches a known

@@ -43,7 +43,7 @@ characters (16 random bytes). `id16(x)` means the 16 raw bytes of such an id.
 | Edits | Only an item's owner edits it. Their device updates the shared copy of the metadata too. |
 | Revocation | Removing a member, a member leaving, or revoking an album link starts a new epoch: the owner's device wraps every item key of the album again under a new key. The server cuts access at once, before that. |
 | Links | Link secret `f` (32 random bytes) only in the fragment. Server stores only hashes. Optional password: Argon2id over the password, mixed with a key from `f`. The server releases the encrypted share key only to someone who proves both. |
-| Export | `cipherfilm export` and `cipherfilm-decrypt` keep exporting only the account's own items (unchanged). Other people's photos in shared albums are an optional later work package (WP8). |
+| Export | `cipherfilm export` and `cipherfilm-decrypt` export the account's own items. `cipherfilm export --shared` also exports other people's photos in the albums shared with the account (docs/TOOLS.md). |
 | Old apps (2.15.0) | See nothing of sharing, can't corrupt it. A 2.15.0 device of the owner can't delete a shared album (409). |
 
 ---
@@ -502,6 +502,9 @@ asserts this. So:
   the GPS tags it read. Anything else (WebP on the web, PNG, a read that failed or had errors, a file with XMP or more
   than one EXIF block, a crafted file the reader isn't given, an image uploaded before 2.17 or by the command-line
   tool) may hold a place nobody read, so it goes without its original unless places are included.
+- A file uploaded **without a file type** counts as a photo or video by its mime type or its name's extension
+  (`placeKind` in `web/src/crypto/share.ts`; one with neither counts as a photo), so the rules above hold for it and its
+  original is not shared when places are off (unless its file was read for a place); a PDF or ZIP stays "other".
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
   may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
@@ -741,7 +744,7 @@ The same web app, route `/s` (served like `/passkey`: the static handler already
 
 That a share has links, how many, which have a password, their expiry, when each was made, opened (count and last
 time) and used, how many photos and how large, which files a holder fetches and when, and source addresses only
-transiently in the rate limiter (no request logs, as today). Never `f`, `K_L`, the password, or anything inside.
+transiently in the rate limiter (no request logs, as today; server errors are logged without e-mail addresses or tokens, docs/THREAT_MODEL.md). Never `f`, `K_L`, the password, or anything inside.
 
 ---
 
@@ -759,7 +762,7 @@ administrator sees who shares with whom; that is new and goes into the threat mo
 
 ### 6.1 Tables and migration
 
-All in one migration function `migrateSharing(db)` in `server/shares.go`, run from `migrate()`; each step checks
+All in one migration function `migrateSharing(db)` in `server/share_schema.go`, run from `migrate()`; each step checks
 `tableCols` first so it can run again.
 
 ```sql
@@ -1011,7 +1014,7 @@ Shares the crypto through `@crypto/*`; native libsodium needs the new functions 
 
 1. Keys at unlock (as web), contacts document, changed-key warning.
 2. Albums tab: shared albums and invitations; accept and decline with the same checks and Verify encryption.
-3. Shared album screen (`mobile/src/app/album/[id].tsx` gets a share mode, or a new `share/[id].tsx`): grid, viewer,
+3. Shared album screen (`mobile/src/app/album/[id].tsx` gets a share mode, or a new `share/[id].tsx`, now `mobile/src/app/shared/[id].tsx`): grid, viewer,
    video, save to phone (original or preview as allowed), "Add photos" from the library and from the phone's gallery
    (upload first, as the Upload button does), the places switch, take out own photos (owner: any), leave.
 4. Owner functions on Android: invite (role per member), role changes, remove, rename, stop sharing, rotation at
@@ -1338,7 +1341,7 @@ worker).
 
 **WP3 — Web: keys, contacts, shared albums (view, invite, accept, leave, remove, rotation)**
 Files: `web/src/kem.ts` (signing key at unlock) or new `web/src/sigkey.ts`, `web/src/shares.ts`, `web/src/contacts.ts`,
-`web/src/albums.ts`, `web/src/screens.tsx`, item-source refactor in `grid.tsx`/`lightbox.tsx`/`player.ts`/
+`web/src/albums.ts`, `web/src/screens.tsx` (now `web/src/screens/`), item-source refactor in `grid.tsx`/`lightbox.tsx`/`player.ts`/
 `downloads.ts`/`sw.ts`, `web/src/live.ts`, `web/src/noticesui.tsx`, i18n.
 Done: e2e flows 1, 4, 5 pass by hand against a local server; unit tests of §13.3 for these parts.
 
@@ -1357,7 +1360,7 @@ the `epoch_changed` retry, the shared metadata rewritten after an edit and at un
 repair), `web/src/source.ts` (item sources for grid, lightbox, player, downloads, Service Worker; `swbase.ts` is the
 worker's allow-list of base paths), `web/src/share/ui.tsx` (invitations, "Shared with you", the shared album page,
 people panel, Verify encryption, the add question), Account › Sharing and the administrator's switches in
-`web/src/screens.tsx`, `web/src/jpegmeta.ts` (thumbnails and previews drawn by the app keep no APPn or comment
+`web/src/screens.tsx` (now `web/src/screens/`), `web/src/jpegmeta.ts` (thumbnails and previews drawn by the app keep no APPn or comment
 segment). Tests: `web/src/share/*.test.ts` against a server held in memory (`share/fakeserver.ts`), `jpegmeta.test.ts`,
 the worker's base path in `sw.test.ts`. E2E flows 1 to 5: `e2e/zzzzzzzzzzzsharing.spec.ts`, run by `make e2e` since the integration.
 Deviations and limits:
@@ -1418,7 +1421,7 @@ Done: docs reviewed against the built behaviour; e2e specs written.
 
 **WP7 — Android**
 Files: `mobile/src/shares.ts`, `mobile/src/sharesStore.ts`, `mobile/src/contacts.ts`, `mobile/src/app/albums.tsx`,
-`mobile/src/app/share/[id].tsx` (or album screen share mode), invitation screen, add flow, rotation at unlock,
+`mobile/src/app/shared/[id].tsx` (or album screen share mode), invitation screen, add flow, rotation at unlock,
 `mobile/src/live.ts`/`liveSync.ts`, notices, i18n.
 Done: tests of §13.4; emulator check (central) of accept, view, add with and without places, leave, owner removing a
 member with rotation.
@@ -1472,8 +1475,9 @@ links need nothing accepted first. Blocking and reporting (§17.2, §17.3) stay 
 - The server no longer answers 403 `sharing_rules`, and `POST /api/me/sharing/rules` is gone (404).
 - `GET /api/me/sharing` → `{rules_ok: true, blocked: [{user_id, email, at}]}`. `rules_ok` is always true: the Android
   app of 2.16.0 showed the rules when it was false, and then could not accept them.
-- The columns `users.sharing_rules` and `users.sharing_rules_at` stay, so older databases migrate and a restore can
-  carry them (`carrySafety`); nothing reads them.
+- The columns `users.sharing_rules` and `users.sharing_rules_at` are no longer created; a database that has them
+  keeps them, unread (`server/safety.go`), and a restore does not carry them (`carrySafety` takes over only blocks and
+  reports).
 
 ### 17.2 Blocking a person
 

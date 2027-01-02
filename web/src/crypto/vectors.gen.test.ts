@@ -1,6 +1,7 @@
 // @ts-nocheck (uses Node APIs; only ever runs under vitest, never in the browser build)
-// Writes known-good ciphertext produced by the app's own code, for the independent Go decrypt tool's tests
-// (tools/decrypt). Skipped unless WRITE_VECTORS names an output file:
+// Writes known-good ciphertext produced by the app's own code, for the independent Go tools' tests
+// (tools/cmd/cipherfilm-decrypt, tools/internal/cfcrypto; the vectors stay in tools/decrypt/testdata). Skipped unless
+// WRITE_VECTORS names an output file:
 //   WRITE_VECTORS=/out/vectors.json npx vitest run src/crypto/vectors.gen.test.ts
 import { writeFileSync } from "node:fs";
 import { beforeAll, expect, test } from "vitest";

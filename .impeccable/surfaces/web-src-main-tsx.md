@@ -5,41 +5,28 @@ primary_target: "web/src/main.tsx"
 related_targets: []
 ---
 
-# Surface brief: signed-out and account flows (Operate)
+# Surface brief: signed-out and account flows
 
-Scope: first-admin setup, invite acceptance with recovery-key screen, login, account recovery, password change, then the signed-in shell (gallery, albums, trash, admin) inheriting the same world. Visitor mode: Operate.
+The design system is DESIGN.md ("Tinte und Papier"); this brief only says what these screens must do. Where the two
+differ, DESIGN.md wins.
+
+Scope: first-admin setup, invite acceptance with the recovery-key screen, sign-in (password, sign-in passkey, single
+sign-on, connecting a phone with a QR code), unlock after a reload, recovery with the recovery key, password change.
 
 ## Job and audience
-Family and friends (mixed tech comfort, phone and desktop equally) doing a one-time or rare task that must not go wrong: create an account, save a recovery key, sign in, recover. The admin does setup and invites. Success: nobody loses data through a misunderstood screen; sign-in and unlock are quick.
+Family and friends (mixed tech comfort, phone and desktop alike) doing a rare task that must not go wrong. Success:
+nobody loses data through a misunderstood screen; signing in and unlocking are quick.
 
-## Outcome and proof
-Primary actions: create account, sign in, save the recovery key, reset the password with it. Truth the UI must carry: the server cannot see photos; lose password plus recovery key and the data is gone. No real data, testimonials or brand assets exist; none are invented.
+## Look
+Calm and trustworthy: the cream paper ground, a centred auth card (8px radius, 1px sand rule, no shadow) with a serif
+title, system sans for everything else, and the one deep teal for the primary action and links. Brick only for errors
+and irreversible steps. No second accent, no lock-on-dark-blue "security" look, no external fonts.
 
-## Direction contract
+## What the UI must carry
+The server cannot see photos; losing both the password and the recovery key loses the data. The recovery-key screen
+shows the words numbered, offers copy, download and print, and gates Continue behind "I've saved it". Waiting while the
+key is derived shows the loading badge and says why. Wrong credentials give one generic message.
 
-THESIS: A sealed-letter system: the airmail envelope's blue and red, chevron-edge band and plain post-office clarity. The one idea: "sealed" is a visible, consistent state. Refuses the generic lock-icon-on-dark-blue "secure app" look and the cream/serif family-album look.
-
-OWN-WORLD: White ground, deep airmail blue (shell header, primary buttons, links), signal red reserved for irreversible or destructive actions and the single active step, ink-dark text, light blue-grey rules. System sans stack only (no web fonts; CSP forbids). The red/blue chevron band is a thin edge motif. Square-ish 6 px corners, 1 px rules, no shadows except focus rings. Recognisable with content removed by the blue header plus chevron edge on sealed objects.
-
-STORY: A visitor understands their library is sealed to them, knows exactly what to save (the recovery key) and why, and gets in with as little friction as the cryptography allows.
-
-FIRST VIEWPORT: Login. Centered 420 px card on white under a blue header bar (wordmark "Cipherfilm" left). Card: e-mail, password, "Sign in" primary blue; below, "Forgot password? Use your recovery key". Chevron band runs along the card's top edge. Phone: card fills the width, header stays, fields 48 px tall. Standard form controls only.
-
-FORM: Standard web forms, tabs and a top-bar nav; world lends palette, type tone, density and the chevron-edge move. Position 4 of the grounded list (airmail); seed: seed:4476a99dcec49c93
-
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
-
-## Flows (intent, not CSS)
-- Setup: token field, e-mail, password (strength hint, min 10 chars), then recovery key screen.
-- Invite: shows the invited e-mail (fixed), sets password, then recovery key screen.
-- Recovery key screen (chevron-banded card): 24 numbered words in a 3x8 / 2x12 grid; Copy, Download .txt, Print; plain warning that losing both password and key means losing everything; "I've saved it" checkbox gates Continue.
-- Login: e-mail, password, "unlocking... (about 1-2 s)" progress while Argon2 runs; wrong credentials give one generic message.
-- Recovery: e-mail + 24 words (paste-friendly, per-word validation), then new password, then a new recovery key screen.
-- After reload with live session: "Unlock" screen asking only for the password.
-- Admin: users table (status, disable/enable, delete with confirm), invite form producing a copyable link with expiry.
-
-## States and ranges
-Loading (Argon2 running), wrong password, rate-limited (429), expired/used invite, checksum/typo in recovery words, network failure, insecure context (not https). Names/emails up to 254 chars; truncate with ellipsis.
-
-## Constraints and open decisions
-No inline scripts or styles, no external fonts or CDNs, system fonts only. WCAG 2.2 AA, keyboard operable, 44 px touch targets. Open: exact blue/red values and the chevron geometry are chosen at build and recorded in DESIGN.md at finish.
+## States
+Deriving the key, wrong password, rate-limited (429), expired or used invite, a typo in the recovery words, network
+failure, insecure context (not HTTPS). WCAG 2.2 AA, keyboard operable, 44px touch targets.

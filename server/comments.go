@@ -136,26 +136,17 @@ func migrateComments(db *sql.DB) error {
 	if _, err := db.Exec(commentsSchema); err != nil {
 		return err
 	}
-	scols, err := tableCols(db, "shares")
-	if err != nil {
+	if err := ensureCols(db, "shares",
+		// the comments' change number
+		colDef{"crev", "INTEGER NOT NULL DEFAULT 0"},
+		// below it the tombstones are pruned (a cursor answers reset)
+		colDef{"ctomb_floor", "INTEGER NOT NULL DEFAULT 0"},
+	); err != nil {
 		return err
 	}
-	// shares.crev: the comments' change number; ctomb_floor: below it the tombstones are pruned (a cursor answers reset)
-	for _, col := range []string{"crev", "ctomb_floor"} {
-		if !scols[col] {
-			if _, err := db.Exec(`ALTER TABLE shares ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
-	}
-	rcols, err := tableCols(db, "reports")
-	if err != nil {
+	// a report about one comment (safety.go)
+	if err := ensureCols(db, "reports", colDef{"comment_id", "TEXT NOT NULL DEFAULT ''"}); err != nil {
 		return err
-	}
-	if !rcols["comment_id"] { // a report about one comment (safety.go)
-		if _, err := db.Exec(`ALTER TABLE reports ADD COLUMN comment_id TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
 	}
 	tx, err := db.Begin()
 	if err != nil {

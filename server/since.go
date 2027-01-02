@@ -69,25 +69,14 @@ END`,
 // migrateSync adds the change numbers (items.rev, users.items_rev, users.tomb_floor), the tombstones and the triggers.
 // Items from before keep rev 0: a client gets them with its first whole list, as before.
 func migrateSync(db *sql.DB) error {
-	icols, err := tableCols(db, "items")
-	if err != nil {
+	if err := ensureCols(db, "items", colDef{"rev", "INTEGER NOT NULL DEFAULT 0"}); err != nil {
 		return err
 	}
-	if !icols["rev"] {
-		if _, err := db.Exec(`ALTER TABLE items ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	ucols, err := tableCols(db, "users")
-	if err != nil {
+	if err := ensureCols(db, "users",
+		colDef{"items_rev", "INTEGER NOT NULL DEFAULT 0"},
+		colDef{"tomb_floor", "INTEGER NOT NULL DEFAULT 0"},
+	); err != nil {
 		return err
-	}
-	for _, col := range []string{"items_rev", "tomb_floor"} {
-		if !ucols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
 	}
 	if _, err := db.Exec(syncSchema); err != nil {
 		return err

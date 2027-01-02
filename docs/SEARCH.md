@@ -297,8 +297,11 @@ Search may be misled by such an entry; what is shared may not. A partner share l
 - A device never tags what it only received: faces taken over from a MobileCLIP entry, or an entry it re-seals or whose
   text it reads, keep whatever tag they had (an entry with a good tag keeps it when its text is added). The phone that
   indexes, while unlocked, computes again from the photo the image vector and faces of every entry with faces that
-  isn't vouched (after everything else, like the text of older photos), keeps the old faces' places where the same face
-  is found again (the people document names faces by their place), keeps the text as it was, and stores the entry tagged.
+  isn't vouched (after everything else, like the text of older photos), keeps the text as it was, and stores the entry
+  tagged, with every old face's place kept (the people document names faces by their place; new faces go after). When
+  an old face isn't found again, or the picture can't be used, nothing is written: renumbered faces would give the
+  people document's names and "not this person" to other faces, so the entry stays unvouched and is tried again at the
+  next unlock (that photo holds the partner share's people-based changes until then).
 - For the partner share the faces are grouped again with only the vouched items (`SearchIndex.cluster` / `FaceIndex.cluster`
   with `only`), and while any photo of the library has faces only in an entry that isn't vouched, the device can't tell
   who is in the library: the catch-up then adds nothing and takes nothing out for the people (as when the faces aren't

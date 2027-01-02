@@ -137,7 +137,8 @@ const lookup = await import("./lookup");
 const { conceptData, halfs } = await import("@websearch/explicit");
 const lib = (ids: string[]) => ids.map((id) => ({ id, kind: "image", size: 1, segment_count: 1, created_at: 0, has_thumb: true, has_preview: true, itemKey: new Uint8Array(32) })) as never[];
 const A = "a".repeat(32), B = "b".repeat(32), C = "c".repeat(32);
-const FACE = { box: [0.2, 0.2, 0.3, 0.3], score: 0.97, emb: "AAAA" };
+// where the stand-in's face detector finds its one face, so a face found again keeps its place (engine.ts sameOrder)
+const FACE = { box: [0.05, 0.05, 0.9, 0.9], score: 0.97, emb: "AAAA" };
 const L = "laionb32+yunet23+sface21/1", M = "mcs2+yunet23+sface21/2";
 /** a concept's text vector as the native text model hands it over: little-endian float32 */
 const textOf = (k: number) => new Uint8Array(halfs(conceptData().vecs.slice(k * 1024, (k + 1) * 1024)).buffer);
@@ -210,6 +211,17 @@ describe("moving to one model", () => {
     await engine.startSearch(lib([A, B, C]));
     expect(st.analyzed).toEqual([]);
     expect(st.puts).toEqual([]);
+  });
+
+  it("an entry whose faces aren't all found again (or whose picture is unusable) stays as it is, not vouched", async () => {
+    st.server.laionb32 = [
+      { item_id: A, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [FACE, { box: [0.6, 0.6, 0.2, 0.2], score: 0.9, emb: "AAAA" }] }), updated_at: 1 },
+    ];
+    st.clock = 5;
+    await engine.startSearch(lib([A]));
+    expect(st.analyzed).toEqual([{ faces: true, clips: ["clip-b32"] }]);
+    expect(st.puts).toEqual([]); // renumbered faces would give the people document's names to other faces
+    expect(engine.vouchedFaced([A])).toBeNull();
   });
 
   it("MobileCLIP's entries left for photos it can't index stay until everything is done", async () => {

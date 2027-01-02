@@ -722,10 +722,11 @@ export function needsVouching(items: Item[], faces: boolean, entries: Record<str
 /** Photos whose faces couldn't be computed again in this unlock: tried again next time. */
 const vouchFailed = new Set<string>();
 
-/** The faces found now, in the order of the entry's faces where they are the same ones (the people document names
- *  faces by their place in an entry): each old face takes the new one whose box overlaps it most (at least half);
- *  new faces left over go after them. When not every old face is found again, the new faces as they came. */
-export function sameOrder(old: NonNullable<IndexEntry["faces"]>, fresh: NonNullable<IndexEntry["faces"]>): NonNullable<IndexEntry["faces"]> {
+/** The faces found now, in the order of the entry's faces (the people document names faces by their place in an
+ *  entry): each old face takes the new one whose box overlaps it most (at least half); new faces left over go after
+ *  them. Null when not every old face is found again (or the picture gave none): the places can't be kept then, and
+ *  renumbered faces would give the people document's names and "not this person" to other faces. */
+export function sameOrder(old: NonNullable<IndexEntry["faces"]>, fresh: NonNullable<IndexEntry["faces"]>): NonNullable<IndexEntry["faces"]> | null {
   const iou = (a: number[], b: number[]) => {
     const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]), h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
     const i = w > 0 && h > 0 ? w * h : 0;
@@ -741,7 +742,7 @@ export function sameOrder(old: NonNullable<IndexEntry["faces"]>, fresh: NonNulla
       const v = iou(f.box, g.box);
       if (v >= bestV) { bestV = v; best = k; }
     });
-    if (best < 0) return fresh;
+    if (best < 0) return null;
     used.add(best);
     out.push(fresh[best]);
   }
@@ -752,7 +753,8 @@ export function sameOrder(old: NonNullable<IndexEntry["faces"]>, fresh: NonNulla
 /**
  * Computes again, from the photo, the image vector and faces of entries that aren't vouched, and stores them vouched
  * (the text read in the photo stays as it was: it isn't covered, and only search uses it). Never vouches for what it
- * didn't compute: the entry's old faces only give their order. On the phone that indexes, well behind everything else;
+ * didn't compute: the entry's old faces only give their order, and where that order can't be kept (sameOrder) the
+ * entry stays unvouched. On the phone that indexes, well behind everything else;
  * stops at once when the library changed, on a lock, offline, or when another device became the indexer.
  */
 async function vouchFaces(s: Sodium, list: Item[], cache: Cache, sealTo: SealTo, live: () => boolean, master: Uint8Array): Promise<"done" | "stopped" | "notIndexer"> {
@@ -766,7 +768,11 @@ async function vouchFaces(s: Sodium, list: Item[], cache: Cache, sealTo: SealTo,
       const old = openIndexEntry(s, unb64(s, enc), pairNow, it.id, kemNow);
       const [fresh] = await analyzeBytes(await imageBytes(it), true, [clip]);
       if (!live() || !authKey) { result = "stopped"; break; }
-      const entry = vouchIndexEntry(s, { ...fresh, faces: sameOrder(old.faces ?? [], fresh.faces ?? []), ...(old.o !== undefined ? { o: old.o, t: old.t } : {}) }, authKey, it.id);
+      // the old faces' places can't be kept (one not found again, or an unusable picture that gave none): the entry
+      // stays as it is, not vouched, and is tried again at the next unlock
+      const faces = sameOrder(old.faces ?? [], fresh.faces ?? []);
+      if (!faces) { vouchFailed.add(it.id); continue; }
+      const entry = vouchIndexEntry(s, { ...fresh, faces, ...(old.o !== undefined ? { o: old.o, t: old.t } : {}) }, authKey, it.id);
       const sealed = b64(s, sealIndexEntryTo(s, entry, sealTo, it.id));
       await api("PUT", `/api/items/${it.id}/index`, { data_enc: sealed, model: entry.m }); // the same tag
       if (!live()) { result = "stopped"; break; }
@@ -873,7 +879,7 @@ export async function rememberForBackground(library: Item[], st: SearchSettings,
 export async function forgetSearch(clear: boolean) {
   stopSearch();
   try { await api("DELETE", "/api/me/indexer"); } catch { /* the next device that indexes takes over anyway once this one signs out */ }
-  N.indexClear(); forgetTags(); ready = false; changed++;
+  N.indexClear(); forgetTags(); vouchFailed.clear(); ready = false; changed++;
   setText({ phase: "off", done: 0, total: 0, message: undefined });
   try { const d = new Directory(Paths.cache, "cf-ct"); if (d.exists) d.delete(); } catch { /* best effort */ }
   try { if (localFile().exists) localFile().delete(); } catch { /* best effort */ }

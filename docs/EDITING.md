@@ -18,7 +18,7 @@ metadata (`meta_enc`), which only the person's devices can read, and goes up thr
 
 "Revert to original" puts `capture_ts` and `gps` back from `orig`, drops `edit` and `orig`, and makes the thumbnail
 and preview from the original again. Every field is optional; older apps ignore what they don't know (checked for the
-web and Android decoders and `tools/decrypt`). Whatever a device reads is checked again (`normEdit`, `normOrig`):
+web and Android decoders and `cipherfilm-decrypt`). Whatever a device reads is checked again (`normEdit`, `normOrig`):
 a nonsense edit becomes "no edit", never an unreadable item.
 
 The rules (turning a crop with the picture, the crop in the original's pixels, the crop shapes, dragging the crop

@@ -25,7 +25,7 @@ and opens an issue when something breaks ([docs/RELEASING.md](docs/RELEASING.md#
 ## Ground rules
 
 - **No custom cryptography.** Only libsodium primitives, composed as described in [docs/CRYPTO.md](docs/CRYPTO.md). Changes to the
-  format need a version byte and a migration story, and the offline tool in `tools/decrypt` must keep reading the format.
+  format need a version byte and a migration story, and the offline tool `cipherfilm-decrypt` (`tools/cmd/cipherfilm-decrypt`) must keep reading the format.
 - **Plaintext never leaves the browser.** Do not log names, keys or metadata on the server.
 - **Security-relevant changes come with a regression test** and an update to [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) if a claim changes.
 - Keep the strict Content-Security-Policy: no inline scripts, no third-party origins.

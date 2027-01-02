@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { EXIF_OPTIONS, readMeta } from "./media";
 import { appSegment, exifSegment, jpeg } from "./places/testFiles";
-import { exifMayPointElsewhere, gpsFromTags, heifExifTiff, heifMetaReachable, imageFormat, laterIfdGps, mayHoldXmp, onlyImageAnd, scanFile, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
+import { exifMayPointElsewhere, gpsFromTags, heifExifTiff, heifMetaReachable, imageFormat, laterIfdGps, mayHoldXmp, onlyImageAnd, scanFile, within, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
 import { origFor } from "./crypto/share";
 
 // Whether a web upload's file was read for a place (`gps_read`), which decides whether a share without places may give
@@ -266,6 +266,25 @@ describe("a web upload's place", () => {
     expect(await laterIfdGps(0, loop.length, r(loop))).toBe(true);
     expect(await laterIfdGps(0, 20, r(one))).toBe(true); // past the end
     expect(await laterIfdGps(0, 8, r(cat(enc("XX"), new Uint8Array(6))))).toBe(true);
+    // IFD0's own GPS pointer: read by exifr; counted only when asked (the reader found no place behind it)
+    const own = tiffOf(1, 0);
+    expect(await laterIfdGps(0, own.length, r(own))).toBe(false);
+    expect(await laterIfdGps(0, own.length, r(own), true)).toBe(true);
+  });
+
+  it("a GPS pointer inside the Exif IFD (exifr doesn't follow it) counts as not read; an Exif IFD without one doesn't", async () => {
+    const r = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+    // IFD0 at 8 (Orientation, ExifIFD -> 38), no next; the Exif IFD at 38 with one entry
+    const exifIfd = (tag: number) => cat(enc("II"), le16(42), le32(8), le16(2), le16(0x0112), le16(3), le32(1), le32(1), le16(0x8769), le16(4), le32(1), le32(38), le32(0),
+      le16(1), le16(tag), le16(4), le32(1), le32(0), le32(0));
+    const plain = exifIfd(0x9208), gps = exifIfd(0x8825);
+    expect(await laterIfdGps(0, plain.length, r(plain))).toBe(false);
+    expect(await laterIfdGps(0, gps.length, r(gps))).toBe(true);
+    const m = await readMeta(file(inJpeg(gps), "a.jpg", "image/jpeg"));
+    expect(m.gps_read).toBeUndefined();
+    // an Exif IFD pointer out of bounds: not known
+    const out = exifIfd(0x9208); out.set(le32(5000), 8 + 2 + 12 + 8);
+    expect(await laterIfdGps(0, out.length, r(out))).toBe(true);
   });
 
   it("exifr, as the upload asks it, keeps IFD0's pointer to the GPS block, so a GPS block without a place is seen", async () => {
@@ -340,6 +359,20 @@ describe("a web upload's place", () => {
     expect(await clean(cat(h, box("uuid", new Uint8Array(20))), null)).toBe(false);
     // formats it can't tell: not clean
     expect(await clean(png(), null)).toBe(false);
+  });
+
+  it("walks long scan data full of stuffed FF bytes quickly, across its read windows, and gives up at a deadline", async () => {
+    const r = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+    const j = jpeg();
+    const data = new Uint8Array(3 * 1024 * 1024 + 1); // odd: pairs fall across the 1 MiB windows
+    for (let i = 1; i + 1 < data.length; i += 2) { data[i] = 0xff; data[i + 1] = i % 6 === 1 ? 0xd3 : 0; }
+    const big = cat(j.subarray(0, j.length - 2), data.subarray(0, data.length - 1), new Uint8Array([0xff, 0xd9]));
+    const t0 = Date.now();
+    expect(await onlyImageAnd(big.length, r(big), null)).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(3000);
+    // a look that doesn't answer in time counts as not clean
+    expect(await within(new Promise<boolean>(() => {}), 20, false)).toBe(false);
+    expect(await within(Promise.resolve(true), 1000, false)).toBe(true);
   });
 
   it("a HEIC whose box walk would never end is not given to exifr: the upload goes on, without EXIF and not noted as read", async () => {

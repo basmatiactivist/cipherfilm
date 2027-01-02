@@ -148,32 +148,43 @@ export async function mayHoldXmp(size: number, read: (offset: number, length: nu
 /**
  * Whether a TIFF structure (a TIFF file from `base` 0, or the one in a JPEG's EXIF segment) may point to a GPS block
  * that exifr doesn't read: exifr (7.1.3, TiffExif.parseIfd0Block) follows only IFD0's GPS pointer, never one in IFD1
- * or a later IFD of the chain (a multi-page TIFF's further pages, a JPEG's thumbnail IFD), nor the sub-IFDs (tag
- * 0x014A) an IFD may list. True for such a pointer, for sub-IFDs, and for a chain it can't walk to its end within
- * `limit` bytes from `base` (broken, a loop, more than 64 IFDs): then the file isn't noted as read.
+ * or a later IFD of the chain (a multi-page TIFF's further pages, a JPEG's thumbnail IFD), nor one inside the Exif
+ * sub-IFD (tag 0x8769), nor the sub-IFDs (tag 0x014A) an IFD may list. True for such a pointer, for sub-IFDs, and for
+ * a chain or Exif IFD it can't walk within `limit` bytes from `base` (broken, a loop, more than 64 IFDs): then the file
+ * isn't noted as read. With `ifd0Gps`, IFD0's own GPS pointer counts too (the reader found no place behind it, so the
+ * GPS block there wasn't read: Android, where only the reader's result is known).
  */
-export async function laterIfdGps(base: number, limit: number, read: (offset: number, length: number) => Promise<Uint8Array>): Promise<boolean> {
+export async function laterIfdGps(base: number, limit: number, read: (offset: number, length: number) => Promise<Uint8Array>, ifd0Gps = false): Promise<boolean> {
   const h = await read(base, 8);
   if (h.length < 8) return true;
   const le = h[0] === 0x49 && h[1] === 0x49;
   if (!le && !(h[0] === 0x4d && h[1] === 0x4d)) return true;
   const u16 = (b: Uint8Array, o: number) => (le ? b[o] | (b[o + 1] << 8) : (b[o] << 8) | b[o + 1]);
   const u32 = (b: Uint8Array, o: number) => (le ? (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) + b[o + 3] * 2 ** 24 : ((b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) + b[o] * 2 ** 24);
+  /** The entries of the IFD at off (and its next IFD's offset), or undefined when it isn't within the structure. */
+  const ifd = async (off: number): Promise<{ tags: number[]; value: (i: number) => number; next: number } | undefined> => {
+    if (off < 8 || off + 2 > limit) return undefined;
+    const c = await read(base + off, 2);
+    if (c.length < 2) return undefined;
+    const count = u16(c, 0), len = count * 12 + 4;
+    if (off + 2 + len > limit) return undefined;
+    const e = await read(base + off + 2, len);
+    if (e.length < len) return undefined;
+    return { tags: Array.from({ length: count }, (_, i) => u16(e, i * 12)), value: (i) => u32(e, i * 12 + 8), next: u32(e, count * 12) };
+  };
   const seen = new Set<number>();
   for (let n = 0, off = u32(h, 4); off !== 0; n++) {
-    if (n >= 64 || seen.has(off) || off < 8 || off + 2 > limit) return true;
+    if (n >= 64 || seen.has(off)) return true;
     seen.add(off);
-    const c = await read(base + off, 2);
-    if (c.length < 2) return true;
-    const count = u16(c, 0), len = count * 12 + 4;
-    if (off + 2 + len > limit) return true;
-    const e = await read(base + off + 2, len);
-    if (e.length < len) return true;
-    for (let i = 0; i < count; i++) {
-      const tag = u16(e, i * 12);
-      if (tag === 0x014a || (n > 0 && tag === 0x8825)) return true;
+    const d = await ifd(off);
+    if (!d) return true;
+    if (d.tags.includes(0x014a) || (d.tags.includes(0x8825) && (n > 0 || ifd0Gps))) return true;
+    const exifAt = d.tags.indexOf(0x8769);
+    if (exifAt >= 0) {
+      const x = await ifd(d.value(exifAt));
+      if (!x || x.tags.includes(0x8825) || x.tags.includes(0x014a)) return true;
     }
-    off = u32(e, count * 12);
+    off = d.next;
   }
   return false;
 }
@@ -319,7 +330,7 @@ export async function heifExifTiff(size: number, read: Read): Promise<{ base: nu
  * scanFile, XmpScan), a HEIF's Exif item (heifExifTiff). False for a file without EXIF; true whenever the EXIF can't
  * be found or walked, and for any other format.
  */
-export async function exifMayPointElsewhere(format: ImageFormat, size: number, read: Read, found: { jpegExifAt?: number; webpExifAt?: number }): Promise<boolean> {
+export async function exifMayPointElsewhere(format: ImageFormat, size: number, read: Read, found: { jpegExifAt?: number; webpExifAt?: number }, ifd0Gps = false): Promise<boolean> {
   let t: { base: number; limit: number } | null | undefined;
   if (format === "tiff") t = { base: 0, limit: size };
   else if (format === "jpeg") t = found.jpegExifAt === undefined ? null : await jpegTiff(found.jpegExifAt, read);
@@ -328,7 +339,13 @@ export async function exifMayPointElsewhere(format: ImageFormat, size: number, r
   else return true;
   if (t === null) return false;
   if (t === undefined) return true;
-  return laterIfdGps(t.base, t.limit, read);
+  return laterIfdGps(t.base, t.limit, read, ifd0Gps);
+}
+
+/** p, or `late` once ms have passed (the work itself goes on, its answer unused). */
+export function within<T>(p: Promise<T>, ms: number, late: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<T>((res) => { timer = setTimeout(() => res(late), ms); })]).finally(() => clearTimeout(timer));
 }
 
 // ---- what else a photo's file holds (a motion photo's video, anything appended) ----
@@ -352,12 +369,22 @@ class Windowed {
    *  nor a restart marker. */
   async nextMarker(p: number): Promise<number | undefined> {
     while (await this.load(p)) {
-      const i = this.buf.indexOf(0xff, p - this.start);
-      if (i < 0) { p = this.start + this.buf.length; continue; }
+      // the whole window at once; only an FF on its last byte needs the next one
+      const b = this.buf, end = b.length;
+      let i = p - this.start;
+      for (;;) {
+        i = b.indexOf(0xff, i);
+        if (i < 0 || i + 1 >= end) break;
+        const m = b[i + 1];
+        if (m !== 0 && !(m >= 0xd0 && m <= 0xd7)) return this.start + i;
+        i += 2;
+      }
+      if (i < 0) { p = this.start + end; continue; }
+      if (i >= end) { p = this.start + i; continue; } // a stuffed pair ended the window
       const q = this.start + i, m = await this.at(q + 1);
       if (m === undefined) return undefined;
-      if (m === 0 || (m >= 0xd0 && m <= 0xd7)) { p = q + 2; continue; }
-      return q;
+      if (m !== 0 && !(m >= 0xd0 && m <= 0xd7)) return q;
+      p = q + 2;
     }
     return undefined;
   }

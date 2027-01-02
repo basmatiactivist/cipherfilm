@@ -160,11 +160,11 @@ async function uploadMotion(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id
     const vid = await uploadFile(link.pair, s, wrap, mine, () => {}, to, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
     link.pairDone = true;
     link.motionId = vid;
-    return { motion: { id: vid, from: link.pairFrom ?? "pair" }, placeInFile: !(await onlyImageAnd(f.size, read, null).catch(() => false)) };
+    return { motion: { id: vid, from: link.pairFrom ?? "pair" }, placeInFile: !(await bounded(onlyImageAnd(f.size, read, null), 30_000).catch(() => false)) };
   }
   if (f.range) return { placeInFile: true };
   const found = await findMotion(f.size, read);
-  const clean = await onlyImageAnd(f.size, read, found).catch(() => false);
+  const clean = await bounded(onlyImageAnd(f.size, read, found), 30_000).catch(() => false); // too slow: not clean
   if (!found) return { placeInFile: !clean };
   if (link.noMotion || !mayMove(f)) return { placeInFile: true };
   mine();
@@ -273,9 +273,10 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     if (kind === "image" && info.exif && !xmp.found && xmp.exifBlocks <= 1) {
       const head = await bounded(N.readRange(f.uri, 0, Math.min(HEAD_BYTES, f.size)), READ_MS).catch(() => null);
       const format = head ? imageFormat(head) : "other";
-      // and no GPS block pointed to from where the reader doesn't look (a later IFD, sub-IFDs), as far as the bytes
-      // tell (@places/fileLocation exifMayPointElsewhere; a look that fails counts as such a pointer)
-      gpsRead = ANDROID_READS.has(format) && !(await bounded(exifMayPointElsewhere(format, f.size, readAt, xmp), 30_000).catch(() => true));
+      // and no GPS block pointed to from where the reader doesn't look (a later IFD, the Exif IFD, sub-IFDs), nor,
+      // when the reader found no place, one IFD0 points to (it then couldn't read it), as far as the bytes tell
+      // (@places/fileLocation exifMayPointElsewhere; a look that fails counts as such a pointer)
+      gpsRead = ANDROID_READS.has(format) && !(await bounded(exifMayPointElsewhere(format, f.size, readAt, xmp, info.lat == null), 30_000).catch(() => true));
     }
     const now = Date.now();
     // the file's own date, else what the phone's media library knows, else now (captureDate.ts); lastModified stays

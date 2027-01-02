@@ -92,7 +92,7 @@ export async function readMeta(f: File, dims?: { width: number; height: number; 
       const format = imageFormat(head);
       if (clean && !unreadGps && WEB_READS.has(format)) {
         const scan = await scanFile(f.size, read);
-        if (!scan.xmp && (scan.exifBlocks === 0 || (scan.exifBlocks === 1 && x != null)) && !(await exifMayPointElsewhere(format, f.size, read, scan))) meta.gps_read = true;
+        if (!scan.xmp && (scan.exifBlocks === 0 || (scan.exifBlocks === 1 && x != null)) && !(await exifMayPointElsewhere(format, f.size, read, scan, !g))) meta.gps_read = true;
       }
     } catch {
       /* no readable EXIF: the file's date stays */

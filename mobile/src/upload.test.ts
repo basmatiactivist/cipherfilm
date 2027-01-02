@@ -142,6 +142,10 @@ describe("whether a photo's file was read for a place (gps_read)", () => {
     const jpegOf = (t: number[]) => new Uint8Array([0xff, 0xd8, 0xff, 0xe1, (t.length + 8) >> 8, (t.length + 8) & 255, ...new TextEncoder().encode("Exif\0\0"), ...t, 0xff, 0xd9]);
     expect((await read(jpegOf(tiff(false)), { exif: {} })).gps_read).toBe(true);
     expect((await read(jpegOf(tiff(true)), { exif: {} })).gps_read).toBeUndefined();
+    // IFD0's own GPS pointer: read when the reader found the place behind it; when it found none, it couldn't read it
+    const ifd0Gps = [0x49, 0x49, 42, 0, ...le32(8), ...le16(1), ...le16(0x8825), ...le16(4), ...le32(1), ...le32(26), ...le32(0), ...le16(0), ...le32(0)];
+    expect(await read(jpegOf(ifd0Gps), { exif: {}, lat: 47.3, lon: 8.5 })).toMatchObject({ gps_read: true, gps: { lat: 47.3, lon: 8.5 } });
+    expect((await read(jpegOf(ifd0Gps), { exif: {} })).gps_read).toBeUndefined();
   });
 
   it("not when the reader didn't open it, nor for a format whose place it may miss (PNG): shared without places, no original", async () => {

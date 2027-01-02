@@ -14,7 +14,9 @@ import { forgetReseal, kickReseal, noteSealedV2 } from "./rewrap";
 import { fetchFile, srcOf, type ItemSource } from "./source";
 import { linkMotion, withParts } from "./motion/link";
 import { findMotion, motionName } from "./motion/motion";
-import { onlyImageAnd } from "./places/fileLocation";
+import { onlyImageAnd, within } from "./places/fileLocation";
+
+const CLEAN_MS = 30_000; // the look through a photo's file for anything besides the image
 
 /** The first byte of an item key sealed to the X25519 key alone (crypto/item.ts). */
 const SEALED_V2 = 2;
@@ -411,10 +413,10 @@ async function uploadMotion(f: File, id: string, link: UploadLink | undefined, s
   if (link?.pair) {
     const vid = await uploadFile(link.pair, () => {}, stop, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
     link.pairDone = true;
-    return { motion: { id: vid, from: link.pairFrom ?? "pair" }, placeInFile: !(await onlyImageAnd(f.size, read, null).catch(() => false)) };
+    return { motion: { id: vid, from: link.pairFrom ?? "pair" }, placeInFile: !(await within(onlyImageAnd(f.size, read, null), CLEAN_MS, false).catch(() => false)) };
   }
   const found = await findMotion(f.size, read);
-  const clean = await onlyImageAnd(f.size, read, found).catch(() => false);
+  const clean = await within(onlyImageAnd(f.size, read, found), CLEAN_MS, false).catch(() => false); // too slow: not clean
   if (!found) return { placeInFile: !clean };
   if (link?.noMotion) return { placeInFile: true };
   const video = new File([f.slice(found.offset, found.offset + found.length)], motionName(f.name), { type: "video/mp4", lastModified: f.lastModified });

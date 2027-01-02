@@ -1,6 +1,7 @@
 // Combined search on the web (docs/SEARCH.md "Combined search"): the parsed query (parse.ts) narrows the library by
 // people, dates, places, favorites, videos and screenshots; the words left are looked for in names, cameras and
 // albums, in the text read in the photos, and by what the photos show (ranked by the image model, content.ts).
+import { monthName, shortDate } from "../shared/format";
 import type { Item } from "../items";
 import { fold, inWhen, localDay, textMatch, type Chip, type Parsed, type When } from "./parse";
 
@@ -44,8 +45,8 @@ export function textHits(list: Item[], words: string, textOf: (id: string) => st
   return out;
 }
 
-const MONTH = (m: number) => new Intl.DateTimeFormat("en", { month: "long" }).format(new Date(2000, m, 1));
-const day = (s: string) => new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric" }).format(new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)));
+const MONTH = (m: number) => monthName.format(new Date(2000, m, 1));
+const day = (s: string) => shortDate.format(new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)));
 
 /** A date filter in words: "2025", "May 2025", "2019–2021", "May–July", "Since 2020", "Christmas 2023". */
 export function whenLabel(w: When): string {

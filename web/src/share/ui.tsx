@@ -3,6 +3,7 @@
 // photos go in (places off by default, §3.6). The store is shares.ts; the people's keys are pinned in contacts.ts.
 // Links (WP5): the owner's Share dialog (PeoplePanel) shows them in their own section (links.tsx, loaded lazily), so
 // a shared album has one Share dialog for its people and its links.
+import { errMsg as msg, plural } from "../shared/format";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
@@ -36,9 +37,7 @@ import { restoreFocus } from "../focus";
 
 const Lightbox = lazy(() => import("../lightbox").then((m) => m.Lightbox), () => <div class="lightbox lbwait"><Loading stage label="Opening the viewer…" /></div>);
 const Slideshow = lazy(() => import("../slideshow").then((m) => m.Slideshow), () => <div class="lightbox lbwait"><Loading stage label="Opening the slideshow…" /></div>);
-const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 const roleText = (r: Role | "owner" | "view" | "add") => (r === "owner" ? "Owner" : r === ROLE.add || r === "add" ? "Can view and add" : "Can view");
-const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** The album's links in the owner's people panel (links.tsx, loaded when the panel opens). */
 const AlbumLinksPanel = lazy(() => import("./links").then((m) => m.AlbumLinksPanel), () => <Loading inline label="Loading links…" />);

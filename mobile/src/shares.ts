@@ -31,16 +31,11 @@ import { ensureContacts, loadContacts, notedRosterSeq, noteRosterSeqsInContacts,
 import type { ContactsDoc } from "@crypto/contacts";
 import { t } from "./i18n";
 import { sharePart } from "./motionParts";
+import type { RawLink, RawMember, RawShare } from "@shared/shareTypes";
 
-// ---- what the server lists ----
+// ---- what the server lists (@shared/shareTypes) ----
 
-export interface RawMember extends PublicKeys { state: "invited" | "joined"; role: "view" | "add" }
-export interface RawLink { id: string; expires_at: number; has_password: boolean; created_at: number; last_used_at: number; opens: number; wrong_recent: number; owner_copy: string }
-export interface RawShare {
-  id: string; kind: ShareKind; owner: PublicKeys; state: "owner" | "invited" | "joined"; role: "view" | "add"; can_add: boolean; frozen?: boolean;
-  epoch: number; next_epoch: number | null; needs_rotation?: boolean; seq: number; rev: number; name_enc: string; key: string;
-  roster: string; roster_sig: string; members: RawMember[]; links?: RawLink[]; item_count: number; created_at: number;
-}
+export type { RawLink, RawMember, RawShare };
 
 // ---- what the phone shows ----
 

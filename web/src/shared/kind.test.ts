@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { kindOf } from "./kind";
 
-// The web app's rule (web/src/media.ts kindOf, the same table in web/src/kind.test.ts): an item gets one kind on both
+// One rule on both apps (web/src/media.ts kindOf for a File, kindOfMeta; the phone directly): an item gets one kind
 describe("the kind of a file", () => {
   it("follows the mime type; the name only for the videos and HEIC photos that often come without one", () => {
     const table: [string, string, string][] = [

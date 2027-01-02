@@ -7,7 +7,7 @@ import { MoreActions } from "../ctxmenu";
 import { Field, KeepButton, Submit, useAction } from "../components";
 import { Icon } from "../icons";
 import { type Share } from "../shares";
-import { msg } from "./uploads";
+import { errMsg as msg } from "../shared/format";
 
 function NewAlbumForm(p: { onCreated: (a: Album) => void; setError: (m: string) => void; label?: string }) {
   const [name, setName] = useState("");

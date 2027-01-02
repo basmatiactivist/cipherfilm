@@ -2,7 +2,8 @@
 // map's (map/ui.tsx MapConsent): what, from whom, what they learn, and the two buttons.
 import { Icon } from "../icons";
 import type { Family } from "./rank";
-import { bytesOf, filesFor, mb, MODELS_PRIVACY_URL } from "./consent";
+import { bytesOf, filesFor, MODELS_PRIVACY_URL } from "./consent";
+import { fmtMB as mb } from "../shared/format";
 import { useModelDownload } from "./content";
 
 export function ModelConsent(p: { family: Family; onYes: () => void; onLater: () => void; busy?: boolean }) {

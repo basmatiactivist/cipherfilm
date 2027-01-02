@@ -30,6 +30,7 @@ import { loadSettings, saveSettings, settingsDir, type SearchSettings } from "./
 import { keepRunning, letGo, onlyHolder } from "../keepAlive";
 import { explicitSearchOffered } from "../store";
 import { t } from "../i18n";
+import { fmtMB } from "@shared/format";
 
 /** consent: the models (or some of them) aren't here and the person hasn't agreed to download them yet (models.ts);
  *  total is the download's size. Nothing is fetched until they do. */
@@ -296,7 +297,6 @@ function release() {
   held = false;
   letGo("search");
 }
-const mbs = (n: number) => `${Math.round(n / 1e6)} MB`;
 
 /** Starts (or restarts) search for the unlocked library: models, the server's entries, then what is missing. */
 export async function startSearch(library: Item[]) {
@@ -336,7 +336,7 @@ export async function startSearch(library: Item[]) {
       downloading = true;
       try {
         await downloadModels(st.faces, clip, (done, total) => {
-          show(t("Downloading the search model"), t("{done} of {total}", { done: mbs(done), total: mbs(total) }), done, total);
+          show(t("Downloading the search model"), t("{done} of {total}", { done: fmtMB(done), total: fmtMB(total) }), done, total);
           if (live()) set({ phase: "download", done, total });
         }, indexes);
       } finally {

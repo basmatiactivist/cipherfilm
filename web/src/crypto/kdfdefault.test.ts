@@ -1,11 +1,11 @@
 // @ts-nocheck (reads a Go file with Node APIs; only ever runs under vitest)
 // The password hash's default (docs/CRYPTO.md section 2): every new password gets it, the raise at sign-in goes to
 // it, the server's copy of it (server/kdfupgrade.go) is the same, and an Argon2 that can't get its memory says so.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, test } from "vitest";
 import { getSumo } from "./sodium-sumo";
 import type { Sodium } from "./sodium";
-import { DEFAULT_KDF, deriveFromPassword, isKdfMemoryError, KDF_MEMORY_TEXT, KdfMemoryError, kdfInRange, newKdfParams, pwhash32 } from "./kdf";
+import { DEFAULT_KDF, deriveFromPassword, isKdfMemoryError, KDF_MEMORY_TEXT, KdfMemoryError, KDF_RANGE, kdfInRange, newKdfParams, pwhash32 } from "./kdf";
 import { createAccount, finishRecovery, raisedKdf, recoveryProof, rewrapForPassword, unlockWithRecovery } from "./account";
 import { LINK_KDF, newLinkKdf } from "./link";
 import { workerFailure } from "./kdf-async";
@@ -20,6 +20,13 @@ describe("the default", () => {
     expect(kdfInRange(DEFAULT_KDF.ops, DEFAULT_KDF.mem)).toBe(true);
     expect(kdfInRange(2, 32 * MiB) && kdfInRange(10, 1024 * MiB)).toBe(true);
     expect(kdfInRange(1, 128 * MiB) || kdfInRange(3, 2048 * MiB)).toBe(false);
+  });
+
+  test("the range is the server's", () => {
+    const dir = new URL("../../../server/", import.meta.url);
+    const go = readdirSync(dir).filter((f: string) => f.endsWith(".go") && !f.endsWith("_test.go")).map((f: string) => readFileSync(new URL(f, dir), "utf8")).join("\n");
+    const m = go.match(/minOps, maxOps = (\d+), (\d+)\s+minMem, maxMem = (\d+) << 20, 1 << (\d+)/);
+    expect(m && { minOps: +m[1], maxOps: +m[2], minMem: +m[3] * MiB, maxMem: 2 ** +m[4] }).toEqual(KDF_RANGE);
   });
 
   test("the server raises to the same settings and answers unknown addresses with them", () => {

@@ -57,6 +57,8 @@ function nativeLocale(): string | null | undefined {
 }
 /** The locale for dates and numbers that match the words around them. */
 export const locale = () => (lang === "de" ? "de-DE" : "en-US");
+/** A number with exactly `digits` digits after the point, in the person's language (for @shared/format). */
+export const localNum = (n: number, digits: number): string => n.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 /** A key may carry a context before "|" when one English word needs two German ones: t("action|Trash") shows
  *  "Trash" in English and "Löschen" in German, while t("Trash") (the screen) stays „Papierkorb“. */

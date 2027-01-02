@@ -6,7 +6,7 @@ import { normEmail } from "./crypto/account";
 import { normCreatedIn } from "./edit/create";
 import { decodeImage, decodeVideoFrame, ItemMeta, kindOf, kindOfMeta, PREVIEW_PX, readMeta, THUMB_PX, thumbsInWorker, toJpeg } from "./media";
 import { mem } from "./state";
-import { ListSync, type Page } from "./sync";
+import { ListSync, type Page } from "./shared/sync";
 import { normEdit, normOrig } from "./edit/edit";
 import { Sha256, SHA256_HEX } from "./crypto/sha256";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "./crypto/metaVersion";

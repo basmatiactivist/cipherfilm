@@ -1,3 +1,5 @@
+// Shared with the Android app (mobile/src: @shared/sync).
+//
 // Incremental lists: after the whole library (or trash) has loaded once, a live update asks the server only for what
 // changed since (GET /api/items?since=<cursor>): new and changed records, the ids of those that left the list, and the
 // next cursor. Only the changed records are decrypted. The whole list loads again when the server says "reset" (its
@@ -16,6 +18,8 @@ export interface ListSyncOptions<T extends { id: string }> {
   maxPages?: number;
   /** sees every answer as it is applied (full: a whole list, which replaces everything), for a copy of the records */
   onPage?: (raw: any[], removed: string[], full: boolean) => void;
+  /** the error's text when the server's list doesn't end (the app passes its translation); English by default */
+  endless?: () => string;
 }
 
 export interface Loaded<T> { items: T[]; extra: Record<string, unknown>; full: boolean }
@@ -53,6 +57,7 @@ export class ListSync<T extends { id: string }> {
   private tail: Promise<unknown> = Promise.resolve();
   private queued: Promise<Loaded<T>> | null = null;
   constructor(private o: ListSyncOptions<T>) {}
+  private endless() { return new Error(this.o.endless?.() ?? "The server's list doesn't end."); }
 
   /** The list as last loaded (null before the first load), the cursor it is current to, and when it last loaded whole. */
   get current() { return this.list; }
@@ -90,7 +95,7 @@ export class ListSync<T extends { id: string }> {
     const raw = [...first.items];
     let next = first.next, pages = 1;
     while (next) {
-      if (++pages > max) throw new Error("The server's list doesn't end.");
+      if (++pages > max) throw this.endless();
       const page = await this.o.get(`${this.o.path}?after=${encodeURIComponent(next)}`);
       raw.push(...page.items);
       next = page.next;
@@ -108,13 +113,13 @@ export class ListSync<T extends { id: string }> {
     let list = this.list!, cur = cursor, pages = 0;
     let last: Page;
     do {
-      if (++pages > max) throw new Error("The server's list doesn't end.");
+      if (++pages > max) throw this.endless();
       last = await this.o.get(`${this.o.path}?since=${encodeURIComponent(cur)}`);
       if (last.reset) return null;
       if (typeof last.cursor !== "string" || !Array.isArray(last.removed)) return null; // not an answer to ?since
       list = applyChanges(list, last.items.length ? this.o.decrypt(last.items) : [], last.removed, this.o.order);
       if (gen === this.gen) this.o.onPage?.(last.items, last.removed, false);
-      if (last.more && last.cursor === cur) throw new Error("The server's list doesn't end.");
+      if (last.more && last.cursor === cur) throw this.endless();
       cur = last.cursor;
     } while (last.more);
     if (gen === this.gen) { this.list = list; this.cursor = cur; }

@@ -19,7 +19,8 @@ import { explicitChosen, indexChecked, loadPeople, refreshIndex, setExplicit } f
 import {
   forgetContentModels, loadModel, oldCount, useModelDownload, useModelOnDevice, vectorCount,
 } from "../search/content";
-import { adoptCached, agreeModels, downloaded, mb, modelsAgreed, useModelConsent } from "../search/consent";
+import { adoptCached, agreeModels, downloaded, modelsAgreed, useModelConsent } from "../search/consent";
+import { fmtMB as mb } from "../shared/format";
 import { ModelConsent, ModelProgress } from "../search/consentui";
 import { FAMILY as family, TEXT_MODELS, TOKENIZER } from "../search/rank";
 import * as tf from "../twofactor";

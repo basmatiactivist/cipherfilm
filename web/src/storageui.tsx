@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api";
-import { fmtGB } from "./components";
+import { fmtGB } from "./shared/format";
 import { Icon } from "./icons";
 import { Loading } from "./loader";
 import { AccountStorage, ServerStorage, StorageDevice, foldDevices, lastUploadText, quotaPct, splitParts, staleCount, staleText } from "./storage";

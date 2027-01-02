@@ -10,7 +10,8 @@ import { AdminStorage } from "../storageui";
 import { gbBytes, gbText, uptimeText } from "../limits";
 import { AdminReports, reasonLabel } from "../share/adminreports";
 import { lazy } from "../lazy";
-import { ErrorLine, Field, KeepButton, Submit, fmtGB, useAction } from "../components";
+import { ErrorLine, Field, KeepButton, Submit, useAction } from "../components";
+import { fmtGB } from "../shared/format";
 import { adminUnlink as ssoUnlinkUser } from "../sso";
 
 const AdminSso = lazy(() => import("../ssosettings").then((m) => m.AdminSso));

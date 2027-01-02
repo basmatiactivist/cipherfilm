@@ -5,7 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { loginProof, loginProofs, newRecoveryKit, normEmail, type Raise, rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
 import { open, LABEL } from "@crypto/wrap";
-import type { KdfParams } from "@crypto/kdf";
+import { kdfInRange, type KdfParams } from "@crypto/kdf";
 import { api, ApiError, deviceName, newSignIn, remote, type RevokeReason, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { PairFailed, type PairIO } from "./pair";
 import { t, tn } from "./i18n";
@@ -16,36 +16,9 @@ import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredI
 import { httpsMap } from "@places/mapHosts";
 import { passwordCommit } from "./passwordChange";
 import { SsoEnded, ssoProblem, unlinkProblem } from "./sso";
+import type { Me } from "@shared/apiTypes";
 
-export interface Me {
-  user: { id: string; email: string; role: "admin" | "user"; nsfw?: boolean };
-  csrf: string;
-  kdf: KdfParams;
-  wrapped_master_pw: string;
-  wrapped_privkey: string;
-  pubkey: string;
-  /** the account's X-Wing public key (docs/CRYPTO.md section 3, version 3); "" or absent until a device with the master
-   *  key set it (postQuantum.ts), and never trusted as it comes: the app computes its own from the master key */
-  kem_pubkey?: string;
-  /** a signed-in Android app of the account is older than 2.15.0 or didn't say its version (server/appversion.go): no
-   *  leftover item key is sealed again with version 3 meanwhile, which such an app can't open (crypto/reseal.ts) */
-  old_android_apps?: boolean;
-  /** this phone in the device list, and the device that computes the search index ("" = none yet; docs/SEARCH.md) */
-  session_id?: string;
-  indexer?: string;
-  /** the server's version (older servers don't send it) */
-  server_version?: string;
-  /** the map tab's base map styles (light, dark: tried in order); absent when the server turned the map off */
-  map?: { light: string[]; dark: string[] };
-  /** two-step sign-in is on: a new sign-in asks for a code after the password (older servers don't send it) */
-  two_factor?: boolean;
-  /** sharing (docs/SHARING.md): the published signing key and identity statement ("" until a device set them; absent
-   *  on a server without sharing, which hides it here), never trusted as they come (sigkey.ts computes its own) */
-  sig_pubkey?: string;
-  identity_sig?: string;
-  /** sharing is on for this account: the administrator's switches, server-wide and per account */
-  sharing?: boolean;
-}
+export type { Me };
 
 type Phase = "starting" | "noServer" | "signedOut" | "locked" | "unlocked";
 interface State {
@@ -128,8 +101,7 @@ let started = false; // start() ran: the whole app is loaded, every onWipe and o
 
 /** Same bounds as the server and the web client: a server can't talk the app into weak or absurd Argon2 settings. */
 export function assertSaneKdf(k: KdfParams) {
-  const ok = k.alg === "argon2id13" && k.v === 1 && Number.isInteger(k.ops) && Number.isInteger(k.mem)
-    && k.ops >= 2 && k.ops <= 10 && k.mem >= 32 * 1024 * 1024 && k.mem <= 1024 * 1024 * 1024
+  const ok = k.alg === "argon2id13" && k.v === 1 && kdfInRange(k.ops, k.mem)
     && typeof k.salt === "string" && /^[A-Za-z0-9_-]{22}$/.test(k.salt); // 16 bytes, base64url
   if (!ok) {
     throw new Error(t("The server sent unexpected password settings. Sign-in stopped for your safety."));

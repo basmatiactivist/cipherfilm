@@ -7,6 +7,7 @@
 // It reads GET /api/shares itself and checks each roster as this owner's own (ownRoster); the shares store
 // (shares.ts) makes an album's share (createShare, addPlanned) and is loaded again after a change, so the album shows
 // as shared and photos added to it later go into the share. The signing key comes from sigkey.ts.
+import { randomHex } from "../shared/ids";
 import { api } from "../api";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { fingerprint, sign, SIGN_LABEL, type SigningKeys } from "../crypto/sign";
@@ -22,21 +23,7 @@ import {
 import { mem, type Me } from "../state";
 import type { Item } from "../items";
 import { ensureContacts } from "../contacts";
-
-// ---- what the server says (GET /api/shares, section 6.2) ----
-
-interface ShareLinkOut {
-  id: string; expires_at: number; has_password: boolean; created_at: number; last_used_at: number; opens: number; wrong_recent: number; owner_copy: string;
-}
-interface ShareMemberOut {
-  user_id: string; email: string; state: "invited" | "joined"; role: "view" | "add"; sig_pubkey: string; identity_sig: string; pubkey: string; kem_pubkey: string;
-}
-interface ShareOut {
-  id: string; kind: ShareKind; state: "owner" | "invited" | "joined"; epoch: number; next_epoch: number | null; needs_rotation?: boolean;
-  seq: number; name_enc: string; key: string; roster: string; roster_sig: string; members: ShareMemberOut[]; links?: ShareLinkOut[];
-  item_count: number; created_at: number; frozen?: boolean;
-  owner: { user_id: string };
-}
+import type { RawShare } from "../shared/shareTypes";
 
 /** Choices when making a link. */
 export interface LinkOptions {
@@ -67,7 +54,7 @@ export interface MyLink {
   count: number;
 }
 
-export const newId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const newId = (): string => randomHex(16);
 
 function need(): { master: Uint8Array; me: Me } {
   if (!mem.masterKey || !mem.me) throw new Error("Unlock your library first.");
@@ -87,7 +74,7 @@ const signingKeysReady = (s: Sodium): Promise<SigningKeys> => signingReady(s);
 /** The share's roster, checked as this owner's own: signed with this device's key, for this share, owner, kind and
  *  epoch, with the name the server holds, and no older than the newest this browser saw (shares.ts keeps the seq per
  *  share): a server can't get the owner to sign anything it made up, nor to build on a roster it rolled back. */
-function ownRoster(s: Sodium, keys: SigningKeys, sh: ShareOut, ownerId: string): Roster {
+function ownRoster(s: Sodium, keys: SigningKeys, sh: RawShare, ownerId: string): Roster {
   const view = checkRoster(s, {
     roster: unb64(s, sh.roster), sig: unb64(s, sh.roster_sig), shareId: sh.id, ownerId, kind: sh.kind, epoch: sh.epoch,
     nameEnc: unb64(s, sh.name_enc), ownerSigPubkey: keys.pk, seenSeq: seenSeq(s, sh.id), self: { userId: ownerId, fp: fingerprint(s, keys.pk) }, memberFps: new Map(),
@@ -108,7 +95,7 @@ export const nextRoster = (r: Roster, change: Partial<Roster>): Roster => ({ ...
 
 // ---- reading ----
 
-export const loadShares = async (): Promise<ShareOut[]> => (await api<{ shares: ShareOut[] }>("GET", "/api/shares")).shares ?? [];
+export const loadShares = async (): Promise<RawShare[]> => (await api<{ shares: RawShare[] }>("GET", "/api/shares")).shares ?? [];
 
 /** Every link of the account's own shares, with the share's name (decrypted with its key). */
 export async function loadMyLinks(): Promise<MyLink[]> {

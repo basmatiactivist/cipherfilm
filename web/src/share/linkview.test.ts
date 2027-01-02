@@ -40,7 +40,7 @@ const rel = (set: Set<string>) => [...set].map((f) => f.slice(SRC.length + 1)).s
 // the account's modules: session, keys kept for a reload, upload notes, caches, notices, the tabs' sign-out signal
 const ACCOUNT = ["api.ts", "state.ts", "auth.ts", "auth/session.ts", "auth/signup.ts", "auth/signin.ts", "auth/account.ts",
   "auth/recovery.ts", "auth/passkey.ts", "keep.ts", "items.ts", "cache.ts", "tabs.ts", "main.tsx", "library.tsx", "player.ts",
-  "notices.ts", "noticeAlerts.ts", "components.tsx", "albums.ts", "sync.ts", "live.ts", "kem.ts"];
+  "notices.ts", "noticeAlerts.ts", "components.tsx", "albums.ts", "shared/sync.ts", "live.ts", "kem.ts"];
 
 describe("what the link page loads", () => {
   test("the entry picks the link page before any of the app is loaded", () => {

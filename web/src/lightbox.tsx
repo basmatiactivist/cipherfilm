@@ -1,3 +1,4 @@
+import { fmtBytes } from "./shared/format";
 import { Icon, type IconName } from "./icons";
 import { textOf } from "./search/content";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -19,7 +20,6 @@ import { PhotoPeople } from "./people/ui";
 import { Loading } from "./loader";
 import { loops } from "./edit/create";
 
-const fmtBytes = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 
 function VideoPlayer({ item }: { item: Item }) {
   const { src, err, status, setErr } = useVideoSrc(item);

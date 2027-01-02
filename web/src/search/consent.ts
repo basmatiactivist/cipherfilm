@@ -27,7 +27,6 @@ function write(v: Agreed | null) {
 export const filesFor = (f: Family): ModelFile[] => [TEXT_MODELS[f], TOKENIZER];
 const ALL = [TOKENIZER, ...Object.values(TEXT_MODELS)];
 export const bytesOf = (files: ModelFile[]) => files.reduce((n, m) => n + m.size, 0);
-export const mb = (n: number) => `${Math.round(n / 1e6)} MB`;
 
 /** Whether the person agreed to download this model's files (or they were already here). */
 export function modelsAgreed(f: Family): boolean {

@@ -17,7 +17,7 @@ import { currentUnlock, type Unlock } from "./unlock";
 import { baseOf, checkedId, freshShare, nextSeq, noteSigned, signRoster, ShareNeedsCheck, type Share } from "./shares";
 import type { RawShareItem } from "./shareItems";
 import type { ItemMeta } from "./library";
-import { kindOf } from "./kind";
+import { kindOf } from "@shared/kind";
 import { refreshShares, sharesNow } from "./sharesStore";
 import { t } from "./i18n";
 import { libraryParts } from "./motionParts";

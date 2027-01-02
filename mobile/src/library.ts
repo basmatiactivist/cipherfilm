@@ -19,9 +19,9 @@ import { onOwnSignOut, onWipe, session, type Me } from "./session";
 import { currentUnlock, type Unlock } from "./unlock";
 import { matchable } from "./ownUploads";
 import { t } from "./i18n";
-import { ThumbBatcher } from "./thumbbatch";
-import { kindOf } from "./kind";
-import { ListSync, type Page } from "./sync";
+import { ThumbBatcher } from "@shared/thumbbatch";
+import { kindOf } from "@shared/kind";
+import { ListSync, type Page } from "@shared/sync";
 import { normEdit, normOrig, pictureKey, type Edit, type Orig } from "@edit/edit";
 import { SHA256_HEX } from "@crypto/sha256";
 import { isTime, sizeMatches } from "./itemChecks";
@@ -151,7 +151,7 @@ function highWater(master: Uint8Array, me: Me, pair: () => KeyPair): HighWater {
 }
 
 function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => KemPair, x: any, hw?: HighWater, rewrap = false): Item {
-  // the kind comes from the metadata only (kind.ts); until then, and for a broken item, none
+  // the kind comes from the metadata only (@shared/kind); until then, and for a broken item, none
   const it: Item = { id: x.id, kind: "other", size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
   const k = known.get(x.id);
   // the same copy as decrypted before, and still not older than the newest seen here (this phone's own write since
@@ -271,8 +271,9 @@ let records = new Map<string, any>();
 let dirty = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+const endless = () => t("The server's list doesn't end.");
 const library = new ListSync<Item>({
-  path: "/api/items", get: (p) => api<Page>("GET", p), decrypt: decryptSome, order: newest,
+  path: "/api/items", get: (p) => api<Page>("GET", p), decrypt: decryptSome, order: newest, endless,
   onPage: (raw, removed, full) => {
     if (full) records = new Map();
     for (const id of removed) records.delete(id);
@@ -282,7 +283,7 @@ const library = new ListSync<Item>({
 });
 const trash = new ListSync<Item>({
   path: "/api/trash", get: (p) => api<Page>("GET", p), decrypt: decryptSome,
-  order: (a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0),
+  order: (a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0), endless,
 });
 
 /** Drops both lists and their cursors (every lock and sign-out, and with the list on screen): the item keys they share

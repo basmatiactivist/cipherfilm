@@ -2,7 +2,7 @@ import { fetchFile, fetchThumbs, srcOf, type ItemSource } from "./source";
 import { getSodium } from "./crypto/sodium";
 import { decryptPreview, decryptThumb } from "./crypto/item";
 import type { Item } from "./items";
-import { ThumbBatcher } from "./thumbbatch";
+import { ThumbBatcher } from "./shared/thumbbatch";
 import { pictureKey } from "./edit/edit";
 import { asLocked } from "./edit/folders";
 

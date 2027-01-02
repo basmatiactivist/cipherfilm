@@ -96,9 +96,11 @@ export function pwhash32(s: Sodium, password: string, salt: Uint8Array, ops: num
   return argon2id(s, password, salt, ops, mem);
 }
 
-/** The range the server accepts for password hashing (server/keys.go minOps..maxMem). */
+/** The range the server accepts for password hashing (server/keys.go minOps..maxMem); the clients refuse anything
+ *  outside it (kdfdefault.test.ts checks it against the server's). */
+export const KDF_RANGE = { minOps: 2, maxOps: 10, minMem: 32 * 1024 * 1024, maxMem: 1024 * 1024 * 1024 } as const;
 export const kdfInRange = (ops: number, mem: number): boolean =>
-  Number.isInteger(ops) && Number.isInteger(mem) && ops >= 2 && ops <= 10 && mem >= 32 * 1024 * 1024 && mem <= 1024 * 1024 * 1024;
+  Number.isInteger(ops) && Number.isInteger(mem) && ops >= KDF_RANGE.minOps && ops <= KDF_RANGE.maxOps && mem >= KDF_RANGE.minMem && mem <= KDF_RANGE.maxMem;
 
 /** password -> Argon2id(32 B) -> authKey + KEK (two independent subkeys). Needs the sumo build (getSumo). */
 export function deriveFromPassword(s: Sodium, password: string, p: KdfParams): { authKey: Uint8Array; kek: Uint8Array } {

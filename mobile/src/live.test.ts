@@ -13,7 +13,8 @@ vi.mock("react-native", () => ({
 vi.mock("./api", () => ({
   newSignIn: () => {}, server: () => "https://photos.example" }));
 
-import type { Opener, Topic } from "./live";
+import type { Opener } from "./live";
+import type { Topic } from "@shared/live";
 
 interface Conn { send: (s: string) => void; end: () => void; signal: AbortSignal }
 function opener() {

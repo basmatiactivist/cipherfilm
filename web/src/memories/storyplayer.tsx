@@ -1,6 +1,7 @@
 // The year in review (story.ts) and the custom reviews (custom.ts) played as a story: full screen on black, one picture
 // at a time, a progress bar per slide. Loaded when a "Your years" or "Your reviews" card is opened. Worked out in this browser from the decrypted library; the
 // pictures are the same decrypted thumbnails and previews the viewer shows (cache.ts, object URLs in memory only).
+import { monthName as monthFmt } from "../shared/format";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Item } from "../items";
 import { cachedPreview, cachedThumb, dropImage, previewUrl, thumbUrl, wantImage } from "../cache";
@@ -15,7 +16,6 @@ import type { JSX } from "preact";
 import { reviewSlides, type Every, type Review, type ReviewSlide } from "./custom";
 import { tripTitle, usePlaceNames, type RecapPerson } from "./auto";
 
-const monthFmt = new Intl.DateTimeFormat("en", { month: "long" });
 const n = (k: number, one: string, many: string) => `${k.toLocaleString("en")} ${k === 1 ? one : many}`;
 const FADE_MS = 600;
 const HOLD_MS = 220;

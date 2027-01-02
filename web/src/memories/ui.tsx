@@ -2,6 +2,7 @@
 // On this day opens that year's photos in the viewer, a custom review and a year recap play as a story, a trip opens
 // its page. Each card is a cover photo with its label on a soft gradient. Nothing here is new data: the cards are the
 // existing memories, reviews, trips and recaps, all worked out in this browser.
+import { monthName as monthFmt, monthYear as monthYearFmt, shortDate as fmtDate } from "../shared/format";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Item } from "../items";
 import { Tile } from "../grid";
@@ -13,9 +14,6 @@ import { tripDates, whereText, type Trip } from "./trips";
 import { isDue, type Review, type ReviewDoc } from "./custom";
 import { ordered, whenText } from "./reviewsui";
 
-const fmtDate = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric" });
-const monthFmt = new Intl.DateTimeFormat("en", { month: "long" });
-const monthYearFmt = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
 export const yearsAgo = (n: number) => (n === 1 ? "1 year ago" : `${n} years ago`);
 const items = (k: number) => (k === 1 ? "1 item" : `${k.toLocaleString("en")} items`);
 

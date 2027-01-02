@@ -29,6 +29,9 @@
       ],
       "@motion/*": [
         "../web/src/motion/*"
+      ],
+      "@shared/*": [
+        "../web/src/shared/*"
       ]
     }
   },
@@ -57,12 +60,14 @@
     "../web/src/motion/pair.ts",
     "../web/src/motion/link.ts",
     "../web/src/motion/fixtures.ts",
+    "../web/src/shared/*.ts",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ],
   "exclude": [
     "node_modules",
     "../web/src/crypto/*.test.ts",
+    "../web/src/shared/*.test.ts",
     "../web/src/crypto/kdf.worker.ts",
     "../web/src/crypto/kdf-async.ts",
     "../web/src/crypto/sodium-sumo.ts"

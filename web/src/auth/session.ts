@@ -3,7 +3,7 @@
 import { api, ApiError, dropRequests, setCsrf } from "../api";
 import { getSodium } from "../crypto/sodium";
 import { loginProof, normEmail, unlockMasterKey } from "../crypto/account";
-import type { KdfParams } from "../crypto/kdf";
+import { KDF_RANGE, type KdfParams } from "../crypto/kdf";
 import { dropMasterKey, mem, Me } from "../state";
 import { clearCaches } from "../cache";
 import { clearPeople } from "../people/people";
@@ -27,7 +27,7 @@ import { forgetContacts } from "../contacts";
 
 /** A server could hand out weak or absurd KDF settings; refuse anything outside the range the server itself enforces. */
 export function assertSaneKdf(k: KdfParams) {
-  if (!(k.ops >= 2 && k.ops <= 10 && k.mem >= 32 * 1024 * 1024 && k.mem <= 1024 * 1024 * 1024)) {
+  if (!(k.ops >= KDF_RANGE.minOps && k.ops <= KDF_RANGE.maxOps && k.mem >= KDF_RANGE.minMem && k.mem <= KDF_RANGE.maxMem)) {
     throw new Error("The server sent unexpected password settings. Sign-in stopped for your safety.");
   }
 }

@@ -5,25 +5,21 @@ import { getSodium, type Sodium } from "../crypto/sodium";
 import { RosterError, type Role, type Roster, type ShareKind } from "../crypto/share";
 import { kemKeyPair } from "../crypto/sealed";
 import { markedDue, parseDueMarks, type DueMarks } from "../crypto/rotationDue";
-import type { Identity, PublicKeys } from "../crypto/contacts";
+import type { Identity } from "../crypto/contacts";
 import {
   deviceName, forgetDeviceContacts, loadContacts, noteRosterSeqsInContacts, notedRosterSeq, pinContact,
 } from "../contacts";
 import { isItemId, type Item } from "../items";
 import { mem } from "../state";
-import { ListSync } from "../sync";
+import { ListSync } from "../shared/sync";
+import type { RawLink, RawMember, RawShare } from "../shared/shareTypes";
 import { ChangedKey, openShare, refused } from "./open";
 import { hookEdits } from "./upkeep";
 
-// ---- what the server says ----
+// ---- what the server says (the share list itself: shared/shareTypes.ts) ----
 
-export interface RawMember extends PublicKeys { state: "invited" | "joined"; role: "view" | "add" }
-export interface RawLink { id: string; expires_at: number; has_password: boolean; created_at: number; last_used_at: number; opens: number; wrong_recent: number; owner_copy: string }
-export interface RawShare {
-  id: string; kind: ShareKind; owner: PublicKeys; state: "owner" | "invited" | "joined"; role: "view" | "add"; can_add: boolean; frozen?: boolean;
-  epoch: number; next_epoch: number | null; needs_rotation?: boolean; seq: number; rev: number; name_enc: string; key: string;
-  roster: string; roster_sig: string; members: RawMember[]; links?: RawLink[]; item_count: number; created_at: number;
-}
+export type { RawLink, RawMember, RawShare };
+
 export interface RawRow { id: string; kind: Item["kind"]; size: number; segment_count: number; has_thumb: boolean; has_preview: boolean; created_at: number; added_by: string; added_at: number; key_wrap: string; meta_enc: string; orig: boolean }
 
 // ---- what the app shows ----

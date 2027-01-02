@@ -1,4 +1,5 @@
 // Shared albums (shares.ts): the roster the owner signs, and what the owner and the members do.
+import { randomHex } from "../shared/ids";
 import { api } from "../api";
 import { b64, getSodium, type Sodium } from "../crypto/sodium";
 import {
@@ -41,7 +42,7 @@ export function signedRoster(s: Sodium, r: Roster): { roster: string; roster_sig
 
 // ---- the owner ----
 
-const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+const newId = () => randomHex(16);
 
 /** Shares an album (the share's id is the album's): epoch 1, the name, no members, no links. Photos are added and
  *  people invited next. */

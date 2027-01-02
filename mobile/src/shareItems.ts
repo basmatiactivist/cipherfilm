@@ -10,7 +10,7 @@ import { onWipe, session } from "./session";
 import { thumbBytes, type Item, type ItemMeta } from "./library";
 import { isTime, sizeMatches } from "./itemChecks";
 import { isItemId } from "./itemPath";
-import { kindOf } from "./kind";
+import { kindOf } from "@shared/kind";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { motionOf, motionRef } from "@motion/link";
 
@@ -21,7 +21,7 @@ export interface RawShareItem {
 
 /** One listed photo, opened; broken when its key or metadata didn't open, or the server's plain record (its size and
  *  number of segments) doesn't match the metadata (shown as a plain tile, never trusted). Its kind comes from the
- *  metadata (kind.ts), as in the library: never the server's plain `kind`. */
+ *  metadata (@shared/kind), as in the library: never the server's plain `kind`. */
 export function openShareItem(s: Sodium, key: Uint8Array, shareId: string, epoch: number, myId: string, r: RawShareItem): Item {
   const share = { id: shareId, orig: r.orig === true || r.orig === 1, addedBy: r.added_by, addedAt: r.added_at, own: r.added_by === myId, metaEnc: r.meta_enc };
   const base: Item = {

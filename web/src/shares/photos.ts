@@ -7,7 +7,7 @@ import { metaDigest } from "../crypto/metaVersion";
 import { byCapture, isItemId, linkParts, wellFormed, type Item } from "../items";
 import { kindOfMeta, type ItemMeta } from "../media";
 import { mem } from "../state";
-import { ListSync, type Page } from "../sync";
+import { ListSync, type Page } from "../shared/sync";
 import { shareSource } from "../source";
 import { items, keys, type RawRow, type Share, ShareError, shareKeyOf } from "./store";
 

@@ -17,7 +17,7 @@ describe("the kind of an item", () => {
   });
 });
 
-// The phone uses the same rule (mobile/src/kind.ts, the same table in mobile/src/kind.test.ts): an item gets one kind
+// The phone uses the same rule (shared/kind.ts, the same table in shared/kind.test.ts): an item gets one kind
 describe("the kind on the web and on the phone", () => {
   it("doesn't guess other types from the name alone", () => {
     const table: [string, string, string][] = [

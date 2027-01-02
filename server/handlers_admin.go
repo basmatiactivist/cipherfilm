@@ -38,7 +38,7 @@ func (a *App) adminListUsers(w http.ResponseWriter, r *http.Request, u *user, s 
 			out = append(out, map[string]any{"id": x.ID, "email": x.Email, "role": x.Role, "status": x.Status, "created_at": x.CreatedAt, "quota_bytes": x.Quota, "used_bytes": x.Used, "item_count": x.Count, "last_login_at": x.LastLogin, "nsfw": x.NSFW, "two_factor": x.TwoFactor, "passkey_unlock": x.Unlock, "sso": x.SSO})
 		}
 	}
-	inv, err := a.db.Query(`SELECT id,email,expires_at,quota_bytes FROM invites WHERE used_at IS NULL AND expires_at > ? AND `+inviteCreatorOK+` ORDER BY created_at`, a.now().Unix())
+	inv, err := a.db.Query(`SELECT id,email,expires_at,quota_bytes FROM invites WHERE used_at IS NULL AND expires_at > ? AND `+inviteCreatorOK+` ORDER BY created_at`, append([]any{a.now().Unix()}, a.inviteCreatorArgs()...)...)
 	invites := []map[string]any{}
 	defQuota := a.defaultQuota()
 	if err == nil {
@@ -437,7 +437,8 @@ var (
 	selfService = `(` + ownSignIn + ` OR ` + ownSharing + `)`
 )
 
-// auditPerActor: the most rows one account keeps in each of the parts people write themselves
+// auditPerActor: the most rows one account keeps in each of the parts people write themselves (well below auditKeep,
+// which is also what administrators are shown of each part)
 const auditPerActor = 100
 
 func (a *App) audit(actor, action, target, detail string) {
@@ -476,11 +477,13 @@ func (a *App) adminPatchSettings(w http.ResponseWriter, r *http.Request, u *user
 }
 
 func (a *App) adminAudit(w http.ResponseWriter, r *http.Request, u *user, s *session) {
+	// every kept row of each part (auditKeep), more than one account keeps in it (auditPerActor): one account's own
+	// entries can't push the others' out of what administrators are shown either
 	rows, err := a.db.Query(`SELECT at,actor,action,target,detail FROM (
-		SELECT * FROM (SELECT * FROM audit_log WHERE NOT ` + selfService + ` ORDER BY id DESC LIMIT 100)
-		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE ` + ownSignIn + ` ORDER BY id DESC LIMIT 100)
-		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE ` + ownSharing + ` ORDER BY id DESC LIMIT 100))
-		ORDER BY id DESC`)
+		SELECT * FROM (SELECT * FROM audit_log WHERE NOT `+selfService+` ORDER BY id DESC LIMIT ?)
+		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE `+ownSignIn+` ORDER BY id DESC LIMIT ?)
+		UNION ALL SELECT * FROM (SELECT * FROM audit_log WHERE `+ownSharing+` ORDER BY id DESC LIMIT ?))
+		ORDER BY id DESC`, auditKeep, auditKeep, auditKeep)
 	if err != nil {
 		serverError(w, err)
 		return

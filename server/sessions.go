@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -143,6 +145,15 @@ func idleDays(d int) int {
 
 // idleLimit is how long, in seconds, a device of an account with this choice may go unused.
 func idleLimit(d int) int64 { return int64(idleDays(d)) * 24 * 3600 }
+
+// idleLimitSQL is idleLimit in SQL, of the column col holding the account's choice.
+func idleLimitSQL(col string) string {
+	in := make([]string, len(idleChoices))
+	for i, d := range idleChoices {
+		in[i] = strconv.Itoa(d)
+	}
+	return fmt.Sprintf("(CASE WHEN %s IN (%s) THEN %s ELSE %d END * 86400)", col, strings.Join(in, ","), col, idleDays(0))
+}
 
 func (a *App) setDeviceIdle(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	var req struct {

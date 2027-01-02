@@ -118,6 +118,18 @@ func TestOneAccountCantFillItsPart(t *testing.T) {
 			t.Fatalf("one account kept %d, want %d", n, auditPerActor)
 		}
 	}
+	// nor out of what administrators are shown
+	admin, _ := e.setupAdmin("admin@x.org")
+	_, out := admin.do("GET", "/api/admin/audit", nil, false)
+	shown := 0
+	for _, x := range out["entries"].([]any) {
+		if x.(map[string]any)["actor"] == "bob@x.org" {
+			shown++
+		}
+	}
+	if shown != 2 {
+		t.Fatalf("bob's entries shown to administrators: %d, want 2", shown)
+	}
 }
 
 // Every action an audit call writes is in auditActions, so none is filed under the wrong part of the log by a typo.

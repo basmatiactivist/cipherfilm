@@ -1601,7 +1601,8 @@ photos too).
 | `DELETE /api/shares/{id}/comments/{cid}` | author, or the album's owner | → 200 |
 | `PUT`/`DELETE /api/shares/{id}/items/{item}/heart` | owner, joined | → 200, again: 200 |
 
-Limits: 10,000 comments per album, 120 comments and 600 hearts per account per hour. Comments cost no storage quota
+Limits: 10,000 comments per album, of which one member (not the owner) may hold at most 2,000, so one member alone
+can't fill the album for the others (400 `too_many`, as for the album's total); 120 comments and 600 hearts per account per hour. Comments cost no storage quota
 (bounded by the cap, like rosters). Sharing turned off (server or account, §16 decision 4) stops new comments and
 hearts; deleting stays possible. Live updates: topic `comments` to the owner and joined members (and to someone who
 blocks or unblocks, whose app then loads again from the start). Notices: `share_comment`, "New comment in a shared

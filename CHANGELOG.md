@@ -41,6 +41,17 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ### Security
 
+- Server: one member of a shared album can hold at most a fifth of the album's 10,000 comments, so one member alone
+  can no longer use up the cap and stop everyone else commenting.
+- Server: Admin › Activity shows every kept entry of each part (500), not only the newest 100, so one account making
+  and revoking links, or changing its own sign-in, can no longer hide the other accounts' entries there.
+- Server: an invite made from a session stops working as soon as that session has reached its end or gone unused for
+  longer than the account allows, not only once the ended session is cleaned up.
+- Server: a single sign-on refused because of the groups, for someone linked to no account, is no longer logged under
+  the e-mail the identity provider sends (it may be unverified or another person's), so it can't push a real account's
+  own sign-in entries out of the activity log.
+- Server: a link page's photo list gives up its place among all links' lists before it sends the answer, and the answer
+  has a time limit, so a client that stops reading can no longer hold up other links' pages.
 - Android: photos in shared albums and in your library are checked as strictly as in the browser. A photo whose size or
   number of parts on the server doesn't match its encrypted details shows as not verified instead of opening; whether it
   is a photo or a video always comes from the encrypted details, and a date that can't be shown no longer breaks the grid.

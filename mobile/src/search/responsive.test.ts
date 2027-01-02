@@ -62,6 +62,9 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
 }));
 vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32), sk: new Uint8Array(32) }) }));
 vi.mock("@crypto/search", () => ({
+  indexAuthKey: () => new Uint8Array(32),
+  indexEntryVouched: (_s: unknown, e: { a?: string }) => e.a === "ok",
+  vouchIndexEntry: (_s: unknown, e: object) => ({ ...e, a: "ok" }),
   openIndexEntry: () => ({ v: 1, m: "laionb32/1", clip: "AQ" }),
   sealIndexEntryV3: () => new Uint8Array([3]),
   decryptPeople: () => ({}),

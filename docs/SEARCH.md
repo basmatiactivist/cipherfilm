@@ -269,7 +269,7 @@ from the decrypted thumbnail or preview in the browser.
 
 | What | Where | Encryption |
 |---|---|---|
-| Index entry per item: model tag, image vector (float16), faces (box, score, float16 vector), text read in the photo (fixed 1022 bytes) | server, `item_index` | sealed to the account's X-Wing key (version 3, label `sealed/index`, docs/CRYPTO.md §3): `0x03 ‖ ct ‖ nonce ‖ AEAD(item id (16 bytes) ‖ pad₅₁₂(JSON))`; version 2 (`0x02 ‖ crypto_box_seal`) is only read, refused for new writes and sealed again by the indexing phone |
+| Index entry per item: model tag, image vector (float16), faces (box, score, float16 vector), text read in the photo (fixed 1022 bytes), the unlocked device's tag (Vouched faces) | server, `item_index` | sealed to the account's X-Wing key (version 3, label `sealed/index`, docs/CRYPTO.md §3): `0x03 ‖ ct ‖ nonce ‖ AEAD(item id (16 bytes) ‖ pad₅₁₂(JSON))`; version 2 (`0x02 ‖ crypto_box_seal`) is only read, refused for new writes and sealed again by the indexing phone |
 | People: names, anchor faces, taken-out faces, hidden | server, `user_blobs` "people" | XChaCha20-Poly1305 under `kdf(master, "PEOPLEST")`, AD `blob/people \0 user id`, padded to 1024 bytes |
 | Custom reviews: saved searches, names, what each showed (docs/MEMORIES.md) | server, `user_blobs` "reviews" | XChaCha20-Poly1305 under `kdf(master, "REVIEWST")`, AD `blob/reviews \0 user id`, padded to steps of 4096 bytes |
 | Favorites | server, `items.favorite` | plain flag, like album membership |
@@ -281,6 +281,32 @@ Entries are sealed to the public key (like the background backup's item keys) so
 background without the master key. The item id inside the sealed box ties an entry to its item; the server cannot move
 one to another photo. As with sealed item keys, anyone holding the public key (also a malicious server) could insert
 made-up entries, which could make a photo show up in a search where it doesn't belong; it can't read any.
+
+### Vouched faces
+
+Search may be misled by such an entry; what is shared may not. A partner share limited to chosen people (docs/SHARING.md
+§19) adds photos by their faces, so those faces must be the owner's devices' own:
+
+- An unlocked device (it has the master key) puts a tag in every entry whose image vector and faces it computed itself:
+  `a = BLAKE2b-256(key = kdf(master, "IDXAUTH1", 1), "cipherfilm/index-auth/v1" ‖ 0 ‖ item id (16 bytes) ‖
+  JSON([m, clip, faces as [box, score, emb]]))`, base64url, inside the sealed JSON (`@crypto/search`
+  `vouchIndexEntry`, `indexEntryVouched`). The text read in the photo (`o`, `t`) isn't covered: only search uses it.
+  Nobody without the master key can make a tag, and the server can't even see one (the entry is sealed).
+- Entries without a good tag (the background indexer's, which has no master key; those of apps before this; anything
+  inserted) still open and are searched as before, but their faces don't count for the partner share.
+- A device never tags what it only received: faces taken over from a MobileCLIP entry, or an entry it re-seals or whose
+  text it reads, keep whatever tag they had (an entry with a good tag keeps it when its text is added). The phone that
+  indexes, while unlocked, computes again from the photo the image vector and faces of every entry with faces that
+  isn't vouched (after everything else, like the text of older photos), keeps the text as it was, and stores the entry
+  tagged, with every old face's place kept (the people document names faces by their place; new faces go after). When
+  an old face isn't found again, or the picture can't be used, nothing is written: renumbered faces would give the
+  people document's names and "not this person" to other faces, so the entry stays unvouched and is tried again at the
+  next unlock (that photo holds the partner share's people-based changes until then).
+- For the partner share the faces are grouped again with only the vouched items (`SearchIndex.cluster` / `FaceIndex.cluster`
+  with `only`), and while any photo of the library has faces only in an entry that isn't vouched, the device can't tell
+  who is in the library: the catch-up then adds nothing and takes nothing out for the people (as when the faces aren't
+  ready). Android: `people.ts photosOfPeople`; web: `people.ts vouchedPeopleItems`. The Android copy of the opened
+  index notes per item whether its entry is vouched and has faces (`v: 3`); a copy from before opens every entry once.
 
 ## When it runs
 

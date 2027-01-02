@@ -14,6 +14,7 @@ export const CTX = {
   itemSeg: "ITEMSEGM",
   people: "PEOPLEST",
   reviews: "REVIEWST",
+  indexAuth: "IDXAUTH1", // master key, id 1: the tag an unlocked device puts in the index entries it computed (crypto/search.ts)
   prfWrap: "PRFWRAP1",
   kemSeed: "KEMSEED1",
   sealedV3: "SEALEDV3",

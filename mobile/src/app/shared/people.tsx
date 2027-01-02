@@ -12,7 +12,7 @@ import { refreshShares, shareItemsNow, useShares } from "../../sharesStore";
 import { useAlbums, refreshAlbums } from "../../albumsStore";
 import { useLibrary } from "../../libraryStore";
 import { createShare, freshShare, invite, leave, lookupPerson, removeMember, setRole, ShareNeedsCheck, type Found, type MemberView, type Share } from "../../shares";
-import { addRows } from "../../shareAdd";
+import { addRows, albumPhotos } from "../../shareAdd";
 import { rotate } from "../../sharesUpkeep";
 import { VerifyButton } from "../../VerifyButton";
 import { ShareAddDialog } from "../../ShareAddDialog";
@@ -67,11 +67,9 @@ export default function People() {
   // just blocked from here: blocking takes no one out of the album; the owner can remove them, a member can leave
   const [afterBlock, setAfterBlock] = useState<Who | null>(null);
   const [removeFirst, setRemoveFirst] = useState(false);
-  const albumItems = useMemo(() => {
-    if (!album || !items) return [];
-    const ids = new Set(album.itemIds);
-    return items.filter((i) => ids.has(i.id));
-  }, [album, items]);
+  // the album's photos as the server lists them, archived ones left out: offered in the add dialog, each shown to keep
+  // or leave out, before the album is first shared
+  const albumItems = useMemo(() => (album && items ? albumPhotos(album.itemIds, items) : []), [album, items]);
 
   const task = async (name: string, f: () => Promise<string | void>) => {
     setBusy(name); setProblem(undefined);

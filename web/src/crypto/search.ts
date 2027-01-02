@@ -1,6 +1,6 @@
-import type { Sodium } from "./sodium";
 import { CTX, subkey } from "./kdf";
 import { open, seal } from "./wrap";
+import { b64, unb64, type Sodium } from "./sodium";
 import type { KeyPair } from "./item";
 import { openV3, sealV3, SEALED_LABEL, SEALED_V3, SEALED_V3_OVERHEAD, type Fixed, type KemPair } from "./sealed";
 
@@ -27,6 +27,11 @@ export interface IndexEntry {
   o?: string;
   /** The text in the photo (textSlot): whitespace collapsed, padded with spaces to a fixed length. Readers trim. */
   t?: string;
+  /** Made by an unlocked device of the account from what it computed itself: a tag under a key derived from the master
+   *  key, over the item id, model tag, image vector and faces (indexEntryTag). Missing in entries of the background
+   *  indexer (no master key) and of apps before it. Only faces in entries whose tag checks decide what a partner share
+   *  limited to people adds (docs/SEARCH.md "Vouched faces"); search uses every entry. */
+  a?: string;
 }
 
 /** The text model's tag (docs/MODELS.md): PP-OCRv3's detector and PP-OCRv5's Latin recogniser, steps version 1. */
@@ -92,6 +97,44 @@ export function openIndexEntry(s: Sodium, blob: Uint8Array, pair: Lazy<KeyPair>,
   const e = JSON.parse(s.to_string(s.unpad(pt.subarray(16), PAD))) as IndexEntry;
   if (e.v !== 1) throw new Error("unknown index version");
   return e;
+}
+
+// ---- the tag of entries an unlocked device computed (docs/CRYPTO.md, "Search index entries and the people list") ----
+
+/** The key of the entries' tags: only devices with the master key have it. The caller wipes it. */
+export const indexAuthKey = (s: Sodium, masterKey: Uint8Array): Uint8Array => subkey(s, masterKey, CTX.indexAuth, 1);
+
+const TAG_LABEL = "cipherfilm/index-auth/v1";
+
+/** BLAKE2b-256 keyed with the tag key over the label, a zero byte, the item id (16 bytes) and the JSON of
+ *  [m, clip, faces as [box, score, emb]] (null for a missing part). The text (`o`, `t`) is not covered: it only
+ *  feeds search, and the phone reads it again into a vouched entry without looking at its faces again. */
+export function indexEntryTag(s: Sodium, entry: IndexEntry, key: Uint8Array, itemId: string): string {
+  const id = s.from_hex(itemId);
+  if (id.length !== 16) throw new Error("bad item id");
+  const label = s.from_string(TAG_LABEL);
+  const body = s.from_string(JSON.stringify([entry.m, entry.clip ?? null, entry.faces ? entry.faces.map((f) => [f.box, f.score, f.emb]) : null]));
+  const msg = new Uint8Array(label.length + 1 + 16 + body.length);
+  msg.set(label); msg.set(id, label.length + 1); msg.set(body, label.length + 17);
+  return b64(s, s.crypto_generichash(32, msg, key));
+}
+
+/** The entry with this device's tag: only for what it computed itself (or took from an entry whose tag checked),
+ *  never for an entry it only received. */
+export function vouchIndexEntry(s: Sodium, entry: IndexEntry, key: Uint8Array, itemId: string): IndexEntry {
+  const rest = { ...entry };
+  delete rest.a;
+  return { ...rest, a: indexEntryTag(s, rest, key, itemId) };
+}
+
+/** Whether the entry carries a good tag: made by an unlocked device of this account, for this item. */
+export function indexEntryVouched(s: Sodium, entry: IndexEntry, key: Uint8Array, itemId: string): boolean {
+  if (typeof entry.a !== "string") return false;
+  try {
+    const want = unb64(s, indexEntryTag(s, entry, key, itemId));
+    const got = unb64(s, entry.a);
+    return got.length === want.length && s.memcmp(got, want);
+  } catch { return false; }
 }
 
 /** The people list (names, which faces belong to whom): one document per account, under a subkey of the master key. */

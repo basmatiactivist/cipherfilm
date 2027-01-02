@@ -73,3 +73,33 @@ describe("one Share", () => {
     expect(library).toContain("albums={sharingOn() && (addTargets(shares).length || albums.some((a) => !ownShare(a.id))) ? albums : false}");
   });
 });
+
+// The album's list of photos comes from the server unauthenticated: photos go into a share only as the person selects
+// them on screen, and archived ones are never offered from it.
+describe("photos are shared only as selected on screen", () => {
+  it("shows each photo in AddDialog, all selected, and plans only those still selected", () => {
+    const add = between(ui, "export function AddDialog(", "\n}\n");
+    expect(add).toContain("usePicked(p.items)");
+    expect(add).toContain("<PickPhotos items={choosable} picked={picked} onPicked={setPicked}");
+    expect(add).toContain("planAdd(chosen, places, videos)");
+    expect(add).not.toContain("planAdd(p.items");
+    // a change of the list (a refresh, a live update) keeps what was left out and selects nothing new
+    const hook = between(ui, "export function usePicked(", "\n}\n");
+    expect(hook).toContain("setPicked((prev) => keepPicked(prev, choosable.map((i) => i.id)))");
+    expect(hook.match(/setPicked\(new Set\(choosable/g)).toBeNull();
+  });
+
+  it("offers an own album's photos as the server lists them only through albumPhotos", () => {
+    expect(between(library, "const inviteToAlbum = (al: Album) =>", "\n  });")).toContain("const inAlbum = albumPhotos(al.itemIds, items);");
+    expect(between(library, "const shareOwnAlbum = async", "\n  };")).toContain("albumPhotos(al?.itemIds ?? [], items ?? [])");
+    expect(library).toContain("items={albumPhotos(shareAlbumFor.itemIds, items ?? [])}");
+    expect(library).not.toContain("shareAlbumFor.itemIds.includes");
+  });
+
+  it("shows an album's photos before its first link shares it, and links only those selected", () => {
+    const form = between(links, "function NewLinkForm(", "\n}\n");
+    expect(form).toContain('const first = p.target.kind === "album" && p.target.items.length > 0;');
+    expect(form).toContain("<PickPhotos items={pick.choosable} picked={pick.picked} onPicked={pick.setPicked}");
+    expect(form).toContain("createAlbumLink(target.album, first ? pick.chosen : [], o, setBusy)");
+  });
+});

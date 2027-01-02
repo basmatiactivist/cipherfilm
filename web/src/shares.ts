@@ -18,4 +18,5 @@ export { loadShareItems, shareItemsNow } from "./shares/photos";
 export { accept, createShare, invite, leave, newShareId, nextRoster, removeMember, renameShare, setRole, shareBatches, signedRoster, stopSharing } from "./shares/members";
 export { rotate, type Rotated, rotateShareById, runRotations } from "./shares/rotate";
 export { type AddPlan, addPlanned, KeyRenewing, placesDefault, planAdd, rememberPlaces, removeFromShare } from "./shares/add";
+export { addable, albumPhotos, keepPicked } from "./shares/offer";
 export { missingFromShare, updateSharedCopies, upkeep, withoutLocked } from "./shares/upkeep";

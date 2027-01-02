@@ -1,7 +1,8 @@
 // What a live update (live.ts) loads again: only the lists the ping names, and only those this phone has loaded.
 // The phone's own uploads ping it too; while they run, the list waits until they are done (as after a share).
 import { api } from "./api";
-import { coalesce, watchLive, type Topic } from "./live";
+import { coalesce, type Topic } from "@shared/live";
+import { watchLive } from "./live";
 import { libraryItems, libraryLoaded, refreshLibrary } from "./libraryStore";
 import { albumsLoaded, refreshAlbums } from "./albumsStore";
 import { onUploadsIdle, uploadsRunning } from "./upload";

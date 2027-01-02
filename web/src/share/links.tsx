@@ -2,6 +2,7 @@
 // the library, with an optional expiry and password; the album's links with Copy and Revoke; and the list of all of
 // the account's links for Account › Shared links. The one Share dialog (share/sharedlg.tsx, and a shared album's in
 // share/ui.tsx) shows AlbumLinksPanel for an album and SelectionLinkPanel for photos.
+import { errMsg as msg, plural, shortDate } from "../shared/format";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { Loader, Loading } from "../loader";
@@ -17,9 +18,7 @@ type LinkTarget =
   | { kind: "album"; album: { id: string; name: string }; items: Item[] }
   | { kind: "selection"; items: Item[] };
 
-const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
-const fmtDate = (sec: number) => new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric" }).format(sec * 1000);
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const fmtDate = (sec: number) => shortDate.format(sec * 1000);
 
 /** One line about a link: expiry, password, use. */
 function linkFacts(l: MyLink, now = Date.now()): string {

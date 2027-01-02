@@ -3,13 +3,13 @@
 // owner gets the same two ways in its PeoplePanel (share/ui.tsx), titled the same. Every step behind these choices is
 // the one it was before: the places and videos question (AddDialog), sharing the album first, the links' expiry and
 // password. Loaded lazily by the library.
+import { plural } from "../shared/format";
 import type { Item } from "../items";
 import { Icon } from "../icons";
 import type { Share } from "../shares";
 import { AlbumLinksPanel, SelectionLinkPanel } from "./links";
 import { Dialog, ShareTargets, sharingHere, sharingOn } from "./ui";
 
-const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** The Share dialog of an own album not shared yet: who sees it (only the owner so far), invite people (the album is
  *  shared first, after the question about places), and its links. */

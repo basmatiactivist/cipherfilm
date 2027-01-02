@@ -7,7 +7,7 @@ import { findLivePairs } from "@motion/pair";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { bounded } from "./bounded";
 import { fileDate } from "./captureDate";
-import { kindOf } from "./kind";
+import { kindOf } from "@shared/kind";
 
 export interface PairFile { uri: string; name: string; size: number; mime: string; duration?: number }
 

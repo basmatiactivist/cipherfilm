@@ -10,9 +10,10 @@ import { session } from "./session";
 import { noteOwnUpload } from "./ownUploads";
 import { keepRunning, letGo, onlyHolder } from "./keepAlive";
 import type { ItemMeta } from "./library";
-import { locale, t, tn } from "./i18n";
+import { localNum, t, tn } from "./i18n";
+import { fmtBytes } from "@shared/format";
 import { bounded } from "./bounded";
-import { kindOf } from "./kind";
+import { kindOf } from "@shared/kind";
 import { progressText } from "./notifyText";
 import { videoLocationOf } from "./videoGps";
 import { uploadDate } from "./captureDate";
@@ -61,8 +62,7 @@ export async function describe(uri: string, hint?: { name?: string | null; size?
   return { uri, name: st.name || hint?.name || "photo", size: st.size >= 0 ? st.size : hint?.size ?? -1, mime: st.mime || hint?.mime || "application/octet-stream", deletable: st.deletable };
 }
 
-const one = (n: number) => n.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-export const fmtSize = (n: number) => (n >= 1e9 ? `${one(n / 1e9)} GB` : n >= 1e6 ? `${one(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3)).toLocaleString(locale())} KB`);
+export const fmtSize = (n: number) => fmtBytes(n, localNum);
 
 /** What a share from another app would upload, and into which account: shown before anything is sent. */
 export function shareSummary(files: Pick<Shared, "size">[], email: string): string {
@@ -70,7 +70,7 @@ export function shareSummary(files: Pick<Shared, "size">[], email: string): stri
   return tn(files.length, "{n} file ({size}) to encrypt and upload to {email}.", "{n} files ({size}) to encrypt and upload to {email}.", { size: fmtSize(total), email });
 }
 
-export { kindOf } from "./kind";
+export { kindOf } from "@shared/kind";
 
 /** Uploads in progress: the app doesn't lock itself while one runs (but once they are over, autolock.ts). */
 let running = 0;

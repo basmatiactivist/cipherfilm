@@ -2,25 +2,16 @@
 // The server's contract is server/twofactor.go; the screens are app/signin.tsx and app/two-step.tsx, and the second
 // step of a change to the account (SecondStep.tsx: two-step sign-in, deleting the account).
 import { t } from "./i18n";
+import { codeProblem as sharedProblem, methods as sharedMethods, pendingToken as sharedPending, type Failed } from "@shared/signin";
 
-/** What a failed request carries (ApiError in api.ts): read by shape, so this module needs no native code. */
-interface Failed { status?: number; code?: string; body?: unknown }
+// What a failed request carries (ApiError in api.ts) is read by shape (Failed), so this module needs no native code.
 
-/** The pending token when the password was right but the account wants a code next; else null. */
-export function pendingToken(e: unknown): string | null {
-  const f = e as Failed | null;
-  if (!f || f.status !== 401 || f.code !== "two_factor_required") return null;
-  const p = (f.body as { pending?: unknown } | null)?.pending;
-  return typeof p === "string" && p.length > 0 ? p : null;
-}
+/** The pending token when the password was right but the account wants a code next; else null (@shared/signin). */
+export const pendingToken = (e: unknown): string | null => sharedPending(e as Failed | null);
 
-/** Why a code or passkey was refused: wrong (try again), expired (the password is needed again), or anything else. */
-export function codeProblem(e: unknown): "wrong" | "expired" | "other" {
-  const f = e as Failed | null;
-  if (f?.code === "wrong_code" || f?.code === "wrong_passkey") return "wrong";
-  if (f?.status === 401 && f.code === "two_factor_expired") return "expired";
-  return "other";
-}
+/** Why a code or passkey was refused: wrong (try again; at the sign-in's 401 and the account checks' 403), expired
+ *  (the password is needed again), or anything else (@shared/signin). */
+export const codeProblem = (e: unknown): "wrong" | "expired" | "other" => sharedProblem(e as Failed | null, [403]);
 
 /** A code as typed: an authenticator code keeps its digits only; a recovery code keeps letters, digits and dashes. */
 export function cleanCode(s: string, recovery: boolean): string {
@@ -36,12 +27,8 @@ export function codeReady(s: string, recovery: boolean): boolean {
 export const groupSecret = (s: string): string => (s.match(/.{1,4}/g) ?? []).join(" ");
 
 /** Which second steps the password step said the account has: an authenticator app, a passkey for this server. An
- *  older server says neither: then the code is asked for, as before. */
-export function methods(e: unknown): { totp: boolean; passkey: boolean } {
-  const b = (e as Failed | null)?.body as { totp?: unknown; passkey?: unknown } | null;
-  if (!b || (typeof b.totp !== "boolean" && typeof b.passkey !== "boolean")) return { totp: true, passkey: false };
-  return { totp: b.totp === true, passkey: b.passkey === true };
-}
+ *  older server says neither: then the code is asked for, as before (@shared/signin). */
+export const methods = (e: unknown): { totp: boolean; passkey: boolean } => sharedMethods(e as Failed | null);
 
 /** The way the code step starts: the passkey when the account has one and the phone can use it and there's no app,
  *  else the app's code, else (a passkey this phone can't use) a recovery code. */

@@ -33,6 +33,38 @@ export const emptyCommentState = (): CommentState => ({ cursor: "", comments: ne
 
 const idRe = /^[0-9a-f]{32}$/;
 
+export interface FetchCommentsOptions {
+  /** the text when the server keeps starting over (more than two resets in one load) */
+  failed: string;
+  /** the error for a share id that isn't one (checked before it goes into the path) */
+  badId: () => Error;
+  /** checked after every page: true (the account locked or changed meanwhile) ends the load, nothing of it kept */
+  stopped?: () => boolean;
+}
+
+/** Every page from the state's cursor on, applied (both apps: web comments.ts, the phone's comments.ts). A reset starts
+ *  again from the beginning, at most twice; at most 1000 pages; a page that says "more" without moving the cursor on
+ *  would loop, so what came is kept. null when `stopped` said so. */
+export async function fetchComments(shareId: string, st: CommentState, get: (path: string) => Promise<CommentsPage>, o: FetchCommentsOptions & { stopped?: undefined }): Promise<CommentState>;
+export async function fetchComments(shareId: string, st: CommentState, get: (path: string) => Promise<CommentsPage>, o: FetchCommentsOptions): Promise<CommentState | null>;
+export async function fetchComments(shareId: string, st: CommentState, get: (path: string) => Promise<CommentsPage>, o: FetchCommentsOptions): Promise<CommentState | null> {
+  if (!idRe.test(shareId)) throw o.badId();
+  let cur = st;
+  for (let pages = 0, resets = 0; pages < 1000; pages++) {
+    const page = await get(`/api/shares/${shareId}/comments${cur.cursor ? `?since=${encodeURIComponent(cur.cursor)}` : ""}`);
+    if (o.stopped?.()) return null;
+    if (page?.reset) {
+      if (++resets > 2) throw new Error(o.failed);
+      cur = emptyCommentState();
+      continue;
+    }
+    const next = applyCommentsPage(cur, page);
+    if (!page.more || next.cursor === cur.cursor) return next;
+    cur = next;
+  }
+  return cur;
+}
+
 /** A page applied to the state (a new state; the old one is left as it was). A page with reset: start again from an
  *  empty state and no cursor (the caller loads again). Rows that aren't well-formed are left out. */
 export function applyCommentsPage(st: CommentState, page: CommentsPage): CommentState {

@@ -4,7 +4,8 @@
 // /api/admin/ request, whatever this app shows. Invites need no crypto here: the invited person makes their keys when
 // they open the link (web/src/screens.tsx Invite).
 import { api, server } from "./api";
-import { locale, t, tn } from "./i18n";
+import { locale, localNum, t, tn } from "./i18n";
+import { fmtGB } from "@shared/format";
 import { deviceLabel } from "./notices";
 
 export interface AdminUser {
@@ -87,13 +88,8 @@ export const gbField = (bytes: number): string =>
 export const limitToSave = (typed: string, shown: string, before: number): number =>
   (typed.trim() === shown ? before : parseGB(typed)!);
 
-const num = (n: number, d: number) => n.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d });
 /** Sizes as the web's Admin shows them: GB with one decimal, MB below. */
-export function size(n: number): string {
-  if (n >= 1e9) return `${num(n / 1e9, 1)} GB`;
-  if (n >= 1e6) return `${num(n / 1e6, 0)} MB`;
-  return n > 0 ? t("less than 1 MB") : "0 MB";
-}
+export const size = (n: number): string => fmtGB(n, localNum, t("less than 1 MB"));
 export const limitText = (bytes: number) => (bytes === 0 ? t("no limit") : size(bytes));
 
 /** "1.2 GB of 5.0 GB · 120 items", or "… used, no limit". */

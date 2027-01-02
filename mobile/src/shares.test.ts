@@ -306,7 +306,7 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     expect(seen.share).toMatchObject({ id: SHARE, orig: false, own: false, addedBy: hexId(1) });
     expect(openShareItem(s, key, SHARE, 2, hexId(2), raw).broken).toBe(true);
     expect(openShareItem(s, key, "b".repeat(32), 1, hexId(2), raw).broken).toBe(true);
-    expect(toItemMeta({ name: 5 as unknown as string, mime: "x", size: NaN, lastModified: 0, capture_ts: 1.6 })).toMatchObject({ name: "", size: 0, capture_ts: 2 });
+    expect(toItemMeta({ name: 5 as unknown as string, mime: "x", size: NaN, lastModified: 0, capture_ts: 1.6 })).toMatchObject({ name: "item", size: 0, capture_ts: 2 });
   });
 
   it("a shared photo whose plain record doesn't match its metadata is broken, its kind from the metadata only", () => {

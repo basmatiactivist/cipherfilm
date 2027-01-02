@@ -3,6 +3,7 @@
 // session, no /api/me, no cookies (credentials "omit"), no localStorage, sessionStorage, IndexedDB or caches; the
 // keys and pictures are in this page's memory only and are gone when it closes. Someone signed in in the same browser
 // stays signed in, with their library untouched. linkview.test.ts checks the storage part.
+import { errMsg as msg, plural } from "../shared/format";
 import "../styles.css";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -10,7 +11,7 @@ import { getSodium } from "../crypto/sodium";
 import { parseLinkFragment } from "../crypto/link";
 import { Icon, Logo } from "../icons";
 import { Loader, Loading } from "../loader";
-import { ThumbBatcher } from "../thumbbatch";
+import { ThumbBatcher } from "../shared/thumbbatch";
 import {
   decryptThumbOf, findLink, forgetLink, LinkError, listItems, openLink, originalBytes, previewBytes, thumbRaw, thumbsRaw,
   type LinkItem, type LinkStart, type OpenedLink,
@@ -20,7 +21,6 @@ import { playMime } from "../sw-range";
 import { linkMotion, motionRef } from "../motion/link";
 import { MotionImage } from "../motion/ui";
 
-const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 
 type Phase =
   | { n: "opening" }
@@ -173,7 +173,6 @@ function PasswordCard(p: { wrong?: string; onSubmit: (pw: string) => Promise<voi
   );
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** A link that holds exactly one photo or video opens it in the full viewer, with nothing behind it; more keep the grid. */
 export const singleView = (shown: LinkItem[]): boolean => shown.length === 1;

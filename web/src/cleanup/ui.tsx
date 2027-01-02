@@ -6,7 +6,7 @@ import type { Item } from "../items";
 import { Tile } from "../grid";
 import { Icon } from "../icons";
 import { Loading } from "../loader";
-import { fmtGB } from "../components";
+import { fmtGB } from "../shared/format";
 import { hasIndex, refreshIndex } from "../people/people";
 import { FAMILY as family } from "../search/rank";
 import { hasVector, scorePairs } from "../search/content";

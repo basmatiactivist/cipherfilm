@@ -1,5 +1,6 @@
 // Uploads: the queue of files going up (several at once, Live Photos as one), kept going while the page is in the
 // background, and the corner window that shows them.
+import { errMsg as msg } from "../shared/format";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Cancelled, discardUpload, SignedOut, unfinishedUploads, uploadFile, type UploadLink } from "../items";
 import { ApiError } from "../api";
@@ -15,7 +16,6 @@ export interface Job { key: number; owner: string; name: string; file: File; don
   pair?: Job; pairedTo?: number }
 
 /** An error as the words shown. */
-export const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 
 /** The files going up: jobs, added with add(); refreshItems and refreshUsage run as the uploads finish. */
 export function useUploads({ refreshItems, refreshUsage, setError }: { refreshItems: () => Promise<unknown>; refreshUsage: () => Promise<unknown>; setError: (m: string) => void }) {

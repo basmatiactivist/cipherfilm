@@ -7,7 +7,7 @@ const st = vi.hoisted(() => ({
 }));
 vi.mock("./api", () => ({
   newSignIn: () => {}, api: async () => ({}) }));
-vi.mock("./live", async () => ({ coalesce: (await vi.importActual<typeof import("./live")>("./live")).coalesce, watchLive: () => {} }));
+vi.mock("./live", () => ({ watchLive: () => {} }));
 vi.mock("./libraryStore", () => ({
   libraryItems: () => [{ id: "a" }], libraryLoaded: () => st.libraryLoaded,
   refreshLibrary: async (o: { quiet?: boolean }) => { st.calls.push(o?.quiet ? "library quiet" : "library"); },

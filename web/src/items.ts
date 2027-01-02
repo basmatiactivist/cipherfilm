@@ -3,14 +3,13 @@ import { getSodium, b64, unb64, Sodium } from "./crypto/sodium";
 import { cipherLen, decryptSegment, encryptSegment, segmentCount, segmentPlainLen, SEG_PLAIN } from "./crypto/file";
 import { accountKeyPair, decryptMeta, encryptMeta, encryptPreview, encryptThumb, kemKeyPair, newItemKey, unwrapAnyItemKey, unwrapItemKey, wrapItemKey, type KemPair, type KeyPair } from "./crypto/item";
 import { normEmail } from "./crypto/account";
-import { normCreatedIn } from "./edit/create";
-import { decodeImage, decodeVideoFrame, ItemMeta, kindOf, kindOfMeta, PREVIEW_PX, readMeta, THUMB_PX, thumbsInWorker, toJpeg } from "./media";
+import { decodeImage, decodeVideoFrame, ItemMeta, kindOf, PREVIEW_PX, readMeta, THUMB_PX, thumbsInWorker, toJpeg } from "./media";
 import { mem } from "./state";
-import { ListSync, type Page } from "./sync";
-import { normEdit, normOrig } from "./edit/edit";
-import { Sha256, SHA256_HEX } from "./crypto/sha256";
+import { ListSync, type Page } from "./shared/sync";
+import { checkRecord, isItemId, wellFormed } from "./shared/record";
+import { Sha256 } from "./crypto/sha256";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "./crypto/metaVersion";
-import { normFolders, withFolder, type Folder } from "./edit/folders";
+import { withFolder, type Folder } from "./edit/folders";
 import { forgetReseal, kickReseal, noteSealedV2 } from "./rewrap";
 import { fetchFile, srcOf, type ItemSource } from "./source";
 import { linkMotion, withParts } from "./motion/link";
@@ -108,26 +107,6 @@ export function forgetDecrypted() {
   library.forget(); trash.forget();
 }
 
-/** Decrypted metadata comes from whichever client uploaded the item: fields the app relies on get the expected type
- *  (an unexpected one is replaced, not trusted), and anything that isn't an object at all marks the item unreadable. */
-export function wellFormed(m: ItemMeta, createdAt: number): ItemMeta {
-  if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("bad metadata");
-  if (typeof m.name !== "string") m.name = "item";
-  if (typeof m.mime !== "string") m.mime = "";
-  // a date must also be one a Date can hold (±8.64e15 ms), or formatting it throws and takes the timeline with it
-  const isTime = (t: unknown): t is number => Number.isFinite(t) && Math.abs(t as number) <= 8.64e15;
-  if (!isTime(m.capture_ts)) m.capture_ts = isTime(m.lastModified) ? m.lastModified : createdAt * 1000;
-  // what an edit says is checked like the rest (edit/edit.ts); what doesn't make sense is dropped, not trusted
-  const edit = normEdit(m.edit), orig = normOrig(m.orig);
-  if (edit) m.edit = edit; else delete m.edit;
-  if (orig) m.orig = orig; else delete m.orig;
-  if (m.sha256 !== undefined && !(typeof m.sha256 === "string" && SHA256_HEX.test(m.sha256))) delete m.sha256;
-  if (m.mv !== undefined && metaVersion(m) !== m.mv) delete m.mv;
-  normFolders(m); // archived / locked: only `true` counts (edit/folders.ts)
-  normCreatedIn(m); // a collage's or animation's sources (edit/create.ts)
-  return m;
-}
-
 function decryptRecords(s: Sodium, raw: any[]): Item[] {
   const master = need();
   // items from the phone's background backup carry keys sealed to an account key pair (X25519 for version 2, X-Wing
@@ -160,9 +139,11 @@ function decryptRecords(s: Sodium, raw: any[]): Item[] {
       if (wrapped[0] !== WRAPPED_V1) it.sealed = true;
       it.meta = wellFormed(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id), x.created_at);
       // the size and the number of segments are the server's plain record: both must match what the metadata says
-      if (it.meta.size !== it.size || it.segment_count !== segmentCount(it.meta.size)) throw new Error("size mismatch");
-      it.kind = kindOfMeta(it.meta);
+      it.kind = checkRecord(it, it.meta);
     } catch {
+      // shown as a plain tile, never trusted: nothing of what was opened stays with it (as on the phone)
+      it.itemKey?.fill(0);
+      delete it.itemKey; delete it.meta;
       it.broken = true;
     }
     // an item whose key is only sealed to the public key may have been added by anyone holding it: its entry is one
@@ -388,7 +369,7 @@ export class SignedOut extends Error {
   constructor() { super("Stopped: you signed out."); }
 }
 /** Item ids are 32 lowercase hex characters; anything else from the server is refused before a key is bound to it. */
-export const isItemId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{32}$/.test(id);
+export { isItemId };
 
 // the note is filed under the account that started the upload, never under whoever is signed in when it is written
 const pendingKey = (owner: string, f: File) => `cf-upload:${owner}:${f.name}:${f.size}:${f.lastModified}`;

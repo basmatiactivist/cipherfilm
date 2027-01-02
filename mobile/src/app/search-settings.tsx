@@ -19,10 +19,11 @@ import { loadSettings, onSettingsChange, pinAccount, saveSettings, type SearchSe
 import { Problem, SwitchItem, useAppTheme } from "../ui";
 import { radius, text } from "../tokens";
 import { Loader } from "../Loader";
-import { locale, t, tn } from "../i18n";
+import { locale, localNum, t, tn } from "../i18n";
+import { fmtMB } from "@shared/format";
 import { errText } from "../errText";
 
-const mb = (n: number) => `${Math.round(n / 1e6).toLocaleString(locale())} MB`;
+const mb = (n: number) => fmtMB(n, localNum);
 const num = (n: number) => n.toLocaleString(locale());
 
 /** Search and people: on or off, faces or not, when the phone works on it, and what it keeps. */

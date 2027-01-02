@@ -3,9 +3,10 @@
 import { emitter } from "./emitter";
 import * as SecureStore from "expo-secure-store";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
-import { loginProof, loginProofs, newRecoveryKit, normEmail, type Raise, rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
+import { loginProof, loginProofs, newRecoveryKit, normEmail, type Raise, rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey } from "@crypto/account";
 import { open, LABEL } from "@crypto/wrap";
 import type { KdfParams } from "@crypto/kdf";
+import { postLogin, raised, saneKdf, sameKdf, type SigninApi } from "@shared/signin";
 import { api, ApiError, deviceName, newSignIn, remote, type RevokeReason, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { PairFailed, type PairIO } from "./pair";
 import { t, tn } from "./i18n";
@@ -16,36 +17,9 @@ import { createSigninPasskey, getPasskey, noSecret, passkeyWithSecret, sameCredI
 import { httpsMap } from "@places/mapHosts";
 import { passwordCommit } from "./passwordChange";
 import { SsoEnded, ssoProblem, unlinkProblem } from "./sso";
+import type { Me } from "@shared/apiTypes";
 
-export interface Me {
-  user: { id: string; email: string; role: "admin" | "user"; nsfw?: boolean };
-  csrf: string;
-  kdf: KdfParams;
-  wrapped_master_pw: string;
-  wrapped_privkey: string;
-  pubkey: string;
-  /** the account's X-Wing public key (docs/CRYPTO.md section 3, version 3); "" or absent until a device with the master
-   *  key set it (postQuantum.ts), and never trusted as it comes: the app computes its own from the master key */
-  kem_pubkey?: string;
-  /** a signed-in Android app of the account is older than 2.15.0 or didn't say its version (server/appversion.go): no
-   *  leftover item key is sealed again with version 3 meanwhile, which such an app can't open (crypto/reseal.ts) */
-  old_android_apps?: boolean;
-  /** this phone in the device list, and the device that computes the search index ("" = none yet; docs/SEARCH.md) */
-  session_id?: string;
-  indexer?: string;
-  /** the server's version (older servers don't send it) */
-  server_version?: string;
-  /** the map tab's base map styles (light, dark: tried in order); absent when the server turned the map off */
-  map?: { light: string[]; dark: string[] };
-  /** two-step sign-in is on: a new sign-in asks for a code after the password (older servers don't send it) */
-  two_factor?: boolean;
-  /** sharing (docs/SHARING.md): the published signing key and identity statement ("" until a device set them; absent
-   *  on a server without sharing, which hides it here), never trusted as they come (sigkey.ts computes its own) */
-  sig_pubkey?: string;
-  identity_sig?: string;
-  /** sharing is on for this account: the administrator's switches, server-wide and per account */
-  sharing?: boolean;
-}
+export type { Me };
 
 type Phase = "starting" | "noServer" | "signedOut" | "locked" | "unlocked";
 interface State {
@@ -126,12 +100,10 @@ const prompt = () => t("Unlock Cipherfilm");
 const TEARDOWN = "cf.teardown";
 let started = false; // start() ran: the whole app is loaded, every onWipe and onSignOut registered
 
-/** Same bounds as the server and the web client: a server can't talk the app into weak or absurd Argon2 settings. */
+/** Same bounds as the server and the web client (@shared/signin saneKdf): a server can't talk the app into weak or
+ *  absurd Argon2 settings. */
 export function assertSaneKdf(k: KdfParams) {
-  const ok = k.alg === "argon2id13" && k.v === 1 && Number.isInteger(k.ops) && Number.isInteger(k.mem)
-    && k.ops >= 2 && k.ops <= 10 && k.mem >= 32 * 1024 * 1024 && k.mem <= 1024 * 1024 * 1024
-    && typeof k.salt === "string" && /^[A-Za-z0-9_-]{22}$/.test(k.salt); // 16 bytes, base64url
-  if (!ok) {
+  if (!saneKdf(k)) {
     throw new Error(t("The server sent unexpected password settings. Sign-in stopped for your safety."));
   }
 }
@@ -344,7 +316,7 @@ async function signedIn(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek
   handedOver(); // the cookie is this account's now
   try {
     const key = unlockMasterKey(s, e, kek, me.wrapped_master_pw);
-    if (raise && me.kdf_upgrade === true) me = await raised(s, e, me, key, raise);
+    if (raise && me.kdf_upgrade === true) me = await raised(SEND, s, e, me, key, raise);
     adopt(me, key);
   } finally {
     s.memzero(kek);
@@ -353,20 +325,7 @@ async function signedIn(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek
   set({ biometric: (await SecureStore.getItemAsync(bioName(me.user.id))) === "1" });
 }
 
-/** Finishes a raise of the password settings (server/kdfupgrade.go): the master key wrapped under the stronger ones,
- *  with the new proof the sign-in sent. Never fails the sign-in: if it doesn't go through, the next sign-in tries
- *  again; if only its answer was lost, the settings are fetched again so later proofs use the ones the server has. */
-async function raised(s: Awaited<ReturnType<typeof getSodium>>, e: string, me: Me, key: Uint8Array, raise: Raise): Promise<Me> {
-  setCsrf(me.csrf); // the request is the new session's
-  try {
-    const r = await api<{ kdf: KdfParams; wrapped_master_pw: string }>("POST", "/api/auth/kdf-upgrade",
-      { new_auth: raise.body.new_auth, new_wrapped_master_pw: wrapForRaise(s, e, key, raise.kek) });
-    return { ...me, kdf: r.kdf, wrapped_master_pw: r.wrapped_master_pw };
-  } catch {
-    const fresh = await api<Me>("GET", "/api/me").catch(() => null);
-    return fresh && fresh.user?.id === me.user.id ? { ...me, kdf: fresh.kdf, wrapped_master_pw: fresh.wrapped_master_pw } : me;
-  }
-}
+const SEND: SigninApi = { api, setCsrf, status: (e) => (e instanceof ApiError ? e.status : null) };
 
 function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint8Array, pending: string, has: { totp: boolean; passkey: boolean }, raise: Raise | null = null): CodeStep {
   let open = true;
@@ -411,18 +370,6 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
   };
 }
 
-/** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
- *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
-async function postLogin(email: string, auth: string, raise: Raise | null, sso?: string): Promise<Me> {
-  const withSso = sso ? { sso } : {};
-  try {
-    return await api<Me>("POST", "/api/auth/login", { email, auth, ...withSso, ...raise?.body });
-  } catch (err) {
-    if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
-    return api<Me>("POST", "/api/auth/login", { email, auth, ...withSso });
-  }
-}
-
 /** Signs in; returns a code step when the account has two-step sign-in (null when already signed in). An account whose
  *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
 /** sso: the token of a single sign-on round trip (sso.ts claim): the same sign-in, with it. A wrong password leaves
@@ -437,7 +384,7 @@ async function loginNow(email: string, password: string, sso?: string): Promise<
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await postLogin(e, auth, raise, sso);
+    me = await postLogin(SEND, e, auth, raise, sso);
   } catch (err) {
     const pending = pendingToken(err);
     if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw sso ? ssoProblem(err) : err; }
@@ -446,8 +393,6 @@ async function loginNow(email: string, password: string, sso?: string): Promise<
   await signedIn(s, e, kek, me, raise);
   return null;
 }
-
-const sameKdf = (a: KdfParams, b: KdfParams) => a?.salt === b?.salt && a?.ops === b?.ops && a?.mem === b?.mem;
 
 /** The proof of the signed-in account's password, checked here first (a typo shows at once). The password settings
  *  are fetched again then: another device's sign-in may have raised them since this phone got them

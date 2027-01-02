@@ -9,7 +9,7 @@ vi.mock("./api", () => ({
 }));
 vi.mock("./crypto/sodium", () => ({ getSodium: async () => ({}) }));
 vi.mock("./crypto/item", () => ({ decryptThumb: (_s: unknown, ct: Uint8Array) => ct, decryptPreview: (_s: unknown, ct: Uint8Array) => ct }));
-vi.mock("./thumbbatch", () => ({ ThumbBatcher: class { constructor(_b: unknown, private one: (id: string, w: () => boolean) => Promise<Uint8Array>) {} get(id: string, w: () => boolean) { return this.one(id, w); } } }));
+vi.mock("./shared/thumbbatch", () => ({ ThumbBatcher: class { constructor(_b: unknown, private one: (id: string, w: () => boolean) => Promise<Uint8Array>) {} get(id: string, w: () => boolean) { return this.one(id, w); } } }));
 
 const stores = new Map<string, Map<string, Uint8Array>>();
 (globalThis as any).caches = {

@@ -14,7 +14,7 @@ vi.mock("./api", async () => {
     dropRequests: () => {},
     api: async (method: string, path: string, body: any) => {
       server.calls.push({ method, path, body });
-      if (path === "/api/me" && method === "GET") return { kdf: { ops: 3, mem: 64 << 20 }, wrapped_master_pw: "m1" };
+      if (path === "/api/me" && method === "GET") return { kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, wrapped_master_pw: "m1" };
       if (body?.code === "000000") throw new real.ApiError(403, "That code isn't right.", { code: "wrong_code" });
       if (path === "/api/auth/password" && server.refuse) throw new real.ApiError(server.refuse, server.refuse === 403 && !server.refuseCode ? "that password isn't right" : "refused", server.refuseCode ? { code: server.refuseCode } : {});
       if (path === "/api/auth/password") return { ok: true, recovery_key_replaced: !server.oldServer };
@@ -26,7 +26,7 @@ vi.mock("./crypto/account", () => ({
   normEmail: (e: string) => e.trim().toLowerCase(),
   loginProof: async (_s: unknown, password: string) => ({ auth: `auth:${password}`, kek: new Uint8Array([password === "right" ? 1 : 2]) }),
   unlockMasterKey: (_s: unknown, _e: string, k: Uint8Array) => { if (k[0] !== 1) throw new Error("wrong"); return new Uint8Array([9]); },
-  rewrapForPassword: async (_s: unknown, _e: string, _k: Uint8Array, next: string) => ({ new_auth: `auth:${next}`, new_kdf: { ops: 3, mem: 64 << 20 }, new_wrapped_master_pw: "m2" }),
+  rewrapForPassword: async (_s: unknown, _e: string, _k: Uint8Array, next: string) => ({ new_auth: `auth:${next}`, new_kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, new_wrapped_master_pw: "m2" }),
   newRecoveryKit: async () => ({ words: ["one", "two"], wrapped_master_recovery: "wr", recovery_verifier: "rv" }),
 }));
 vi.mock("./cache", () => ({ clearCaches: () => {} }));
@@ -41,7 +41,7 @@ vi.mock("./noticeAlerts", () => ({ forgetBrowserAlerts: () => {} }));
 async function signedIn() {
   const auth = await import("./auth");
   const { mem } = await import("./state");
-  mem.me = { user: { id: "u", email: "a@x.org", role: "user" }, kdf: { ops: 3, mem: 64 << 20 }, wrapped_master_pw: "m1", two_factor: true } as any;
+  mem.me = { user: { id: "u", email: "a@x.org", role: "user" }, kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, wrapped_master_pw: "m1", two_factor: true } as any;
   mem.masterKey = new Uint8Array([9]);
   return auth;
 }
@@ -73,9 +73,9 @@ describe("the second step of a credential change", () => {
     expect(mem.me!.wrapped_master_pw).toBe("m1"); // refused: still the old password
     await kit.commit({ code: "123456" });
     expect(sent("/api/auth/password")).toEqual([
-      { current_auth: "auth:right", new_auth: "auth:new one", new_kdf: { ops: 3, mem: 64 << 20 }, new_wrapped_master_pw: "m2",
+      { current_auth: "auth:right", new_auth: "auth:new one", new_kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, new_wrapped_master_pw: "m2",
         new_wrapped_master_recovery: "wr", new_recovery_verifier: "rv", code: "000000" },
-      { current_auth: "auth:right", new_auth: "auth:new one", new_kdf: { ops: 3, mem: 64 << 20 }, new_wrapped_master_pw: "m2",
+      { current_auth: "auth:right", new_auth: "auth:new one", new_kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, new_wrapped_master_pw: "m2",
         new_wrapped_master_recovery: "wr", new_recovery_verifier: "rv", code: "123456" },
     ]);
     expect(mem.me!.wrapped_master_pw).toBe("m2");

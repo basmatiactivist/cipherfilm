@@ -1,6 +1,7 @@
 // Comments and hearts in a shared album on screen (docs/SHARING.md section 18): the list with its composer, for the
 // album as a whole (the album page's Comments dialog) or one photo (the viewer's details), and the heart button. The
 // store is comments.ts; every comment is checked before its text is shown.
+import { plural } from "../shared/format";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { Icon } from "../icons";
@@ -18,7 +19,6 @@ import {
 import { ReportForm } from "./safetyui";
 
 const when = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** The album's comments, checked and opened, kept current (loaded on first use, again on every change). */
 function useComments(share: Share): { views: CommentView[] | null; error: string; unsupported: boolean } {

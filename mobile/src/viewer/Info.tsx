@@ -16,15 +16,14 @@ import { Icon } from "../icons";
 import { leaving } from "../outbox";
 import { shareById } from "../sharesStore";
 import { useAppTheme } from "../ui";
-import { locale, t } from "../i18n";
+import { locale, localNum, t } from "../i18n";
+import { fmtBytes } from "@shared/format";
 import { Camera, Map as MapView, ViewAnnotation } from "@maplibre/maplibre-react-native";
 import { coords, placeName } from "../places";
 import { useSession } from "../session";
 import { mapCacheReady, useMapOn } from "../mapConsent";
 
 const fmtWhen = (ms: number) => new Intl.DateTimeFormat(locale(), { dateStyle: "full", timeStyle: "short" }).format(new Date(ms));
-const one = (n: number) => n.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const fmtSize = (n: number) => (n >= 1e9 ? `${one(n / 1e9)} GB` : n >= 1e6 ? `${one(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3)).toLocaleString(locale())} KB`);
 
 export function Info({ item, visible, onClose, onOriginal }: { item: Item; visible: boolean; onClose: () => void; onOriginal: (how: "share" | "save") => void }) {
   const th = useAppTheme();
@@ -36,7 +35,7 @@ export function Info({ item, visible, onClose, onOriginal }: { item: Item; visib
   const rows: [string, string | undefined][] = [
     [t("Taken"), fmtWhen(when(item))],
     [t("File"), m?.name],
-    [t("Size"), fmtSize(item.size) + (m?.width && m?.height ? ` · ${m.width} × ${m.height}` : "")],
+    [t("Size"), fmtBytes(item.size, localNum) + (m?.width && m?.height ? ` · ${m.width} × ${m.height}` : "")],
     [t("Camera"), [m?.make, m?.model].filter(Boolean).join(" ") || undefined],
     [t("Place"), m?.gps ? `${place ? place + "\n" : ""}${m.gps.lat.toFixed(4)}, ${m.gps.lon.toFixed(4)}` : undefined],
     // the text search read in it (docs/SEARCH.md "Text in photos"), from the index in memory; long text cut short

@@ -10,7 +10,7 @@ import { checkLinkKdf, linkAccess, linkKey, linkLookup, openLinkKey, type LinkKd
 import { decryptShareName, decryptSharedMeta, MAX_EPOCH, unwrapShareItemKey, type SharedMeta } from "../crypto/share";
 import { decryptPreview, decryptThumb } from "../crypto/item";
 import { decryptSegment } from "../crypto/file";
-import { splitThumbs } from "../thumbbatch";
+import { splitThumbs } from "../shared/thumbbatch";
 
 /** What went wrong, in words for the page: gone covers a link that doesn't exist, expired or was revoked (the server
  *  answers the same for all three, on purpose). */

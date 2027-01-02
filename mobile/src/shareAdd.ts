@@ -67,6 +67,13 @@ export function albumPhotos(itemIds: readonly string[], library: readonly Item[]
   return [...new Set(itemIds)].map((id) => lib.get(id)).filter((i): i is Item => !!i && addable(i, inShare) && i.meta?.archived !== true);
 }
 
+/** The selection after the offered list changed while the dialog is shown (a refresh, a live update): what the person
+ *  left out stays out, and a photo new to the list starts unselected, so a change from the server never selects one. */
+export function keepPicked(prev: ReadonlySet<string>, ids: readonly string[]): Set<string> {
+  const now = new Set(ids);
+  return new Set([...prev].filter((id) => now.has(id)));
+}
+
 /** What adding `items` would do (nothing is sent). `inShare`: the ids already in the album. */
 export function planAdd(items: Item[], includePlaces: boolean, myItems: (it: Item) => boolean, inShare: Set<string> = new Set()): Plan {
   const plan: Plan = { rows: [], ask: [], withheld: 0, skipped: 0 };

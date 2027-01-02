@@ -40,6 +40,11 @@ describe("photos go into a share only as the person selects them on screen", () 
     expect(dlg).toMatch(/<PickGrid items=\{choosable\} picked=\{picked\} onPicked=\{setPicked\}/);
     expect(dlg).toMatch(/planAdd\(chosen, places/);
     expect(dlg).not.toMatch(/planAdd\(items, places/);
+    // a change of the list while shown keeps what was left out and selects nothing new; all only when it opens
+    const hook = dlg.slice(dlg.indexOf("export function usePicked("), dlg.indexOf("export function ShareAddDialog("));
+    expect(hook).toMatch(/setPicked\(\(prev\) => keepPicked\(prev, choosable\.map\(\(i\) => i\.id\)\)\)/);
+    expect(hook).not.toMatch(/setPicked\(new Set\(choosable/);
+    expect(dlg).toMatch(/if \(visible\) \{[^}]*setPicked\(new Set\(choosable\.map/);
   });
   it("offers an album's photos as the server lists them only through albumPhotos (archived ones left out)", () => {
     expect(src("./app/shared/[id].tsx")).toMatch(/const notShared = useMemo\(\(\) => \(album && list \? albumPhotos\(album\.itemIds, lib \?\? \[\], inShare\)/);

@@ -9,7 +9,7 @@ import { Dialog, Problem, SwitchItem, useAppTheme } from "./ui";
 import { busyIcon } from "./Loader";
 import type { Item } from "./library";
 import type { Share } from "./shares";
-import { addable, addRowsWithAlbum, includePlacesPref, KeyRenewing, planAdd, setIncludePlacesPref } from "./shareAdd";
+import { addable, addRowsWithAlbum, keepPicked, includePlacesPref, KeyRenewing, planAdd, setIncludePlacesPref } from "./shareAdd";
 import { Tile } from "./Tile";
 import { locale, t, tn } from "./i18n";
 import { errText } from "./errText";
@@ -61,13 +61,14 @@ export function PickGrid({ items, picked, onPicked, disabled }: { items: Item[];
   );
 }
 
-/** PickGrid's state: the addable photos of `items`, all selected at first (again when the list itself changes). */
+/** PickGrid's state: the addable photos of `items`, all selected when the dialog opens (ShareAddDialog's `visible`);
+ *  a later change of the list keeps what the person left out, and photos new to it start unselected (keepPicked). */
 export function usePicked(items: Item[], inShare?: Set<string>) {
   const choosable = useMemo(() => items.filter((i) => addable(i, inShare)), [items, inShare]);
   const ids = choosable.map((i) => i.id).join(",");
   const [picked, setPicked] = useState<Set<string>>(() => new Set(choosable.map((i) => i.id)));
   const first = useRef(ids);
-  useEffect(() => { if (first.current !== ids) { first.current = ids; setPicked(new Set(choosable.map((i) => i.id))); } }, [ids]);
+  useEffect(() => { if (first.current !== ids) { first.current = ids; setPicked((prev) => keepPicked(prev, choosable.map((i) => i.id))); } }, [ids]);
   const chosen = useMemo(() => choosable.filter((i) => picked.has(i.id)), [choosable, picked]);
   return { choosable, picked, setPicked, chosen };
 }

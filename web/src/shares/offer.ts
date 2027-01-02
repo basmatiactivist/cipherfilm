@@ -14,3 +14,10 @@ export function albumPhotos(itemIds: readonly string[], library: readonly Item[]
   const lib = new Map(library.map((i) => [i.id, i]));
   return [...new Set(itemIds)].map((id) => lib.get(id)).filter((i): i is Item => !!i && !i.broken && addable(i) && i.meta?.archived !== true);
 }
+
+/** The selection after the offered list changed while the dialog is shown (a refresh, a live update): what the person
+ *  left out stays out, and a photo new to the list starts unselected, so a change from the server never selects one. */
+export function keepPicked(prev: ReadonlySet<string>, ids: readonly string[]): Set<string> {
+  const now = new Set(ids);
+  return new Set([...prev].filter((id) => now.has(id)));
+}

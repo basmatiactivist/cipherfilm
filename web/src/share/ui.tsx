@@ -28,7 +28,7 @@ import { checkIdentity, pinContact } from "../contacts";
 import { VerifyPanel } from "./verify";
 import {
   accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, withoutLocked, placesDefault, planAdd, rememberPlaces,
-  removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, addable, type AddPlan, type Member, type Share,
+  removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, addable, keepPicked, type AddPlan, type Member, type Share,
 } from "../shares";
 import { blockedInvite } from "./safety";
 import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
@@ -185,13 +185,14 @@ export function PickPhotos(p: { items: Item[]; picked: Set<string>; onPicked: (s
   );
 }
 
-/** PickPhotos' state: the addable photos of `items`, all selected at first (again when the list itself changes). */
+/** PickPhotos' state: the addable photos of `items`, all selected when the dialog opens; a later change of the list
+ *  keeps what the person left out, and photos new to it start unselected (keepPicked). */
 export function usePicked(items: Item[]): { choosable: Item[]; picked: Set<string>; setPicked: (s: Set<string>) => void; chosen: Item[] } {
   const choosable = useMemo(() => items.filter((i) => !i.broken && addable(i)), [items]);
   const ids = choosable.map((i) => i.id).join(",");
   const [picked, setPicked] = useState<Set<string>>(() => new Set(choosable.map((i) => i.id)));
   const first = useRef(ids);
-  useEffect(() => { if (first.current !== ids) { first.current = ids; setPicked(new Set(choosable.map((i) => i.id))); } }, [ids]);
+  useEffect(() => { if (first.current !== ids) { first.current = ids; setPicked((prev) => keepPicked(prev, choosable.map((i) => i.id))); } }, [ids]);
   const chosen = useMemo(() => choosable.filter((i) => picked.has(i.id)), [choosable, picked]);
   return { choosable, picked, setPicked, chosen };
 }

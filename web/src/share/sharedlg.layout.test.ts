@@ -83,6 +83,10 @@ describe("photos are shared only as selected on screen", () => {
     expect(add).toContain("<PickPhotos items={choosable} picked={picked} onPicked={setPicked}");
     expect(add).toContain("planAdd(chosen, places, videos)");
     expect(add).not.toContain("planAdd(p.items");
+    // a change of the list (a refresh, a live update) keeps what was left out and selects nothing new
+    const hook = between(ui, "export function usePicked(", "\n}\n");
+    expect(hook).toContain("setPicked((prev) => keepPicked(prev, choosable.map((i) => i.id)))");
+    expect(hook.match(/setPicked\(new Set\(choosable/g)).toBeNull();
   });
 
   it("offers an own album's photos as the server lists them only through albumPhotos", () => {

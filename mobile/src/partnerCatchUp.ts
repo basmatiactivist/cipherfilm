@@ -4,7 +4,7 @@
 // not one per photo), right after the owner changed the settings, and for photos moved into the locked folder or the
 // archive here (taken out at once when the share's rows are known). At most a few passes per trigger; what is left
 // waits for the next one. Nothing runs without the master key (the background backup can't do it).
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { getSodium } from "@crypto/sodium";
 import { api, ApiError } from "./api";
 import { onWipe, session } from "./session";
@@ -17,7 +17,7 @@ import { partnerPass, type PartnerLibItem, type PartnerShare } from "./partnerSy
 import { onPartnerSignals } from "./partnerPing";
 import type { Share } from "./shares";
 import { ownPartnerShare } from "./shareLists";
-import { t } from "./i18n";
+import { errText } from "./errText";
 
 const MAX_PASSES = 5;
 const QUIET_MS = 8000;
@@ -28,9 +28,9 @@ const asPass = (sh: Share): PartnerShare => ({ id: sh.id, epoch: sh.epoch, key: 
 
 export interface CatchUpState { running: boolean; added: number; removed: number; error?: string; at: number }
 let state: CatchUpState = { running: false, added: 0, removed: 0, at: 0 };
-const subs = new Set<() => void>();
-const set = (p: Partial<CatchUpState>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
-export const usePartnerCatchUp = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => state);
+const subs = emitter();
+const set = (p: Partial<CatchUpState>) => { state = { ...state, ...p }; subs.emit(); };
+export const usePartnerCatchUp = () => subs.use(() => state);
 
 let gen = 0;
 let running: Promise<void> | null = null;
@@ -45,7 +45,7 @@ onWipe(() => {
   if (timer) clearTimeout(timer);
   timer = null; running = null; again = false; waitingForLibrary = false; known = null;
   state = { running: false, added: 0, removed: 0, at: 0 };
-  subs.forEach((f) => f());
+  subs.emit();
 });
 
 /** The photos showing one of the chosen people, or null while this phone can't tell (search/people.ts). */
@@ -112,7 +112,7 @@ export function runPartnerCatchUp(): Promise<void> {
       if (added || removed) void refreshShares().catch(() => {});
       if (mine === gen) set({ added, removed, at: Date.now(), error: undefined });
     } catch (e) {
-      if (mine === gen && session().masterKey) set({ error: e instanceof Error ? e.message : t("That didn't work.") });
+      if (mine === gen && session().masterKey) set({ error: errText(e) });
     } finally {
       if (mine === gen) {
         running = null;

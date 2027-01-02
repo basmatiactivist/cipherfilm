@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startSlideshow } from "./slideshowStart";
-import { BackHandler, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, useWindowDimensions, View } from "react-native";
+import { BackHandler, Pressable, RefreshControl, SectionList, StyleSheet, useWindowDimensions, View } from "react-native";
 import { type ReactNode } from "react";
 import { router, useFocusEffect } from "expo-router";
 import { Button, List, Portal, ProgressBar, Snackbar, Text } from "react-native-paper";
@@ -10,7 +10,7 @@ import { Problem, useAppTheme, Dialog } from "./ui";
 import { Tile } from "./Tile";
 import { Icon, type IconName } from "./icons";
 import { when, type Item } from "./library";
-import { libraryItems, refreshLibrary, setFavorite } from "./libraryStore";
+import { refreshLibrary, setFavorite } from "./libraryStore";
 import { api } from "./api";
 import { refreshAlbums } from "./albumsStore";
 import { prepareShare, saveItems } from "./outbox";
@@ -32,6 +32,7 @@ import { GridLayout, keepGridPositions, metricsOf } from "./gridLayout";
 import { CreateSheet } from "./CreateSheet";
 import { LIMITS, refusal, type CreateKind } from "@edit/create";
 import { locale, t, tn } from "./i18n";
+import { useProgressRun } from "./useAction";
 
 const GAP = 4;
 
@@ -120,8 +121,8 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   const inset = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<{ label: string; progress: number; copies?: boolean } | null>(null);
   const [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null);
+  const { busy, run } = useProgressRun(setNote);
   const [asking, setAsking] = useState<ExtraAction | null>(null);
   const [more, setMore] = useState(false);
   // a collage or animation from the selection (CreateSheet.tsx): only photos that qualify (@edit/create), never from the trash
@@ -221,18 +222,6 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
   const picked = () => (items ?? []).filter((i) => selected.has(i.id) && !i.broken);
   // the selected items as a slideshow, in the grid's order (app/slideshow.tsx); the selection ends
   const slideshow = () => { const l = picked(); setSelected(new Set()); startSlideshow(l, { within: locked ? "locked" : undefined, shared }); };
-  // copies: the task makes copies that leave the app (Share, Save), so the wait says once that those aren't encrypted
-  const run = async (label: string, f: (p: (done: number, total: number) => void) => Promise<string | void>, copies?: boolean) => {
-    setBusy({ label, progress: 0, copies });
-    try {
-      const msg = await f((d, tot) => setBusy({ label, progress: tot ? d / tot : 0, copies }));
-      if (msg) setNote({ text: msg });
-    } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : t("That didn't work.") });
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const sendCopy = async () => {
     let ready: { send: () => Promise<boolean> } | undefined;
@@ -437,7 +426,7 @@ export function Gallery({ items, error, loading, onRefresh, header, top, empty, 
         </Dialog>
         {albumAdd.element}
         <ShareChoices visible={shareMenu} sharing onDismiss={() => setShareMenu(false)} onPick={pickShare} />
-        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => { setLinkFor(null); setSelected(new Set()); }} onNote={(m) => setNote({ text: m })} />
+        <LinkDialog visible={!!linkFor} selection={linkFor ?? []} onDismiss={() => { setLinkFor(null); setSelected(new Set()); }} />
         <Dialog visible={more} onDismiss={() => setMore(false)}>
           <Dialog.Title>{tn(selected.size, "{n} item", "{n} items")}</Dialog.Title>
           <Dialog.Content style={{ paddingHorizontal: 0 }}>

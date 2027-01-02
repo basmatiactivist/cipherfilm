@@ -469,7 +469,7 @@ describe("planning what goes in (§3.6)", () => {
       meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf({ ...secret.meta!, name: "x", gps: { lat: 0, lon: 0 }, mv: 0 } as never, true), fake, ALBUM, secret.id)), orig: true,
     } as never);
     await updateSharedCopies(secret, { ...secret.meta!, name: "still-private.jpg", mv: 3 } as ItemMeta);
-    await upkeep([{ ...secret, meta: { ...secret.meta!, mv: 3 } as ItemMeta }], []);
+    await upkeep([{ ...secret, meta: { ...secret.meta!, mv: 3 } as ItemMeta }]);
     expect(srv.metaPuts.filter((x) => x.item === secret.id)).toEqual([]);
   });
 
@@ -517,7 +517,7 @@ describe("planning what goes in (§3.6)", () => {
     await loadShares();
     const sh = shareById(ALBUM)!;
     const listed = photo(9), archived = photo(10, { archived: true });
-    await upkeep([listed, archived], [{ id: ALBUM, itemIds: [listed.id, archived.id] }]);
+    await upkeep([listed, archived]);
     expect(srv.shares.get(ALBUM)!.rows.size).toBe(0);
     expect(missingFromShare(sh, { itemIds: [listed.id, archived.id] }, [listed, archived], [])).toEqual([listed]);
   });

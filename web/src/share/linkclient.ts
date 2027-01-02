@@ -14,7 +14,7 @@ import { splitThumbs } from "../thumbbatch";
 
 /** What went wrong, in words for the page: gone covers a link that doesn't exist, expired or was revoked (the server
  *  answers the same for all three, on purpose). */
-export type LinkProblem = "gone" | "wrong" | "limited" | "offline" | "broken" | "ended";
+type LinkProblem = "gone" | "wrong" | "limited" | "offline" | "broken" | "ended";
 
 export class LinkError extends Error {
   constructor(public problem: LinkProblem, message = MESSAGES[problem]) {
@@ -22,7 +22,7 @@ export class LinkError extends Error {
   }
 }
 
-export const MESSAGES: Record<LinkProblem, string> = {
+const MESSAGES: Record<LinkProblem, string> = {
   gone: "This link doesn't work any more. It may have expired, or the person who shared it turned it off.",
   wrong: "That password isn't right. Check it and try again.",
   limited: "Too many tries. Wait a few minutes, then try again.",
@@ -147,7 +147,7 @@ export async function openLink(s: Sodium, f: Uint8Array, start: LinkStart, passw
 const KINDS = new Set(["image", "video", "other"]);
 
 /** Opens one listed item: its key under the share key (bound to share, epoch and item), then the shared metadata. */
-export function openItem(s: Sodium, link: OpenedLink, x: RawItem): LinkItem {
+function openItem(s: Sodium, link: OpenedLink, x: RawItem): LinkItem {
   const it: LinkItem = {
     id: x.id, kind: (KINDS.has(x.kind) ? x.kind : "other") as LinkItem["kind"], size: Number(x.size) || 0, segment_count: Number(x.segment_count) || 0,
     has_thumb: !!x.has_thumb, has_preview: !!x.has_preview, orig: !!x.orig,

@@ -2,7 +2,7 @@
 // asks first, and says what keeps going (uploads, backup) once it is closed. The question can be turned off in
 // Account. The setting is this phone's, kept in the app's private files (like shake.ts). This part decides; the dialog
 // is ExitDialog.tsx.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 
 /** The places in the navigation bar: Back there leaves the app. */
 export const TOP_LEVEL = new Set(["library", "search", "albums", "map"]);
@@ -24,14 +24,14 @@ function load() {
   read = true;
   try { const f = FILE(); if (f.exists) on = JSON.parse(f.textSync()).on !== false; } catch { /* default: ask */ }
 }
-const subs = new Set<() => void>();
+const subs = emitter();
 
 export const askBeforeClosing = () => { load(); return on; };
-export const useAskBeforeClosing = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, askBeforeClosing);
+export const useAskBeforeClosing = () => subs.use(askBeforeClosing);
 
 export function setAskBeforeClosing(v: boolean) {
   load();
   on = v;
   Promise.resolve().then(() => FILE().write(JSON.stringify({ on: v }))).catch(() => { /* stays for this run */ });
-  subs.forEach((f) => f());
+  subs.emit();
 }

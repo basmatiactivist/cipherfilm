@@ -138,7 +138,7 @@ describe("ListSync", () => {
   it("a load that ran into a forget doesn't bring its list back", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    const get = async (p: string): Promise<Page> => { await gate; return { items: [rec("a", 1)], cursor: "e.1" }; };
+    const get = async (): Promise<Page> => { await gate; return { items: [rec("a", 1)], cursor: "e.1" }; };
     const l = new ListSync<It>({ path: "/api/items", get, decrypt, order });
     const p = l.load();
     await new Promise((r) => setTimeout(r, 1)); // waiting for the server now

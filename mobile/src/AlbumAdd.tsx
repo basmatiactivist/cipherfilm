@@ -18,6 +18,7 @@ import type { Share } from "./shares";
 import type { Item } from "./library";
 import { radius } from "./tokens";
 import { t, tn } from "./i18n";
+import { errText } from "./errText";
 
 export function AlbumPicker({ visible, onDismiss, onPick }: { visible: boolean; onDismiss: () => void; onPick: (a: Album, share?: Share) => void }) {
   const th = useAppTheme();
@@ -99,7 +100,7 @@ export function useAddToAlbum({ onNote, onDone }: { onNote: (m: string) => void;
       }
       setAsking({ share: sh!, inShare, album: path === "both" });
     } catch (e) {
-      onNote(e instanceof Error ? e.message : t("That didn't work."));
+      onNote(errText(e));
     }
   };
 

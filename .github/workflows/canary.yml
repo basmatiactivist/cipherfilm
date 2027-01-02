@@ -48,9 +48,9 @@ jobs:
       - name: server
         working-directory: server
         run: mkdir -p static && go vet ./... && go test ./...
-      - name: decrypt tool
-        working-directory: tools/decrypt
-        run: go vet ./... && go test ./...
+      - name: decrypt tool (and the format code it shares with the cipherfilm tool)
+        working-directory: tools
+        run: go vet ./cmd/cipherfilm-decrypt ./internal/... && go test ./cmd/cipherfilm-decrypt ./internal/...
 
   node:
     needs: release

@@ -22,6 +22,7 @@ import { busyIcon, Loading } from "../Loader";
 import { radius, space, text } from "../tokens";
 import { locale, t } from "../i18n";
 import { plainText, shownEmail } from "../emailWrap";
+import { errText } from "../errText";
 
 const day = (unix: number) => new Date(unix * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
 
@@ -65,7 +66,7 @@ export default function Verify() {
   const confirm = async () => {
     setBusy(true); setError(undefined);
     try { await verifiedPerson(person); target.onVerified?.(); }
-    catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   const scanned = async (textRead: string) => {
     setScanning(false);

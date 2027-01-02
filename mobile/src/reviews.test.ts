@@ -46,9 +46,11 @@ vi.mock("./api", () => {
 vi.mock("./session", () => ({ onWipe: (f: () => void) => { st.wipes.push(f); }, session: () => ({ me: { user: { id: "alice" } }, masterKey: st.master }) }));
 vi.mock("./search/query", () => ({ search: async () => ({ items: st.found }) }));
 vi.mock("./search/engine", () => ({
-  indexVersion: () => 0, searchReady: () => true, useSearchProgress: () => ({ phase: "ready" }),
+  indexVersion: () => 0, searchReady: () => true, useSearchProgress: () => ({ phase: "ready" }), searchFiltered: () => true,
+}));
+vi.mock("./search/lookup", () => ({
   wordsBlocked: async (q: string) => st.blocked[q],
-  explicitAmong: async () => new Set(), searchFiltered: () => true,
+  explicitAmong: async () => new Set(),
 }));
 vi.mock("./store", () => ({ isPlayBuild: () => st.play }));
 vi.mock("./reviewSchedule", () => ({

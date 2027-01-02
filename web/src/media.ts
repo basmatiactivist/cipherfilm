@@ -47,7 +47,7 @@ export interface ItemMeta {
   motion_of?: string;
 }
 
-export const isHeic = (f: Pick<File, "type" | "name">): boolean => /^image\/hei[cf]/.test(f.type) || /\.(heic|heif)$/i.test(f.name);
+const isHeic = (f: Pick<File, "type" | "name">): boolean => /^image\/hei[cf]/.test(f.type) || /\.(heic|heif)$/i.test(f.name);
 export const kindOf = (f: Pick<File, "type" | "name">): "image" | "video" | "other" =>
   f.type.startsWith("video/") || /\.(mp4|mov|m4v)$/i.test(f.name) ? "video" : f.type.startsWith("image/") || isHeic(f) ? "image" : "other";
 /** The kind of an item as its encrypted, authenticated metadata says, by the same rule as at upload: never the
@@ -129,7 +129,7 @@ async function decodeHeic(f: File): Promise<Decoded> {
 }
 
 /** Browsers decode JPEG/PNG/WebP natively (EXIF orientation applied); HEIC goes through the WASM decoder. */
-export const MAX_PIXELS = 256_000_000; // refuse decompression bombs instead of crashing the tab
+const MAX_PIXELS = 256_000_000; // refuse decompression bombs instead of crashing the tab
 
 export async function decodeImage(f: File): Promise<Decoded> {
   if (isHeic(f)) return decodeHeic(f);

@@ -21,7 +21,7 @@ const when = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { day
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** The album's comments, checked and opened, kept current (loaded on first use, again on every change). */
-export function useComments(share: Share): { views: CommentView[] | null; error: string; unsupported: boolean } {
+function useComments(share: Share): { views: CommentView[] | null; error: string; unsupported: boolean } {
   const [views, setViews] = useState<CommentView[] | null>(null);
   const [error, setError] = useState("");
   const [, setTick] = useState(0);
@@ -103,7 +103,7 @@ function Composer(p: { share: Share; itemId: string | null }) {
 
 /** The comments on one photo (itemId) or on the album (null), with the composer. Marks the album's comments seen when
  *  it shows the album's. */
-export function CommentsPanel(p: { share: Share; itemId: string | null; setNote: (t: string) => void }) {
+function CommentsPanel(p: { share: Share; itemId: string | null; setNote: (t: string) => void }) {
   const { views, error, unsupported } = useComments(p.share);
   useEffect(() => {
     if (p.itemId === null && views?.length) void getSodium().then((s) => markSeen(s, p.share.id, views));
@@ -123,7 +123,7 @@ export function CommentsPanel(p: { share: Share; itemId: string | null; setNote:
 }
 
 /** The heart on a photo in a shared album: this account's, with how many gave one. */
-export function HeartButton(p: { share: Share; item: Item }) {
+function HeartButton(p: { share: Share; item: Item }) {
   const [, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -141,7 +141,7 @@ export function HeartButton(p: { share: Share; item: Item }) {
 }
 
 /** How many comments by others on the album and its photos this browser hasn't shown yet. */
-export function useUnread(share: Share): { album: number; photos: number } {
+function useUnread(share: Share): { album: number; photos: number } {
   const { views } = useComments(share);
   const [n, setN] = useState({ album: 0, photos: 0 });
   useEffect(() => {
@@ -153,7 +153,7 @@ export function useUnread(share: Share): { album: number; photos: number } {
 }
 
 /** The number of comments on one photo (for the viewer's Comments button). */
-export function useCommentCount(share: Share, itemId: string): number {
+function useCommentCount(share: Share, itemId: string): number {
   const { views } = useComments(share);
   return (views ?? []).filter((c) => c.itemId === itemId).length;
 }

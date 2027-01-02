@@ -25,13 +25,13 @@ import { ensureContacts } from "../contacts";
 
 // ---- what the server says (GET /api/shares, section 6.2) ----
 
-export interface ShareLinkOut {
+interface ShareLinkOut {
   id: string; expires_at: number; has_password: boolean; created_at: number; last_used_at: number; opens: number; wrong_recent: number; owner_copy: string;
 }
-export interface ShareMemberOut {
+interface ShareMemberOut {
   user_id: string; email: string; state: "invited" | "joined"; role: "view" | "add"; sig_pubkey: string; identity_sig: string; pubkey: string; kem_pubkey: string;
 }
-export interface ShareOut {
+interface ShareOut {
   id: string; kind: ShareKind; state: "owner" | "invited" | "joined"; epoch: number; next_epoch: number | null; needs_rotation?: boolean;
   seq: number; name_enc: string; key: string; roster: string; roster_sig: string; members: ShareMemberOut[]; links?: ShareLinkOut[];
   item_count: number; created_at: number; frozen?: boolean;
@@ -80,14 +80,14 @@ const SHARE_ADD_BATCH = 500; // the server's limit per PUT /api/shares/{id}/item
 
 /** The account's signing keys for a roster, as sigkey.ts holds them for this unlock (published there when the server
  *  has none; a different one on the server stops it). The one publisher of the key: sigkey.ts. */
-export const signingKeysReady = (s: Sodium): Promise<SigningKeys> => signingReady(s);
+const signingKeysReady = (s: Sodium): Promise<SigningKeys> => signingReady(s);
 
 // ---- rosters ----
 
 /** The share's roster, checked as this owner's own: signed with this device's key, for this share, owner, kind and
  *  epoch, with the name the server holds, and no older than the newest this browser saw (shares.ts keeps the seq per
  *  share): a server can't get the owner to sign anything it made up, nor to build on a roster it rolled back. */
-export function ownRoster(s: Sodium, keys: SigningKeys, sh: ShareOut, ownerId: string): Roster {
+function ownRoster(s: Sodium, keys: SigningKeys, sh: ShareOut, ownerId: string): Roster {
   const view = checkRoster(s, {
     roster: unb64(s, sh.roster), sig: unb64(s, sh.roster_sig), shareId: sh.id, ownerId, kind: sh.kind, epoch: sh.epoch,
     nameEnc: unb64(s, sh.name_enc), ownerSigPubkey: keys.pk, seenSeq: seenSeq(s, sh.id), self: { userId: ownerId, fp: fingerprint(s, keys.pk) }, memberFps: new Map(),

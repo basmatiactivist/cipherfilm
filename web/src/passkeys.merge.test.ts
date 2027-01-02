@@ -29,14 +29,16 @@ describe("mergePasskeys", () => {
   });
 });
 
-const files = import.meta.glob<string>(["./screens.tsx", "./auth.ts"], { query: "?raw", import: "default", eager: true });
-const screens = files["./screens.tsx"];
+const files = import.meta.glob<string>(["./screens/*.tsx", "./auth/passkey.ts"], { query: "?raw", import: "default", eager: true });
+// the passkey panels are in screens/security.tsx; every screen is read for what must not be anywhere
+const screens = files["./screens/security.tsx"];
+const allScreens = Object.entries(files).filter(([f]) => f.startsWith("./screens/")).map(([, t]) => t).join("\n");
 const panel = screens.slice(screens.indexOf("function PasskeysPanel("), screens.indexOf("function RenamePasskey("));
 
 describe("Account › Passkeys", () => {
   it("is one panel: no separate sign-in passkey panel, no passkey list under two-step sign-in", () => {
-    expect(screens).not.toContain("SigninPasskeysPanel");
-    expect(screens).not.toContain('title="Sign in with passkey"');
+    expect(allScreens).not.toContain("SigninPasskeysPanel");
+    expect(allScreens).not.toContain('title="Sign in with passkey"');
     const twoStep = screens.slice(screens.indexOf("function TwoFactorPanel("), screens.indexOf("function useSecondStep("));
     expect(twoStep).not.toContain("pk.remove(");
     expect(twoStep).not.toContain("<AddPasskey");
@@ -54,7 +56,7 @@ describe("Account › Passkeys", () => {
     expect(panel).toContain('if (chosen) return <AddSigninPasskey both={what === "both"}');
     expect(screens).toContain("auth.finishSigninPasskey(made, !!p.both)");
     expect(screens).toContain("make(await pk.signinBegin(pr))");
-    expect(files["./auth.ts"]).toContain("const wrapped = wrapForPasskey(s, me.user.email, made.credId, mem.masterKey, secret);");
+    expect(files["./auth/passkey.ts"]).toContain("const wrapped = wrapForPasskey(s, me.user.email, made.credId, mem.masterKey, secret);");
   });
 
   it("adds and removes each use with the proof it needs", () => {

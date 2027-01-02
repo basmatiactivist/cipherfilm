@@ -117,13 +117,13 @@ export function clearSchedule(): Promise<void> {
   // after any write still queued (it may hold the old account's reviews), so nothing is written back afterwards
   const done = writing.catch(() => {}).then(() => { try { const f = FILE(); if (f.exists) f.delete(); } catch { /* gone */ } });
   writing = done;
-  try { N.reviewCancel?.(); } catch { /* older native build */ }
+  try { N.reviewCancel(); } catch { /* no notification to take back */ }
   return done;
 }
 
 /** A review was watched, or none is due any more: its notification goes. */
 export function cancelReviewNotice() {
-  try { N.reviewCancel?.(); } catch { /* older native build */ }
+  try { N.reviewCancel(); } catch { /* no notification to take back */ }
 }
 
 /** The background task's part (after checkNotices): one notification when a review is newly due. */
@@ -133,7 +133,7 @@ export async function checkReviews(now = new Date()): Promise<boolean> {
   const { ids, count } = dueToNotify(s, now);
   if (!ids.length) return false;
   let shown = false;
-  try { shown = !!N.reviewShow?.(notifyTitle(count), t("Tap to watch."), "Cipherfilm"); } catch { /* older native build */ }
+  try { shown = !!N.reviewShow(notifyTitle(count), t("Tap to watch."), "Cipherfilm"); } catch { /* not shown: tried again at the next run */ }
   // not allowed by Android now: tried again at the next run
   if (shown) await updateSchedule((x) => markNotified(x, ids, now));
   return shown;

@@ -7,6 +7,13 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.19.0] - 2027-01-02
+
+**Update the phones with the server:** single sign-on on Android and connecting a phone by QR code need the server and
+the Android app at 2.19.0. An older app can't start single sign-on with this server and doesn't read the new pairing
+code; everything else keeps working. Shares without places now hold back the original of more files (motion photos
+with a trailer, videos with maker-specific metadata), because their place couldn't be ruled out.
+
 ### Added
 
 - Web: selecting is quicker. A faint check shows on a photo under the pointer; clicking it selects the photo without

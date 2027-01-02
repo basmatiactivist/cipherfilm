@@ -213,4 +213,11 @@ describe("leavesAs", () => {
     expect(leavesAs("video", withPlace({ ...base, gps: { lat: 1, lon: 2 } }, null))).toBe("original");
     expect(leavesAs("image", undefined)).toBe("original");
   });
+  it("stale (older metadata than seen before): never the original; a turn or crop it records is still drawn", () => {
+    expect(leavesAs("image", base, true)).toBe("retag");
+    expect(leavesAs("image", { ...base, mime: "image/png", name: "a.png" }, true)).toBe("redraw");
+    // a JPEG too: its own pixels would hand out what the crop cut away
+    expect(leavesAs("image", { ...base, edit: { rot: 0, crop: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 } } }, true)).toBe("redraw");
+    expect(leavesAs("image", { ...base, edit: { rot: 90 } }, true)).toBe("redraw");
+  });
 });

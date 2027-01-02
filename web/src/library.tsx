@@ -26,7 +26,7 @@ import { KeepButton } from "./components";
 import { Icon, Logo } from "./icons";
 import { checkSession } from "./auth";
 import { loadUsage } from "./storage";
-import { hasIndex, loadPeople, refreshIndex, searchFiltered, usePeople } from "./people/people";
+import { hasIndex, loadPeople, refreshIndex, searchFiltered, usePeople, vouchedPeopleItems } from "./people/people";
 import { startLive } from "./live";
 import { coalesce } from "./shared/live";
 import { dismissNotice, loadNotices, noticeAction, type Notice } from "./notices";
@@ -204,9 +204,9 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   useEffect(() => { hookPartner(); return onPartnerSaved(() => setPartnerRev((n) => n + 1)); }, []);
   useEffect(() => {
     if (!allItems || !shares || !ownPartnerShare(shares) || !albumsLoaded) return;
-    const t = setTimeout(() => { void catchUpPartner(allItems, { all: people.all, ready: people.ready }); }, 2000);
+    const t = setTimeout(() => { void catchUpPartner(allItems, { ready: people.ready, vouched: (ids) => vouchedPeopleItems(ids, live) }); }, 2000);
     return () => clearTimeout(t);
-  }, [allItems, shares, people.all, people.ready, partnerRev, albumsLoaded]);
+  }, [allItems, shares, people.all, people.ready, partnerRev, albumsLoaded, live]);
   // the libraries others share with this account, in the timeline when chosen (share/partnertimeline.ts)
   const [partnerOn, setPartnerOn] = useState(partnerInTimeline);
   useEffect(() => onPartnerTimeline(() => setPartnerOn(partnerInTimeline())), []);

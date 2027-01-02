@@ -153,7 +153,12 @@ Index entries (what the phone found in a photo) use the sealed format too, with 
 version 3 (X-Wing, label `"sealed/index"`, §3): `0x03 ‖ ct ‖ nonce ‖ AEAD(item id (16 bytes) ‖ sodium_pad(JSON, 512))`.
 Version 2 (`0x02 ‖ crypto_box_seal(…, account public key)`) is only read: the server refuses it for new writes
 (`server/index.go`), serves the entries stored before, and the indexing phone seals those again as version 3.
-Readers reject an entry whose id differs from the item's. Text read in a photo is inside the same
+Readers reject an entry whose id differs from the item's. Anyone with the public key can make an entry, so an
+entry an unlocked device computed carries a tag inside the JSON, `a = base64url(BLAKE2b-256(key = KDF(master,
+"IDXAUTH1", 1), "cipherfilm/index-auth/v1" ‖ 0x00 ‖ item id (16 bytes) ‖ UTF-8 JSON of [m, clip, faces as [box, score,
+emb]]))` (missing parts as `null`); only faces of entries whose tag checks decide what a partner share limited to people
+adds (docs/SEARCH.md "Vouched faces"). Entries without one (the background indexer's, older apps') still open for
+search. Text read in a photo is inside the same
 JSON (`t`, padded with spaces to exactly 1022 bytes, with `o` naming the text model), so how much text a photo has
 doesn't change the entry's size. The people list (names) is
 `seal(pad(JSON, 1024), kdf(master, "PEOPLEST", 0), "blob/people", user id)`; the custom reviews (docs/MEMORIES.md)

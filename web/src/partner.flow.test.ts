@@ -84,7 +84,7 @@ const ownRow = (it: ReturnType<typeof item>, places = false) => ({
   key_wrap: b64(s, wrapShareItemKey(s, it.itemKey, st.key, SHARE, st.share.epoch, it.id)),
   meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf(it.meta, places), it.itemKey, SHARE, it.id)),
 });
-const people = { all: [] as any[], ready: true };
+const people = { ready: true, vouched: async () => new Set<string>() };
 
 async function fresh() {
   vi.resetModules();
@@ -198,9 +198,14 @@ describe("the partner catch-up pass", () => {
     const lib = [item(1), item(2), item(3)];
     st.rows.set(id(3), ownRow(lib[2]));
     const m = await fresh();
-    const notReady = await m.partnerPass(lib as any, { all: [], ready: false });
+    const notReady = await m.partnerPass(lib as any, { ready: false, vouched: async () => new Set([id(2)]) });
     expect(notReady).toEqual({ added: 0, removed: 0, narrowed: 0, more: false }); // the share isn't emptied
-    const r = await m.partnerPass(lib as any, { all: [{ person: { id: "p1" }, items: [id(2)] }], ready: true });
+    // faces not all vouched yet (an entry only sealed to the public key): nothing added, nothing taken out for the people
+    const unsure = await m.partnerPass(lib as any, { ready: true, vouched: async () => null });
+    expect(unsure).toEqual({ added: 0, removed: 0, narrowed: 0, more: false });
+    const asked: string[][] = [];
+    const r = await m.partnerPass(lib as any, { ready: true, vouched: async (ids) => { asked.push(ids); return new Set([id(2)]); } });
+    expect(asked).toEqual([["p1"]]);
     expect(r).toEqual({ added: 1, removed: 1, narrowed: 0, more: false });
     expect([...st.rows.keys()]).toEqual([id(2)]);
   });

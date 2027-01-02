@@ -115,3 +115,15 @@ describe("which photos get their text read again", () => {
     expect(needsText([item("a")], false, { a: "x" }, new Map(), plain).length).toBe(1);
   });
 });
+
+describe("sameOrder: faces found again keep their places (the people document names faces by them)", () => {
+  it("each old face takes the new one whose box overlaps it most; new ones go after; a lost one gives the new order", async () => {
+    const { sameOrder } = await import("./engine");
+    const f = (x: number, emb: string) => ({ box: [x, 0.1, 0.2, 0.2], score: 0.9, emb });
+    const old = [f(0.1, "o1"), f(0.5, "o2")];
+    expect(sameOrder(old, [f(0.51, "n2"), f(0.11, "n1")]).map((x) => x.emb)).toEqual(["n1", "n2"]);
+    expect(sameOrder(old, [f(0.8, "n3"), f(0.52, "n2"), f(0.1, "n1")]).map((x) => x.emb)).toEqual(["n1", "n2", "n3"]);
+    expect(sameOrder(old, [f(0.8, "n3"), f(0.1, "n1")]).map((x) => x.emb)).toEqual(["n3", "n1"]);
+    expect(sameOrder([], [f(0.1, "n1")]).map((x) => x.emb)).toEqual(["n1"]);
+  });
+});

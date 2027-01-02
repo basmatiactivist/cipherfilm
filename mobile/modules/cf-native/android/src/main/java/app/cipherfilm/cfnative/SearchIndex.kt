@@ -149,9 +149,11 @@ internal object SearchIndex {
    * Groups faces into people. Faces too small or unclear to compare well are left out. Greedy clustering against each
    * group's running mean; groups whose means are close are joined. The person's own choices win: faces they named
    * (anchors) pull their groups together under that person, faces they took out (rejects) are never in it.
+   * only: just the faces of these items (the vouched ones, for the partner share), the others as if they weren't there.
    */
-  @Synchronized fun cluster(threshold: Double, anchors: Map<String, List<String>>, rejects: Map<String, List<String>>, minFaces: Int): List<Map<String, Any?>> {
-    val usable = faces.values.filter { it.score >= 0.86f && it.size >= 0.04f }.sortedByDescending { it.score * it.size }
+  @Synchronized fun cluster(threshold: Double, anchors: Map<String, List<String>>, rejects: Map<String, List<String>>, minFaces: Int, only: List<String>? = null): List<Map<String, Any?>> {
+    val keep = only?.toHashSet()
+    val usable = faces.values.filter { (keep == null || it.item in keep) && it.score >= 0.86f && it.size >= 0.04f }.sortedByDescending { it.score * it.size }
     val means = ArrayList<FloatArray>(); val members = ArrayList<MutableList<FaceRec>>()
     val t = threshold.toFloat()
     for (f in usable) {

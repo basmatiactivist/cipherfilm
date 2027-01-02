@@ -68,3 +68,17 @@ describe("cluster: the same groups as SearchIndex.kt", () => {
     expect(x.cluster(0.5, [], {}, 1)[0].items).toEqual(["a0", "a2"]);
   });
 });
+
+describe("cluster of vouched faces only (the partner share)", () => {
+  it("leaves out every face of the items not given, as if they weren't there", () => {
+    const x = new FaceIndex();
+    x.put("anna", [face(3)]);
+    x.put("inserted", [face(3)]); // an entry the server made with Anna's face vector for a photo not of her
+    const all = x.cluster(0.5, [["p", ["anna:0"]]], {}, 1);
+    expect(all.find((g) => g.person === "p")?.items).toEqual(["anna", "inserted"]);
+    const vouched = x.cluster(0.5, [["p", ["anna:0"]]], {}, 1, new Set(["anna"]));
+    expect(vouched.map((g) => [g.person, g.items])).toEqual([["p", ["anna"]]]);
+    // anchors on a face left out don't name anything
+    expect(x.cluster(0.5, [["p", ["inserted:0"]]], {}, 1, new Set(["anna"])).map((g) => g.person)).toEqual([undefined]);
+  });
+});

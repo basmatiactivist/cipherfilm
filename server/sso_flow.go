@@ -385,15 +385,18 @@ func (a *App) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	allowed := len(c.AllowedGroups) == 0 || anyIn(id.groups, c.AllowedGroups)
 	var linked string
 	scanned(a.db.QueryRow(`SELECT user_id FROM sso_links WHERE issuer=? AND subject=?`, id.issuer, id.subject).Scan(&linked))
-	who := id.email
-	if who == "" {
-		who = "an account of the identity provider"
-	}
+	// a refusal of an account of this server is logged under its e-mail. One of an IdP account linked to none is
+	// logged under one fixed name, never under the e-mail the IdP sends (not checked yet, and maybe unverified or
+	// another account's), so such refusals can't take the rows of a real account's sign-in entries (audit keeps
+	// auditPerActor per actor); the e-mail goes with it only when the IdP says it is verified
 	refused := func(u *user) {
+		actor, target := "an account of the identity provider", ""
 		if u != nil {
-			who = u.Email
+			actor = u.Email
+		} else if id.verified {
+			target = id.email
 		}
-		a.audit(who, "single sign-on refused (groups)", "", "")
+		a.audit(actor, "single sign-on refused (groups)", target, "")
 	}
 
 	if f.linkUser != "" { // a link asked for under Account, with the password (and second step) just given

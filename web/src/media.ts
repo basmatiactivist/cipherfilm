@@ -4,6 +4,7 @@ import type { Edit, Orig } from "./edit/edit";
 import type { Created } from "./edit/create";
 import { fileVideoLocation } from "./places/videoLocation";
 import { captureDate, exifCapture, videoDate } from "./places/captureDate";
+import { heifExifrBounded } from "./heifBoxes";
 import { gpsFromTags, HEAD_BYTES, heifMetaReachable, imageFormat, scanFile, WEB_READS } from "./places/fileLocation";
 
 export const THUMB_PX = 640; // sharp enough for a wide photo stretched across a row on a 2x screen
@@ -64,7 +65,7 @@ export async function readMeta(f: File, dims?: { width: number; height: number; 
     const head = await read(0, HEAD_BYTES);
     // exifr takes a file whose first two bytes are 0 as HEIF, and its box walk never ends on some crafted ones (it
     // would freeze the page): only one whose walk reaches the meta box is given to it
-    const readable = head.length < 2 || head[0] !== 0 || head[1] !== 0 || (await heifMetaReachable(f.size, read).catch(() => false));
+    const readable = head.length < 2 || head[0] !== 0 || head[1] !== 0 || (await heifMetaReachable(f.size, read).catch(() => false) && await heifExifrBounded(f.size, read).catch(() => false));
     if (readable) try {
       // as written (no revived Dates): the offsets are applied here, the same way as on Android
       // the GPS tags too, so a GPS block exifr couldn't read shows in its (otherwise silent) errors, and the place is

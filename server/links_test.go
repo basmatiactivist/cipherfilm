@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -504,5 +505,41 @@ func TestOnlyTheOwnerMakesLinks(t *testing.T) {
 	e.app.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action IN ('made a share link','revoked a share link') AND ` + selfService).Scan(&c)
 	if c != 2 {
 		t.Fatalf("log entries: %d", c)
+	}
+}
+
+// slotWatch notes how many link list places are taken when the answer starts to be written.
+type slotWatch struct {
+	*httptest.ResponseRecorder
+	held int
+}
+
+func (s *slotWatch) WriteHeader(code int) {
+	s.held = max(s.held, len(linkLists)+len(listsInAll))
+	s.ResponseRecorder.WriteHeader(code)
+}
+
+func (s *slotWatch) Write(b []byte) (int, error) {
+	s.held = max(s.held, len(linkLists)+len(listsInAll))
+	return s.ResponseRecorder.Write(b)
+}
+
+// A link's list page gives its places among all link sessions' pages up before it writes the answer, so a client that
+// stops reading can't hold them, and with them every other link's listing.
+func TestLinkItemsFreesItsPlacesBeforeWriting(t *testing.T) {
+	e, p := sharingEnv(t, 0)
+	owner := p[0]
+	m := e.newShare(owner, "album")
+	m.add(owner, 1, e.readyItemThumb(owner.c))
+	w := &slotWatch{ResponseRecorder: httptest.NewRecorder()}
+	e.app.linkItems(w, httptest.NewRequest("GET", "/api/link/items", nil), &linkSession{shareID: m.id})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"items"`) {
+		t.Fatalf("items: %d %s", w.Code, w.Body.String())
+	}
+	if w.held != 0 {
+		t.Fatalf("places held while writing: %d", w.held)
+	}
+	if len(linkLists) != 0 || len(listsInAll) != 0 {
+		t.Fatal("places not given back")
 	}
 }

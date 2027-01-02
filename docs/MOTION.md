@@ -19,7 +19,8 @@ the server stores the moving part as one more encrypted item like any other and 
 Whatever points at it, the bytes found must parse as an MP4 or QuickTime file: an `ftyp` box with a video brand (not
 a HEIF brand such as `heic` or `mif1`), then a walk of well-formed boxes that holds a `moov` box. Anything else is no
 motion photo. A file with motion markers but no offset that checks out is searched from the end for such a box chain
-(web/src/motion/motion.ts).
+(web/src/motion/motion.ts). The search is bounded: at most 64 `ftyp` candidates and 200,000 box reads in all, so a
+crafted file of many tiny boxes ends as "no motion photo" instead of hanging the viewer or the import.
 
 **Paired (Apple Live Photos).** The photo and the MOV are separate files. They are paired at upload when they are
 chosen or found together (one web upload, one `cipherfilm import`, one share to the Android app, one run of the

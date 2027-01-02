@@ -863,6 +863,19 @@ describe("changing the server", () => {
     expect(srv.log).toEqual(["https://new.test params", "https://new.test login bob"]);
   });
 
+  it("another server, or none, takes the old account's fingerprint key with it", async () => {
+    const { session } = await load();
+    await session.start();
+    store.set("cf.user", "alice"); store.set("cf.mk.alice", "key"); store.set("cf.bio.alice", "1");
+    await session.chooseServer(SERVER); // the same server again: kept
+    expect(store.has("cf.mk.alice")).toBe(true);
+    await session.chooseServer("new.test");
+    expect(["cf.mk.alice", "cf.bio.alice", "cf.user"].filter((k) => store.has(k))).toEqual([]);
+    store.set("cf.user", "bob"); store.set("cf.mk.bob", "key");
+    await session.forgetServer();
+    expect(store.has("cf.mk.bob")).toBe(false);
+  });
+
   it("an address that doesn't answer leaves the app's server as it was", async () => {
     const { session, api } = await load();
     await session.start();

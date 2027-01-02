@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { b64, getSodium, unb64, type Sodium } from "../crypto/sodium";
 import { segmentCount } from "../crypto/file";
 import { ROLE } from "../crypto/share";
-import { commentKey, openPrevCommentKey } from "../crypto/comment";
+import { commentKey, encryptComment, openPrevCommentKey, signComment } from "../crypto/comment";
+import { signingKeys } from "../crypto/sign";
 import { mem } from "../state";
 import type { Item } from "../items";
 import type { ItemMeta } from "../media";
@@ -105,10 +106,31 @@ describe("comments", () => {
     expect(views.map((v) => [v.text, v.status]).sort()).toEqual([["after", "ok"], ["before the new key", "ok"]]); // maybe the same second
   });
 
-  it("a comment from before a new key made without the chain (an older app) shows as unreadable, not as text", async () => {
-    let sh = await album(member);
-    await postComment(sh, null, "old");
+  it("a removed member who kept the old key can't add comments that pass as theirs from before, with the server's help", async () => {
+    await join(third);
+    let sh = await album(third);
+    await postComment(sh, null, "really from before");
     sh = await album(owner);
+    const epoch = sh.epoch;
+    const oldKey = shareKeyOf(sh).slice();
+    await removeMember(sh, third.id);
+    // the server lists a new row the former member made under the old key, signed by them, dated before the removal
+    const id = hexId(0xbad), ts = 1_000;
+    const place = { shareId: ALBUM, epoch, itemId: null, commentId: id, authorId: third.id, ts };
+    const ck = commentKey(s, oldKey, epoch);
+    const ct = encryptComment(s, "added later", ck, place);
+    const f = srv.shares.get(ALBUM)!;
+    f.comments!.set(id, { id, item_id: "", author_id: third.id, epoch, ts, ct: b64(s, ct), sig: b64(s, signComment(s, signingKeys(s, third.master), place, ct)), created_at: ts, rev: (f.crev = (f.crev ?? 0) + 1) });
+    for (const who of [owner, member]) {
+      sh = await album(who);
+      const { views } = await commentsOf(sh);
+      expect(views.map((v) => [v.authorId, v.text, v.status])).toEqual([[third.id, null, "unverified"], [third.id, null, "unverified"]]);
+    }
+  });
+
+  it("a comment from before a new key made without the chain (an older app) shows as unreadable, not as text", async () => {
+    let sh = await album(owner); // by someone still in the album (a former member's shows as not verified anyway)
+    await postComment(sh, null, "old");
     await removeMember(sh, member.id);
     srv.shares.get(ALBUM)!.chain = new Map(); // an older app sent no prev_wrap
     sh = await album(owner);

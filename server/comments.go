@@ -37,10 +37,13 @@ const (
 	labelComment      = "cipherfilm/comment/v1"
 	maxCommentEpoch   = 0x7fffffff
 	maxShareComments  = 10000 // per share
-	commentsPerHour   = 120   // comments one account posts per hour
-	heartsPerHour     = 600   // hearts one account gives per hour
-	commentClockSkew  = 15 * time.Minute
-	maxCommentRemoved = maxShareRemovals // tombstones per ?since answer; more answer "reset" (and kept per share)
+	// what one member may hold of it, so one member alone can't fill the album for the others (the owner is held
+	// only by the album's total)
+	memberShareComments = maxShareComments / 5
+	commentsPerHour     = 120 // comments one account posts per hour
+	heartsPerHour       = 600 // hearts one account gives per hour
+	commentClockSkew    = 15 * time.Minute
+	maxCommentRemoved   = maxShareRemovals // tombstones per ?since answer; more answer "reset" (and kept per share)
 )
 
 // rows per page of the list (variables for the tests)
@@ -492,7 +495,7 @@ func (a *App) postComment(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	defer tx.Rollback()
 	// again inside the transaction: a removal or a new epoch committed meanwhile wins
-	cur, _, ok := a.commentShare(w, tx, sh.ID, u)
+	cur, state, ok := a.commentShare(w, tx, sh.ID, u)
 	if !ok {
 		return
 	}
@@ -517,6 +520,12 @@ func (a *App) postComment(w http.ResponseWriter, r *http.Request, u *user, s *se
 	if tx.QueryRow(`SELECT COUNT(*) FROM share_comments WHERE share_id=?`, cur.ID).Scan(&n); n >= maxShareComments {
 		writeJSON(w, 400, map[string]string{"error": "this album has too many comments", "code": "too_many"})
 		return
+	}
+	if state != asOwner {
+		if tx.QueryRow(`SELECT COUNT(*) FROM share_comments WHERE share_id=? AND author_id=?`, cur.ID, u.ID).Scan(&n); n >= memberShareComments {
+			writeJSON(w, 400, map[string]string{"error": "you have too many comments in this album", "code": "too_many"})
+			return
+		}
 	}
 	var item any
 	if req.ItemID != "" {

@@ -407,8 +407,10 @@ already decrypted; nothing new is stored or sent, apart from the usual trash req
   similar photos whether search is off (with the way to turn it on: Account › Search and people on Android; on the
   web, which can't index, the Android app), how many of the photos are indexed ("X of Y"), or that all were
   compared. With search off or only part indexed it says "No exact copies found", never "No duplicates found".
-- **Which to keep:** the highest resolution, then the largest file, then one with a location, then the earliest
-  upload. All others in a group are chosen for the trash; the person can change that. Items that couldn't be verified
+- **Which to keep:** one the person's own devices made (its key wrapped with the master key, or on Android this
+  phone's own upload) before one whose key is only sealed to the public key, which anyone holding that key could have
+  added with any details; then the highest resolution, then the largest file, then one with a location, then the
+  earliest upload. All others in a group are chosen for the trash; the person can change that. Items that couldn't be verified
   and the trash are never included.
 
 The grouping is one module shared by both apps (`web/src/cleanup/duplicates.ts`, `@cleanup` on Android). The web app

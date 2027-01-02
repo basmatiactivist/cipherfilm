@@ -127,7 +127,9 @@ step" they don't, after an SSO sign-in (linking an account by its e-mail still a
 ## Groups, and people who leave
 
 The groups are checked at every SSO sign-in. Someone no longer in the allowed groups is refused (in the activity log as
-"single sign-on refused (groups)"):
+"single sign-on refused (groups)", under the account it refused; an identity-provider account linked to no account
+is logged under one fixed name, with its e-mail only when the provider says it is verified, so a made-up e-mail can't
+crowd out a real account's entries):
 
 - **Required mode:** that refused attempt also signs out all their devices (as if from another device: the devices
   delete what they keep of the library). Their password alone doesn't sign in either.

@@ -6,12 +6,13 @@ import type { PairLink } from "@crypto/pair";
 import { codeGroups } from "@crypto/pair";
 import { Column, Dialog, Lead, Problem, Screen, Title, useAppTheme } from "../ui";
 import { declineBiometric, enableBiometric, offerBiometric, pairIO, pairReplaces, signInPaired, useSession } from "../session";
-import { hostOfOrigin, join, onAddress, PairFailed, readCode, takeAddress, type Joined, type Offered } from "../pair";
+import { hostOfOrigin, join, onAddress, readCode, takeAddress, type Joined, type Offered } from "../pair";
 import { QrScanner } from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { Loading } from "../Loader";
 import { radius, space, text } from "../tokens";
 import { t } from "../i18n";
+import { errText } from "../errText";
 
 // Scan code from the web (pair.ts): the camera reads the QR code from Account › Connect a phone, the person confirms the
 // server, both screens show the same code, and once it is allowed on the web the phone asks "Sign in as <e-mail> on
@@ -103,7 +104,7 @@ export default function PairScreen() {
       else done();
     } catch (e) {
       joinedRef.current = null;
-      setStep({ at: "failed", message: e instanceof PairFailed || e instanceof Error ? e.message : t("Something went wrong.") });
+      setStep({ at: "failed", message: errText(e, t("Something went wrong.")) });
     }
   };
 

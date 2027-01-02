@@ -1,5 +1,6 @@
 /** The storage and backup overview (server/storage.go): what an account takes, of what kind, and when each of its
  *  devices last uploaded. Only sizes, counts, device labels and times: nothing about what a photo shows. */
+import { api } from "./api";
 
 export interface StorageSplit { photos: number; videos: number; other: number; thumbs: number; index: number }
 export interface StorageDevice {
@@ -18,7 +19,7 @@ export interface ServerStorage {
   disk_free_bytes: number; disk_total_bytes: number;
 }
 
-export const SPLIT_LABELS: [keyof StorageSplit, string][] = [
+const SPLIT_LABELS: [keyof StorageSplit, string][] = [
   ["photos", "Photos"], ["videos", "Videos"], ["other", "Other files"], ["thumbs", "Thumbnails and previews"], ["index", "Search and settings"],
 ];
 
@@ -75,3 +76,6 @@ export function foldDevices<D extends Pick<StorageDevice, "last_seen" | "last_up
   const shown = order.slice(0, Math.max(DEVICES_SHOWN, order.filter((d) => rank(d) <= 1).length));
   return { shown: devices.filter((d) => shown.includes(d)), hidden: devices.length - shown.length };
 }
+
+/** The account's used space and quota (the library's storage line). */
+export const loadUsage = () => api<{ used_bytes: number; quota_bytes: number; unlimited: boolean }>("GET", "/api/me/usage");

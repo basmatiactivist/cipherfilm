@@ -23,16 +23,16 @@ tokens-check: ## fail if a generated token file is out of date or a contrast pai
 	docker run --rm -v "$(CURDIR):/repo:ro" -w /repo $(NODE_IMG) node design/tokens/build.mjs --check
 test-server:
 	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo/server $(GO_IMG) sh -c 'mkdir -p static && go vet ./... && go test ./...'
-test-server-race: ## server, decrypt and upload tests with the race detector (as CI runs them)
-	for d in server tools/decrypt tools/upload; do \
+test-server-race: ## server and command-line tool tests with the race detector (as CI runs them)
+	for d in server tools; do \
 	  docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo/$$d -e GOTOOLCHAIN=local -e CGO_ENABLED=1 $(GO_RACE_IMG) \
 	    sh -c 'mkdir -p /repo/server/static && go test -race -timeout 30m ./...' || exit 1; done
-fuzz:      ## every Go fuzz target of server, tools/decrypt and tools/upload, FUZZTIME each (default 30s; CI: weekly, 3m)
+fuzz:      ## every Go fuzz target of server and tools, FUZZTIME each (default 30s; CI: weekly, 3m)
 	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo -e GOTOOLCHAIN=local $(GO_IMG) \
-	  sh -c 'mkdir -p server/static && scripts/fuzz.sh -t $(FUZZTIME) server tools/decrypt tools/upload'
-govulncheck: ## known vulnerabilities the Go code reaches (server, tools/decrypt, tools/upload); fetches the vulnerability database
+	  sh -c 'mkdir -p server/static && scripts/fuzz.sh -t $(FUZZTIME) server tools'
+govulncheck: ## known vulnerabilities the Go code reaches (server, tools); fetches the vulnerability database
 	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR):/repo" -w /repo -e GOTOOLCHAIN=local $(GO_IMG) \
-	  sh -c 'mkdir -p server/static && for d in server tools/decrypt tools/upload; do echo "== $$d"; (cd $$d && go run $(GOVULNCHECK) ./...) || exit 1; done'
+	  sh -c 'mkdir -p server/static && for d in server tools; do echo "== $$d"; (cd $$d && go run $(GOVULNCHECK) ./...) || exit 1; done'
 test-web:
 	docker run --rm -v "$(CURDIR)/web:/web" -v /web/node_modules -v "$(CURDIR)/server/models.json:/server/models.json:ro" -v "$(CURDIR)/server/explicit-filter.json:/server/explicit-filter.json:ro" -v "$(CURDIR)/tools/decrypt/testdata:/tools/decrypt/testdata:ro" -w /web $(NODE_IMG) sh -c 'npm ci --ignore-scripts --silent && npm run build --silent && npm test --silent'
 lock:      ## regenerate web/package-lock.json
@@ -68,8 +68,8 @@ migration-test: ## move the e2e stack to a second, empty stack with scripts/back
 	docker run --rm -v "$(CURDIR)/dist/migration:/m" $(ALPINE_IMG) sh -c 'tar -xf /m/cipherfilm-*.tar -C /m/extracted'   # the backup is root-owned, mode 600
 	docker run --rm -v "$(CURDIR)/e2e:/e2e:ro" -v "$(CURDIR)/dist/migration:/m" $(NODE_IMG) \
 	  node -e 'require("fs").writeFileSync("/m/pw", require("/e2e/.e2e-passwords.json").frank, { mode: 0o600 })'   # written by the test container as root
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -v "$(CURDIR)/dist/migration:/m" -w /src $(GO_IMG) \
-	  go run . --verify --email frank@example.org --password-file /m/pw /m/extracted
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/src" -v "$(CURDIR)/dist/migration:/m" -w /src $(GO_IMG) \
+	  go run ./cmd/cipherfilm-decrypt --verify --email frank@example.org --password-file /m/pw /m/extracted
 	$(MIGRATED) --profile test down -v --remove-orphans
 	docker run --rm -v "$(CURDIR)/dist:/d" $(ALPINE_IMG) rm -rf /d/migration
 	@echo "migration test passed: backup, restore on a new stack, sign-in and offline decrypt all work"
@@ -88,29 +88,29 @@ prod-config: ## validate the production compose files
 multiarch: ## prove the image builds for amd64 and arm64 (not loaded, just built)
 	docker buildx build --platform linux/amd64,linux/arm64 -o type=oci,dest=/tmp/cipherfilm-multiarch.tar . && echo "multi-arch build OK: /tmp/cipherfilm-multiarch.tar"
 
-decrypt-test:   ## tests of the offline decrypt tool (tools/decrypt)
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -w /src $(GO_IMG) sh -c 'go vet ./... && go test ./...'
+decrypt-test:   ## tests of the offline decrypt tool (tools/cmd/cipherfilm-decrypt and the format code it uses)
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/src" -w /src $(GO_IMG) sh -c 'go vet ./cmd/cipherfilm-decrypt ./internal/... && go test ./cmd/cipherfilm-decrypt ./internal/...'
 
 decrypt-tool:   ## build the offline decrypt tool for macOS (Apple silicon and Intel) and Linux into dist/decrypt
 	mkdir -p dist/decrypt
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/decrypt:/src" -v "$(CURDIR)/dist/decrypt:/out" -w /src $(GO_IMG) sh -c \
-	  'for t in darwin/arm64 darwin/amd64 linux/amd64; do os=$${t%/*}; arch=$${t#*/}; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-decrypt-$$os-$$arch . || exit 1; done'
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/src" -v "$(CURDIR)/dist/decrypt:/out" -w /src $(GO_IMG) sh -c \
+	  'for t in darwin/arm64 darwin/amd64 linux/amd64; do os=$${t%/*}; arch=$${t#*/}; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-decrypt-$$os-$$arch ./cmd/cipherfilm-decrypt || exit 1; done'
 	@ls -la dist/decrypt
 
-upload-test:    ## tests of the cipherfilm command-line tool, import and export (tools/upload)
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/tools" -w /tools/upload $(GO_IMG) sh -c 'go vet ./... && GOOS=windows go vet ./... && go test ./...'
+upload-test:    ## tests of the cipherfilm command-line tool, import and export (tools/cmd/cipherfilm); vet of all of tools/
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/tools" -w /tools $(GO_IMG) sh -c 'go vet ./... && GOOS=windows go vet ./... && go test ./cmd/cipherfilm'
 
 upload-tool:    ## build the cipherfilm command-line tool for macOS, Linux and Windows into dist/cli
 	mkdir -p dist/cli
-	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools/upload:/src" -v "$(CURDIR)/dist/cli:/out" -w /src $(GO_IMG) sh -c \
-	  'for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-$$os-$$arch$$ext . || exit 1; done'
+	docker run --rm -v gocache:/go/pkg/mod -v "$(CURDIR)/tools:/src" -v "$(CURDIR)/dist/cli:/out" -w /src $(GO_IMG) sh -c \
+	  'for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" -o /out/cipherfilm-$$os-$$arch$$ext ./cmd/cipherfilm || exit 1; done'
 	@ls -la dist/cli
 
 upload-e2e:     ## uploader end to end on this Mac against a throwaway server (needs Docker and swift)
-	tools/upload/e2e/run.sh
+	tools/e2e/run.sh
 
 cli-e2e:        ## cipherfilm import and export end to end against a throwaway server (Docker only; its own project and port)
-	tools/upload/e2e/cli.sh
+	tools/e2e/cli.sh
 
 bench:   ## upload benchmark on the e2e stack (run make e2e first; BENCH=<label> [BROWSER=firefox|webkit] make bench)
 	mkdir -p e2e/test-results

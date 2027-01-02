@@ -1,7 +1,6 @@
 package app.cipherfilm.cfnative
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -37,15 +36,8 @@ internal object Create {
   }
 
   /** A photo decoded at no more than about twice `needPx` on its longer side (a power-of-two step down). */
-  private fun decode(blob: ByteArray, at: Pair<Int, Int>, needPx: Int): Bitmap {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(blob, at.first, at.second, bounds)
-    var sample = 1
-    val long = max(bounds.outWidth, bounds.outHeight)
-    while (long / (sample * 2) >= needPx) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
-    return BitmapFactory.decodeByteArray(blob, at.first, at.second, opts) ?: throw IllegalArgumentException("A photo couldn't be decoded.")
-  }
+  private fun decode(blob: ByteArray, at: Pair<Int, Int>, needPx: Int): Bitmap =
+    decodeSampled(blob, at.first, at.second, needPx) ?: throw IllegalArgumentException("A photo couldn't be decoded.")
 
   /** The part of `bmp` given as fractions [x, y, w, h], in its pixels. */
   private fun part(bmp: Bitmap, f: List<Double>): Rect {

@@ -7,7 +7,7 @@
 // Nothing of them on disk: their thumbnails never reach the native thumbnail pipeline or the encrypted cache folder
 // (library.ts); this file decrypts them into memory, and everything (the list, the thumbnails, video keys) goes when
 // the folder closes (its screen is left, or the app goes to the background) and at every lock and sign-out (onWipe).
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { AppState } from "react-native";
 import * as LocalAuthentication from "expo-local-authentication";
 import N from "../modules/cf-native/src/CfNativeModule";
@@ -25,11 +25,11 @@ const thumbs = new Map<string, string>();
 const inflight = new Map<string, Promise<string | null>>();
 let unfollow: (() => void) | null = null;
 
-const subs = new Set<() => void>();
+const subs = emitter();
 let snap: { open: boolean; items: Item[] | null } = { open: false, items: null };
-const emit = () => { snap = { open: items !== null, items }; subs.forEach((f) => f()); };
+const emit = () => { snap = { open: items !== null, items }; subs.emit(); };
 
-export const useLockedFolder = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => snap);
+export const useLockedFolder = () => subs.use(() => snap);
 /** The locked items while the folder is open (the viewer, opened from it); empty otherwise. */
 export const lockedFolderItems = (): Item[] => items ?? [];
 export const lockedFolderOpen = () => items !== null;
@@ -88,7 +88,7 @@ export function closeLockedFolder() {
   items = null;
   thumbs.clear();
   inflight.clear();
-  if (was) try { N.forgetVideos?.(); } catch { /* an older native module: they go at the next lock */ }
+  if (was) try { N.forgetVideos(); } catch { /* they go at the next lock */ }
   emit();
 }
 

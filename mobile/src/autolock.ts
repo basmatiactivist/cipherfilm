@@ -7,7 +7,7 @@
 // it locks anyway and the uploads stop (they can be started again after the unlock). The backup and the background
 // search index never use the key (they seal to the account's public key) and go on while locked. The settings are
 // this phone's, kept in the app's private files.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { AppState } from "react-native";
 import { File, Paths } from "expo-file-system";
 import N from "../modules/cf-native/src/CfNativeModule";
@@ -44,15 +44,15 @@ try {
     settings.screenOff = v.screenOff === true;
   }
 } catch { /* default */ }
-const subs = new Set<() => void>();
+const subs = emitter();
 
-export const useAutoLock = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => settings);
+export const useAutoLock = () => subs.use(() => settings);
 
 export function setAutoLock(patch: Partial<Settings>) {
   settings = { ...settings, ...patch };
   FILE().write(JSON.stringify(settings)).catch(() => { /* stays for this run */ });
   N.watchScreen(settings.screenOff);
-  subs.forEach((f) => f());
+  subs.emit();
 }
 
 // ---- the app's own screens ----
@@ -140,5 +140,5 @@ onSignOut(() => {
   try { const f = FILE(); if (f.exists) f.delete(); } catch { /* gone */ }
   settings = { ...DEFAULT };
   N.watchScreen(false);
-  subs.forEach((f) => f());
+  subs.emit();
 });

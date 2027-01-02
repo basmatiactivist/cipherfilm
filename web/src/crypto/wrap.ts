@@ -3,8 +3,6 @@ import type { Sodium } from "./sodium";
 const VERSION = 1;
 const NONCE = 24;
 
-export const WRAPPED_KEY_LEN = 1 + NONCE + 32 + 16; // 73
-
 function adFor(s: Sodium, label: string, owner: string): Uint8Array {
   return s.from_string(label + "\0" + owner);
 }

@@ -1,12 +1,12 @@
 // The dialogs to block a person and to report one (or the album) to the administrators of this server. The calls are in safety.ts.
-import { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ScrollView } from "react-native";
 import { Button, RadioButton, Text } from "react-native-paper";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Dialog, Field, Problem, SwitchItem, Title, useAppTheme } from "./ui";
+import { Dialog, Field, Problem, SwitchItem, useAppTheme } from "./ui";
 import { busyIcon } from "./Loader";
 import { t } from "./i18n";
 import { block, cleanReportText, reasonLabel, report, REPORT_REASONS, REPORT_TEXT_MAX, type ReportReason } from "./safety";
+import { errText } from "./errText";
 
 /** "Block {email}?" with what it does and doesn't do; onBlocked after the server took it. */
 export function BlockDialog({ person, onDismiss, onBlocked }: { person: { userId: string; email: string } | null; onDismiss: () => void; onBlocked: () => void }) {
@@ -18,7 +18,7 @@ export function BlockDialog({ person, onDismiss, onBlocked }: { person: { userId
     if (!person) return;
     setBusy(true); setError(undefined);
     try { await block(person.userId); onBlocked(); }
-    catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   return (
     <Dialog visible={!!person} onDismiss={busy ? undefined : onDismiss} dismissable={!busy}>
@@ -55,7 +55,7 @@ export function ReportDialog({ person, shareId, commentId, onDismiss, onSent }: 
       let blocked = false;
       if (alsoBlock) { try { await block(person.userId); blocked = true; } catch { /* the report went out; blocking can be done again */ } }
       onSent(blocked);
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   const email = person?.email ?? "";
   return (

@@ -1,7 +1,7 @@
 // Shake to lock and close: two strong jolts lock the library (the key leaves memory, decrypted images and shared
 // copies are wiped) and close the app, out of the recent apps too, like some banking apps do in case the phone is
 // grabbed. On by default; Account turns it off. The setting is this phone's, kept in the app's private files.
-import { useSyncExternalStore } from "react";
+import { signal } from "./emitter";
 import { File, Paths } from "expo-file-system";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { lock, onSignOut, session } from "./session";
@@ -10,24 +10,22 @@ import { clearOutbox } from "./outbox";
 
 const FILE = () => new File(Paths.document, "shake.json");
 
-let on = true;
-try { const f = FILE(); if (f.exists) on = JSON.parse(f.textSync()).on !== false; } catch { /* default */ }
-const subs = new Set<() => void>();
+const on = signal(true);
+try { const f = FILE(); if (f.exists) on.set(JSON.parse(f.textSync()).on !== false); } catch { /* default */ }
 
-export const useShake = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => on);
+export const useShake = on.use;
 
 export function setShake(v: boolean) {
-  on = v;
+  on.set(v);
   FILE().write(JSON.stringify({ on: v })).catch(() => { /* stays for this run */ });
   N.shakeWatch(v);
-  subs.forEach((f) => f());
 }
 
 /** Starts listening (only while the app is on screen, see Shake.kt). */
 export function startShake() {
-  N.shakeWatch(on);
+  N.shakeWatch(on.get());
   N.addListener("onShake", () => {
-    if (!on) return;
+    if (!on.get()) return;
     const p = session().phase;
     if (p !== "unlocked" && p !== "locked") return;
     clearImages();
@@ -39,4 +37,4 @@ export function startShake() {
 }
 
 // sign-out: back to the default
-onSignOut(() => { try { const f = FILE(); if (f.exists) f.delete(); } catch { /* gone */ } on = true; });
+onSignOut(() => { try { const f = FILE(); if (f.exists) f.delete(); } catch { /* gone */ } on.set(true); });

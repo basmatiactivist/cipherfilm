@@ -1,12 +1,9 @@
 // The viewer's full screen: with its own bars hidden, Android's status and navigation bars go too; a swipe from the
 // edge brings them back for a moment (CfNativeModule.kt, systemBars). Whoever hides them shows them again when it goes.
-import { StatusBar } from "react-native";
 import N from "../modules/cf-native/src/CfNativeModule";
 
 export function hideSystemBars(hide: boolean) {
-  // a JS bundle newer than the installed app (development only) has no systemBars: then at least the status bar
-  if (typeof N.systemBars === "function") N.systemBars(hide);
-  else StatusBar.setHidden(hide, "fade");
+  N.systemBars(hide);
 }
 
 export interface Insets { top: number; bottom: number; left: number; right: number }

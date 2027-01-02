@@ -3,7 +3,7 @@
 // recovery key only for this one); it is gone here at once, and stays gone even
 // if that request fails (it is tried again at the next load). Which ones were read is this phone's own: what the
 // notifications list showed, per account (notices.ts ReadMark; the bell's badge counts the others).
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { api, server } from "./api";
 import { scheduleBackground } from "./backup";
 import { dismissedInApp, shownInApp } from "./noticeCheck";
@@ -13,16 +13,15 @@ import { onWipe, session } from "./session";
 
 let list: Notice[] = [];
 let dismissed = new Set<number>();
-const subs = new Set<() => void>();
+const subs = emitter();
 let read: { userId: string; mark: ReadMark } = { userId: "", mark: NO_MARK };
-const notify = () => subs.forEach((f) => f());
+const notify = () => subs.emit();
 const set = (l: Notice[]) => { list = l; notify(); };
 const readKey = (userId: string) => `notices_read_${userId}`;
-const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
-export const useNotices = () => useSyncExternalStore(sub, () => list);
+export const useNotices = () => subs.use(() => list);
 /** What the list showed on this phone. */
-export const useReadMark = () => useSyncExternalStore(sub, () => read.mark);
+export const useReadMark = () => subs.use(() => read.mark);
 
 async function loadRead(): Promise<void> {
   const userId = session().me?.user.id ?? "";

@@ -6,7 +6,8 @@ import { copySecret } from "./clipboard";
 import { Icon } from "./icons";
 import { Loading } from "./loader";
 import { ErrorLine, Field, useAction } from "./components";
-import { Acc, ProofForm } from "./screens";
+import { Acc } from "./screens/account";
+import { ProofForm } from "./screens/security";
 
 /** Whether the proof dialog asks for a second step, and offers a passkey of this address for it. */
 function useStep(): { on: boolean; passkey: boolean } {

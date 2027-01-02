@@ -8,7 +8,7 @@ import { Loading } from "../loader";
 import { REPORT_REASONS, type ReportReason } from "./safety";
 
 interface Person { id: string; email: string; sharing_off: boolean }
-export interface AdminReport {
+interface AdminReport {
   id: string; at: number; reason: ReportReason; text: string; share_id: string; share_owner: string; comment_id?: string;
   state: "open" | "dismissed" | "sharing_off"; handled_by: string; handled_at: number; reporter: Person; reported: Person;
 }

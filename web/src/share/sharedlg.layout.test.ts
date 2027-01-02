@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 // One Share entry everywhere, read from the source (the tests run without a DOM): an album, the viewer and the selection
 // each have one "Share" that opens one dialog with both ways (people or a shared album, and links); the steps behind
 // them stay the ones they were (the places question before anything is shared, the album's links).
-const files = import.meta.glob<string>(["../library.tsx", "../lightbox.tsx", "./ui.tsx", "./sharedlg.tsx", "./links.tsx"], { query: "?raw", import: "default", eager: true });
+const files = import.meta.glob<string>(["../library.tsx", "../library/albums.tsx", "../lightbox.tsx", "./ui.tsx", "./sharedlg.tsx", "./links.tsx"], { query: "?raw", import: "default", eager: true });
 const library = files["../library.tsx"];
+const libraryAlbums = files["../library/albums.tsx"];
 const lightbox = files["../lightbox.tsx"];
 const ui = files["./ui.tsx"];
 const dlg = files["./sharedlg.tsx"];
@@ -13,7 +14,7 @@ const between = (s: string, a: string, b: string) => { const i = s.indexOf(a); e
 
 describe("one Share", () => {
   it("leaves no separate share-by-link or add-to-shared-album entries", () => {
-    for (const src of [library, lightbox, ui]) {
+    for (const src of [library, libraryAlbums, lightbox, ui]) {
       expect(src).not.toContain('"Share by link…"');
       expect(src).not.toContain('"Add to shared album…"');
       expect(src).not.toContain("ShareAlbumButton");
@@ -23,7 +24,7 @@ describe("one Share", () => {
   });
 
   it("gives an album one Share button, which opens the album's Share dialog", () => {
-    const head = between(library, "function AlbumHeader(", "\n}\n");
+    const head = between(libraryAlbums, "function AlbumHeader(", "\n}\n");
     expect(head.match(/<button[^>]*>.*?<\/button>/g)!.filter((b) => b.includes("Share")).length).toBe(1);
     expect(head).toContain('onClick={p.onShare}><Icon name="share" size={18} />Share…</button>');
     // the album's context menu: the same
@@ -54,7 +55,7 @@ describe("one Share", () => {
     const people = between(ui, "export function PeoplePanel(", "\n}\n");
     expect(people).toContain('share.kind === "album" ? `Share “${share.name}”` : "People"');
     expect(people).toContain("<InviteForm share={share}");
-    expect(people).toContain("linksPanel(share, () => {})");
+    expect(people).toContain("<AlbumLinksPanel album={{ id: share.id, name: share.name }}");
     expect(between(ui, "export function SharedAlbum(", "\n}\n")).toContain('{owner ? (partner ? "People" : "Share…") : "Who\'s in it"}');
   });
 

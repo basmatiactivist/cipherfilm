@@ -6,7 +6,7 @@ import type { MenuItem } from "../ctxmenu";
 import { block, isBlocked, loadStanding, MAX_REPORT_TEXT, onStanding, report, REPORT_REASONS, standingNow, unblock, type ReportReason } from "./safety";
 
 /** The account's blocked people, kept current. */
-export function useBlocked(): string[] {
+function useBlocked(): string[] {
   const [, tick] = useState(0);
   useEffect(() => {
     const off = onStanding(() => tick((n) => n + 1));
@@ -43,7 +43,7 @@ export function usePersonSafety(p: { userId: string; email: string; shareId?: st
 const blockText = (email: string) =>
   `They won't be told. Their invitations won't reach you, and you won't get notices from them. Albums you're both in stay as they are: you still see what ${email} adds.`;
 
-export function BlockConfirm(p: { userId: string; email: string; onDone: () => void; onCancel: () => void }) {
+function BlockConfirm(p: { userId: string; email: string; onDone: () => void; onCancel: () => void }) {
   const { busy, error, run } = useAction();
   return (
     <div class="choice safetybox" role="alertdialog" aria-label={`Block ${p.email}?`}>

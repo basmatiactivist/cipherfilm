@@ -13,6 +13,7 @@ import { withMotion } from "../motionParts";
 import { useAppTheme } from "../ui";
 import { text } from "../tokens";
 import { t, tn } from "../i18n";
+import { errText } from "../errText";
 
 /** The trash: tap photos to select them, then restore them or delete them permanently. The server deletes them on its
  *  own after the retention time. */
@@ -29,7 +30,7 @@ export default function Trash() {
       const r = await loadTrash();
       setItems(r.items); setDays(r.retentionDays);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Couldn't load the trash."));
+      setError(errText(e, t("Couldn't load the trash.")));
     } finally {
       setLoading(false);
     }

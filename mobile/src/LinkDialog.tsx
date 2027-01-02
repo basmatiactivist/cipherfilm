@@ -114,7 +114,7 @@ export function LinkRow({ share, link, title, onNote }: { share: Share; link: Li
   const again = async () => { try { await shareLink(await linkUrlOf(link)); } catch (e) { onNote(errText(e)); } };
   const revoke = async () => {
     setBusy(true);
-    try { await revokeLink(share.id, link.id); await refreshShares(); setAsk(false); onNote(t("The link no longer works.")); }
+    try { await revokeLink(share, link.id); await refreshShares(); setAsk(false); onNote(t("The link no longer works.")); }
     catch (e) { onNote(errText(e)); } finally { setBusy(false); }
   };
   return (

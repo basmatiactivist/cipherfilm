@@ -8,7 +8,7 @@ import { api, ApiError } from "./api";
 import { b64, getSodium, type Sodium } from "./crypto/sodium";
 import { cleanCommentText, commentKey, encryptComment, signComment, type CommentPlace } from "./crypto/comment";
 import {
-  emptyCommentState, fetchComments, heartsOn, newCommentId, openComments, unreadOf, type CommentState, type CommentView, type CommentsPage,
+  emptyCommentState, fetchComments, heartsOn, inAlbumNow, newCommentId, openComments, unreadOf, type CommentState, type CommentView, type CommentsPage,
 } from "./crypto/commentview";
 import { deviceName, pinnedIdentity } from "./contacts";
 import { ownSigning } from "./sigkey";
@@ -103,7 +103,7 @@ export async function commentsOf(share: Share): Promise<{ views: CommentView[]; 
   const s = await getSodium();
   let key: Uint8Array;
   try { key = shareKeyOf(share); } catch { return { views: [], state: e.st }; }
-  const views = openComments(s, e.st, { shareId: share.id, epoch: share.epoch, shareKey: key, authorKey: (id) => authorKey(s, share, id), blocked });
+  const views = openComments(s, e.st, { shareId: share.id, epoch: share.epoch, shareKey: key, authorKey: (id) => authorKey(s, share, id), blocked, current: inAlbumNow(share.owner.userId, share.members) });
   e.shown = { st: e.st, epoch: share.epoch, blocked: bk, views };
   return { views, state: e.st };
 }

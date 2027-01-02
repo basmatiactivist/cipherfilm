@@ -68,6 +68,13 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android now run the same checks on what the server sends, always the stricter of the two: the web refuses
   malformed password settings before signing in and keeps nothing of a photo that fails its checks, and Android
   refuses a shared album of an unknown kind or with the wrong owner.
+- Web and Android: revoking an album link while the server leaves the album out of its list no longer says the link
+  was revoked. The revoke fails, and the album still gets its new key as soon as it is listed again.
+- Web and Android: renaming a shared album while its new key is still due makes the new key first, so someone who
+  lost access can't read the new name. If the key can't be made right now, the rename waits.
+- Web and Android: comments by people who are no longer in a shared album show as "couldn't be verified". With the
+  server's help, a former member who kept the old key could otherwise add comments that looked genuine and dated
+  from before they were removed.
 
 ## [2.18.0] - 2026-12-27
 

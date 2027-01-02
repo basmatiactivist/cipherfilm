@@ -605,8 +605,8 @@ describe("a new key without the server's word (§3.8)", () => {
     srv.hidden.add(member.id);
     await loadShares();
     expect(shareById(ALBUM)!.keyDue).toBe(true);
-    // a rename signs a roster at epoch 1 without the member: the reason for the new key is noted, not lost
-    await renameShare(shareById(ALBUM)!, "Holidays 2");
+    // a role change signs a roster at epoch 1 without the member: the reason for the new key is noted, not lost
+    await setRole(shareById(ALBUM)!, other.id, ROLE.add);
     expect(decodeRoster(unb64(s, srv.shares.get(ALBUM)!.roster)).members.map((m) => m.userId)).toEqual([other.id]);
     expect(shareById(ALBUM)!.keyDue).toBe(true);
     // the owner's next add makes the new key first; nothing goes in under the old one

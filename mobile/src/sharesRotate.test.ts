@@ -33,7 +33,7 @@ vi.mock("@crypto/item", async (orig) => ({ ...(await orig<typeof import("@crypto
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { fingerprint, identityPayload, sign, signingKeys, SIGN_LABEL } from "@crypto/sign";
 import { kemKeyPair } from "@crypto/sealed";
-import { decodeRoster, encryptShareName, hash32, newShareKey, openOwnShareKey, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
+import { decodeRoster, decryptShareName, encryptShareName, hash32, newShareKey, openOwnShareKey, ROLE, sealGrant, unwrapShareItemKey, wrapOwnShareKey, wrapShareItemKey } from "@crypto/share";
 import { emptyContacts, type PublicKeys } from "@crypto/contacts";
 import { ApiError } from "./api";
 import { keyDueMarks, loadShares, openShare, removeMember, renameShare, setRole, signRoster, type Ctx, type RawShare } from "./shares";
@@ -390,7 +390,7 @@ describe("a new key without the server's word (section 3.8)", () => {
     await makeLink(SHARE, "7d");
     await makeLink(SHARE, "never");
     const [gone, kept] = fake.links.map((l) => l.id);
-    await revokeLink(SHARE, gone);
+    await revokeLink(fake.open(), gone);
     expect([fake.epoch, fake.needs]).toEqual([2, false]);
     expect(Object.keys(commitOf().links)).toEqual([kept]);
     expect(fake.signedRoster().links.map((l) => l.linkId)).toEqual([kept]);
@@ -402,7 +402,7 @@ describe("a new key without the server's word (section 3.8)", () => {
     await makeLink(SHARE, "never");
     const [gone, kept] = fake.links.map((l) => l.id);
     fake.hiddenLinks.add(gone);
-    await revokeLink(SHARE, gone);
+    await revokeLink(fake.open(), gone);
     expect(fake.calls.some((c) => c.method === "DELETE" && c.path.endsWith(`/links/${gone}`))).toBe(false);
     expect(fake.epoch).toBe(2);
     expect(fake.signedRoster().links.map((l) => l.linkId)).toEqual([kept]);
@@ -412,7 +412,7 @@ describe("a new key without the server's word (section 3.8)", () => {
     row(1);
     fake.memberListed = false;
     expect((await loadShares())[0].keyDue).toBe(true);
-    await renameShare(SHARE, "Summer 2"); // a roster at epoch 1 without the member
+    await setRole(SHARE, member.id, "view"); // a roster at epoch 1 without the member
     expect(fake.signedRoster().members).toEqual([]);
     expect(fake.open().keyDue).toBe(true);
     await rotatePending();
@@ -445,7 +445,7 @@ describe("a new key without the server's word (section 3.8)", () => {
 
   it("the owner's add makes the new key first when one is due", async () => {
     await makeLink(SHARE, "7d");
-    await revokeLink(SHARE, fake.links[0].id);
+    await revokeLink(fake.open(), fake.links[0].id);
     expect(fake.epoch).toBe(2);
     fake.memberListed = false; // the member lost access at epoch 2 (the server says nothing)
     const it = item(3);
@@ -454,10 +454,49 @@ describe("a new key without the server's word (section 3.8)", () => {
     expect(s.memcmp(unwrapShareItemKey(s, unb64(s, fake.rows.get(it.id)!), fake.ownerKey(), SHARE, 3, it.id), it.itemKey!)).toBe(true);
   });
 
+  it("revoking a link of an album the server leaves out of the list: fails, the new key noted due first", async () => {
+    row(1);
+    await makeLink(SHARE, "7d");
+    const sh = fake.open();
+    const handle = fake.handle.bind(fake), open = fake.open.bind(fake);
+    fake.handle = async (m, p, b) => (m === "GET" && p === "/api/shares" ? { shares: [] } : handle(m, p, b));
+    fake.open = () => { throw new Error("This shared album isn't there anymore."); }; // freshShare, stood in for here
+    await expect(revokeLink(sh, fake.links[0].id)).rejects.toThrow();
+    expect(fake.calls.some((c) => c.method === "DELETE" && c.path.includes("/links/"))).toBe(false);
+    expect(keyDueMarks()[SHARE]).toBe(1);
+    fake.handle = handle; fake.open = open; // listed again, with the link still in it and in the signed roster
+    expect((await loadShares())[0].keyDue).toBe(true);
+    await rotatePending();
+    expect(fake.epoch).toBe(2);
+  });
+
+  it("renaming while a new key is due makes the key first; the new name is under it, never under the old one", async () => {
+    row(1);
+    fake.memberListed = false;
+    expect((await loadShares())[0].keyDue).toBe(true);
+    await renameShare(SHARE, "Summer 2");
+    expect(fake.epoch).toBe(2);
+    const rotated = fake.calls.findIndex((c) => c.path.endsWith("/rotate/commit"));
+    const renamed = fake.calls.findIndex((c) => c.method === "PATCH" && c.body?.name_enc);
+    expect(rotated).toBeGreaterThan(-1);
+    expect(renamed).toBeGreaterThan(rotated);
+    expect(decryptShareName(s, unb64(s, fake.nameEnc), fake.ownerKey(), SHARE, 2)).toBe("Summer 2");
+    expect(() => decryptShareName(s, unb64(s, fake.nameEnc), key, SHARE, 1)).toThrow();
+  });
+
+  it("renaming while a new key is due that can't be made now: refused, no new name goes out", async () => {
+    fake.memberListed = false;
+    const handle = fake.handle.bind(fake);
+    fake.handle = async (m, p, b) => { if (p.endsWith("/rotate") && m === "POST") throw err(503, "offline"); return handle(m, p, b); };
+    await expect(renameShare(SHARE, "Summer 2")).rejects.toThrow();
+    expect(fake.calls.some((c) => c.method === "PATCH" && c.body?.name_enc)).toBe(false);
+    fake.handle = handle;
+  });
+
   it("a member whose key changed still stops the new key; it stays due", async () => {
     await makeLink(SHARE, "7d");
     fake.member = { ...member, keys: account(2, "m@example.test").keys }; // the server hands out another key for them
-    await revokeLink(SHARE, fake.links[0].id); // the rotation's error is kept for the next unlock
+    await revokeLink(fake.open(), fake.links[0].id); // the rotation's error is kept for the next unlock
     expect(fake.epoch).toBe(1);
     expect(fake.open().keyDue).toBe(true);
     await rotatePending();

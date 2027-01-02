@@ -106,9 +106,12 @@ export async function revokeLinkOnly(sh: Share, linkId: string): Promise<void> {
 }
 
 /** Revokes a link, then makes the album's new key (its holders had the old one): noted as due before the revoke goes,
- *  whatever the server says, and also when it no longer lists a link the owner signed (it may still serve it); made
- *  at the next unlock if it can't be made now. */
-export async function revokeLink(shareId: string, linkId: string): Promise<void> {
+ *  from the share as this phone last checked it (`known`), before it is loaded again, whatever the server says, and
+ *  also when it no longer lists a link the owner signed (it may still serve it); made at the next unlock if it can't
+ *  be made now. An album the server leaves out of the list fails the revoke (freshShare), its new key still due. */
+export async function revokeLink(known: Pick<Share, "id" | "kind" | "epoch" | "state" | "problem">, linkId: string): Promise<void> {
+  const shareId = known.id;
+  if (known.kind === "album" && known.state === "owner" && !known.problem) markKeyDue(shareId, known.epoch);
   const sh = await freshShare(shareId);
   if (sh.state !== "owner" || !sh.roster) throw new Error(t("This shared album couldn't be verified."));
   const listed = (sh.raw.links ?? []).some((l) => l.id === linkId);

@@ -85,9 +85,18 @@ export async function setRole(share: Share, userId: string, role: Role): Promise
   await loadShares();
 }
 
-/** The owner renames the album: the share's own name copy (the private album is renamed by the caller). */
+/** The owner renames the album: the share's own name copy (the private album is renamed by the caller). A new key
+ *  due (someone lost access and still holds this one) is made first, so the new name never goes out under the key
+ *  they hold; if it can't be made now, the rename waits. */
 export async function renameShare(share: Share, name: string): Promise<void> {
   const s = await getSodium();
+  if (share.state === "owner" && share.keyDue) {
+    await rotate(share);
+    const again = (await loadShares()).find((x) => x.id === share.id);
+    if (!again || again.problem || again.state !== "owner") throw new ShareError("This shared album couldn't be opened. Reload the page and try again.");
+    if (again.keyDue) throw new ShareError("The album's key is being renewed after someone left. Try renaming it again in a moment.");
+    share = again;
+  }
   const nameEnc = encryptShareName(s, name, shareKeyOf(share), share.id, share.epoch);
   const r = nextRoster(share, { nameEnc }, s);
   await api("PATCH", `/api/shares/${share.id}`, { name_enc: b64(s, nameEnc), ...signedRoster(s, r) });

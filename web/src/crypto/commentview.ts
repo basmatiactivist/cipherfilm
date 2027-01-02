@@ -102,7 +102,7 @@ export interface CommentView {
   /** the text; null unless status is "ok" */
   text: string | null;
   /** ok: the author's signature verified and the text opened; unverified: the signature or the text didn't check out,
-   *  or this device has no key it trusts for the author; unreadable: written under an older key this device can't
+   *  this device has no key it trusts for the author, or the author is no longer in the album (inAlbumNow); unreadable: written under an older key this device can't
    *  reach (a new key made by an app from before comments) */
   status: "ok" | "unverified" | "unreadable";
 }
@@ -117,6 +117,21 @@ export interface OpenContext {
   authorKey: (userId: string) => Uint8Array | null;
   /** people this account blocked: their comments and hearts aren't shown */
   blocked: ReadonlySet<string>;
+  /** whether the person is in the album now (inAlbumNow): a comment by anyone else shows as not verified */
+  current: (userId: string) => boolean;
+}
+
+/**
+ * Who is in the album now: its owner, and the members of the roster the owner signed last that the server still
+ * lists (not "left"). A former member may have kept an older epoch's key (or the current one, while the new key is
+ * still due), and nothing the server can't make up says when they wrote a comment: their signed time is their own
+ * word, the server's created_at the server's. So with the server's help they could add comments dated before they
+ * lost access; their comments show as not verified instead.
+ */
+export function inAlbumNow(ownerId: string, members: readonly { userId: string; state: string }[]): (userId: string) => boolean {
+  const now = new Set(members.filter((m) => m.state !== "left").map((m) => m.userId));
+  now.add(ownerId);
+  return (userId) => now.has(userId);
 }
 
 /** Every comment checked and opened, oldest first. Comments of blocked people are left out. */
@@ -132,6 +147,7 @@ export function openComments(s: Sodium, st: CommentState, ctx: OpenContext): Com
       const v: CommentView = { id: c.id, itemId, authorId: c.author_id, ts: c.ts, createdAt: Number.isSafeInteger(c.created_at) ? c.created_at : c.ts, text: null, status: "unverified" };
       out.push(v);
       const p: CommentPlace = { shareId: ctx.shareId, epoch: c.epoch, itemId, commentId: c.id, authorId: c.author_id, ts: c.ts };
+      if (!ctx.current(c.author_id)) continue; // a former member's: not verified (inAlbumNow)
       const pk = ctx.authorKey(c.author_id);
       let ct: Uint8Array, sig: Uint8Array;
       try { ct = unb64(s, c.ct); sig = unb64(s, c.sig); } catch { continue; }

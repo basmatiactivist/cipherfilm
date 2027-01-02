@@ -12,9 +12,10 @@
 // still lists.
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
-  checkRoster, decryptShareName, encodeRoster, encryptShareName, hash32, newShareKey, openGrant, openOwnShareKey, RosterError, ROLE,
+  encodeRoster, encryptShareName, hash32, newShareKey, RosterError, ROLE,
   sealGrant, wrapOwnShareKey, type MemberStatus, type Role, type Roster, type RosterLink, type RosterMember, type ShareKind,
 } from "@crypto/share";
+import { mayAdd, verifyShare } from "@crypto/shareOpen";
 import { sign, SIGN_LABEL } from "@crypto/sign";
 import { kemKeyPair } from "@crypto/sealed";
 import { accountKeyPair } from "@crypto/item";
@@ -124,18 +125,12 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
   if (!mine && owner.pin === "changed") return { share: { ...base, problem: "owner_changed" }, pins: [] };
   if (!owner.identity || owner.pin === "bad") return { share: { ...base, problem: "unverified" }, pins: [] };
   try {
-    const grant = mine ? undefined : unb64(s, raw.key);
     // the members' current, verified keys; one not the pinned key counts as unverified (an all-zero fingerprint)
     const fps = new Map<string, Uint8Array>();
     for (const [id, p] of people) fps.set(id, p.identity && p.pin !== "changed" ? p.identity.fp : new Uint8Array(32));
-    const view = checkRoster(s, {
-      roster: unb64(s, raw.roster), sig: unb64(s, raw.roster_sig), shareId: raw.id, ownerId: raw.owner.user_id, kind: raw.kind, epoch: raw.epoch,
-      nameEnc: unb64(s, raw.name_enc), ownerSigPubkey: owner.identity.sigPubkey, seenSeq: c.seen(raw.id),
-      self: { userId: c.me.id, fp: c.fp, grant }, memberFps: fps,
+    const { view, key, name } = verifyShare(s, raw, {
+      self: { userId: c.me.id, fp: c.fp }, ownerSigPubkey: owner.identity.sigPubkey, memberFps: fps, seenSeq: c.seen(raw.id), master: c.master, kemSk: c.kemSk,
     });
-    const key = mine ? openOwnShareKey(s, unb64(s, raw.key), c.master, raw.id, raw.epoch) : openGrant(s, grant!, c.kemSk(), raw.id, c.me.id, raw.epoch);
-    let name: string;
-    try { name = decryptShareName(s, unb64(s, raw.name_enc), key, raw.id, raw.epoch); } catch (e) { s.memzero(key); throw e; }
     const members: MemberView[] = view.members.map((m) => {
       const l = listed.get(m.userId);
       const p = people.get(m.userId) ?? null;
@@ -148,7 +143,7 @@ export function openShare(c: Ctx, raw: RawShare): { share: Share; pins: Identity
     const role = view.role === "owner" ? "owner" : roleName(view.role);
     // a member's own role is the signed one (the server's word only narrows it); not before joining, and never to a
     // shared library, which the owner's devices fill (partnerSync.ts): the same rule as the web app's
-    const canAdd = !!raw.can_add && (role === "owner" || role === "add") && raw.state !== "invited" && raw.kind !== "partner";
+    const canAdd = mayAdd(raw, role === "owner" || role === "add");
     // everything checked out: the people seen for the first time are pinned now, the owner and the signed members
     // whose key is the one the owner signed (never someone only the server lists, nor a key the roster doesn't name)
     const pins: Identity[] = [];

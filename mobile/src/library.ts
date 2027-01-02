@@ -22,12 +22,11 @@ import { t } from "./i18n";
 import { ThumbBatcher } from "@shared/thumbbatch";
 import { kindOf } from "@shared/kind";
 import { ListSync, type Page } from "@shared/sync";
-import { normEdit, normOrig, pictureKey, type Edit, type Orig } from "@edit/edit";
-import { SHA256_HEX } from "@crypto/sha256";
-import { isTime, sizeMatches } from "./itemChecks";
+import { pictureKey, type Edit, type Orig } from "@edit/edit";
+import { checkRecord, isItemId, sizeMatches, wellFormed, WHOLE_MS } from "@shared/record";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "@crypto/metaVersion";
-import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
-import { normCreatedIn, type Created } from "@edit/create";
+import { asLocked, isLocked, splitLocked } from "@edit/folders";
+import type { Created } from "@edit/create";
 import { linkParts, setTrashParts } from "./motionParts";
 
 export interface ItemMeta {
@@ -55,25 +54,8 @@ export interface ItemMeta {
 }
 
 /** Decrypted metadata comes from whichever client (or, for a key sealed to the account's public key, whoever) wrote it:
- *  the fields the app relies on get the expected type, as in the web app (web/src/items.ts wellFormed); what isn't an
- *  object at all marks the item unreadable. What an edit says is checked like the rest: what doesn't make sense is
- *  dropped, not trusted. */
-export function checkedMeta(m: ItemMeta, createdAt = 0): ItemMeta {
-  if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("bad metadata");
-  if (typeof m.name !== "string") m.name = "item";
-  if (typeof m.mime !== "string") m.mime = "";
-  // a date must also be one a Date can hold (±8.64e15 ms), or formatting it throws and takes the timeline with it
-  if (!isTime(m.capture_ts)) m.capture_ts = isTime(m.lastModified) ? m.lastModified : createdAt * 1000;
-  m.capture_ts = Math.round(m.capture_ts);
-  const edit = normEdit(m.edit), orig = normOrig(m.orig);
-  if (edit) m.edit = edit; else delete m.edit;
-  if (orig) m.orig = orig; else delete m.orig;
-  if (m.sha256 !== undefined && !(typeof m.sha256 === "string" && SHA256_HEX.test(m.sha256))) delete m.sha256;
-  if (m.mv !== undefined && metaVersion(m) !== m.mv) delete m.mv;
-  normFolders(m);
-  normCreatedIn(m);
-  return m;
-}
+ *  checked as on the web (@shared/record wellFormed), times kept in whole milliseconds. */
+export const checkedMeta = (m: ItemMeta, createdAt = 0): ItemMeta => wellFormed(m, createdAt, WHOLE_MS);
 
 export interface Item {
   id: string;
@@ -107,8 +89,9 @@ export interface Item {
 
 export interface SharedFrom { id: string; orig: boolean; addedBy: string; addedAt: number; own: boolean; metaEnc: string }
 
-export { itemBase, isItemId } from "./itemPath";
-import { itemBase, isItemId } from "./itemPath";
+export { itemBase } from "./itemPath";
+export { isItemId };
+import { itemBase } from "./itemPath";
 
 // what was decrypted already, by id: the server's list after the cached one (and every reload after an upload)
 // decrypts only what is new or changed instead of the whole library again; dropped at every lock and sign-out
@@ -168,13 +151,13 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     it.itemKey = unwrapAnyItemKey(s, wrapped, master, pair, x.id, kem);
     it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id), x.created_at);
     // the size and the number of segments are the server's plain record: both must match what the metadata says
-    if (!sizeMatches(it.meta, it.size, it.segment_count)) throw new Error("size mismatch");
+    const kind = checkRecord(it, it.meta);
     // sealed to X25519 alone, and the key opened the metadata: moved off X25519 (rewrap.ts) where the server can, under
     // the master key if this phone uploaded it, else sealed again to the X-Wing key
     // sealed as version 3 by this phone's own background backup: under the master key too (rewrap.ts checks it is)
     if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
     else if (rewrap && wrapped[0] === SEALED_V3) noteSealedV3(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
-    it.kind = kindOf(it.meta);
+    it.kind = kind;
     // an item whose key is only sealed to a public key may have been added by anyone holding it: its entry is one of
     // those that make room in the version store (@crypto/metaVersion), so such items can't crowd out the rest
     if (hw && !hw.check(x.id, metaVersion(it.meta), it.base, wrapped[0] !== WRAPPED_V1)) {

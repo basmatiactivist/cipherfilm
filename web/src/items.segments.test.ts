@@ -56,7 +56,9 @@ describe("segment count from the server", () => {
     it(`marks the item broken for ${JSON.stringify(n)}`, async () => {
       const items = await import("./items");
       srv.list = [record(n)];
-      expect((await items.loadItems()).items[0].broken).toBe(true);
+      const it = (await items.loadItems()).items[0];
+      // shown as a plain tile: nothing of what was opened stays with it (as on the phone)
+      expect([it.broken, it.itemKey, it.meta]).toEqual([true, undefined, undefined]);
     });
   }
 

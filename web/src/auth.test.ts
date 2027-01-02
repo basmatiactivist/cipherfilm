@@ -24,7 +24,7 @@ vi.mock("./api", () => ({
     }
     if (path.startsWith("/api/auth/params")) {
       if (server.loginDown) { server.loginDown = false; throw new Error("network error"); }
-      return { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "x" };
+      return { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" };
     }
     if (path === "/api/auth/login") {
       if (server.user?.bundle.auth !== body.auth) throw new Error("wrong password");

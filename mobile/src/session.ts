@@ -3,9 +3,10 @@
 import { emitter } from "./emitter";
 import * as SecureStore from "expo-secure-store";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
-import { loginProof, loginProofs, newRecoveryKit, normEmail, type Raise, rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
+import { loginProof, loginProofs, newRecoveryKit, normEmail, type Raise, rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey } from "@crypto/account";
 import { open, LABEL } from "@crypto/wrap";
-import { kdfInRange, type KdfParams } from "@crypto/kdf";
+import type { KdfParams } from "@crypto/kdf";
+import { postLogin, raised, saneKdf, sameKdf, type SigninApi } from "@shared/signin";
 import { api, ApiError, deviceName, newSignIn, remote, type RevokeReason, server, setCsrf, setServer, whenRevoked, whenSessionEnds } from "./api";
 import { PairFailed, type PairIO } from "./pair";
 import { t, tn } from "./i18n";
@@ -99,11 +100,10 @@ const prompt = () => t("Unlock Cipherfilm");
 const TEARDOWN = "cf.teardown";
 let started = false; // start() ran: the whole app is loaded, every onWipe and onSignOut registered
 
-/** Same bounds as the server and the web client: a server can't talk the app into weak or absurd Argon2 settings. */
+/** Same bounds as the server and the web client (@shared/signin saneKdf): a server can't talk the app into weak or
+ *  absurd Argon2 settings. */
 export function assertSaneKdf(k: KdfParams) {
-  const ok = k.alg === "argon2id13" && k.v === 1 && kdfInRange(k.ops, k.mem)
-    && typeof k.salt === "string" && /^[A-Za-z0-9_-]{22}$/.test(k.salt); // 16 bytes, base64url
-  if (!ok) {
+  if (!saneKdf(k)) {
     throw new Error(t("The server sent unexpected password settings. Sign-in stopped for your safety."));
   }
 }
@@ -316,7 +316,7 @@ async function signedIn(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek
   handedOver(); // the cookie is this account's now
   try {
     const key = unlockMasterKey(s, e, kek, me.wrapped_master_pw);
-    if (raise && me.kdf_upgrade === true) me = await raised(s, e, me, key, raise);
+    if (raise && me.kdf_upgrade === true) me = await raised(SEND, s, e, me, key, raise);
     adopt(me, key);
   } finally {
     s.memzero(kek);
@@ -325,20 +325,7 @@ async function signedIn(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek
   set({ biometric: (await SecureStore.getItemAsync(bioName(me.user.id))) === "1" });
 }
 
-/** Finishes a raise of the password settings (server/kdfupgrade.go): the master key wrapped under the stronger ones,
- *  with the new proof the sign-in sent. Never fails the sign-in: if it doesn't go through, the next sign-in tries
- *  again; if only its answer was lost, the settings are fetched again so later proofs use the ones the server has. */
-async function raised(s: Awaited<ReturnType<typeof getSodium>>, e: string, me: Me, key: Uint8Array, raise: Raise): Promise<Me> {
-  setCsrf(me.csrf); // the request is the new session's
-  try {
-    const r = await api<{ kdf: KdfParams; wrapped_master_pw: string }>("POST", "/api/auth/kdf-upgrade",
-      { new_auth: raise.body.new_auth, new_wrapped_master_pw: wrapForRaise(s, e, key, raise.kek) });
-    return { ...me, kdf: r.kdf, wrapped_master_pw: r.wrapped_master_pw };
-  } catch {
-    const fresh = await api<Me>("GET", "/api/me").catch(() => null);
-    return fresh && fresh.user?.id === me.user.id ? { ...me, kdf: fresh.kdf, wrapped_master_pw: fresh.wrapped_master_pw } : me;
-  }
-}
+const SEND: SigninApi = { api, setCsrf, status: (e) => (e instanceof ApiError ? e.status : null) };
 
 function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint8Array, pending: string, has: { totp: boolean; passkey: boolean }, raise: Raise | null = null): CodeStep {
   let open = true;
@@ -383,18 +370,6 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, e: string, kek: Uint
   };
 }
 
-/** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
- *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
-async function postLogin(email: string, auth: string, raise: Raise | null, sso?: string): Promise<Me> {
-  const withSso = sso ? { sso } : {};
-  try {
-    return await api<Me>("POST", "/api/auth/login", { email, auth, ...withSso, ...raise?.body });
-  } catch (err) {
-    if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
-    return api<Me>("POST", "/api/auth/login", { email, auth, ...withSso });
-  }
-}
-
 /** Signs in; returns a code step when the account has two-step sign-in (null when already signed in). An account whose
  *  password settings are below the default sends the proof made with stronger ones too, so the sign-in raises them. */
 /** sso: the token of a single sign-on round trip (sso.ts claim): the same sign-in, with it. A wrong password leaves
@@ -409,7 +384,7 @@ async function loginNow(email: string, password: string, sso?: string): Promise<
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await postLogin(e, auth, raise, sso);
+    me = await postLogin(SEND, e, auth, raise, sso);
   } catch (err) {
     const pending = pendingToken(err);
     if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw sso ? ssoProblem(err) : err; }
@@ -418,8 +393,6 @@ async function loginNow(email: string, password: string, sso?: string): Promise<
   await signedIn(s, e, kek, me, raise);
   return null;
 }
-
-const sameKdf = (a: KdfParams, b: KdfParams) => a?.salt === b?.salt && a?.ops === b?.ops && a?.mem === b?.mem;
 
 /** The proof of the signed-in account's password, checked here first (a typo shows at once). The password settings
  *  are fetched again then: another device's sign-in may have raised them since this phone got them

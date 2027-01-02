@@ -47,6 +47,9 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android: a photo or video uploaded without a file type could be shared with its original file, and so
   with its place, while "Include places" was off. Such files now go without their original (a video asks first).
 - Web: a few more checks against a misbehaving server (names in notices, comment paging, album addresses, search).
+- Web and Android now run the same checks on what the server sends, always the stricter of the two: the web refuses
+  malformed password settings before signing in and keeps nothing of a photo that fails its checks, and Android
+  refuses a shared album of an unknown kind or with the wrong owner.
 
 ## [2.18.0] - 2026-12-27
 

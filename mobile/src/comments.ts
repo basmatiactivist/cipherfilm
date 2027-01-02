@@ -12,7 +12,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { cleanCommentText, commentKey, encryptComment, signComment } from "@crypto/comment";
 import {
-  applyCommentsPage, emptyCommentState, heartsOn, newCommentId, openComments, unreadOf, type CommentState, type CommentsPage, type CommentView,
+  emptyCommentState, fetchComments as sharedFetch, heartsOn, newCommentId, openComments, unreadOf, type CommentState, type CommentsPage, type CommentView,
 } from "@crypto/commentview";
 import type { SigningKeys } from "@crypto/sign";
 import type { ContactsDoc } from "@crypto/contacts";
@@ -33,24 +33,10 @@ export type { CommentView };
 /** The server has no comments (an older one): nothing of them is shown. */
 const noComments = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 405);
 
-/** Every page from the state's cursor on, applied; a reset starts again from the beginning (at most twice). */
-export async function fetchComments(shareId: string, st: CommentState, get: (path: string) => Promise<CommentsPage> = (p) => api<CommentsPage>("GET", p)): Promise<CommentState> {
-  let cur = st;
-  let resets = 0;
-  for (let i = 0; i < 1000; i++) {
-    const page = await get(`/api/shares/${checkedId(shareId)}/comments${cur.cursor ? `?since=${encodeURIComponent(cur.cursor)}` : ""}`);
-    if (page?.reset) {
-      if (++resets > 2) throw new Error(t("The comments couldn't be loaded. Try again later."));
-      cur = emptyCommentState();
-      continue;
-    }
-    const next = applyCommentsPage(cur, page);
-    // a page that says "more" without moving on would loop: what came is kept
-    if (!page.more || next.cursor === cur.cursor) return next;
-    cur = next;
-  }
-  return cur;
-}
+/** Every page from the state's cursor on, applied; a reset starts again from the beginning (at most twice;
+ *  @crypto/commentview fetchComments, as on the web). */
+export const fetchComments = (shareId: string, st: CommentState, get: (path: string) => Promise<CommentsPage> = (p) => api<CommentsPage>("GET", p)): Promise<CommentState> =>
+  sharedFetch(shareId, st, get, { failed: t("The comments couldn't be loaded. Try again later."), badId: () => new Error(t("This shared album couldn't be found.")) });
 
 /**
  * The sharing key this phone trusts for each author: its own; the owner's checked and pinned key; a member's where the

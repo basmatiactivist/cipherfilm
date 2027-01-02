@@ -1,13 +1,16 @@
 // Signing in with the password, the second step (a code or a passkey), and the password proof of the signed-in account.
 import { api, ApiError, setCsrf } from "../api";
 import { getSodium } from "../crypto/sodium";
-import { loginProof, loginProofs, normEmail, type Raise, unlockMasterKey, wrapForRaise } from "../crypto/account";
+import { loginProof, loginProofs, normEmail, type Raise, unlockMasterKey } from "../crypto/account";
 import type { KdfParams } from "../crypto/kdf";
 import { mem, Me } from "../state";
 import { clearPlayer } from "../player";
 import { getPasskey } from "../passkeys";
 import { claimProblem, SsoEnded } from "../sso";
 import { assertSaneKdf, signedIn } from "./session";
+import {
+  codeProblem as sharedProblem, methods as sharedMethods, pendingToken as sharedPending, postLogin, raised, sameKdf, type SigninApi,
+} from "../shared/signin";
 
 /** The second step of a sign-in to an account with two-step sign-in: the password was right, and the server wants a
  *  code from the authenticator app (or a recovery code) before it hands out a session or any of the account's keys.
@@ -30,23 +33,18 @@ export interface CodeStep {
 
 export class CodeExpired extends Error {}
 
-/** The pending token of a password step that needs a code, or "" (any other failure). */
-export function pendingToken(e: unknown): string {
-  return e instanceof ApiError && e.status === 401 && e.code === "two_factor_required" && typeof e.body?.pending === "string" ? e.body.pending : "";
-}
+const own = (e: unknown) => (e instanceof ApiError ? e : null);
+
+/** The pending token of a password step that needs a code, or "" (any other failure; @shared/signin). */
+export const pendingToken = (e: unknown): string => sharedPending(own(e)) ?? "";
 
 /** What went wrong with a code or passkey: "wrong" (try again), "expired" (back to the password) or "other". */
-export function codeProblem(e: unknown): "wrong" | "expired" | "other" {
-  if (!(e instanceof ApiError) || e.status !== 401) return "other";
-  return e.code === "wrong_code" || e.code === "wrong_passkey" ? "wrong" : e.code === "two_factor_expired" ? "expired" : "other";
-}
+export const codeProblem = (e: unknown): "wrong" | "expired" | "other" => sharedProblem(own(e));
 
 /** Which second steps the password step said the account has; an older server says nothing (a code, then). */
-export function methods(e: unknown): { totp: boolean; passkey: boolean } {
-  const b = e instanceof ApiError ? e.body : null;
-  if (!b || (typeof b.totp !== "boolean" && typeof b.passkey !== "boolean")) return { totp: true, passkey: false };
-  return { totp: b.totp === true, passkey: b.passkey === true };
-}
+export const methods = (e: unknown): { totp: boolean; passkey: boolean } => sharedMethods(own(e));
+
+const SEND: SigninApi = { api, setCsrf, status: (e) => own(e)?.status ?? null };
 
 const EXPIRED = "This sign-in expired. Enter your password again.";
 
@@ -105,38 +103,11 @@ function codeStep(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: 
 async function finishSignIn(s: Awaited<ReturnType<typeof getSodium>>, email: string, kek: Uint8Array, me: Me & { kdf_upgrade?: boolean }, raise: Raise | null) {
   try {
     const key = unlockMasterKey(s, email, kek, me.wrapped_master_pw);
-    if (raise && me.kdf_upgrade === true) me = await raised(s, email, me, key, raise);
+    if (raise && me.kdf_upgrade === true) me = await raised(SEND, s, email, me, key, raise);
     await signedIn(me, key);
   } finally {
     s.memzero(kek);
     if (raise) s.memzero(raise.kek);
-  }
-}
-
-/** Finishes a raise of the password settings (server/kdfupgrade.go): the master key wrapped under the stronger ones,
- *  with the new proof the sign-in sent. Never fails the sign-in: if it doesn't go through, the next sign-in tries
- *  again; if only its answer was lost, the settings are fetched again so later proofs use the ones the server has. */
-async function raised(s: Awaited<ReturnType<typeof getSodium>>, email: string, me: Me, key: Uint8Array, raise: Raise): Promise<Me> {
-  setCsrf(me.csrf); // the request is the new session's
-  try {
-    const r = await api<{ kdf: KdfParams; wrapped_master_pw: string }>("POST", "/api/auth/kdf-upgrade",
-      { new_auth: raise.body.new_auth, new_wrapped_master_pw: wrapForRaise(s, email, key, raise.kek) });
-    return { ...me, kdf: r.kdf, wrapped_master_pw: r.wrapped_master_pw };
-  } catch {
-    const fresh = await api<Me>("GET", "/api/me").catch(() => null);
-    return fresh && fresh.user?.id === me.user.id ? { ...me, kdf: fresh.kdf, wrapped_master_pw: fresh.wrapped_master_pw } : me;
-  }
-}
-
-/** The sign-in request, with the raise when there is one. A server of 2.15.0 or before refuses fields it doesn't know
- *  (400, before it counts the attempt): then the same sign-in once more without them, and the settings stay. */
-async function postLogin(email: string, auth: string, raise: Raise | null, sso?: string): Promise<Me> {
-  const with_ = sso ? { sso } : {};
-  try {
-    return await api<Me>("POST", "/api/auth/login", { email, auth, ...with_, ...raise?.body });
-  } catch (err) {
-    if (!raise || !(err instanceof ApiError) || err.status !== 400) throw err;
-    return api<Me>("POST", "/api/auth/login", { email, auth, ...with_ });
   }
 }
 
@@ -153,7 +124,7 @@ export async function login(email: string, password: string, sso?: string): Prom
   const { auth, kek, raise } = await loginProofs(s, password, kdf);
   let me: Me;
   try {
-    me = await postLogin(e, auth, raise, sso);
+    me = await postLogin(SEND, e, auth, raise, sso);
   } catch (err) {
     const pending = pendingToken(err);
     if (!pending) { s.memzero(kek); if (raise) s.memzero(raise.kek); throw sso ? claimProblem(err) : err; }
@@ -163,7 +134,7 @@ export async function login(email: string, password: string, sso?: string): Prom
   return null;
 }
 
-export const sameKdf = (a: KdfParams, b: KdfParams) => a?.salt === b?.salt && a?.ops === b?.ops && a?.mem === b?.mem;
+export { sameKdf };
 
 /** The proof of the signed-in account's password, checked here first (a typo shows before anything is sent). The
  *  password settings are fetched again then: another device's sign-in may have raised them since this tab got them

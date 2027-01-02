@@ -1,8 +1,7 @@
 // Shared albums (shares.ts): opening one share as docs/SHARING.md §2.7 says, before anything of it is shown.
-import { unb64, type Sodium } from "../crypto/sodium";
-import {
-  checkRoster, decryptShareName, openGrant, openOwnShareKey, ROLE, RosterError, type Role,
-} from "../crypto/share";
+import type { Sodium } from "../crypto/sodium";
+import { ROLE, RosterError, type Role } from "../crypto/share";
+import { mayAdd, verifyShare } from "../crypto/shareOpen";
 import { FP_LEN } from "../crypto/sign";
 import { keyDue, markedDue } from "../crypto/rotationDue";
 import type { Identity } from "../crypto/contacts";
@@ -35,15 +34,7 @@ export function openShare(s: Sodium, raw: RawShare, ctx: { master: Uint8Array; s
   }
   const checks = new Map(raw.members.filter((m) => m.user_id !== ctx.self).map((m) => [m.user_id, checkIdentityNow(s, m)]));
   const memberFps = new Map([...checks].map(([id, c]) => [id, c?.id.fp ?? new Uint8Array(FP_LEN)]));
-  const grant = raw.state === "owner" ? undefined : unb64(s, raw.key);
-  const nameEnc = unb64(s, raw.name_enc);
-  const view = checkRoster(s, {
-    roster: unb64(s, raw.roster), sig: unb64(s, raw.roster_sig), shareId: raw.id, ownerId: raw.owner.user_id, kind: raw.kind,
-    epoch: raw.epoch, nameEnc, ownerSigPubkey: ownerSig, seenSeq: seenSeq(s, raw.id), self: { userId: ctx.self, fp: own.fp, grant }, memberFps,
-  });
-  const key = raw.state === "owner" ? openOwnShareKey(s, unb64(s, raw.key), ctx.master, raw.id, raw.epoch) : openGrant(s, grant!, ctx.kemSk(), raw.id, ctx.self, raw.epoch);
-  let name: string;
-  try { name = decryptShareName(s, nameEnc, key, raw.id, raw.epoch); } catch (e) { s.memzero(key); throw e; }
+  const { view, key, name } = verifyShare(s, raw, { self: { userId: ctx.self, fp: own.fp }, ownerSigPubkey: ownerSig, memberFps, seenSeq: seenSeq(s, raw.id), master: ctx.master, kemSk: ctx.kemSk });
   noteSeq(s, raw.id, view.roster.seq);
   const members: Member[] = view.members.map((m) => {
     const self = m.userId === ctx.self;
@@ -82,10 +73,7 @@ export class ChangedKey extends Error {
   constructor(public readonly id: Identity) { super(`${id.email}'s sharing key has changed. Compare your safety code with ${id.email} before you go on.`); }
 }
 
-/** Whether this account adds photos here: the server allows it, the signed role does, it is joined (or the owner's),
- *  and it isn't a shared library, which the owner's devices fill (partner.ts). The same rule as the phone's. */
-export const mayAdd = (raw: Pick<RawShare, "can_add" | "state" | "kind">, signedMayAdd: boolean): boolean =>
-  !!raw.can_add && signedMayAdd && raw.state !== "invited" && raw.kind !== "partner";
+export { mayAdd };
 
 /** A share that failed its checks: only its plain facts, so it can be declined or left. */
 export function refused(s: Sodium, raw: RawShare, problem: Share["problem"], owner: Identity | null): Share {

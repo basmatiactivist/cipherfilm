@@ -2,26 +2,22 @@
 // share's key (bound to the share, the epoch and the item), the metadata the shared copy (an allow-list; the place
 // only when the person adding included places), the thumbnails decrypted here into memory (data: URIs, never the
 // encrypted cache folder or the native thumbnail pipeline: like the locked folder), dropped at every lock.
-import { getSodium, unb64, type Sodium } from "@crypto/sodium";
-import { decryptSharedMeta, unwrapShareItemKey, type SharedMeta } from "@crypto/share";
-import { metaDigest } from "@crypto/metaVersion";
+import { getSodium, type Sodium } from "@crypto/sodium";
+import type { SharedMeta } from "@crypto/share";
+import { openShareRow, sharedItemMeta, WHOLE_MS } from "@shared/record";
 import { api } from "./api";
 import { onWipe, session } from "./session";
 import { thumbBytes, type Item, type ItemMeta } from "./library";
-import { isTime, sizeMatches } from "./itemChecks";
-import { isItemId } from "./itemPath";
-import { kindOf } from "@shared/kind";
 import N from "../modules/cf-native/src/CfNativeModule";
-import { motionOf, motionRef } from "@motion/link";
 
 export interface RawShareItem {
   id: string; kind: "image" | "video" | "other"; size: number; segment_count: number; has_thumb: boolean; has_preview: boolean;
   created_at: number; added_by: string; added_at: number; key_wrap: string; meta_enc: string; orig: boolean | number;
 }
 
-/** One listed photo, opened; broken when its key or metadata didn't open, or the server's plain record (its size and
- *  number of segments) doesn't match the metadata (shown as a plain tile, never trusted). Its kind comes from the
- *  metadata (@shared/kind), as in the library: never the server's plain `kind`. */
+/** One listed photo, opened; broken when its id, key or metadata didn't check out, or the server's plain record (its
+ *  size and number of segments) doesn't match the metadata (shown as a plain tile, never trusted). Its kind comes from
+ *  the metadata, as in the library: never the server's plain `kind` (@shared/record openShareRow, as on the web). */
 export function openShareItem(s: Sodium, key: Uint8Array, shareId: string, epoch: number, myId: string, r: RawShareItem): Item {
   const share = { id: shareId, orig: r.orig === true || r.orig === 1, addedBy: r.added_by, addedAt: r.added_at, own: r.added_by === myId, metaEnc: r.meta_enc };
   const base: Item = {
@@ -29,40 +25,14 @@ export function openShareItem(s: Sodium, key: Uint8Array, shareId: string, epoch
     has_thumb: !!r.has_thumb, has_preview: !!r.has_preview, share,
   };
   try {
-    if (!isItemId(r.id)) throw new Error("bad item id");
-    const itemKey = unwrapShareItemKey(s, unb64(s, r.key_wrap), key, shareId, epoch, r.id);
-    try {
-      const meta = toItemMeta(decryptSharedMeta(s, unb64(s, r.meta_enc), itemKey, shareId, r.id), r.created_at);
-      if (!sizeMatches(meta, r.size, r.segment_count)) throw new Error("size mismatch");
-      return { ...base, kind: kindOf(meta), itemKey, meta, base: metaDigest(r.meta_enc) };
-    } catch (e) {
-      s.memzero(itemKey);
-      throw e;
-    }
+    return { ...base, ...openShareRow<ItemMeta>(s, key, shareId, epoch, r, WHOLE_MS) };
   } catch {
     return { ...base, broken: true };
   }
 }
 
-/** The shared copy as the library's metadata: only the allowed fields, a date a Date can hold (else the file's date,
- *  else when it was added: as the library and the web app do). */
-export function toItemMeta(m: SharedMeta, createdAt = 0): ItemMeta {
-  if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("bad metadata");
-  const lastModified = isTime(m.lastModified) ? m.lastModified : 0;
-  const out: ItemMeta = {
-    name: typeof m.name === "string" ? m.name.slice(0, 255) : "", mime: typeof m.mime === "string" ? m.mime : "",
-    size: Number.isFinite(m.size) ? m.size : 0, lastModified,
-    capture_ts: Math.round(isTime(m.capture_ts) ? m.capture_ts : isTime(m.lastModified) ? m.lastModified : createdAt * 1000),
-  };
-  for (const f of ["width", "height", "duration"] as const) if (Number.isFinite(m[f])) out[f] = m[f];
-  if (m.gps && Number.isFinite(m.gps.lat) && Number.isFinite(m.gps.lon)) out.gps = { lat: m.gps.lat, lon: m.gps.lon };
-  if (m.edit && typeof m.edit === "object") out.edit = m.edit as ItemMeta["edit"];
-  // the link between a motion photo and its video (docs/MOTION.md), in the checked forms only
-  const motion = motionRef(m), of = motionOf(m);
-  if (motion) out.motion = motion;
-  if (of) out.motion_of = of;
-  return out;
-}
+/** The shared copy as the library's metadata (@shared/record sharedItemMeta). */
+export const toItemMeta = (m: SharedMeta, createdAt = 0): ItemMeta => sharedItemMeta<ItemMeta>(m, createdAt, WHOLE_MS);
 
 /** All photos of a share, a page after the other (newest added last on the server: sorted by date here). */
 export async function loadShareItems(sh: { id: string; epoch: number; key?: Uint8Array }): Promise<Item[]> {

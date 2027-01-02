@@ -1,11 +1,9 @@
 // Shared albums (shares.ts): the photos of a share, a ListSync per share, whole again at a new epoch.
 import { api } from "../api";
-import { getSodium, unb64, type Sodium } from "../crypto/sodium";
-import { decryptSharedMeta, unwrapShareItemKey } from "../crypto/share";
-import { segmentCount } from "../crypto/file";
-import { metaDigest } from "../crypto/metaVersion";
-import { byCapture, isItemId, linkParts, wellFormed, type Item } from "../items";
-import { kindOfMeta, type ItemMeta } from "../media";
+import { getSodium, type Sodium } from "../crypto/sodium";
+import { byCapture, linkParts, type Item } from "../items";
+import type { ItemMeta } from "../media";
+import { openShareRow } from "../shared/record";
 import { mem } from "../state";
 import { ListSync, type Page } from "../shared/sync";
 import { shareSource } from "../source";
@@ -26,12 +24,10 @@ function decryptRows(s: Sodium, share: Share, key: Uint8Array, known: Map<string
       src, addedBy: x.added_by, addedAt: x.added_at, noOriginal: !x.orig && x.added_by !== self, sharedOrig: !!x.orig,
     };
     try {
-      if (!isItemId(x.id)) throw new Error("bad item id");
-      it.base = metaDigest(x.meta_enc);
-      it.itemKey = unwrapShareItemKey(s, unb64(s, x.key_wrap), key, share.id, share.epoch, x.id);
-      it.meta = wellFormed(decryptSharedMeta(s, unb64(s, x.meta_enc), it.itemKey, share.id, x.id) as unknown as ItemMeta, x.created_at);
-      if (it.meta.size !== it.size || it.segment_count !== segmentCount(it.meta.size)) throw new Error("size mismatch");
-      it.kind = kindOfMeta(it.meta);
+      // the id, the item key under the share's, the shared copy of the metadata and the server's record against it
+      // (shared/record.ts, as on the phone); a row that fails keeps nothing of what was opened
+      const o = openShareRow<ItemMeta>(s, key, share.id, share.epoch, x);
+      it.itemKey = o.itemKey; it.meta = o.meta; it.kind = o.kind; it.base = o.base;
       known.set(x.id, { wrap: x.key_wrap, meta: x.meta_enc, item: it });
     } catch {
       it.broken = true;

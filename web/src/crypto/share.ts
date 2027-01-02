@@ -38,8 +38,6 @@ export type Role = (typeof ROLE)[keyof typeof ROLE];
 export const KIND = { album: 1, selection: 2, partner: 3 } as const;
 export type ShareKind = keyof typeof KIND;
 
-const utf8 = new TextEncoder();
-
 function checkEpoch(epoch: number): void {
   if (!Number.isInteger(epoch) || epoch < 1 || epoch > MAX_EPOCH) throw new Error("bad epoch");
 }

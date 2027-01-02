@@ -1,7 +1,7 @@
 import { mem } from "./state";
 
 /** What the queue needs of an upload: the account that chose the file, and whether the person cancelled it. */
-export interface Queued { owner: string; stop: { cancelled: boolean } }
+interface Queued { owner: string; stop: { cancelled: boolean } }
 
 /**
  * Files waiting to upload, worked off a few at a time. The queue belongs to one account: files chosen by another are

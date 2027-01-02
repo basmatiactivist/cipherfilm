@@ -96,3 +96,73 @@ describe("a language change while the app runs", () => {
   });
 });
 
+
+// ---- the other way round: every German text is still used somewhere ----
+
+/** The string literals of a TypeScript source (comments and regular expressions skipped; template literals only
+ *  without ${…}), so a key counts as used also when the code hands t() a variable (t(x.label)). */
+function stringLiterals(src: string): string[] {
+  const out: string[] = [];
+  let i = 0, prev = "";
+  const esc = (c: string) => ESC[c] ?? c;
+  const quoted = (q: string) => {
+    let s = "";
+    for (i++; i < src.length && src[i] !== q; i++) {
+      if (src[i] === "\\") s += esc(src[++i]);
+      else if (src[i] === "\n" && q !== "`") break;
+      else if (q === "`" && src[i] === "$" && src[i + 1] === "{") { i += 2; code(true); i--; s += "\u0000"; }
+      else s += src[i];
+    }
+    i++;
+    if (!s.includes("\u0000")) out.push(s);
+    prev = "a";
+  };
+  const code = (inner: boolean) => {
+    let depth = 0;
+    while (i < src.length) {
+      const c = src[i], d = src[i + 1];
+      if (inner && c === "}" && depth === 0) { i++; return; }
+      if (c === "/" && d === "/") { while (i < src.length && src[i] !== "\n") i++; continue; }
+      if (c === "/" && d === "*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? src.length : e + 2; continue; }
+      if (c === '"' || c === "'" || c === "`") { quoted(c); continue; }
+      if (c === "/" && (prev === "" || "(,=:[!&|?{};+-*%~^".includes(prev))) { // a regular expression
+        let cls = false;
+        for (i++; i < src.length && (cls || src[i] !== "/") && src[i] !== "\n"; i++) { if (src[i] === "\\") i++; else if (src[i] === "[") cls = true; else if (src[i] === "]") cls = false; }
+        for (i++; /[a-z]/.test(src[i] ?? ""); i++);
+        prev = "a";
+        continue;
+      }
+      if (c === "{") depth++;
+      if (c === "}") depth--;
+      if (!/\s/.test(c)) prev = c;
+      i++;
+    }
+  };
+  code(false);
+  return out;
+}
+
+async function otherSources(): Promise<{ shared: string[]; server: string[] }> {
+  // @ts-ignore: runs in Node (vitest), where the app's types have no node:fs
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const read = (dir: URL, keep: (f: string) => boolean): string[] =>
+    (readdirSync(dir, { recursive: true }) as string[]).filter(keep).map((f) => readFileSync(new URL(f, dir), "utf8"));
+  // the web client's code the app runs too (the aliases in tsconfig.json), and the native module's wrapper
+  const shared = ["crypto", "places", "memories", "cleanup", "edit", "search", "motion"]
+    .flatMap((d) => read(new URL(`../../web/src/${d}/`, import.meta.url), (f) => /\.tsx?$/.test(f) && !/\.test\.ts$/.test(f)));
+  shared.push(...read(new URL("../modules/cf-native/src/", import.meta.url), (f) => f.endsWith(".ts")));
+  // the server's messages: api.ts shows them through t(), as a sentence
+  const server = read(new URL("../../server/", import.meta.url), (f) => f.endsWith(".go") && !f.endsWith("_test.go") && !f.includes("/"));
+  return { shared, server };
+}
+
+describe("i18n, the other way round", () => {
+  it("uses every German text: in the app's code, the shared web code it runs, or as a server message", async () => {
+    const { shared, server } = await otherSources();
+    const used = new Set([...sources, ...shared].flatMap(stringLiterals));
+    const sentence = (s: string) => s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
+    for (const src of server) for (const m of src.matchAll(/"((?:[^"\\\n]|\\.)+)"/g)) { used.add(m[1]); used.add(sentence(m[1])); }
+    expect(used.size).toBeGreaterThan(1000);
+    expect(Object.keys(de).filter((k) => !used.has(k))).toEqual([]);
+  });
+});

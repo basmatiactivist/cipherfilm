@@ -18,7 +18,7 @@ import { forgetSigning } from "../sigkey";
 export interface Account { id: string; email: string; master: Uint8Array; me: Me; pub: PublicKeys }
 interface Member { state: "invited" | "joined"; grant: string; role: "view" | "add" }
 interface Row { id: string; kind: string; size: number; segment_count: number; has_thumb: boolean; has_preview: boolean; created_at: number; added_by: string; added_at: number; key_wrap: string; meta_enc: string; orig: boolean }
-export interface FakeShare {
+interface FakeShare {
   id: string; kind: "album" | "selection"; owner: string; epoch: number; next_epoch: number | null; needs_rotation: boolean; rotation?: string; seq: number; frozen: boolean;
   name_enc: string; owner_wrap: string; roster: string; roster_sig: string; members: Map<string, Member>; rows: Map<string, Row>; staged: Map<string, string>;
   /** comments and hearts (docs/SHARING.md section 18), each with its change number; removed ones as tombstones */

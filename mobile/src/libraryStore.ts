@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { forgetLists, loadCachedLibrary, loadLibrary, prefetchThumbs, pruneCache, type Item } from "./library";
 import { onWipe, session } from "./session";
 import { rememberLibrary } from "./backup";
@@ -7,6 +7,7 @@ import { api } from "./api";
 import { t } from "./i18n";
 import { splitLocked } from "@edit/folders";
 import { forgetParts, linkParts, motionPart, setLibraryParts } from "./motionParts";
+import { errText } from "./errText";
 
 // One copy of the decrypted list for the library and the viewer; brought up to date after uploads and live updates
 // (only what changed: library.ts). Split right after decrypting (@edit/folders splitLocked): `items`, what every screen
@@ -15,17 +16,17 @@ import { forgetParts, linkParts, motionPart, setLibraryParts } from "./motionPar
 let items: Item[] | null = null;
 let locked: Item[] = [];
 let whole: Item[] | null = null; // the list as library.ts gave it (the same array back: nothing changed)
-const lockedSubs = new Set<() => void>();
+const lockedSubs = emitter();
 let error: string | undefined;
 let loading = false; // shown: the pull-to-refresh spinner
 let busy = false; // a load runs (also a quiet one, which shows no spinner)
 let again = false; // asked for while one ran: that one may have fetched the list before the change, so once more after it
 let loadedAt = 0; // when the server's list last arrived (not the cached one)
-const subs = new Set<() => void>();
+const subs = emitter();
 let snap: { items: Item[] | null; error?: string; loading: boolean; loadedAt: number } = { items, error, loading, loadedAt };
-const emit = () => { snap = { items, error, loading, loadedAt }; subs.forEach((f) => f()); };
+const emit = () => { snap = { items, error, loading, loadedAt }; subs.emit(); };
 
-export const useLibrary = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => snap);
+export const useLibrary = () => subs.use(() => snap);
 export const libraryItems = () => (items && owner === session().me?.user.id && session().masterKey ? items : []);
 
 /** The locked items, for the locked folder only (lockedFolder.ts, after its check); every other screen reads `items`. */
@@ -42,7 +43,7 @@ export function withoutLocked<T extends { id: string }>(list: T[] | null): T[] |
   return list.filter((i) => !ids.has(i.id));
 }
 /** Called when the locked items changed (a load, a lock): the open locked folder follows. */
-export const onLockedChange = (f: () => void) => { lockedSubs.add(f); return () => { lockedSubs.delete(f); }; };
+export const onLockedChange = lockedSubs.subscribe;
 
 /** Called with the whole list after a new one from the server, once the grid is on screen (this phone's last upload
  *  time: lastUploadSend.ts). */
@@ -59,7 +60,7 @@ function adoptList(list: Item[]) {
   items = split.open;
   const was = locked;
   locked = split.locked;
-  if (was.length || locked.length) lockedSubs.forEach((f) => f());
+  if (was.length || locked.length) lockedSubs.emit();
 }
 
 let owner = ""; // the account the list was decrypted for
@@ -126,7 +127,7 @@ export async function refreshLibrary(opts?: { quiet?: boolean }) {
       }, 1500);
     });
   } catch (e) {
-    if (current() && !quiet) error = e instanceof Error ? e.message : t("Couldn't load your photos.");
+    if (current() && !quiet) error = errText(e, t("Couldn't load your photos."));
   } finally {
     if (mine === gen) {
       busy = false; loading = false; emit();
@@ -152,7 +153,7 @@ export function forgetLibrary() {
   followTimer = null; followSince = 0;
   const hadLocked = locked.length > 0;
   items = null; locked = []; whole = null; owner = ""; error = undefined; loadedAt = 0; loading = false; busy = false; again = false; gen++; emit();
-  if (hadLocked) lockedSubs.forEach((f) => f());
+  if (hadLocked) lockedSubs.emit();
 }
 
 // a lock, sign-out or account change takes the decrypted list along

@@ -1,7 +1,9 @@
 import { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { paint } from "./auth";
 import { Loader } from "./loader";
+
+/** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
+const paint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 export const MIN_PASSWORD = 10;
 

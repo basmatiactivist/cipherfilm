@@ -1,8 +1,6 @@
 // Trips and year recaps (trips.ts, RecapRow.tsx, app/trip, app/recap).
 export const deMemories: Record<string, string> = {
-  "In review": "Rückblick",
   "{year} in review": "Rückblick {year}",
-  "Your years": "Ihre Jahre",
   "Saved": "Gespeichert",
   "Trips": "Reisen",
   "Suggested from when and where your photos were taken, worked out on this phone. Save one to keep it as an album.": "Vorgeschlagen aus Zeit und Ort Ihrer Fotos, ermittelt auf diesem Handy. Speichern Sie eine Reise, um sie als Album zu behalten.",
@@ -40,9 +38,7 @@ export const deMemories: Record<string, string> = {
   "{n} days with photos": "{n} Tage mit Fotos",
   // custom reviews (reviews.ts, app/reviews, app/review, ReviewsRow.tsx, reviewSchedule.ts)
   "Custom reviews": "Eigene Rückblicke",
-  "Your reviews": "Ihre Rückblicke",
   "Your own searches as a story, daily, weekly or monthly": "Ihre eigenen Suchen als Story, täglich, wöchentlich oder monatlich",
-  "A search you save plays as a story, daily, weekly or monthly, with different photos each time. Synced with your other devices, end-to-end encrypted: the server never learns what a review is about.": "Eine gespeicherte Suche läuft als Story, täglich, wöchentlich oder monatlich, jedes Mal mit anderen Fotos. Mit Ihren anderen Geräten abgeglichen und Ende-zu-Ende-verschlüsselt: Der Server erfährt nie, worum es in einem Rückblick geht.",
   "No custom reviews yet": "Noch keine eigenen Rückblicke",
   "For example a weekly look at your dog, or a monthly one of a city you love.": "Zum Beispiel wöchentlich Ihr Hund oder monatlich eine Stadt, die Sie lieben.",
   "New review": "Neuer Rückblick",

@@ -24,7 +24,7 @@ let gen = 0;
 let running: Promise<void> | null = null;
 
 export const RESEAL_BATCH = 20;
-export const RESEAL_GAP_MS = 250;
+const RESEAL_GAP_MS = 250;
 export const RESEAL_MAX_FAILURES = 3;
 
 /** Whether the server knows version 3 at all (its account bundle has kem_pubkey, even ""): only then is it asked. */

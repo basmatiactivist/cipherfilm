@@ -10,6 +10,7 @@ import type { Item } from "./library";
 import type { Share } from "./shares";
 import { addRowsWithAlbum, includePlacesPref, KeyRenewing, planAdd, setIncludePlacesPref } from "./shareAdd";
 import { t, tn } from "./i18n";
+import { errText } from "./errText";
 
 /** The words of the plan: what is withheld, what is left out. */
 export function planLines(p: { withheld: number; skipped: number }): string[] {
@@ -55,7 +56,7 @@ export function ShareAddDialog({ share, items, inShare, visible, onDismiss, onDo
       onDone(tn(n, "Added {n} item to the shared album.", "Added {n} items to the shared album."));
     } catch (e) {
       if (e instanceof KeyRenewing) { onDone(e.message); return; } // a wait for the album's new key, not a failure
-      setError(e instanceof Error ? e.message : t("That didn't work."));
+      setError(errText(e));
       setBusy(null);
     }
   };

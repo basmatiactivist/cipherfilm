@@ -8,26 +8,26 @@
 // after an unlock, is bound to the account and model, and goes with the rest of the account's cache at sign-out or
 // when another account signs in (library.ts). At unlock that copy is loaded first, with only the text model; then
 // only entries that changed since are opened, and the image models load only when there is something to index.
-import { useSyncExternalStore } from "react";
+import { emitter } from "../emitter";
 import { Directory, File, Paths } from "expo-file-system";
+import { cacheFile, fetchEntries, readCache, writeCache, type Cache } from "./indexCache";
 import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, type KeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
 import { decryptPeople, entryText, OCR_TAG, openIndexEntry, textSlot, type IndexEntry } from "@crypto/search";
 import { kemKeyPair, type KemPair } from "@crypto/sealed";
 import { sealIndexEntryTo, SEALED_V2, serverHasKem, type SealTo } from "../crypto/sealed3";
-import N, { type Analysis, type Hit } from "../../modules/cf-native/src/CfNativeModule";
+import N, { type Analysis } from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError } from "../api";
 import { onWipe, refreshMe, session, type Me } from "../session";
 import { imageBytes, type Item } from "../library";
 import { fingerprint } from "../prints";
 import { matchable } from "../ownUploads";
-import { CLIP, downloadModels, downloadOcr, downloadSize, dropOtherModels, family, haveModels, haveOcr, LEGACY_FAMILY, legacyFaces, modelPath, modelTag, NeedsConsent, ocrSize, ocrUnagreed, tokenizerFile, toCompute, unagreed, type Clip } from "./models";
+import { CLIP, downloadModels, downloadOcr, downloadSize, dropOtherModels, family, haveModels, haveOcr, LEGACY_FAMILY, legacyFaces, modelPath, modelTag, NeedsConsent, ocrSize, ocrUnagreed, toCompute, unagreed, type Clip } from "./models";
 import { textMatch } from "@websearch/parse";
-import { conceptData, IMAGE_THRESHOLD, queryBlocked, unfiltered } from "@websearch/explicit";
+import { conceptData, IMAGE_THRESHOLD, unfiltered } from "@websearch/explicit";
 import { loadSettings, saveSettings, settingsDir, type SearchSettings } from "./settings";
 import { keepRunning, letGo, onlyHolder } from "../keepAlive";
-import { Tokenizer } from "./tokenizer";
 import { explicitSearchOffered } from "../store";
 import { t } from "../i18n";
 
@@ -37,11 +37,11 @@ export type Phase = "off" | "consent" | "waitWifi" | "download" | "loading" | "i
 export interface Progress { phase: Phase; done: number; total: number; message?: string }
 
 let progress: Progress = { phase: "off", done: 0, total: 0 };
-const subs = new Set<() => void>();
+const subs = emitter();
 /** Why nothing is indexed while search still works: the server can't take post-quantum (version 3) entries. */
 export const INDEX_PAUSED = () => t("Indexing paused: the server doesn't support the newer encryption.");
-const set = (p: Partial<Progress>) => { progress = { ...progress, ...p }; subs.forEach((f) => f()); };
-export const useSearchProgress = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => progress);
+const set = (p: Partial<Progress>) => { progress = { ...progress, ...p }; subs.emit(); };
+export const useSearchProgress = () => subs.use(() => progress);
 export const searchProgress = () => progress;
 
 /** Which model made each item's entry: those from another model (or without faces, when faces are on) are redone. */
@@ -75,10 +75,9 @@ export function textHits(ids: Iterable<string>, q: string): { id: string; snippe
 export type TextPhase = "off" | "consent" | "waitWifi" | "download" | "reading" | "ready" | "error";
 export interface TextProgress { phase: TextPhase; done: number; total: number; message?: string }
 let textProgress: TextProgress = { phase: "off", done: 0, total: 0 };
-const textSubs = new Set<() => void>();
-const setText = (p: Partial<TextProgress>) => { textProgress = { ...textProgress, ...p }; textSubs.forEach((f) => f()); };
-export const useTextProgress = () => useSyncExternalStore((f) => { textSubs.add(f); return () => textSubs.delete(f); }, () => textProgress);
-export const textProgressNow = () => textProgress;
+const textSubs = emitter();
+const setText = (p: Partial<TextProgress>) => { textProgress = { ...textProgress, ...p }; textSubs.emit(); };
+export const useTextProgress = () => textSubs.use(() => textProgress);
 let wipes = 0; // counts locks: a copy still loading when the library locks is dropped
 let pair: KeyPair | null = null;
 /** the account's X-Wing pair (docs/CRYPTO.md section 3), computed from the master key: entries made here are sealed
@@ -102,7 +101,6 @@ let indexes = true;
 export const thisPhoneIndexes = () => indexes;
 // the model: one for everyone (docs/SEARCH.md "One model"); entries an older app made with MobileCLIP are made again
 const clip: Clip = CLIP;
-export const activeClip = () => clip;
 const good = (tag: string | undefined, faces: boolean) => tag === modelTag(clip, true) || (!faces && tag === modelTag(clip, false));
 /** What this phone still computes for an item: nothing on a phone that only searches. */
 const missing = (id: string, faces: boolean) => (indexes ? toCompute(tags.get(id), faces, clip) : []);
@@ -135,49 +133,6 @@ const giveConcepts = () => {
     .catch((e) => { concepts = null; throw e; });
   return concepts;
 };
-
-// ---- the server's entries, kept encrypted in the cache folder so a start needs only what changed ----
-
-// one per model family: the server keeps them apart (MobileCLIP's, left from before, are read for their faces only)
-const cacheFile = (fam: string) => {
-  const id = session().me?.user.id;
-  return id && /^[0-9A-Za-z_-]{1,64}$/.test(id) ? new File(new Directory(Paths.cache, "cf-ct"), id, `index-${fam}.json`) : null;
-};
-interface Cache { since: number; entries: Record<string, string> }
-async function readCache(fam = family(clip)): Promise<Cache> {
-  const f = cacheFile(fam);
-  try {
-    // only a cache: anything else in the file (cut short, "null", an older shape) starts over
-    const c = f?.exists ? JSON.parse(await f.text()) : null;
-    if (c && typeof c.since === "number" && c.entries && typeof c.entries === "object" && !Array.isArray(c.entries)) return c;
-  } catch { /* start over */ }
-  return { since: 0, entries: {} };
-}
-async function writeCache(c: Cache, fam = family(clip)) {
-  const f = cacheFile(fam);
-  if (!f) return;
-  try { f.parentDirectory.create({ intermediates: true, idempotent: true }); await f.write(JSON.stringify(c)); } catch { /* only a cache */ }
-}
-
-/** Adds what the server has for a family since the cache's last visit. When it has fewer entries than the cache, some
- *  were deleted there (MobileCLIP's go as the new ones are made): the cache starts over. True when the cache now holds all of the server's entries and nothing else (it started from none).
- *  A server that doesn't count yet is taken at its word. */
-async function fetchEntries(cache: Cache, fam: string): Promise<boolean> {
-  if (cache.since === 0) cache.entries = {}; // from none: the server sends them all, and nothing stays that it lost
-  for (let again = cache.since === 0; ; again = true) {
-    let after = "", count: number | undefined;
-    for (;;) {
-      const q = (after ? `after=${encodeURIComponent(after)}` : `since=${cache.since}`) + `&model=${fam}`;
-      const page = await api<{ entries: { item_id: string; data_enc: string; updated_at: number }[]; next: string; now: number; count?: number }>("GET", `/api/index?${q}`);
-      if (!after) count = page.count;
-      for (const e of page.entries) { cache.entries[e.item_id] = e.data_enc; cache.since = Math.max(cache.since, e.updated_at); }
-      if (!page.next) break;
-      after = page.next;
-    }
-    if (again || count === undefined || Object.keys(cache.entries).length <= count) return again;
-    cache.since = 0; cache.entries = {};
-  }
-}
 
 function put(s: Sodium, id: string, e: IndexEntry, faces: boolean, enc: string) {
   const fs = faces ? e.faces ?? [] : [];
@@ -276,6 +231,13 @@ async function openNow(st: SearchSettings, all: boolean) {
   // a phone that indexes opens everything at once; text only closes the image side, so only when it isn't open
   const image = all || (same && v.image);
   await N.visionOpen(modelPath(), st.faces, clip, image);
+}
+
+/** Before a query: the text model open (the background closes the models when it ran while the app was away) and the
+ *  filter's concepts given. */
+export async function openTextModel() {
+  await openVision(await loadSettings(), false);
+  await giveConcepts();
 }
 
 let syncing = false;
@@ -789,67 +751,6 @@ export async function rememberForBackground(library: Item[], st: SearchSettings,
   try { settingsDir().create({ intermediates: true, idempotent: true }); await localFile().write(JSON.stringify({ v: LOCAL_V, userId, prints, done })); } catch { /* next time */ }
 }
 
-// ---- queries ----
-
-let tokenizer: Tokenizer | null = null;
-
-/** Every indexed item, best match for the words first, nothing cut off here: search/query.ts narrows it by the
- *  filters and keeps the close matches as results, the rest as similar photos (docs/SEARCH.md "Close matches"). Filtered (docs/SEARCH.md "Explicit
- *  content"): words close to explicit content find nothing, and photos that look explicit are left out. */
-export async function textSearch(q: string, limit = 100_000): Promise<Hit[]> {
-  if (!ready) return [];
-  const vec = await textVector(q);
-  const f = filtered;
-  if (f && queryBlocked(floats(vec))) return [];
-  return N.indexSearch(vec, limit, -1, f);
-}
-
-/** The text model's vector of some words (the models opened first if the background closed them). */
-async function textVector(q: string) {
-  await openVision(await loadSettings(), false); // (the background closes the models when it ran while the app was away)
-  await giveConcepts();
-  tokenizer ??= new Tokenizer(JSON.parse(await tokenizerFile().text()));
-  return N.visionText(tokenizer.encode(q));
-}
-
-/** Whether words are explicit by the filter search uses (queryBlocked), whatever this account chose: the Play build's
- *  check of a custom review's search and name (reviews.ts). undefined when it can't be checked on this phone (search
- *  isn't set up or ready here). */
-export async function wordsBlocked(q: string): Promise<boolean | undefined> {
-  if (!ready || !q.trim()) return ready ? false : undefined;
-  try {
-    // the words together, and each word on its own: an explicit word among harmless ones mustn't get through
-    const words = [...new Set(q.trim().toLowerCase().split(/\s+/).filter((w) => w.length >= 3))];
-    for (const w of [q, ...(words.length > 1 ? words : [])]) if (queryBlocked(floats(await textVector(w)))) return true;
-    return false;
-  } catch { return undefined; }
-}
-
-/** Which of these items look explicit (search's photo filter), while this account's search is filtered: a custom
- *  review leaves them out also when a filter, a name or the text in a photo found them, not the image model (search
- *  does that only for the image model's hits). Empty when search isn't filtered or not ready here. */
-export async function explicitAmong(ids: string[]): Promise<Set<string>> {
-  if (!ready || !filtered || !ids.length) return new Set();
-  const kept = new Set((await N.indexSearch(await textVector("a photo"), 1_000_000, -1, true)).map((h) => h.id));
-  const indexed = await indexedAmong(ids);
-  return new Set(ids.filter((id) => indexed.has(id) && !kept.has(id)));
-}
-
-/** little-endian float32 bytes (the native text vector) as numbers */
-const floats = (b: Uint8Array) => new Float32Array(Uint8Array.from(b).buffer);
-
-/** Duplicates and similar photos (app/duplicates.tsx): which items have a vector of the model in use, and the cosine
- *  of pairs (NaN where one has none). Nothing while search isn't ready on this phone. */
-export const indexedAmong = async (ids: string[]): Promise<Set<string>> => {
-  if (!ready) return new Set();
-  const has = await N.indexHasAll(ids);
-  return new Set(ids.filter((_, k) => has[k]));
-};
-export const pairScores = async (a: string[], b: string[]): Promise<number[]> =>
-  (ready ? (await N.indexScores(a, b)).map((s) => (s < -1.5 ? NaN : s)) : a.map(() => NaN));
-
-export const similarTo = (id: string) => (ready ? N.indexSimilar(id, 60, 0.6) : Promise.resolve([]));
-
 /** Turns search off on this phone; with clear also the index on the server (entries of every device). */
 export async function forgetSearch(clear: boolean) {
   stopSearch();
@@ -868,7 +769,7 @@ onWipe((how) => {
   filtered = true; // until the (next) account's choice is known again (accountFiltered)
   if (how !== "locked" || !downloading) release(); // a download goes on while locked (above)
   wipes++;
-  N.indexClear?.();
+  N.indexClear();
   forgetTags();
   if (pair) { pair.sk.fill(0); pair = null; }
   if (kem) { kem.sk.fill(0); kem = null; }

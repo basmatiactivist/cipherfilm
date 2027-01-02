@@ -7,7 +7,7 @@ import { BackHandler } from "react-native";
 import { router, useSegments } from "expo-router";
 import { Button, Portal, Text } from "react-native-paper";
 import { Dialog, useAppTheme } from "./ui";
-import { askBeforeClosing, setAskBeforeClosing, shouldAsk } from "./exitConfirm";
+import { askBeforeClosing, shouldAsk } from "./exitConfirm";
 import { uploadsRunning } from "./upload";
 import { t, tn } from "./i18n";
 

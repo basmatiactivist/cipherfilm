@@ -84,7 +84,7 @@ export class LinkPageModel {
   }
 }
 
-export function LinkPage() {
+function LinkPage() {
   const [phase, setPhase] = useState<Phase>({ n: "opening" });
   const model = useRef<LinkPageModel | null>(null);
 

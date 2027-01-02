@@ -1,9 +1,9 @@
 // Shared albums on screen (docs/SHARING.md §3, §7.2): invitations, the albums others share with this account, a shared
 // album's page (its photos, adding, leaving, the owner's people panel), Verify encryption (verify.tsx), and the question before
 // photos go in (places off by default, §3.6). The store is shares.ts; the people's keys are pinned in contacts.ts.
-// Links (WP5) plug in through setLinksPanel: the owner's Share dialog (PeoplePanel) shows them in their own section, so
+// Links (WP5): the owner's Share dialog (PeoplePanel) shows them in their own section (links.tsx, loaded lazily), so
 // a shared album has one Share dialog for its people and its links.
-import type { ComponentChildren, VNode } from "preact";
+import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import { Icon, type IconName } from "../icons";
@@ -40,11 +40,8 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wr
 const roleText = (r: Role | "owner" | "view" | "add") => (r === "owner" ? "Owner" : r === ROLE.add || r === "add" ? "Can view and add" : "Can view");
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-/** The album's links in the owner's people panel (links.tsx, loaded when the panel opens: linksPanel's shape). */
+/** The album's links in the owner's people panel (links.tsx, loaded when the panel opens). */
 const AlbumLinksPanel = lazy(() => import("./links").then((m) => m.AlbumLinksPanel), () => <Loading inline label="Loading links…" />);
-let linksPanel: ((share: Share, done: () => void) => VNode) | null = (share, done) => <AlbumLinksPanel album={{ id: share.id, name: share.name }} onChanged={done} />;
-/** Another links section (tests, or none: null). */
-export function setLinksPanel(f: typeof linksPanel) { linksPanel = f; }
 
 /** Whether the server has sharing (an older one doesn't send /api/me's "sharing"), and it is on for the account. */
 export const sharingHere = () => mem.me?.sharing !== undefined;
@@ -480,7 +477,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
               {!share.frozen && !pending && !(share.kind === "partner" && share.raw.members.length >= MAX_PARTNER_MEMBERS) && (<><h3><Icon name="user" size={18} />Invite someone</h3><InviteForm share={share} onInvited={() => {}} setNote={p.setNote} focus={p.invite} /></>)}
               {share.kind === "partner" && share.raw.members.length >= MAX_PARTNER_MEMBERS && <p class="small">Your library can be shared with up to {MAX_PARTNER_MEMBERS} people.</p>}
               {share.frozen && <p class="small">Sharing is turned off on this server, so no one can be invited.</p>}
-              {linksPanel && share.kind === "album" && linksPanel(share, () => {})}
+              {share.kind === "album" && <AlbumLinksPanel album={{ id: share.id, name: share.name }} onChanged={() => {}} />}
             </section>
           )}
           </div>
@@ -492,7 +489,7 @@ export function PeoplePanel(p: { share: Share; items: Item[]; onClose: () => voi
 
 // ---- a shared album's page ----
 
-export interface SharedAlbumProps {
+interface SharedAlbumProps {
   /** Just shared: open the people panel with the invitation form ready. */
   invite?: boolean;
   onInviteShown?: () => void;

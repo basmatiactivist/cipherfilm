@@ -2,15 +2,17 @@
 
 Two command-line programs, and a ready-made setup for running Cipherfilm on your own Mac:
 
-- `cipherfilm` (in `tools/upload`) works with a running server and your account: `import` uploads a folder,
+- `cipherfilm` (in `tools/cmd/cipherfilm`) works with a running server and your account: `import` uploads a folder,
   `export` downloads your library into a folder. Both encrypt and decrypt on your computer, in exactly the web app's
   format.
-- `cipherfilm-decrypt` (in `tools/decrypt`) needs no server at all: it restores your photos from the server's data
+- `cipherfilm-decrypt` (in `tools/cmd/cipherfilm-decrypt`) needs no server at all: it restores your photos from the server's data
   folder or a backup.
 
 Every release has both for macOS (`darwin-arm64` for Apple silicon, `darwin-amd64` for Intel), Linux (`linux-amd64`,
 `linux-arm64`) and Windows (`windows-amd64.exe`), with a `SHA256SUMS` file. Or build them with `make upload-tool`
-(into `dist/cli`) and `make decrypt-tool`.
+(into `dist/cli`) and `make decrypt-tool`. Both live in one Go module, `tools/`, and share the file format's code
+(`tools/internal/cfcrypto`) and the names they give files (`tools/internal/layout`); each binary holds only what it
+uses.
 
 ## Signing in
 
@@ -117,11 +119,11 @@ By default both tools export what is **your own**, as before sharing existed (do
 - The database of a backup holds the sharing tables too (`shares`, `share_items`, `share_links` and others);
   `cipherfilm-decrypt` reads around them, and restoring a backup restores them with the rest.
 
-Both tools already carry the sharing formats (`share.go`, the same file in each): they open a grant, a shared
-album's key, its photos' keys and name, a link's keys and its owner copy (the 73-byte and the 105-byte form), and
-check a roster and its hybrid signature (Ed25519 and ML-DSA-44), byte for byte against the web's test vectors
-(`tools/decrypt/testdata/sharing.json`), the partner share of a shared library (kind 3, always view only, no links)
-included.
+The `cipherfilm` tool carries the sharing formats (`tools/cmd/cipherfilm/share.go`, used by `export --shared`): it opens a
+grant, a shared album's key, its photos' keys and name, a link's keys and its owner copy (the 73-byte and the 105-byte
+form), and checks a roster and its hybrid signature (Ed25519 and ML-DSA-44), byte for byte against the web's test
+vectors (`tools/decrypt/testdata/sharing.json`), the partner share of a shared library (kind 3, always view only, no
+links) included.
 
 ### Exporting what others share with you (`--shared`)
 
@@ -151,11 +153,12 @@ copy to read: the tool never adds, removes or changes anything in a share.
 
 ## Getting your photos back without a server
 
-If the server or its container is gone, your data is still enough. `tools/decrypt` is a separate, self-contained
-program (no network, no Docker, no Cipherfilm code) that restores the original files straight from the data folder.
+If the server or its container is gone, your data is still enough. `cipherfilm-decrypt` is a separate, self-contained
+program (no network, no Docker, none of the app's or the server's code) that restores the original files straight from
+the data folder.
 
-**Download it now and keep the binary next to your data and your backups.** You can build it again from
-`tools/decrypt` at any time with Go 1.27 or newer.
+**Download it now and keep the binary next to your data and your backups.** You can build it again at any time with Go
+1.27 or newer: `cd tools && go build ./cmd/cipherfilm-decrypt` (gives `cipherfilm-decrypt`, for this computer).
 
 ```bash
 ./cipherfilm-decrypt-darwin-arm64 --list DATA_FOLDER                                  # accounts in it, needs no password

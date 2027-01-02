@@ -1,6 +1,6 @@
 // The shares as the screens show them (shares.ts), and each shared album's photos once opened (shareItems.ts): loaded
 // after unlock when needed, again on a live update (the "shares" topic), dropped with their keys at every lock.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import type { Item } from "./library";
 import { onWipe } from "./session";
 import { holdKey, loadShares, type Share } from "./shares";
@@ -17,9 +17,9 @@ let items = new Map<string, Item[]>();
 let rows = new Map<string, Item[]>();
 let itemErrors = new Map<string, string>();
 let gen = 0;
-const subs = new Set<() => void>();
+const subs = emitter();
 let snapItems = { items, itemErrors };
-const emit = () => { snapItems = { items, itemErrors }; subs.forEach((f) => f()); };
+const emit = () => { snapItems = { items, itemErrors }; subs.emit(); };
 const set = (p: Partial<State>) => { state = { ...state, ...p }; emit(); };
 
 const zero = (list: Item[]) => { for (const it of list) it.itemKey?.fill(0); };
@@ -34,9 +34,8 @@ onWipe(() => {
   emit();
 });
 
-const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-export const useShares = () => useSyncExternalStore(subscribe, () => state);
-export const useShareItems = () => useSyncExternalStore(subscribe, () => snapItems);
+export const useShares = () => subs.use(() => state);
+export const useShareItems = () => subs.use(() => snapItems);
 export const sharesNow = () => state.shares;
 export const shareById = (id: string) => state.shares?.find((s) => s.id === id);
 export const shareItemsNow = (id: string) => items.get(id) ?? null;

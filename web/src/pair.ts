@@ -23,7 +23,7 @@ export interface Shown {
 /** A phone answered and its request checked out with the secret: its name and the code both screens show. */
 export interface Asking { name: string; code: string; pk: Uint8Array; expiresAt: number }
 
-export type Polled =
+type Polled =
   | { state: "waiting"; expiresAt: number }
   | { state: "asking"; phone: Asking }
   /** an answer that wasn't made with the QR code's secret (a key the server swapped in): refused already */

@@ -195,7 +195,6 @@ export function swapped<T>(order: readonly T[], i: number, j: number): T[] {
 
 /** How long each photo shows, in ms (the choice offered; the first one is the default). */
 export const FRAME_MS = [500, 250, 1000, 2000] as const;
-export const isFrameMs = (ms: number) => (FRAME_MS as readonly number[]).includes(ms);
 
 /** The video's size for a shape: multiples of 16 (what every H.264 encoder takes), about 1280 on the longer side. */
 export function animSize(shape: Shape): { w: number; h: number } {

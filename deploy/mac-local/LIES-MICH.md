@@ -21,7 +21,7 @@ Alles, was du hochlädst, wird im Browser verschlüsselt. Der Server speichert n
 | `./fotocrypt.sh backup` | Sicherung nach `backups/` (Datenbank plus verschlüsselte Dateien) |
 | `./fotocrypt.sh restore backups/<datei>.tar --yes` | Sicherung zurückspielen (ersetzt alle Daten, die alten bleiben in `data.vorher-...`) |
 | `./fotocrypt.sh list` / `export [ziel]` | Konten ansehen / Originale direkt aus `data/` holen (siehe unten) |
-| `./fotocrypt.sh update [quellordner]` | neueste Version aus dem Quellcode bauen (Standard: `~/Desktop/Crypt`) und neu starten (macht vorher eine Sicherung) |
+| `./fotocrypt.sh update [quellordner]` | neueste Version aus dem Quellcode bauen (Standard: das Projekt, in dem das Skript liegt; für eine Kopie ausserhalb den Quellordner angeben) und neu starten (macht vorher eine Sicherung) |
 
 Die Instanz startet nach einem Neustart von OrbStack von selbst (`restart: unless-stopped`). OrbStack muss laufen.
 
@@ -30,7 +30,7 @@ Die Instanz startet nach einem Neustart von OrbStack von selbst (`restart: unles
 - `data/`: Datenbank (`app.db`), Server-Geheimnis (`secret`), verschlüsselte Fotos (`blobs/`). Nicht von Hand verändern.
 - `backups/`: deine Sicherungen. **Eine Sicherung auf demselben Mac schützt nicht vor einem Festplattenausfall.** Kopiere sie regelmäßig auf eine externe Platte oder einen anderen Rechner.
 - `image/fotocrypt-image.tar.gz`: das Programm als Docker-Image, falls du es später ohne den Quellcode neu starten willst (`docker load < image/fotocrypt-image.tar.gz`).
-- `tools/`: das Entschlüsselungs-Programm (siehe unten).
+- `tools/`: das Entschlüsselungs-Programm `cipherfilm-decrypt-darwin-arm64` bzw. `-darwin-amd64` aus einem Release (siehe unten).
 
 ## Fotos herausholen (ohne App, ohne Sicherung)
 
@@ -46,11 +46,11 @@ Es fragt nach deinem Passwort (die Eingabe bleibt unsichtbar). Mit mehreren Kont
 
 Die Originale kommen unverändert unter `Library/<Jahr>/<Jahr-Monat>/`, gelöschte unter `Trash/` und Alben als Ordner unter `Albums/`. Das Aufnahmedatum wird als Dateidatum gesetzt.
 
-**Auch wenn du nur den Ordner hast:** Kopiere `data/` und `tools/` auf einen beliebigen Mac, dann geht es ebenso (`tools/fotocrypt-decrypt-mac-arm64 --out ZIEL data`). Eine Sicherung (`.tar`) musst du nur vorher entpacken; der entpackte Ordner geht genauso.
+**Auch wenn du nur den Ordner hast:** Kopiere `data/` und `tools/` auf einen beliebigen Mac, dann geht es ebenso (`tools/cipherfilm-decrypt-darwin-arm64 --out ZIEL data`). Eine Sicherung (`.tar`) musst du nur vorher entpacken; der entpackte Ordner geht genauso.
 
 Hinweis: Läuft die App gerade und lädt jemand in dem Moment hoch, kann der allerletzte Upload fehlen. Für einen vollständigen Stand zuerst `./fotocrypt.sh stop`.
 
-Beim ersten Start blockiert macOS die Datei eventuell: `xattr -d com.apple.quarantine tools/*`. Intel-Mac: `fotocrypt-decrypt-mac-intel`.
+Beim ersten Start blockiert macOS die Datei eventuell: `xattr -d com.apple.quarantine tools/*`. Intel-Mac: `cipherfilm-decrypt-darwin-amd64`. Beide Programme gibt es bei jedem Release (docs/TOOLS.md).
 
 ## Gut zu wissen
 

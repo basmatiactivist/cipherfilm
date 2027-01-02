@@ -219,7 +219,7 @@ list. A new sign-in also leaves a notice for the devices signed in before it (`G
 `POST /api/me/notices/{id}/dismiss`, live topic `notices`; server/notices.go); the apps list notices behind a bell
 next to the account button (web) or Account (Android), with a count of unread ones.
 
-## Pipeline (`mobile/modules/cf-native/.../Vision.kt`)
+## Pipeline (`mobile/modules/cf-native/android/src/main/java/app/cipherfilm/cfnative/Vision.kt`)
 
 - **Image vector:** the decrypted preview (2048 px) is scaled so its short side is 224 px, centre-cropped to
   224 × 224, RGB normalised with CLIP's mean and std (above), through the image encoder; L2-normalised 512 numbers.
@@ -269,7 +269,7 @@ from the decrypted thumbnail or preview in the browser.
 
 | What | Where | Encryption |
 |---|---|---|
-| Index entry per item: model tag, image vector (float16), faces (box, score, float16 vector), text read in the photo (fixed 1022 bytes) | server, `item_index` | sealed to the account's public key: `0x02 ‖ crypto_box_seal(item id (16 bytes) ‖ pad₅₁₂(JSON))` |
+| Index entry per item: model tag, image vector (float16), faces (box, score, float16 vector), text read in the photo (fixed 1022 bytes) | server, `item_index` | sealed to the account's X-Wing key (version 3, label `sealed/index`, docs/CRYPTO.md §3): `0x03 ‖ ct ‖ nonce ‖ AEAD(item id (16 bytes) ‖ pad₅₁₂(JSON))`; version 2 (`0x02 ‖ crypto_box_seal`) is only read, refused for new writes and sealed again by the indexing phone |
 | People: names, anchor faces, taken-out faces, hidden | server, `user_blobs` "people" | XChaCha20-Poly1305 under `kdf(master, "PEOPLEST")`, AD `blob/people \0 user id`, padded to 1024 bytes |
 | Custom reviews: saved searches, names, what each showed (docs/MEMORIES.md) | server, `user_blobs` "reviews" | XChaCha20-Poly1305 under `kdf(master, "REVIEWST")`, AD `blob/reviews \0 user id`, padded to steps of 4096 bytes |
 | Favorites | server, `items.favorite` | plain flag, like album membership |
@@ -381,7 +381,8 @@ Don't ask again is a switch at the bottom of Free up space ("Suggest after a bac
 space, which decides on the server's list as it is then what may be removed (above); the card's number is a count
 of what was uploaded since, nothing more. What the phone keeps for it (`free-space-offer.json` in the app's private
 files) is that count, the account's id and two times, no names; a sign-out deletes all of it except Don't ask again.
-After an upload that can still remove its files ("Remove from phone"), the upload screen gives the same reason.
+After an upload that can still remove its files ("Remove from phone"), the same reason is given where that button
+is: on the upload screen, and since 2.19 also in the dialog shown when an upload finishes (`mobile/src/UploadDone.tsx`).
 
 ## Duplicates and similar photos
 

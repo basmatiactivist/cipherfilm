@@ -15,7 +15,7 @@ think the impact is. Expect an answer within a few days; this is a small project
   photos encrypted too; the server learns who shares with whom, how many photos and when, and that an e-mail has an
   account (see [docs/SHARING.md](docs/SHARING.md) for the limits).
 - Passwords are stored with Argon2id on top of the client's own Argon2id; weaker stored settings are raised at the
-  next sign-in. Changing the password in the browser also gives a new recovery key.
+  next sign-in. Changing the password on the web and on Android also gives a new recovery key.
 - **A web app cannot protect you from whoever controls the server**: that party can deliver modified JavaScript. See the
   threat model.
 - Two-step sign-in (a code from an authenticator app or a passkey, with one-time recovery codes) is optional and off

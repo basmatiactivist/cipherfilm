@@ -149,9 +149,11 @@ bytes and an all-zero X25519 shared secret (a low-order point).
 
 ### Search index entries and the people list
 
-Index entries (what the phone found in a photo) use the sealed format too, with the item id inside:
-`0x02 ‖ crypto_box_seal(item id (16 bytes) ‖ sodium_pad(JSON, 512), account public key)`. Readers open them with the
-account's private key and reject an entry whose id differs from the item's. Text read in a photo is inside the same
+Index entries (what the phone found in a photo) use the sealed format too, with the item id inside. New entries are
+version 3 (X-Wing, label `"sealed/index"`, §3): `0x03 ‖ ct ‖ nonce ‖ AEAD(item id (16 bytes) ‖ sodium_pad(JSON, 512))`.
+Version 2 (`0x02 ‖ crypto_box_seal(…, account public key)`) is only read: the server refuses it for new writes
+(`server/index.go`), serves the entries stored before, and the indexing phone seals those again as version 3.
+Readers reject an entry whose id differs from the item's. Text read in a photo is inside the same
 JSON (`t`, padded with spaces to exactly 1022 bytes, with `o` naming the text model), so how much text a photo has
 doesn't change the entry's size. The people list (names) is
 `seal(pad(JSON, 1024), kdf(master, "PEOPLEST", 0), "blob/people", user id)`; the custom reviews (docs/MEMORIES.md)

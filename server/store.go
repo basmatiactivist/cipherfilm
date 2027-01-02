@@ -206,13 +206,13 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	// shared albums and share links (shares.go): tables, columns and triggers; after migrate, before the usage
+	// shared albums and share links (share_schema.go): tables, columns and triggers; after migrate, before the usage
 	// counter's triggers, which count the share rows
 	if err := migrateSharing(db); err != nil {
 		db.Close()
 		return nil, err
 	}
-	// list pages read only their own rows (items.go listItems, index.go listIndex): the library alone (finished, not
+	// list pages read only their own rows (listing.go listItems, index.go listIndex): the library alone (finished, not
 	// in the trash) in its order, and one model's index entries in theirs. After migrate, which gives item_index its
 	// model.
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_lib ON items(user_id, created_at DESC, id) WHERE state='ready' AND trashed_at IS NULL;

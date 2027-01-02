@@ -41,6 +41,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ### Security
 
+- Sharing an album for the first time, its first link, and adding album photos that aren't shared yet ("Review and
+  add" on the web, "Share new photos" on Android) now show the photos as thumbnails, all selected, and add only those
+  you keep selected; a tap or click leaves one out. Archived photos are no longer offered there. The album's list of
+  photos comes from the server, so a server could otherwise have slipped other photos of your library into what you
+  share. On Android a photo in the trash is never added to a shared album.
 - Server: one member of a shared album can hold at most a fifth of the album's 10,000 comments, so one member alone
   can no longer use up the cap and stop everyone else commenting.
 - Server: Admin › Activity shows every kept entry of each part (500), not only the newest 100, so one account making

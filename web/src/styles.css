@@ -945,6 +945,8 @@ kbd { display: inline-block; padding: 1px 7px; font: inherit; font-size: var(--t
 /* The buttons that end a dialog: clear of the text above, no extra space under them. */
 .sharedlg > .row:last-child { margin: var(--space-5) 0 0; }
 .pickgrid { max-height: 60dvh; overflow: auto; margin: var(--space-3) 0; }
+.pickphotos .pickhead { justify-content: space-between; align-items: baseline; margin-top: var(--space-3); }
+.pickphotos .pickgrid { max-height: 40dvh; margin-top: var(--space-2); }
 .fingerprint { font-family: ui-monospace, monospace; word-spacing: 0.3em; overflow-wrap: anywhere; }
 .choice { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-control); }
 .choice legend { padding: 0 var(--space-1); font-weight: 600; }

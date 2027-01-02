@@ -45,7 +45,7 @@ import {
   AddDialog, addTargets, addToShared, Invitations, shareAlbumNow, SharedAlbum, SharedWithMe, SigKeyWarning, sharingOn,
   useShares,
 } from "./share/ui";
-import { KeyRenewing, loadShareItems, upkeep, type Share } from "./shares";
+import { albumPhotos, KeyRenewing, loadShareItems, upkeep, type Share } from "./shares";
 import { catchUpPartner, hookPartner, onPartnerSaved, ownPartnerShare, partnerSharesWithMe } from "./partner";
 import { onPartnerTimeline, partnerInTimeline } from "./share/partnertimeline";
 import { keepable, saveToLibrary } from "./share/keep";
@@ -370,8 +370,11 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
       const missing = add.filter((id) => !al?.itemIds.includes(id));
       if (missing.length) await addToAlbum(a.id, missing);
       await refreshAlbums();
-      const ids = new Set([...(al?.itemIds ?? []), ...add]);
-      setShareOwn({ album: a, items: (items ?? []).filter((i) => ids.has(i.id)) });
+      // the photos just chosen, and those the album holds as the server lists them, archived ones left out: all shown
+      // in AddDialog, where the person can leave any out
+      const picked = new Set(add);
+      const inAlbum = albumPhotos(al?.itemIds ?? [], items ?? []).filter((i) => !picked.has(i.id));
+      setShareOwn({ album: a, items: [...(items ?? []).filter((i) => picked.has(i.id)), ...inAlbum] });
     } catch (e) { setError(msg(e)); }
   };
   /** Share on an own album: a shared one opens its page with its Share dialog (people and links), one not shared yet
@@ -387,8 +390,8 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
   const inviteToAlbum = (al: Album) => guard(async () => {
     setShareAlbumFor(null);
     if (!items) return;
-    const ids = new Set(al.itemIds);
-    const inAlbum = (items ?? []).filter((i) => ids.has(i.id));
+    // the album's photos as the server lists them (archived ones left out), each shown in AddDialog to keep or leave out
+    const inAlbum = albumPhotos(al.itemIds, items);
     if (inAlbum.length) { setShareOwn({ album: al, items: inAlbum }); return; }
     const sh = await shareAlbumNow(al);
     await refreshAlbums();
@@ -997,7 +1000,7 @@ export function Library(props: { email: string; admin: boolean; onSignOut: () =>
           setNote({ text: locked ? `${what} added to the locked folder.` : `${what} added to your library.` });
         }} />}
       {shareAlbumFor && (
-        <ShareAlbumDialog album={{ id: shareAlbumFor.id, name: shareAlbumFor.name }} items={(items ?? []).filter((i) => shareAlbumFor.itemIds.includes(i.id))}
+        <ShareAlbumDialog album={{ id: shareAlbumFor.id, name: shareAlbumFor.name }} items={albumPhotos(shareAlbumFor.itemIds, items ?? [])}
           onInvite={() => inviteToAlbum(shareAlbumFor)} onClose={() => setShareAlbumFor(null)} />
       )}
       {ctx && libraryView && <ContextMenu x={ctx.x} y={ctx.y} title={ctx.kind === "album" ? "Album actions" : "Photo actions"} items={ctxItems()} onClose={() => setCtx(null)} />}

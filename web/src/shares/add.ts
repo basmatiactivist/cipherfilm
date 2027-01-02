@@ -3,6 +3,7 @@ import { api, ApiError } from "../api";
 import { b64, getSodium } from "../crypto/sodium";
 import { encryptSharedMeta, origFor, sharedMetaOf, wrapShareItemKey } from "../crypto/share";
 import { motionPart, writable, type Item } from "../items";
+import { addable } from "./offer";
 import { linkMotion, motionGoesAlong } from "../motion/link";
 import { shareItemsNow } from "./photos";
 import { ADD_BATCH, rotate } from "./rotate";
@@ -22,7 +23,7 @@ export interface AddPlan { add: { it: Item; orig: 0 | 1 }[]; withoutOriginal: nu
 export function planAdd(list: Item[], places: boolean, videos: "share" | "leave" | "preview" = "leave"): AddPlan {
   const plan: AddPlan = { add: [], withoutOriginal: 0, videosWithPlace: 0, leftOut: [], skipped: 0, parts: [] };
   for (const it of list) {
-    if (it.src || !writable(it) || it.trashed_at || it.meta!.locked === true) { plan.skipped++; continue; }
+    if (!addable(it)) { plan.skipped++; continue; }
     const part = it.kind === "image" ? motionPart(it) : undefined;
     // never a video in the locked folder (linkMotion doesn't link one to an open photo; checked here once more)
     if (part && writable(part) && !part.src && !part.trashed_at && part.meta!.locked !== true && motionGoesAlong(it.meta, part.meta, places)) plan.parts.push({ it: part, orig: 1 });

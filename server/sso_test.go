@@ -796,6 +796,13 @@ func TestSSOAndroidHandoff(t *testing.T) {
 		t.Fatalf("back to the app: %q", loc)
 	}
 	code := strings.TrimPrefix(loc, prefix)
+	// the /sso page asks which account it is before it hands the code on; that leaves the result as it is
+	if c, out := browser.do("POST", "/api/auth/sso/app/check", map[string]any{"code": code}, false); c != 200 || out["email"] != "bob@x.org" || out["kind"] != "link" {
+		t.Fatalf("check: %d %v", c, out)
+	}
+	if c, _ := browser.do("POST", "/api/auth/sso/app/check", map[string]any{"code": randToken()}, false); c != 401 {
+		t.Fatal("checked an unknown code")
+	}
 	app := e.client() // the app's own client: no browser cookie
 	if c, out := app.do("POST", "/api/auth/sso/claim", map[string]any{"code": code, "verifier": randToken()}, false); c != 401 {
 		t.Fatalf("wrong verifier: %d %v", c, out)
@@ -811,8 +818,21 @@ func TestSSOAndroidHandoff(t *testing.T) {
 	if c, _ := app.do("POST", "/api/auth/sso/claim", map[string]any{"code": code, "verifier": verifier}, false); c != 401 {
 		t.Fatal("code used twice")
 	}
+	if c, _ := browser.do("POST", "/api/auth/sso/app/check", map[string]any{"code": code}, false); c != 401 {
+		t.Fatal("checked a claimed code")
+	}
 	if c, out := app.do("POST", "/api/auth/login", map[string]any{"email": "bob@x.org", "auth": bob["auth"], "sso": out["token"]}, false); c != 200 {
 		t.Fatalf("login: %d %v", c, out)
+	}
+	// Cancel on the /sso page drops the result: nobody can claim it afterwards
+	_, tok = begin("android", state, ch)
+	loc = e.ssoRound(e.client(), p, "/api/auth/sso/start?t="+tok)
+	code = strings.TrimPrefix(loc, prefix)
+	if c, _ := e.client().do("POST", "/api/auth/sso/app/cancel", map[string]any{"code": code}, false); c != 200 {
+		t.Fatal("cancel")
+	}
+	if c, _ := app.do("POST", "/api/auth/sso/claim", map[string]any{"code": code, "verifier": verifier}, false); c != 401 {
+		t.Fatal("claimed after cancel")
 	}
 	// the test build's address, and errors go back to the app too
 	p.claims["groups"] = []any{"x"}

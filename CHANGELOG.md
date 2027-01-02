@@ -43,8 +43,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 - Android single sign-on starts with the app's own request for a one-time start token, and the browser opens only that
   token; a start link that names the app and its check value itself is refused, so a web page in the browser can no
-  longer start one on its own. A malicious app on the phone that claims the app's address remains a limit
-  (docs/THREAT_MODEL.md). Update the app: older versions can't start single sign-on with this server version.
+  longer start one on its own. After the identity provider, the browser no longer jumps back to the app by itself:
+  the page shows the account's e-mail and asks to continue only if you just started signing in from the Cipherfilm
+  app on this phone, and Cancel ends that sign-in on the server. So another app that claims the app's address can't
+  quietly take a sign-in or sign-up started elsewhere. Update the app: older versions can't start single sign-on
+  with this server version.
 - The QR code of Account › Connect a phone is now plain text that only the app's own scanner reads, no longer a
   cipherfilm:// address the phone's camera app could hand to another app that claims it. Scan it in the app with
   Scan code from the web; update the app first, older versions don't read the new code. The app still reads the old

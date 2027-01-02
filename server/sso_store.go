@@ -138,6 +138,17 @@ func (s *ssoStore) takeResult(k string, now time.Time, ok func(*ssoResult) bool)
 	return r
 }
 
+// peekResult calls ok with the result under k while holding the lock; the result stays.
+func (s *ssoStore) peekResult(k string, now time.Time, ok func(*ssoResult) bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.results[k]
+	if r == nil || now.After(r.expires) {
+		return false
+	}
+	return ok(r)
+}
+
 func (s *ssoStore) addIntent(k string, i *ssoIntent, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

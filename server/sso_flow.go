@@ -24,6 +24,8 @@ func (a *App) ssoRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/auth/sso/start", a.ssoStart)
 	m.HandleFunc("GET /api/auth/sso/callback", a.ssoCallback)
 	m.HandleFunc("POST /api/auth/sso/claim", a.ssoClaim)
+	m.HandleFunc("POST /api/auth/sso/app/check", a.ssoAppCheck)
+	m.HandleFunc("POST /api/auth/sso/app/cancel", a.ssoAppCancel)
 	m.HandleFunc("POST /api/auth/sso/signup", a.ssoSignup)
 	m.HandleFunc("GET /api/me/sso", a.auth(false, a.ssoMe))
 	m.HandleFunc("POST /api/me/sso/link", a.auth(false, a.ssoLinkStart))
@@ -568,6 +570,57 @@ func (a *App) ssoClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"token": tok, "kind": res.kind, "email": res.email, "display_name": name,
 		"expires_in": int(ssoResultTTL.Seconds())})
+}
+
+type ssoAppCodeReq struct {
+	Code string `json:"code"`
+}
+
+// ssoAppCheck: the /sso page asks, before it hands an Android app's result to the app's address, which account the
+// result is for, so the person can confirm that they just started it in the app (the address can reach any app that
+// registered the scheme, and anyone can start a round trip). The result stays, unclaimed.
+func (a *App) ssoAppCheck(w http.ResponseWriter, r *http.Request) {
+	var req ssoAppCodeReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ip := "ssoclaim|" + limiterIP(a.clientIP(r))
+	if !a.loginIP.allowed(ip) {
+		fail(w, 429, "too many attempts, try later")
+		return
+	}
+	var kind, email string
+	if req.Code != "" && len(req.Code) <= 100 {
+		a.ssoState.peekResult(sha256hex(req.Code), a.now(), func(x *ssoResult) bool {
+			if x.claimed || x.app == "" {
+				return false
+			}
+			kind, email = x.kind, x.email
+			return true
+		})
+	}
+	if kind == "" {
+		a.loginIP.fail(ip)
+		writeJSON(w, 401, map[string]string{"error": "this single sign-on expired; start again", "code": "sso_expired"})
+		return
+	}
+	name := "single sign-on"
+	if c, _ := a.ssoActive(); c != nil {
+		name = c.DisplayName
+	}
+	writeJSON(w, 200, map[string]any{"kind": kind, "email": email, "display_name": name})
+}
+
+// ssoAppCancel: the person said no on the /sso page: the app's result is dropped, so no app can claim it.
+func (a *App) ssoAppCancel(w http.ResponseWriter, r *http.Request) {
+	var req ssoAppCodeReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Code != "" && len(req.Code) <= 100 {
+		a.ssoState.takeResult(sha256hex(req.Code), a.now(), func(x *ssoResult) bool { return !x.claimed && x.app != "" })
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // ssoTake takes a claimed result for the account u (signin or link) at the password step; nil when there is none.

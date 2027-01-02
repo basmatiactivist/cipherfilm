@@ -68,7 +68,8 @@ For a big library the browser is not ideal: the tab has to stay open, and one dr
 - `--shared` also exports the albums and libraries other people share with you, read-only, under `Shared/` (see
   "Shared albums and share links" below).
 - Run it again later: only new items are downloaded (the list of what is there is in `.cipherfilm-export/` inside the
-  folder), and a download that stopped continues at its last whole part. A file you deleted from the folder is
+  folder), and a download that stopped continues at its last whole part (only under the same item key: parts from
+  another key for the same item are downloaded again). A file you deleted from the folder is
   written again.
 - Nothing in the folder is ever overwritten or deleted. Items you delete in the app stay in the export; a date you
   change in the app does not move a file that was already exported; a renamed album gets a new folder.

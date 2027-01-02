@@ -23,6 +23,20 @@ function at(base: Float32Array, cos: number, r: () => number): Float32Array {
 }
 
 describe("which to keep", () => {
+  it("never keeps an item sealed only to the public key over one of the owner's own, whatever it claims", () => {
+    const own = item({ width: 100, height: 100, size: 10, sha256: "ef".repeat(32) });
+    const inserted = item({ width: 9000, height: 9000, size: 9e9, gps: true, uploaded: 1, sha256: "ef".repeat(32), sealed: true });
+    expect([inserted, own].sort(keepOrder)[0]).toBe(own);
+    const [g] = exactGroups([inserted, own]);
+    expect(g.keep).toBe(own.id);
+    // the owner's own copy is never pre-chosen for the trash; the inserted one is
+    const chosen = chosenWith([g], new Map());
+    expect(chosen.has(own.id)).toBe(false);
+    expect(chosen.has(inserted.id)).toBe(true);
+    // among sealed ones alone the usual order holds
+    const s1 = item({ width: 10, height: 10, sealed: true }), s2 = item({ width: 20, height: 20, sealed: true });
+    expect([s1, s2].sort(keepOrder)[0]).toBe(s2);
+  });
   it("prefers resolution, then file size, then a location, then the earliest upload", () => {
     const big = item({ width: 4000, height: 3000, size: 10 });
     const small = item({ width: 2000, height: 1500, size: 99999 });

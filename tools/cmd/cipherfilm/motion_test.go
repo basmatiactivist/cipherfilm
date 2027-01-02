@@ -187,6 +187,29 @@ func TestWalkVideo(t *testing.T) {
 	}
 }
 
+// A tail of many tiny ftyp boxes without a moov: the search for a misplaced video gives up after a bounded number of
+// reads instead of walking the rest of the chain once per box.
+func TestEmbeddedSearchIsBounded(t *testing.T) {
+	box := bmff("ftyp", []byte("isom"), be32(0)) // 16 bytes
+	data := cat(testJPEG(xmpPacket(`xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MicroVideo="1">`)),
+		bytes.Repeat(box, 200_000))
+	cr := &countingReaderAt{r: bytes.NewReader(data)}
+	if _, _, ok := findEmbeddedVideo(cr, int64(len(data))); ok {
+		t.Fatal("found a video in a chain without moov")
+	}
+	if cr.n > 3*searchMaxBoxes {
+		t.Fatalf("%d reads, want at most %d", cr.n, 3*searchMaxBoxes)
+	}
+	// a real video right after the photo is still found by searching when the offset is off
+	when := time.Date(2024, 3, 1, 9, 0, 0, 0, time.UTC)
+	video := testMP4("isom", when, 1500)
+	photo := testJPEG(microVideoXMP(len(video) + 7))
+	d := cat(photo, video)
+	if start, _, ok := embedded(t, d); !ok || start != int64(len(photo)) {
+		t.Fatalf("searching: %d %v", start, ok)
+	}
+}
+
 // appleMakerNote is Apple's MakerNote with the content identifier as tag 0x0011 (out of line, at an offset counted
 // from the MakerNote's start).
 func appleMakerNote(id string) []byte {

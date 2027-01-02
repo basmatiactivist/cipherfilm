@@ -203,6 +203,28 @@ func TestInvitesEndWithTheirSessionHoweverItEnds(t *testing.T) {
 		}
 	}
 
+	// past its end, or unused for longer than the account allows, before anything swept its row
+	for _, how := range []string{"lifetime", "idle"} {
+		s := e.login("admin@x.org", ab)
+		mail := "eve-unswept-" + how + "@x.org"
+		tok = e.invite(s, mail)
+		if how == "lifetime" {
+			e.app.db.Exec(`UPDATE sessions SET expires_at=? WHERE pub IN (SELECT created_session FROM invites WHERE email=?)`, e.app.now().Unix()-1, mail)
+		} else {
+			e.app.db.Exec(`UPDATE users SET device_idle_days=7 WHERE email='admin@x.org'`)
+			e.app.db.Exec(`UPDATE sessions SET last_seen=? WHERE pub IN (SELECT created_session FROM invites WHERE email=?)`, e.app.now().Unix()-8*24*3600, mail)
+		}
+		var n int
+		e.app.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE pub IN (SELECT created_session FROM invites WHERE email=?)`, mail).Scan(&n)
+		if n != 1 {
+			t.Fatalf("%s: the session row is gone already", how)
+		}
+		if e.inviteWorks(tok) {
+			t.Fatalf("the invite of a session ended by its %s still works while its row is there", how)
+		}
+		e.app.db.Exec(`UPDATE users SET device_idle_days=0 WHERE email='admin@x.org'`)
+	}
+
 	// and a session row removed some other way takes its invites' validity with it
 	other := e.login("admin@x.org", ab)
 	tok = e.invite(other, "eve3@x.org")

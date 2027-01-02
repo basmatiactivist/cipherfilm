@@ -437,6 +437,37 @@ func ssoUser(e *env, email string) *user {
 	return u
 }
 
+// A refused IdP account that is linked to no account is never logged under the e-mail the IdP sends: that e-mail may
+// be unverified or another account's, and entries under it would trim that account's own sign-in entries.
+func TestSSORefusalOfAnUnlinkedAccountIsNotLoggedUnderItsEmail(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.setupAdmin("admin@x.org")
+	e.acceptInvite(e.invite(admin, "bob@x.org"))
+	e.app.audit("bob@x.org", "made a new recovery key", "bob@x.org", "")
+	var before int
+	e.app.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE actor='bob@x.org'`).Scan(&before)
+	p := newFakeIdP(t, e.app.now)
+	e.useIdP(p, nil)
+	p.claims["sub"], p.claims["email"], p.claims["groups"] = "outsider", "bob@x.org", []any{"others"}
+	for _, verified := range []bool{false, true} {
+		p.claims["email_verified"] = verified
+		for i := 0; i < 3; i++ {
+			if got := e.ssoRound(e.client(), p, "/api/auth/sso/start"); got != "/sso#error="+ssoErrNotAllowed {
+				t.Fatalf("got %q", got)
+			}
+		}
+		var n int
+		e.app.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE actor='bob@x.org'`).Scan(&n)
+		if n != before {
+			t.Fatalf("bob's entries (verified %v): %d, want only his own %d", verified, n, before)
+		}
+		e.app.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action='single sign-on refused (groups)' AND target='bob@x.org'`).Scan(&n)
+		if (n > 0) != verified {
+			t.Fatalf("the e-mail logged with the refusal (verified %v): %d", verified, n)
+		}
+	}
+}
+
 func TestSSORequiredModeAndBreakGlass(t *testing.T) {
 	e := newEnv(t)
 	admin, adminB := e.setupAdmin("admin@x.org")

@@ -572,8 +572,11 @@ device decides on its own (`web/src/crypto/rotationDue.ts`, used by the web's `s
 
 - **Its own removal or revoke.** Before it removes a member or revokes an album link it notes on the device that
   epoch n needs a new key; the note is made before the request goes, so an answer lost on the way or a server that
-  keeps quiet changes nothing. Revoking a link the server no longer lists (but the signed roster names) still makes
-  the new key; it is never "gone already".
+  keeps quiet changes nothing. For a link revoke the note is made from the album as the device last checked it,
+  before the album is loaded again. Revoking a link the server no longer lists (but the signed roster names) still
+  makes the new key; it is never "gone already". An album the server leaves out of its list altogether is not taken
+  for gone: the revoke fails (it doesn't say the link was revoked), and the note makes the new key once the album is
+  listed again.
 - **An entry the server no longer lists.** A member or link in the roster the owner signed that the server no longer
   lists (left, removed or revoked elsewhere, or a server hiding someone it still serves) counts as lost access.
 - **An expired link.** A link whose signed expiry has passed counts as lost access, also while the server still
@@ -586,7 +589,8 @@ list shows an epoch above n, in a share that checked out at that epoch (its rost
 server lists for a share that then fails its checks clears it. The
 notes are share ids and epoch numbers only, kept like the roster seqs (in the browser's storage under a name from the
 account's fingerprint, on Android in the app's files) and deleted at sign-out. While a new key is due, the owner's
-device makes it before it adds photos or makes a new link (and Android sends no invitation until it is made). A member whose key
+device makes it before it adds photos, makes a new link or renames the album (so the new name is never under the
+key someone kept; if it can't be made now, the rename waits), and Android sends no invitation until it is made. A member whose key
 isn't the one the owner signed still stops the rotation (§2.6): the album stays due, and the owner is told.
 Limits: the notes are per device. A note made on one device, also one left by a rotation that failed there, isn't
 seen by the owner's other devices; they rotate from the server's hint and from what they find in the roster
@@ -1592,9 +1596,13 @@ could only matter for comments written with a newer app before an older app's ro
 
 **Checking on display.** Each comment's signature is verified with the key this device trusts for its author: its own
 (from the master key), the owner's pinned key, a member's key when it is the one the owner signed in the roster
-(status ok), else the key pinned for that person in the contacts document (former members). No key, a signature that
-doesn't verify, or a text that doesn't open or isn't clean: the apps show "This comment couldn't be verified" instead
-of the text. Post-quantum: nothing new is sealed to a public key; the texts are symmetric (XChaCha20-Poly1305 under a
+(status ok), else the key pinned for that person in the contacts document. No key, a signature that doesn't verify, a
+text that doesn't open or isn't clean, or an author who is no longer in the album (not the owner, nor a member of
+the signed roster the server still lists: `inAlbumNow`): the apps show "This comment couldn't be verified" instead of
+the text. A former member may have kept an older epoch's key (or the current one while the new key is due), and
+nothing the server can't make up says when they wrote: the signed time is their own word, `created_at` the server's.
+So with the server they could add comments dated before they lost access; their comments, also the real ones from
+before, show as not verified. Post-quantum: nothing new is sealed to a public key; the texts are symmetric (XChaCha20-Poly1305 under a
 key from the X-Wing-delivered `K_S`), the signatures hybrid.
 
 ### 18.2 Server
@@ -1612,7 +1620,8 @@ photos too).
 | `DELETE /api/shares/{id}/comments/{cid}` | author, or the album's owner | → 200 |
 | `PUT`/`DELETE /api/shares/{id}/items/{item}/heart` | owner, joined | → 200, again: 200 |
 
-Limits: 10,000 comments per album, 120 comments and 600 hearts per account per hour. Comments cost no storage quota
+Limits: 10,000 comments per album, of which one member (not the owner) may hold at most 2,000, so one member alone
+can't fill the album for the others (400 `too_many`, as for the album's total); 120 comments and 600 hearts per account per hour. Comments cost no storage quota
 (bounded by the cap, like rosters). Sharing turned off (server or account, §16 decision 4) stops new comments and
 hearts; deleting stays possible. Live updates: topic `comments` to the owner and joined members (and to someone who
 blocks or unblocks, whose app then loads again from the start). Notices: `share_comment`, "New comment in a shared

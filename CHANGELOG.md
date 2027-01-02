@@ -46,15 +46,40 @@ version into the GitHub release notes, so a release cannot be published without 
   you keep selected; a tap or click leaves one out. Archived photos are no longer offered there. The album's list of
   photos comes from the server, so a server could otherwise have slipped other photos of your library into what you
   share. On Android a photo in the trash is never added to a shared album.
+- Server: one member of a shared album can hold at most a fifth of the album's 10,000 comments, so one member alone
+  can no longer use up the cap and stop everyone else commenting.
+- Server: Admin › Activity shows every kept entry of each part (500), not only the newest 100, so one account making
+  and revoking links, or changing its own sign-in, can no longer hide the other accounts' entries there.
+- Server: an invite made from a session stops working as soon as that session has reached its end or gone unused for
+  longer than the account allows, not only once the ended session is cleaned up.
+- Server: a single sign-on refused because of the groups, for someone linked to no account, is no longer logged under
+  the e-mail the identity provider sends (it may be unverified or another person's), so it can't push a real account's
+  own sign-in entries out of the activity log.
+- Server: a link page's photo list gives up its place among all links' lists before it sends the answer, and the answer
+  has a time limit, so a client that stops reading can no longer hold up other links' pages.
 - Android: photos in shared albums and in your library are checked as strictly as in the browser. A photo whose size or
   number of parts on the server doesn't match its encrypted details shows as not verified instead of opening; whether it
   is a photo or a video always comes from the encrypted details, and a date that can't be shown no longer breaks the grid.
 - Web and Android: a photo or video uploaded without a file type could be shared with its original file, and so
   with its place, while "Include places" was off. Such files now go without their original (a video asks first).
 - Web: a few more checks against a misbehaving server (names in notices, comment paging, album addresses, search).
+- Web and Android: Duplicates never suggests keeping a photo that anyone with the account's public key could have
+  added over your own copy of it, so your own copy is no longer chosen for the trash in its place.
+- Android: choosing another server, or none, deletes the previous account's key behind fingerprint unlock.
+- Web and the command-line tool: a crafted photo can no longer hang the viewer or the import while looking for a
+  motion photo's video, and a crafted HEIC no longer freezes the page while its details are read at upload.
+- Command-line tool: an export that continues a stopped download keeps the parts only if they came under the same
+  item key, and refuses a link or any other non-regular file in its partial folder on every system, Windows too.
 - Web and Android now run the same checks on what the server sends, always the stricter of the two: the web refuses
   malformed password settings before signing in and keeps nothing of a photo that fails its checks, and Android
   refuses a shared album of an unknown kind or with the wrong owner.
+- Web and Android: revoking an album link while the server leaves the album out of its list no longer says the link
+  was revoked. The revoke fails, and the album still gets its new key as soon as it is listed again.
+- Web and Android: renaming a shared album while its new key is still due makes the new key first, so someone who
+  lost access can't read the new name. If the key can't be made right now, the rename waits.
+- Web and Android: comments by people who are no longer in a shared album show as "couldn't be verified". With the
+  server's help, a former member who kept the old key could otherwise add comments that looked genuine and dated
+  from before they were removed.
 
 ## [2.18.0] - 2026-12-27
 

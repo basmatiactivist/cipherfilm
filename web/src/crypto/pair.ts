@@ -4,8 +4,9 @@ import { normEmail } from "./account";
 import { KEM_PK_LEN, openV3Ad, sealV3Ad, SEALED_LABEL, SEALED_V3_OVERHEAD, type Fixed, type KemPair } from "./sealed";
 
 // Connecting a phone with a QR code (docs/CRYPTO.md section 5, "Connecting a phone"). The web, signed in and unlocked,
-// shows `cipherfilm://pair?h=<origin>&p=<pairing id>&s=<secret>`: the secret is 32 random bytes that never go to the
-// server. The phone answers with a one-time X-Wing key and its name, authenticated with a MAC keyed from the secret, so
+// shows `CIPHERFILM PAIR1 <origin> <pairing id> <secret>` as a QR code: the secret is 32 random bytes that never go to
+// the server. Plain text, not an address: a phone's camera app hands no such text to an app (any app can register a
+// custom scheme), so only the app's own scanner reads it. The phone answers with a one-time X-Wing key and its name, authenticated with a MAC keyed from the secret, so
 // the server can't put in a key of its own; both screens show a code from the secret and that key, so a phone that got
 // the QR code some other way (a photo of the screen) is told apart; the web seals the master key to the phone's key,
 // bound to the secret again, so only the web can have made it. Shared with Android through @crypto/*.
@@ -163,11 +164,15 @@ export interface PairLink { origin: string; id: string; secret: Uint8Array }
 
 const B64U = /^[A-Za-z0-9_-]{43}$/;
 
-/** The QR code's text: the app's address with the server's https origin, the pairing id and the secret. */
+const PAIR_PREFIX = "CIPHERFILM PAIR1 ";
+
+/** The QR code's text: the server's https origin, the pairing id and the secret, after a fixed prefix. Never an
+ *  address (cipherfilm://pair?… up to 2.18): the system's camera app would offer that to any app that registered the
+ *  scheme, and that app would get the secret. */
 export function pairLink(s: Sodium, origin: string, id: string, secret: Uint8Array): string {
   const o = httpsOrigin(origin);
   if (!o || !PAIR_ID.test(id) || secret.length !== PAIR_SECRET_LEN) throw new Error("bad pairing");
-  return `cipherfilm://pair?h=${encodeURIComponent(o)}&p=${id}&s=${s.to_base64(secret, s.base64_variants.URLSAFE_NO_PADDING)}`;
+  return `${PAIR_PREFIX}${o} ${id} ${s.to_base64(secret, s.base64_variants.URLSAFE_NO_PADDING)}`;
 }
 
 /** An https origin as the browser writes it ("https://photos.example.org" or with a port other than 443), or "" for
@@ -180,20 +185,28 @@ export function httpsOrigin(v: string): string {
   return `https://${m[1].toLowerCase()}${port === 443 ? "" : `:${port}`}`;
 }
 
-/** The phone: the QR code's address read back, or null for anything that isn't exactly one (another app's address,
- *  a server that isn't https, a short secret). Takes the test build's scheme too. */
+/** The phone's own scanner: the QR code's text read back, or null for anything that isn't exactly one (another
+ *  app's code, a server that isn't https, a short secret). Also reads the address that web versions up to 2.18 show
+ *  (cipherfilm://pair?h=…&p=…&s=…, the test build's scheme too), scanned in the app. */
 export function parsePairLink(s: Sodium, text: string): PairLink | null {
-  const m = /^cipherfilm(?:-test)?:\/\/pair\/?\?([^#]*)$/.exec(text.trim());
-  if (!m) return null;
+  const t = text.trim();
   const q: Record<string, string> = {};
-  for (const part of m[1].split("&")) {
-    const i = part.indexOf("=");
-    if (i < 1) return null;
-    const k = part.slice(0, i);
-    if (k in q) return null;
-    try { q[k] = decodeURIComponent(part.slice(i + 1)); } catch { return null; }
+  if (t.startsWith(PAIR_PREFIX)) {
+    const parts = t.slice(PAIR_PREFIX.length).split(" ");
+    if (parts.length !== 3) return null;
+    [q.h, q.p, q.s] = parts;
+  } else {
+    const m = /^cipherfilm(?:-test)?:\/\/pair\/?\?([^#]*)$/.exec(t);
+    if (!m) return null;
+    for (const part of m[1].split("&")) {
+      const i = part.indexOf("=");
+      if (i < 1) return null;
+      const k = part.slice(0, i);
+      if (k in q) return null;
+      try { q[k] = decodeURIComponent(part.slice(i + 1)); } catch { return null; }
+    }
+    if (Object.keys(q).length !== 3) return null;
   }
-  if (Object.keys(q).length !== 3) return null;
   const origin = httpsOrigin(q.h ?? "");
   if (!origin || !PAIR_ID.test(q.p ?? "") || !B64U.test(q.s ?? "")) return null;
   let secret: Uint8Array;

@@ -192,12 +192,16 @@ describe("the QR code's address", () => {
   test("round trip", () => {
     const secret = s.randombytes_buf(32);
     const link = pairLink(s, "https://photos.example.org", ID, secret);
-    expect(link).toMatch(/^cipherfilm:\/\/pair\?h=https%3A%2F%2Fphotos\.example\.org&p=[0-9a-f]{32}&s=[A-Za-z0-9_-]{43}$/);
+    // plain text, no address the phone's camera app would hand to an app
+    expect(link).toMatch(/^CIPHERFILM PAIR1 https:\/\/photos\.example\.org [0-9a-f]{32} [A-Za-z0-9_-]{43}$/);
     const back = parsePairLink(s, link)!;
     expect(back.origin).toBe("https://photos.example.org");
     expect(back.id).toBe(ID);
     expect(hex(back.secret)).toBe(hex(secret));
-    expect(parsePairLink(s, link.replace("cipherfilm://", "cipherfilm-test://"))?.id).toBe(ID);
+    // an older web's address, scanned in the app
+    const old = `cipherfilm://pair?h=${encodeURIComponent("https://photos.example.org")}&p=${ID}&s=${s.to_base64(secret, s.base64_variants.URLSAFE_NO_PADDING)}`;
+    expect(hex(parsePairLink(s, old)!.secret)).toBe(hex(secret));
+    expect(parsePairLink(s, old.replace("cipherfilm://", "cipherfilm-test://"))?.id).toBe(ID);
     expect(parsePairLink(s, pairLink(s, "https://Photos.Example.org:8443", ID, secret))?.origin).toBe("https://photos.example.org:8443");
     expect(parsePairLink(s, pairLink(s, "https://[fd00::1]:8443", ID, secret))?.origin).toBe("https://[fd00::1]:8443");
   });
@@ -214,6 +218,11 @@ describe("the QR code's address", () => {
       q("https://photos.example.org") + "&s=" + sec, q("https://photos.example.org") + "&x=1", q("https://photos.example.org") + "#f",
       `https://photos.example.org/pair?h=x&p=${ID}&s=${sec}`, `otherapp://pair?h=x&p=${ID}&s=${sec}`, `cipherfilm://passkey?h=x&p=${ID}&s=${sec}`,
       "", "hello",
+      `CIPHERFILM PAIR1 http://photos.example.org ${ID} ${sec}`, `CIPHERFILM PAIR1 https://photos.example.org ${ID}`,
+      `CIPHERFILM PAIR1 https://photos.example.org ${ID} ${sec} x`, `CIPHERFILM PAIR1 https://photos.example.org  ${ID} ${sec}`,
+      `CIPHERFILM PAIR2 https://photos.example.org ${ID} ${sec}`, `cipherfilm pair1 https://photos.example.org ${ID} ${sec}`,
+      `CIPHERFILM PAIR1 https://photos.example.org/x ${ID} ${sec}`, `CIPHERFILM PAIR1 https://photos.example.org XYZ ${sec}`,
+      `CIPHERFILM PAIR1 https://photos.example.org ${ID} ${sec.slice(1)}`,
     ]) expect(parsePairLink(s, bad), bad).toBeNull();
     expect(() => pairLink(s, "http://x.org", ID, secret)).toThrow();
     expect(httpsOrigin("https://x.org/")).toBe("https://x.org");

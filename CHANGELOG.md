@@ -41,6 +41,14 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ### Security
 
+- Android single sign-on can only be started by the app itself. The app first asks the server for a one-time start
+  token and opens the browser with it; a link that starts single sign-on for the app from another page is refused, so
+  a malicious app on the phone can no longer take over a sign-up started from such a link. Update the app: older
+  versions can't start single sign-on with this server version.
+- The QR code of Account › Connect a phone is now plain text that only the app's own scanner reads, no longer a
+  cipherfilm:// address the phone's camera app could hand to another app that claims it. Scan it in the app with
+  Scan code from the web; update the app first, older versions don't read the new code. The app still reads the old
+  code in its scanner, and an old code opened with the camera app only opens the scanner.
 - Android: photos in shared albums and in your library are checked as strictly as in the browser. A photo whose size or
   number of parts on the server doesn't match its encrypted details shows as not verified instead of opening; whether it
   is a photo or a video always comes from the encrypted details, and a date that can't be shown no longer breaks the grid.

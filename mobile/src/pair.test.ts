@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { joinMacOk, pairCode, pairLink, sealHandover, type PairLink } from "@crypto/pair";
-import { holdAddress, isPairAddress, join, onAddress, PairFailed, readCode, takeAddress, type PairIO } from "./pair";
+import { isPairAddress, join, PairFailed, readCode, type PairIO } from "./pair";
 
 // The phone's side of connecting with the web's QR code (pair.ts), against a stand-in server and web that run the
 // shared crypto as the browser does (web/src/pair.ts).
@@ -179,28 +179,22 @@ describe("connecting the phone with the web's QR code", () => {
     expect(w.calls.some((c) => c.path.endsWith("/claim"))).toBe(false);
   });
 
-  it("reads only the web's QR code, and keeps the camera app's address for the screen once", async () => {
+  it("reads only the web's QR code, the plain text and an older web's address, and knows that address", async () => {
     const { secret } = setup();
     const text = pairLink(s, "https://photos.example.org:8443", ID, secret);
+    expect(text.startsWith("CIPHERFILM PAIR1 https://photos.example.org:8443 ")).toBe(true);
     const l = (await readCode(text)) as PairLink;
     expect(l.origin).toBe("https://photos.example.org:8443");
+    const sec = s.to_base64(secret, s.base64_variants.URLSAFE_NO_PADDING);
+    const old = `cipherfilm://pair?h=${encodeURIComponent("https://photos.example.org:8443")}&p=${ID}&s=${sec}`;
+    expect((await readCode(old))?.id).toBe(ID);
     expect(await readCode("http://photos.example.org")).toBeNull();
-    expect(await readCode(text.replace("h=https", "h=http"))).toBeNull();
+    expect(await readCode(text.replace(" https", " http"))).toBeNull();
     expect(await readCode("WIFI:S:home;T:WPA;P:secret;;")).toBeNull();
-    expect(isPairAddress(text)).toBe(true);
-    expect(isPairAddress(text.replace("cipherfilm:", "cipherfilm-test:"))).toBe(true);
+    expect(isPairAddress(text)).toBe(false);
+    expect(isPairAddress(old)).toBe(true);
+    expect(isPairAddress(old.replace("cipherfilm:", "cipherfilm-test:"))).toBe(true);
     expect(isPairAddress("cipherfilm://passkey#x")).toBe(false);
     expect(isPairAddress("cipherfilm://pairing")).toBe(false);
-    holdAddress(text);
-    expect(takeAddress()).toBe(text);
-    expect(takeAddress()).toBeNull();
-    // the screen already open hears of a new address
-    const heard: (string | null)[] = [];
-    const off = onAddress(() => heard.push(takeAddress()));
-    holdAddress(text);
-    off();
-    holdAddress(text);
-    expect(heard).toEqual([text]);
-    expect(takeAddress()).toBe(text);
   });
 });

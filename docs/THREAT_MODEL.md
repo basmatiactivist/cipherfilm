@@ -137,7 +137,14 @@ administrator let the IdP's sign-in count as it.
   exchanged with the PKCE verifier only the server has, and the ID token's nonce must be the round trip's. The Android
   app's round trip ends with a one-time code at the app's fixed address (through the server's `/sso` page, which goes on
   to it); another app that receives that address can't use it, since the code counts only with the verifier of the
-  challenge the app made for that request and kept in its memory, once, within 10 minutes.
+  challenge the app made for that request and kept in its memory, once, within 10 minutes. Only the app itself can start
+  such a round trip: it sends its state and challenge in a JSON request (`POST /api/auth/sso/app`, which no other site
+  can send or read) and opens the browser with the one-time token of the answer only (5 minutes, single use); a start
+  address that names an app and a challenge itself is refused. So a page can't start a round trip with a challenge of
+  its own and have the result handed to a malicious app that registered `cipherfilm:` (which would then claim a sign-up
+  in the person's name). Limit: a malicious app on the phone can start its own round trip for a server it knows and
+  open the browser with it; if the identity provider signs the person in without asking and that app receives the
+  answer, it gets the result (for a sign-in or a link it still needs the password; a sign-up, where open, it can claim).
 - **A malicious server** gains nothing new from SSO: it serves the web app's code anyway (the hard limit above).
 - **Someone removed from the allowed groups** keeps the devices already signed in until those end (30 days unused by
   default) or until a refused SSO sign-in in required mode signs them out; administrators should disable the account
@@ -146,6 +153,12 @@ administrator let the IdP's sign-in count as it.
 ### Connecting a phone with a QR code
 A signed-in, unlocked browser can sign in the Android app without the password (docs/CRYPTO.md, "Connecting a phone").
 The QR code holds the server's address, a pairing id and a 32-byte secret `s` that never goes to the server.
+- **Another app on the phone** never gets `s` from the system: the code is plain text (`CIPHERFILM PAIR1 …`), not an
+  address, so the phone's camera app hands it to no app, and only the app's own scanner reads it (Account › Connect a
+  phone says to scan it there). Up to 2.18 the code was a `cipherfilm://pair?…` address, which any app can register; the
+  app still reads that form in its scanner, but an address that opens the app (the camera app, a link) only opens the
+  scanner and its secret is dropped. Limit: an older web's code scanned with the camera app can still reach an app that
+  registered the scheme; the 6-digit check doesn't catch that app, since it holds `s` and computes the same code.
 - **A malicious server** relays everything but can't take part: the phone's one-time X-Wing key and name come with a MAC
   keyed from `s`, so a key the server swaps in is refused by the browser (and the pairing ended), and only a box sealed
   with `s` bound in opens on the phone, so a box the server makes itself is refused there. The master key is sealed to

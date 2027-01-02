@@ -762,13 +762,35 @@ func TestSSOAndroidHandoff(t *testing.T) {
 	ch := s256(verifier)
 	state := "0123456789abcdef0123456789abcdef"
 	// malformed requests are refused before anything is kept
-	for _, q := range []string{"app=ios&s=" + state + "&c=" + ch, "app=android&s=short&c=" + ch, "app=android&s=" + state + "&c=short"} {
+	begin := func(app, st, c string) (int, string) {
+		code, out := e.client().do("POST", "/api/auth/sso/app", map[string]any{"app": app, "state": st, "challenge": c}, false)
+		t, _ := out["t"].(string)
+		return code, t
+	}
+	for _, q := range [][3]string{{"ios", state, ch}, {"android", "short", ch}, {"android", state, "short"}} {
+		if code, _ := begin(q[0], q[1], q[2]); code != 400 {
+			t.Fatalf("%v: %d", q, code)
+		}
+	}
+	// the app's request in the start address is refused: any page could send it, with a challenge of its own
+	for _, q := range []string{"app=android&s=" + state + "&c=" + ch, "app=android", "s=" + state, "c=" + ch} {
 		if code, _ := e.client().get("/api/auth/sso/start?" + q); code != 400 {
 			t.Fatalf("%s: %d", q, code)
 		}
 	}
+	// a start token from another site's page is blocked (sameOrigin), and an unknown one is refused
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/auth/sso/app", strings.NewReader(`{"app":"android","state":"`+state+`","challenge":"`+ch+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	if res, err := e.srv.Client().Do(req); err != nil || res.StatusCode != 403 {
+		t.Fatalf("cross-site start: %v %v", res, err)
+	}
+	if code, _ := e.client().get("/api/auth/sso/start?t=" + randToken()); code != 400 {
+		t.Fatal("unknown start token")
+	}
+	_, tok := begin("android", state, ch)
 	browser := e.client()
-	loc := e.ssoRound(browser, p, "/api/auth/sso/start?app=android&s="+state+"&c="+ch)
+	loc := e.ssoRound(browser, p, "/api/auth/sso/start?t="+tok)
 	prefix := "/sso#to=android&s=" + state + "&c=" // the page sends the browser on to cipherfilm://sso#s=…&c=…
 	if !strings.HasPrefix(loc, prefix) {
 		t.Fatalf("back to the app: %q", loc)
@@ -794,7 +816,11 @@ func TestSSOAndroidHandoff(t *testing.T) {
 	}
 	// the test build's address, and errors go back to the app too
 	p.claims["groups"] = []any{"x"}
-	if loc := e.ssoRound(e.client(), p, "/api/auth/sso/start?app=android-test&s="+state+"&c="+ch); loc != "/sso#to=android-test&s="+state+"&error="+ssoErrNotAllowed {
+	if code, _ := e.client().get("/api/auth/sso/start?t=" + tok); code != 400 {
+		t.Fatal("start token used twice")
+	}
+	_, tok = begin("android-test", state, ch)
+	if loc := e.ssoRound(e.client(), p, "/api/auth/sso/start?t="+tok); loc != "/sso#to=android-test&s="+state+"&error="+ssoErrNotAllowed {
 		t.Fatalf("error to the app: %q", loc)
 	}
 }

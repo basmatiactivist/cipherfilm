@@ -34,9 +34,10 @@ const (
 	ssoFlowTTL     = 10 * time.Minute
 	ssoResultTTL   = 10 * time.Minute
 	ssoIntentTTL   = 5 * time.Minute
-	ssoEntriesMax  = 10000 // round trips, results and link intents held at once, each
-	ssoPerSource   = 20    // round trips, and results, held for one source (challengeSource) at once, each
-	ssoPerSubject  = 3     // results held for one account of the IdP at once
+	ssoAppStartTTL = 5 * time.Minute // an app's start token (ssoAppBegin), until the browser opens the start with it
+	ssoEntriesMax  = 10000           // round trips, results and link intents held at once, each
+	ssoPerSource   = 20              // round trips, and results, held for one source (challengeSource) at once, each
+	ssoPerSubject  = 3               // results held for one account of the IdP at once
 	ssoHTTPTimeout = 10 * time.Second
 	ssoBodyMax     = 1 << 20 // the IdP's discovery document, keys, token and user info answers
 	ssoIATSkew     = 2 * time.Minute

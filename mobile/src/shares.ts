@@ -414,7 +414,15 @@ export async function invite(shareId: string, f: Found, role: "view" | "add"): P
 
 /** A new roster with the same members and links, changed by f (a role, the name). */
 async function patchRoster(shareId: string, f: (b: { members: RosterMember[]; links: RosterLink[] }) => void, newName?: string): Promise<void> {
-  const sh = await freshShare(shareId);
+  let sh = await freshShare(shareId);
+  // a new name while a new key is due (someone lost access and still holds this one): the key is made first, so the
+  // name never goes out under the key they hold; if it can't be made now, the rename waits
+  if (newName !== undefined && sh.state === "owner" && sh.keyDue) {
+    const { rotate } = await import("./sharesUpkeep");
+    await rotate(shareId);
+    sh = await freshShare(shareId);
+    if (sh.keyDue) throw new Error(t("The album's key is being renewed. Try again in a moment."));
+  }
   const key = owned(sh);
   const u = currentUnlock();
   const s = await getSodium();

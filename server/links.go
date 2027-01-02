@@ -316,7 +316,6 @@ func (a *App) linkItems(w http.ResponseWriter, r *http.Request, ls *linkSession)
 	}
 	select {
 	case linkLists <- struct{}{}:
-		defer func() { <-linkLists }()
 	case <-r.Context().Done():
 		fail(w, 503, "busy, try again")
 		return
@@ -324,11 +323,13 @@ func (a *App) linkItems(w http.ResponseWriter, r *http.Request, ls *linkSession)
 	select {
 	case listsInAll <- struct{}{}:
 	case <-r.Context().Done():
+		<-linkLists
 		fail(w, 503, "busy, try again")
 		return
 	}
+	// both places are given up before the answer is written: a client that stops reading must not hold one
 	var once sync.Once
-	free := func() { once.Do(func() { <-listsInAll }) }
+	free := func() { once.Do(func() { <-listsInAll; <-linkLists }) }
 	defer free()
 	var epoch int64
 	if a.db.QueryRow(`SELECT epoch FROM shares WHERE id=?`, ls.shareID).Scan(&epoch) != nil {
@@ -364,6 +365,8 @@ func (a *App) linkItems(w http.ResponseWriter, r *http.Request, ls *linkSession)
 	if len(out) < listPage && sent < pageBytes {
 		next = ""
 	}
+	// and a slow reader can't hold the connection's writer for ever either (as the account's list pages)
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(listWriteTime))
 	writeJSON(w, 200, map[string]any{"items": out, "next": next, "epoch": epoch})
 }
 

@@ -27,8 +27,13 @@ import (
 const (
 	motionTailWindow = 64 << 20 // how far from the end a video is looked for (motion parts are a few MB)
 	motionEndSlack   = 64 << 10 // a video found by searching must end this close to the end of the file
-	livePhotoMaxSecs = 15       // a longer video is never a Live Photo's MOV
-	livePhotoMaxGap  = 1000     // ms between the capture dates of a pair matched by name
+	walkMaxBoxes     = 100_000  // boxes one walk of a video's top-level chain reads at most
+	// the search of the tail for a video whose offset the markers got wrong looks at this many ftyp candidates and
+	// reads this many boxes in all: a crafted tail of many tiny ftyp boxes would otherwise cost a walk per candidate
+	searchMaxCands   = 64
+	searchMaxBoxes   = 200_000
+	livePhotoMaxSecs = 15   // a longer video is never a Live Photo's MOV
+	livePhotoMaxGap  = 1000 // ms between the capture dates of a pair matched by name
 	appleContentKey  = "com.apple.quicktime.content.identifier"
 )
 
@@ -54,12 +59,22 @@ func printable4(b []byte) bool {
 // well-formed boxes (32-bit sizes, 1 for a 64-bit size, printable types) that holds a moov box. The video ends where
 // the chain stops (so a trailer after it, such as Samsung's SEFT block, is not part of it).
 func walkVideo(r io.ReaderAt, start, size int64) (end int64, ok bool) {
+	budget := walkMaxBoxes
+	return walkVideoBudget(r, start, size, &budget)
+}
+
+// walkVideoBudget is walkVideo that takes each box it reads from *budget and stops when it is used up, so that
+// several walks over one untrusted file share one bound on their total work.
+func walkVideoBudget(r io.ReaderAt, start, size int64, budget *int) (end int64, ok bool) {
 	if start < 0 || start >= size {
 		return 0, false
 	}
 	h := make([]byte, 16)
 	pos, first, moov := start, true, false
-	for n := 0; pos+8 <= size && n < 100_000; n++ {
+	for ; pos+8 <= size; *budget-- {
+		if *budget <= 0 {
+			return 0, false
+		}
 		if _, err := r.ReadAt(h[:8], pos); err != nil {
 			break
 		}
@@ -360,12 +375,14 @@ func findEmbeddedVideo(r io.ReaderAt, size int64) (start, end int64, ok bool) {
 	// the markers' offset is off: the earliest video in the tail that ends (nearly) at the end of the file
 	t := readTail()
 	best := int64(-1)
-	for i := bytes.LastIndex(t, []byte("ftyp")); i >= 4; i = bytes.LastIndex(t[:i], []byte("ftyp")) {
+	budget, n := searchMaxBoxes, 0
+	for i := bytes.LastIndex(t, []byte("ftyp")); i >= 4 && n < searchMaxCands && budget > 0; i = bytes.LastIndex(t[:i], []byte("ftyp")) {
 		c := tailFrom + int64(i) - 4
 		if c <= 0 {
 			break
 		}
-		if e, ok := walkVideo(r, c, size); ok && e >= size-motionEndSlack {
+		n++
+		if e, ok := walkVideoBudget(r, c, size, &budget); ok && e >= size-motionEndSlack {
 			best, end = c, e
 		}
 	}

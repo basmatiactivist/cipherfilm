@@ -462,6 +462,25 @@ func TestCommentChecks(t *testing.T) {
 	if code, _ := m.heart(owner, "PUT", other); code != 404 {
 		t.Fatalf("heart in the trash: %d", code)
 	}
+	// one member holds at most memberShareComments of them; the owner still gets in
+	fill := func(n int, author string) {
+		t.Helper()
+		if _, err := e.app.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+		INSERT INTO share_comments(id,share_id,item_id,author_id,epoch,ts,ct,sig,created_at)
+		SELECT lower(hex(randomblob(16))), ?, NULL, ?, 1, 0, '', '', 0 FROM n`, n, m.id, author); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fill(memberShareComments, m1.id)
+	if code, out, _ := m.comment(m1, ""); code != 400 || out["code"] != "too_many" {
+		t.Fatalf("over one member's share: %d %v", code, out)
+	}
+	if code, out, _ := m.comment(owner, ""); code != 201 {
+		t.Fatalf("owner after a member's share is full: %d %v", code, out)
+	}
+	if _, err := e.app.db.Exec(`DELETE FROM share_comments WHERE author_id=?`, m1.id); err != nil {
+		t.Fatal(err)
+	}
 	// at most maxShareComments per share
 	if _, err := e.app.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
 		INSERT INTO share_comments(id,share_id,item_id,author_id,epoch,ts,ct,sig,created_at)

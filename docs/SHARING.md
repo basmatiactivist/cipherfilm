@@ -502,7 +502,8 @@ asserts this. So:
   and takes the place from the GPS tags it read; it also keeps the EXIF's pointer to its GPS block and doesn't count a
   file as read when that pointer is there but no place came out of it (exifr drops errors in the GPS block without
   reporting them). On both apps a file doesn't count as read when its EXIF points to a GPS block from where the
-  readers don't look (IFD1 or a later IFD: a TIFF's further pages, a JPEG's thumbnail IFD; or sub-IFDs), or when its
+  readers don't look (IFD1 or a later IFD: a TIFF's further pages, a JPEG's thumbnail IFD; the Exif IFD; or sub-IFDs; on Android
+  also IFD0's own pointer when the reader found no place behind it), or when its
   EXIF can't be found and walked for that: a JPEG's first EXIF segment, a WebP's first EXIF chunk, a HEIF's one Exif
   item through its iinf and iloc (one stored in more than one extent, or more than one Exif item, counts as not read).
   A photo's file also counts as read only when every byte of it is the image's own (a JPEG to its EOI, a HEIF's own

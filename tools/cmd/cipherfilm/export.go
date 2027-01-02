@@ -633,7 +633,7 @@ func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
 	if e.share != "" { // apart from the account's own copy of the same item, if it has one
 		part = filepath.Join(x.priv, "partial", e.share+"-"+e.ID)
 	}
-	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE|noFollow, 0o600)
+	f, fi, err := openPartial(part)
 	if err != nil {
 		return err
 	}
@@ -643,13 +643,11 @@ func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
 			f.Close()
 		}
 	}()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return errors.New("unexpected file in the export's partial folder")
-	}
 	// whole parts an earlier run wrote and synced (counted in <id>.n) are kept: they were verified before they were
-	// written. The last part is always fetched again.
-	k := min(readCount(part+".n"), fi.Size()/cfcrypto.SegPlain, e.Count-1)
+	// written, under the key the count names (a part made under another key for the same id is never kept). The
+	// last part is always fetched again.
+	tag := partialTag(e)
+	k := min(readCount(part+".n", tag), fi.Size()/cfcrypto.SegPlain, e.Count-1)
 	if fi.Size() > e.Size || k < 0 {
 		k = 0
 	}
@@ -685,7 +683,7 @@ func (x *exporter) exportOne(ctx context.Context, e *exportItem) error {
 			if err := f.Sync(); err != nil {
 				return err
 			}
-			writeCount(part+".n", i+1)
+			writeCount(part+".n", i+1, tag)
 		}
 	}
 	if err := f.Sync(); err != nil {
@@ -795,29 +793,40 @@ feed:
 	return fatal, ctx.Err() != nil && fatal == nil
 }
 
-// readCount reads the number of parts a partial file holds for certain (0 when unknown).
-func readCount(p string) int64 {
+// partialTag names the item key, id and size a partial file's parts were decrypted and checked under.
+func partialTag(e *exportItem) string {
+	h := sha256.New()
+	h.Write([]byte("cipherfilm export partial\x00"))
+	h.Write(e.key)
+	fmt.Fprintf(h, "\x00%s\x00%d", e.ID, e.Size)
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// readCount reads the number of parts a partial file holds for certain (0 when unknown, or when they were written
+// under another key than the one tag names).
+func readCount(p, tag string) int64 {
 	f, err := os.OpenFile(p, os.O_RDONLY|noFollow, 0)
 	if err != nil {
 		return 0
 	}
 	defer f.Close()
-	b, _ := io.ReadAll(io.LimitReader(f, 32))
+	b, _ := io.ReadAll(io.LimitReader(f, 128))
 	var n int64
-	if _, err := fmt.Sscan(string(b), &n); err != nil || n < 0 {
+	var t string
+	if _, err := fmt.Sscan(string(b), &n, &t); err != nil || n < 0 || t != tag {
 		return 0
 	}
 	return n
 }
 
-func writeCount(p string, n int64) {
+func writeCount(p string, n int64, tag string) {
 	tmp := p + ".tmp"
 	os.Remove(tmp)
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
-	fmt.Fprintf(f, "%d\n", n)
+	fmt.Fprintf(f, "%d %s\n", n, tag)
 	f.Sync()
 	f.Close()
 	os.Rename(tmp, p)

@@ -87,6 +87,12 @@ const guessName = (userId: string) => `cf.pwWrong.${userId}`; // wrong passwords
  *  knows which fingerprint key to delete. */
 const LAST_USER = "cf.user";
 const lastUser = async () => (await SecureStore.getItemAsync(LAST_USER).catch(() => null)) ?? "";
+/** Leaving the server (another one, or none): every account's fingerprint key of it goes, with the rest of what the
+ *  phone keeps for it. The keystore names the key by the account's id alone, so a key left here would open for
+ *  whichever server next says that id is the one signed in. */
+async function dropServerKeys() {
+  for (const id of new Set([state.me?.user.id ?? "", await lastUser()])) await dropKeys(id, true);
+}
 /** The fingerprint key goes (the session is over); with `all`, also the "Not now" and whose keys these were. */
 async function dropKeys(userId: string, all: boolean) {
   if (!userId) return;
@@ -272,7 +278,7 @@ export async function chooseServer(input: string) {
     throw e instanceof ApiError && e.status === 0 ? e : new Error(t("That address isn't a Cipherfilm server."));
   }
   // another server: what the phone keeps for the account on the old one (backup, background search) ends too
-  if (url.origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); }
+  if (url.origin !== (await savedServer())) { await dropServerKeys(); await forgetAccount(); ownSignOut(); }
   handedOver();
   setServer(url.origin);
   await SecureStore.setItemAsync(SERVER, url.origin);
@@ -282,6 +288,7 @@ export async function chooseServer(input: string) {
 }
 
 export async function forgetServer() {
+  await dropServerKeys();
   wipe("ended");
   await forgetAccount();
   ownSignOut();
@@ -626,7 +633,7 @@ export function pairIO(origin: string): PairIO {
     // another account on the same server (its session ended, its data stayed): its keys and what the phone kept go
     beforeClaim: async (userId) => {
       const last = await lastUser();
-      if (origin !== (await savedServer())) { await forgetAccount(); ownSignOut(); }
+      if (origin !== (await savedServer())) { await dropServerKeys(); await forgetAccount(); ownSignOut(); }
       else if (last && last !== userId) { await dropKeys(last, true); wipe("ended"); await forgetAccount(); }
     },
   };

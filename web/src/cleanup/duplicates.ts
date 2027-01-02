@@ -31,6 +31,10 @@ export interface Candidate {
   image: boolean;
   /** SHA-256 of the original, lowercase hex, where the uploading app wrote one */
   sha256?: string;
+  /** its key is only sealed to the account's public key, not wrapped with the master key (or, on the phone, provably
+   *  this phone's upload): anyone holding the public key (the server, a stolen session) could have added it, with
+   *  any metadata, so it is never suggested to keep over one the owner's own devices made */
+  sealed?: boolean;
 }
 
 export interface Group {
@@ -55,10 +59,12 @@ export const SCORE_BATCH = 4096;
 
 const pixels = (c: Candidate) => (c.width && c.height && c.width > 0 && c.height > 0 ? c.width * c.height : 0);
 
-/** Which to keep, best first: the highest resolution, then the largest file, then one with a location, then the
- *  earliest upload; the id last, so the choice is the same on every device. */
+/** Which to keep, best first: one the owner's own devices made (not `sealed`), then the highest resolution, then the
+ *  largest file, then one with a location, then the earliest upload; the id last, so the choice is the same on every
+ *  device. A sealed one claims its size and resolution itself: it never outranks, and so never sends to the trash, an
+ *  item of the owner's own. */
 export function keepOrder(a: Candidate, b: Candidate): number {
-  return pixels(b) - pixels(a) || b.size - a.size || Number(b.gps) - Number(a.gps) || a.uploaded - b.uploaded || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return Number(!!a.sealed) - Number(!!b.sealed) || pixels(b) - pixels(a) || b.size - a.size || Number(b.gps) - Number(a.gps) || a.uploaded - b.uploaded || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 const groupOf = (kind: Group["kind"], members: Candidate[]): Group => {

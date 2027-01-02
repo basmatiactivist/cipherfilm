@@ -13,10 +13,10 @@ const item = (p: Partial<Item> = {}, meta: Partial<NonNullable<Item["meta"]>> = 
 
 describe("duplicates on the phone", () => {
   it("leaves out broken, trashed and unreadable items", () => {
-    expect(candidateOf(item({ broken: true }))).toBeNull();
-    expect(candidateOf(item({ trashed_at: 5 }))).toBeNull();
-    expect(candidateOf(item({ meta: undefined }))).toBeNull();
-    const c = candidateOf(item({ kind: "video" }, { gps: { lat: 1, lon: 2 }, width: 4, height: 3 }))!;
+    expect(candidateOf(item({ broken: true }), true)).toBeNull();
+    expect(candidateOf(item({ trashed_at: 5 }), true)).toBeNull();
+    expect(candidateOf(item({ meta: undefined }), true)).toBeNull();
+    const c = candidateOf(item({ kind: "video" }, { gps: { lat: 1, lon: 2 }, width: 4, height: 3 }), true)!;
     expect(c).toMatchObject({ image: false, gps: true, width: 4, height: 3, size: 100 });
   });
 
@@ -26,7 +26,7 @@ describe("duplicates on the phone", () => {
       ready: false,
       indexedAmong: () => { throw new Error("asked"); },
       pairScores: () => { throw new Error("asked"); },
-    });
+    }, new Set());
     expect(f.exact).toHaveLength(1);
     expect(f.similar).toEqual([]);
     expect(f.searchOn).toBe(false);
@@ -39,10 +39,10 @@ describe("duplicates on the phone", () => {
     const h = "ab".repeat(32);
     const a = item({}, { name: "IMG_1.jpg", capture_ts: 5, sha256: h }), b = item({}, { name: "photo.jpg", capture_ts: 9, sha256: h });
     const c = item({}, { name: "IMG_2.jpg", capture_ts: 7 }), d = item({}, { name: "IMG_2 (1).jpg", capture_ts: 7 });
-    const f = await findDuplicates([a, b, c, d], off);
+    const f = await findDuplicates([a, b, c, d], off, new Set());
     expect(f.exact.map((g) => new Set(g.ids))).toEqual(expect.arrayContaining([new Set([a.id, b.id]), new Set([c.id, d.id])]));
-    expect(candidateOf(a)!.sha256).toBe(h);
-    expect(candidateOf(c)).not.toHaveProperty("sha256");
+    expect(candidateOf(a, true)!.sha256).toBe(h);
+    expect(candidateOf(c, true)).not.toHaveProperty("sha256");
   });
 
   it("groups similar photos through the native index's scores", async () => {
@@ -52,10 +52,21 @@ describe("duplicates on the phone", () => {
       ready: true,
       indexedAmong: async (ids) => { asked.push(ids); return new Set(ids); },
       pairScores: async (a, b) => a.map((x, k) => (x === shots[2].id || b[k] === shots[2].id ? 0.5 : 0.97)),
-    });
+    }, new Set(shots.map((x) => x.id)));
     expect(asked[0]).toHaveLength(3); // only photos are looked up
     expect(f.similar).toHaveLength(1);
     expect(f.similar[0].keep).toBe(shots[1].id); // the higher resolution
     expect(new Set(f.similar[0].ids)).toEqual(new Set([shots[0].id, shots[1].id]));
+  });
+
+  it("never suggests keeping an item it can't confirm the owner's devices made over one they did", async () => {
+    const off = { ready: false, indexedAmong: async () => new Set<string>(), pairScores: async () => [] };
+    const h = "cd".repeat(32);
+    const own = item({}, { capture_ts: 5, sha256: h, width: 100, height: 100 });
+    const inserted = item({}, { capture_ts: 5, sha256: h, width: 9000, height: 9000 }); // claims more pixels
+    const f = await findDuplicates([inserted, own], off, new Set([own.id]));
+    expect(f.exact).toHaveLength(1);
+    expect(f.exact[0].keep).toBe(own.id);
+    expect(candidateOf(inserted, false)!.sealed).toBe(true);
   });
 });

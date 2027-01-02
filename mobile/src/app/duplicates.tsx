@@ -8,6 +8,8 @@ import { refreshLibrary, useLibrary } from "../libraryStore";
 import { refreshAlbums } from "../albumsStore";
 import { api } from "../api";
 import { findDuplicates } from "../duplicates";
+import { matchable } from "../ownUploads";
+import { session } from "../session";
 import { withMotion } from "../motionParts";
 import { searchReady, useSearchProgress } from "../search/engine";
 import { indexedAmong, pairScores } from "../search/lookup";
@@ -48,7 +50,8 @@ export default function Duplicates() {
   useEffect(() => {
     if (!items || !fresh) return;
     let live = true;
-    findDuplicates(items, { ready: searchReady(), indexedAmong, pairScores })
+    matchable(session().me?.user.id, items)
+      .then((own) => findDuplicates(items, { ready: searchReady(), indexedAmong, pairScores }, new Set(own.map((i) => i.id))))
       .then((f) => { if (live) { setFound(f); setError(undefined); } }, (e) => live && setError(errText(e)));
     return () => { live = false; };
   }, [items, fresh, ready]);

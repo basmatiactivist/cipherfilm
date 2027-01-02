@@ -501,11 +501,16 @@ asserts this. So:
   counts their headers, also a WebP's EXIF chunks). The web reads the whole file for its EXIF, not only the first part,
   and takes the place from the GPS tags it read; it also keeps the EXIF's pointer to its GPS block and doesn't count a
   file as read when that pointer is there but no place came out of it (exifr drops errors in the GPS block without
-  reporting them), nor when a GPS block is pointed to from where exifr doesn't look (IFD1 or a later IFD: a TIFF's
-  further pages, a JPEG's thumbnail IFD, or sub-IFDs), nor when the IFD chain can't be walked to its end. A **motion
-  photo** whose file holds a video (Android's motion photos, docs/MOTION.md) counts as read only when that video's own
-  read says it holds no place (its original keeps the video byte for byte); a video found in the file but not uploaded
-  with it makes the photo count as not read. Anything else (WebP on the web, PNG, a read that failed or had errors, a
+  reporting them). On both apps a file doesn't count as read when its EXIF points to a GPS block from where the
+  readers don't look (IFD1 or a later IFD: a TIFF's further pages, a JPEG's thumbnail IFD; or sub-IFDs), or when its
+  EXIF can't be found and walked for that: a JPEG's first EXIF segment, a WebP's first EXIF chunk, a HEIF's one Exif
+  item through its iinf and iloc (one stored in more than one extent, or more than one Exif item, counts as not read).
+  A photo's file also counts as read only when every byte of it is the image's own (a JPEG to its EOI, a HEIF's own
+  top-level boxes, a WebP's RIFF chunk) or a **motion photo**'s video cut out of it (docs/MOTION.md), reaching to the
+  file's end with at most Samsung's marker, zero padding or an mpvd box header before it, and that video's own read
+  says it holds no place (the original keeps it byte for byte). Anything else after the image (an MP4 nobody found,
+  Samsung's trailer after the video, any other data), a video found but not uploaded with it, or a file these walks
+  can't take apart (TIFF, PNG) makes the photo count as not read. Anything else (WebP on the web, PNG, a read that failed or had errors, a
   file with XMP or more than one EXIF block, a crafted file the reader isn't given, an image uploaded before 2.17 or by
   the command-line tool) may hold a place nobody read, so it goes without its original unless places are included.
 - A file uploaded **without a file type** counts as a photo or video by its mime type or its name's extension
@@ -516,10 +521,13 @@ asserts this. So:
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
   it at upload only when the file was read through and holds no place anywhere one may be
   (`web/src/places/videoLocation.ts`): every top-level box walked to the end of the file, each of a kind that holds no
-  place (ftyp, moov, mdat, free, skip, wide and the like; not a uuid box, which may carry XMP, nor a top-level meta or a
-  maker's own box), exactly one moov box read whole (up to 32 MiB), no place in moov/udta/©xyz or the ISO 6709 key,
-  no other store a place may be in anywhere in moov (a ©xyz or location key that doesn't parse, one in a track's own
-  udta, a 3GPP loci box, an XMP packet), and only tracks of pictures, sound, timecodes or hints (an Apple metadata
+  place (ftyp, moov, mdat, free, skip, wide, pdin; not a uuid box, which may carry XMP, a top-level meta or udta, a
+  movie fragment or a maker's own box), exactly one moov box read whole (up to 32 MiB), no place in moov/udta/©xyz or
+  the ISO 6709 key, and no other store a place may be in: moov, its tracks and their udta and meta boxes may hold only
+  boxes from a list of kinds that hold none (headers, tracks, sample tables, text and tool fields; meta keys that
+  don't name a place), so a maker's own box (a uuid, Nikon's NCTG, a dashcam's "gps "), an XMP_ or loci box makes
+  the video count as not read, as does a place marker anywhere in moov (a ©xyz or location key that doesn't parse, an
+  XMP packet in UTF-8 or UTF-16); and only tracks of pictures, sound, timecodes or hints (an Apple metadata
   track whose keys, in moov, name no location, and a Pixel motion photo's own metadata track, count as such; a GPS
   telemetry track such as GoPro's or DJI's, subtitles and any other track do not). A file that can't be read that
   way (no or two moov boxes, a broken or cut-short box, too many boxes) isn't noted as read. Videos uploaded before

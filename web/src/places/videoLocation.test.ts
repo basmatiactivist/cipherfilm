@@ -104,8 +104,20 @@ describe("where a video was filmed", () => {
     expect(await at(mp4With(appleMeta("+00.0000+000.0000/")))).toBeUndefined();
     expect(await at(mp4With(box("udta", box("loci", new Uint8Array(20)))))).toBeUndefined();
     expect(await at(mp4With(box("udta", box("XMP_", utf8('<x:xmpmeta><rdf:Description exif:GPSLatitude="47,22.5N"/></x:xmpmeta>')))))).toBeUndefined();
-    // a top-level box of another kind: an XMP uuid box, a top-level meta, a maker's own
-    for (const t of ["uuid", "meta", "udta", "SEFT"]) {
+    // a maker's own box in moov or udta (Canon's uuid, a dashcam's "gps ", Nikon's NCTG), an XMP packet in UTF-16
+    const le16 = (m: string) => Uint8Array.from([...m].flatMap((c) => [c.charCodeAt(0), 0]));
+    for (const [name, v] of [["moov/uuid", mp4With(box("uuid", new Uint8Array(16), enc("CMT4"), new Uint8Array(40)))], ["moov/gps ", mp4With(box("gps ", new Uint8Array(40)))],
+      ["udta/NCTG", mp4With(box("udta", box("NCTG", new Uint8Array(40))))], ["UTF-16 XMP", mp4With(box("udta", box("\u00a9too", new Uint8Array(4)), box("free", le16("<x:xmpmeta xmlns:x='adobe:ns:meta/'>"))))],
+      ["trak/uuid", mp4With(box("trak", box("uuid", new Uint8Array(30)), box("mdia", box("hdlr", u32(0), u32(0), enc("vide"), new Uint8Array(12)))))]] as const) {
+      expect(await at(v), name).toBeUndefined();
+    }
+    // plain boxes of the kinds phones write: an encoder tag, an iTunes-style meta with one, a QuickTime meta
+    const mdir = box("meta", u32(0), box("hdlr", u32(0), u32(0), enc("mdir"), new Uint8Array(12)), box("ilst", box(cat(new Uint8Array([0xa9]), enc("too")), box("data", u32(1), u32(0), utf8("Lavf")))));
+    const qtKeys = box("keys", u32(0), u32(1), mdtaKey("com.apple.quicktime.make"));
+    const qtMeta = box("meta", box("hdlr", u32(0), u32(0), enc("mdta"), new Uint8Array(12)), qtKeys, box("ilst", box(u32(1), box("data", u32(1), u32(0), utf8("Apple")))));
+    expect(await at(mp4With(box("udta", box(cat(new Uint8Array([0xa9]), enc("too")), utf8("x")), mdir), qtMeta, trak("vide", entry("avc1"))))).toBeNull();
+    // a top-level box of another kind: an XMP uuid box, a top-level meta, a movie fragment, a maker's own
+    for (const t of ["uuid", "meta", "udta", "moof", "SEFT"]) {
       expect(await at(file(box("ftyp", enc("isom")), box("moov", box("mvhd", new Uint8Array(100))), box(t, new Uint8Array(30)))), t).toBeUndefined();
     }
   });

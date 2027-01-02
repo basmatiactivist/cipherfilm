@@ -49,8 +49,9 @@ uploaded with it. The video's metadata is otherwise that of any video (name, typ
 file holds a place, `gps_read` when its file was read to the end for one). The photo's `gps_read` follows its video
 for `from: "file"`: the photo's original still holds the video, so the photo counts as read for a place only when the
 video's own read says it holds none (no `gps`, and `gps_read`); a video found in the photo's file that isn't uploaded
-with it (its upload failed, or a retry or a saved copy leaves it out) makes the photo count as not read, so with
-places off the photo goes without its original (docs/SHARING.md §3.6).
+with it (its upload failed, or a retry or a saved copy leaves it out) makes the photo count as not read, and so do
+any other bytes in the photo's file besides the image and that video (Samsung's trailer after the video, an MP4 that
+isn't found as a motion photo's): with places off the photo then goes without its original (docs/SHARING.md §3.6).
 
 The video is uploaded first, finalized with `motion_of`, then the photo is finalized with `motion`; both item ids
 exist from the start of the upload (`POST /api/items`), so neither needs a second write. If the video's upload fails,

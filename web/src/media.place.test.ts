@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { readMeta } from "./media";
+import { EXIF_OPTIONS, readMeta } from "./media";
 import { appSegment, exifSegment, jpeg } from "./places/testFiles";
-import { gpsFromTags, heifMetaReachable, imageFormat, laterIfdGps, mayHoldXmp, scanFile, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
+import { exifMayPointElsewhere, gpsFromTags, heifExifTiff, heifMetaReachable, imageFormat, laterIfdGps, mayHoldXmp, onlyImageAnd, scanFile, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
 import { origFor } from "./crypto/share";
 
 // Whether a web upload's file was read for a place (`gps_read`), which decides whether a share without places may give
@@ -266,6 +266,80 @@ describe("a web upload's place", () => {
     expect(await laterIfdGps(0, loop.length, r(loop))).toBe(true);
     expect(await laterIfdGps(0, 20, r(one))).toBe(true); // past the end
     expect(await laterIfdGps(0, 8, r(cat(enc("XX"), new Uint8Array(6))))).toBe(true);
+  });
+
+  it("exifr, as the upload asks it, keeps IFD0's pointer to the GPS block, so a GPS block without a place is seen", async () => {
+    const { default: exifr } = await import("exifr/dist/full.esm.mjs");
+    const withGps = await exifr.parse(file(jpeg({}, { gps: { lat: 47.37, lon: 8.54 } }), "a.jpg", "image/jpeg"), EXIF_OPTIONS);
+    expect(typeof withGps?.GpsIFD).toBe("number");
+    const without = await exifr.parse(file(jpeg({ DateTimeOriginal: "2024:05:01 14:03:09" }), "a.jpg", "image/jpeg"), EXIF_OPTIONS);
+    expect(without?.GpsIFD).toBeUndefined();
+  });
+
+  // a HEIF with one Exif item (in the mdat, one extent) holding `tiff`; iloc version 0 or 1
+  const heifWith = (tiff: Uint8Array, o: { extents?: number; v?: 0 | 1 } = {}) => {
+    const payload = cat(be32(0), tiff);
+    const infe = box("infe", cat(new Uint8Array([2, 0, 0, 0]), new Uint8Array([0, 1]), new Uint8Array([0, 0]), enc("Exif")));
+    const iinf = box("iinf", cat(new Uint8Array([0, 0, 0, 0]), new Uint8Array([0, 1]), infe));
+    const v = o.v ?? 0, n = o.extents ?? 1;
+    const ilocLen = 8 + 4 + 2 + 2 + 2 + (v ? 2 : 0) + 2 + 2 + n * 8;
+    const head = cat(ftyp("heic", "mif1", "heic"));
+    const metaLen = 8 + 4 + iinf.length + ilocLen;
+    const dataAt = head.length + metaLen + 8;
+    const ext = Array.from({ length: n }, (_, i) => cat(be32(dataAt + (i ? 4 : 0)), be32(i ? payload.length - 4 : payload.length)));
+    const iloc = box("iloc", cat(new Uint8Array([v, 0, 0, 0]), new Uint8Array([0x44, 0x00]), new Uint8Array([0, 1]), new Uint8Array([0, 1]), v ? new Uint8Array([0, 0]) : new Uint8Array(0), new Uint8Array([0, 0]), new Uint8Array([0, n]), ...ext));
+    return cat(head, box("meta", cat(new Uint8Array(4), iinf, iloc)), box("mdat", payload));
+  };
+
+  it("a HEIC's Exif item is found through iinf and iloc, and a GPS block behind a later IFD there counts as not read", async () => {
+    const r = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+    for (const v of [0, 1] as const) {
+      const one = heifWith(tiffOf(1, null), { v });
+      const t = await heifExifTiff(one.length, r(one));
+      expect(t && one.subarray(t.base, t.base + 4), `iloc v${v}`).toEqual(cat(enc("II"), le16(42)));
+      expect(await exifMayPointElsewhere("heic", one.length, r(one), {})).toBe(false);
+      const later = heifWith(tiffOf(2, 1), { v });
+      expect(await exifMayPointElsewhere("heic", later.length, r(later), {})).toBe(true);
+    }
+    // two extents (exifr reads only the first), no meta box at all: not known
+    const two = heifWith(tiffOf(1, null), { extents: 2 });
+    expect(await heifExifTiff(two.length, r(two))).toBeUndefined();
+    const none = cat(ftyp(), box("mdat", new Uint8Array(20)));
+    expect(await exifMayPointElsewhere("heic", none.length, r(none), {})).toBe(true);
+    // a HEIF whose items hold no Exif: nothing to point elsewhere
+    const noExif = cat(ftyp(), box("meta", cat(new Uint8Array(4), box("iinf", cat(new Uint8Array(4), new Uint8Array([0, 0]))))));
+    expect(await heifExifTiff(noExif.length, r(noExif))).toBeNull();
+  });
+
+  it("what else a photo's file holds: only the image, or the image and the cut-out video, count as clean", async () => {
+    const r = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+    const { mp4 } = await import("./motion/fixtures");
+    const video = mp4(500);
+    const j = jpeg();
+    const clean = (b: Uint8Array, v: { offset: number; length: number } | null) => onlyImageAnd(b.length, r(b), v);
+    expect(await clean(j, null)).toBe(true);
+    // scan data with stuffed FF 00 and restart markers, and a second scan (a progressive JPEG)
+    const scan2 = cat(j.subarray(0, j.length - 2), new Uint8Array([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56]), new Uint8Array([0xff, 0xc4, 0, 4, 0, 0]), new Uint8Array([0xff, 0xda, 0, 2, 7, 8, 0xff, 0xd9]));
+    expect(await clean(scan2, null)).toBe(true);
+    // anything after the end: an MP4 nobody found, a few stray bytes, a cut-short file
+    expect(await clean(cat(j, video), null)).toBe(false);
+    expect(await clean(cat(j, enc("x")), null)).toBe(false);
+    expect(await clean(j.subarray(0, j.length - 1), null)).toBe(false);
+    // the video right after the image, after zero padding or Samsung's marker: clean; a trailer after it: not
+    expect(await clean(cat(j, video), { offset: j.length, length: video.length })).toBe(true);
+    expect(await clean(cat(j, new Uint8Array(16), video), { offset: j.length + 16, length: video.length })).toBe(true);
+    expect(await clean(cat(j, enc("MotionPhoto_Data"), video), { offset: j.length + 16, length: video.length })).toBe(true);
+    expect(await clean(cat(j, enc("MotionPhoto_Data"), video, enc("SEFHxxxxSEFT")), { offset: j.length + 16, length: video.length })).toBe(false);
+    expect(await clean(cat(j, enc("something else"), video), { offset: j.length + 14, length: video.length })).toBe(false);
+    // HEIF: its own boxes; a video in an mpvd box after them; another box after them
+    const h = cat(ftyp(), box("meta", new Uint8Array(8)), box("mdat", new Uint8Array(30)));
+    expect(await clean(h, null)).toBe(true);
+    const mpvd = box("mpvd", video);
+    expect(await clean(cat(h, mpvd), { offset: h.length + 8, length: video.length })).toBe(true);
+    expect(await clean(cat(h, mpvd), null)).toBe(false);
+    expect(await clean(cat(h, box("uuid", new Uint8Array(20))), null)).toBe(false);
+    // formats it can't tell: not clean
+    expect(await clean(png(), null)).toBe(false);
   });
 
   it("a HEIC whose box walk would never end is not given to exifr: the upload goes on, without EXIF and not noted as read", async () => {

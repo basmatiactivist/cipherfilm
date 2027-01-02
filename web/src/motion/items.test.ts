@@ -78,6 +78,23 @@ describe("upload", () => {
     }
   });
 
+  it("a photo with anything else in its file (an MP4 nobody found, a trailer after the video) isn't noted as read", async () => {
+    const { uploadFile } = await import("../items");
+    const { samsung, cat } = await import("./fixtures");
+    for (const bytes of [cat(jpeg(), mp4(300)), samsung(mp4(300)), cat(jpeg(), new TextEncoder().encode("trailing"))]) {
+      server.calls = [];
+      await uploadFile(new File([bytes as BlobPart], "a.jpg", { type: "image/jpeg" }), () => {});
+      const all = finalized();
+      expect(all[all.length - 1].meta.gps_read).toBeUndefined();
+    }
+    // Samsung's form without a trailer: the image, the marker, the video read place-free
+    server.calls = [];
+    await uploadFile(new File([cat(jpeg(), new TextEncoder().encode("MotionPhoto_Data"), mp4(300)) as BlobPart], "b.jpg", { type: "image/jpeg" }), () => {});
+    const [, p] = finalized();
+    expect(p.meta.motion?.from).toBe("file");
+    expect(p.meta.gps_read).toBe(true);
+  });
+
   it("a plain photo stays one item", async () => {
     const { uploadFile } = await import("../items");
     await uploadFile(new File([jpeg() as BlobPart], "a.jpg", { type: "image/jpeg" }), () => {});

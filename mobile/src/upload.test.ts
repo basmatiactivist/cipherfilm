@@ -97,8 +97,11 @@ describe("whether a photo's file was read for a place (gps_read)", () => {
     const body = srv.bodies.get(`POST /api/items/${srv.id}/finalize`);
     return decryptMeta<{ gps_read?: true; gps?: unknown }>(s, unb64(s, body.meta_enc), key, srv.id as string);
   };
-  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 8, 1, 2, 3, 4, 5, 6]);
-  const webpFile = new Uint8Array([...new TextEncoder().encode("RIFF"), 4, 0, 0, 0, ...new TextEncoder().encode("WEBPVP8X")]);
+  // whole files: a JPEG to its EOI, a WebP whose RIFF length covers it (anything after the image isn't read)
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 8, 1, 2, 3, 4, 5, 6, 0xff, 0xd9]);
+  const webpOf = (...more: number[]) => new Uint8Array([...new TextEncoder().encode("RIFF"), 8 + more.length, 0, 0, 0, ...new TextEncoder().encode("WEBPVP8X"), ...more]);
+  const webpFile = webpOf();
+  const comment = (t: string) => { const b = new TextEncoder().encode(t); return new Uint8Array([0xff, 0xd8, 0xff, 0xfe, 0, b.length + 2, ...b, 0xff, 0xd9]); };
   const pngFile = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
   it("a JPEG or WebP Android's EXIF reader opened: read, with or without a place", async () => {
@@ -111,21 +114,34 @@ describe("whether a photo's file was read for a place (gps_read)", () => {
     const xmp = new TextEncoder().encode('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description exif:GPSLatitude="47,22.5N"/></x:xmpmeta>');
     expect((await read(new Uint8Array([...jpg, ...xmp]), { exif: {} })).gps_read).toBeUndefined();
     for (const m of ["http://ns.adobe.com/xap/1.0/", "<?xpacket"]) {
-      expect((await read(new Uint8Array([...webpFile, ...new TextEncoder().encode(m)]), { exif: {} })).gps_read, m).toBeUndefined();
+      expect((await read(webpOf(...new TextEncoder().encode(m)), { exif: {} })).gps_read, m).toBeUndefined();
     }
-    expect((await read(new Uint8Array([...jpg, ...new TextEncoder().encode("http://ns.adobe.com/")]), { exif: {} })).gps_read).toBe(true); // not XMP's namespace
+    expect((await read(comment("http://ns.adobe.com/"), { exif: {} })).gps_read).toBe(true); // not XMP's namespace
+    expect((await read(new Uint8Array([...jpg, 1, 2, 3]), { exif: {} })).gps_read).toBeUndefined(); // bytes after the image
   });
 
   it("not for a file with more than one EXIF block (a second segment, a further image's): the reader reads one", async () => {
-    const exif = [0xff, 0xe1, 0, 10, ...new TextEncoder().encode("Exif\0\0"), 0, 0];
+    const tiff = [0x49, 0x49, 42, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // IFD0 with no entries, no next IFD
+    const exif = [0xff, 0xe1, 0, 8 + tiff.length, ...new TextEncoder().encode("Exif\0\0"), ...tiff];
     const one = new Uint8Array([0xff, 0xd8, ...exif, 0xff, 0xd9]);
     expect((await read(one, { exif: {} })).gps_read).toBe(true);
     expect((await read(new Uint8Array([0xff, 0xd8, ...exif, ...exif, 0xff, 0xd9]), { exif: {} })).gps_read).toBeUndefined();
     expect((await read(new Uint8Array([...one, ...one]), { exif: {} })).gps_read).toBeUndefined();
     // a WebP with a second EXIF chunk (the reader reads only the first)
-    const chunk = [...new TextEncoder().encode("EXIF"), 6, 0, 0, 0, 0x49, 0x49, 42, 0, 8, 0];
-    expect((await read(new Uint8Array([...webpFile, 0, 0, 0, 0, ...chunk]), { exif: {} })).gps_read).toBe(true);
-    expect((await read(new Uint8Array([...webpFile, 0, 0, 0, 0, ...chunk, ...chunk]), { exif: {} })).gps_read).toBeUndefined();
+    const chunk = [...new TextEncoder().encode("EXIF"), tiff.length, 0, 0, 0, ...tiff];
+    expect((await read(webpOf(0, 0, 0, 0, ...chunk), { exif: {} })).gps_read).toBe(true);
+    expect((await read(webpOf(0, 0, 0, 0, ...chunk, ...chunk), { exif: {} })).gps_read).toBeUndefined();
+  });
+
+  it("not for a JPEG whose EXIF points to a GPS block from a later IFD (the reader looks only at IFD0's)", async () => {
+    const le16 = (n: number) => [n & 255, n >> 8], le32 = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24];
+    // TIFF: IFD0 (Orientation) at 8, next IFD1 at 26 with a GPS pointer (to 44, an empty GPS IFD)
+    const tiff = (gpsInIfd1: boolean) => [0x49, 0x49, 42, 0, ...le32(8),
+      ...le16(1), ...le16(0x0112), ...le16(3), ...le32(1), ...le32(1), ...le32(gpsInIfd1 ? 26 : 0),
+      ...(gpsInIfd1 ? [...le16(1), ...le16(0x8825), ...le16(4), ...le32(1), ...le32(44), ...le32(0), ...le16(0), ...le32(0)] : [])];
+    const jpegOf = (t: number[]) => new Uint8Array([0xff, 0xd8, 0xff, 0xe1, (t.length + 8) >> 8, (t.length + 8) & 255, ...new TextEncoder().encode("Exif\0\0"), ...t, 0xff, 0xd9]);
+    expect((await read(jpegOf(tiff(false)), { exif: {} })).gps_read).toBe(true);
+    expect((await read(jpegOf(tiff(true)), { exif: {} })).gps_read).toBeUndefined();
   });
 
   it("not when the reader didn't open it, nor for a format whose place it may miss (PNG): shared without places, no original", async () => {

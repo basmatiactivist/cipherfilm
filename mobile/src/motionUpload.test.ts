@@ -42,7 +42,7 @@ vi.mock("../modules/cf-native/src/CfNativeModule", async () => {
 const { uploadShared, uploadFile } = await import("./upload");
 const { getSodium, unb64 } = await import("@crypto/sodium");
 const { decryptMeta, unwrapItemKey } = await import("@crypto/item");
-const { motionPhoto, samsung, mp4, jpeg, appleMov } = await import("@motion/fixtures");
+const { motionPhoto, samsung, mp4, jpeg, appleMov, cat } = await import("@motion/fixtures");
 const master = new Uint8Array(32).fill(7);
 
 /** Every finalized item, in the order finalized, with its decrypted metadata. */
@@ -86,7 +86,9 @@ describe("an Android motion photo", () => {
     srv.photoInfo = { exif: {} }; // Android's EXIF reader opened it and found no place
     const up = async (video: Uint8Array, link = {}) => {
       srv.calls = [];
-      const bytes = samsung(video); // no XMP packet, which alone would keep the photo from being noted as read
+      // Samsung's form without its trailer: no XMP packet (which alone keeps a photo from being noted as read), and
+      // nothing in the file but the image, the marker and the video
+      const bytes = cat(jpeg(), new TextEncoder().encode("MotionPhoto_Data"), video);
       phone.set("content://p/5", bytes);
       await uploadShared({ uri: "content://p/5", name: "PXL_5.MP.jpg", size: bytes.length, mime: "image/jpeg", deletable: true }, () => {}, { cancelled: false }, link);
       const all = await finalized();
@@ -94,7 +96,6 @@ describe("an Android motion photo", () => {
     };
     expect((await up(mp4(300))).gps_read).toBe(true);
     // the video has a place (a ©xyz), or may hold one that isn't read (a GPS track): the photo's original carries it
-    const { cat } = await import("@motion/fixtures");
     const u32 = (n: number) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
     const box = (t: string, ...p: Uint8Array[]) => { const b = cat(...p); return cat(u32(8 + b.length), Uint8Array.from(t, (c) => c.charCodeAt(0) & 255), b); };
     const iso = new TextEncoder().encode("+47.3769+008.5417/");
@@ -108,6 +109,17 @@ describe("an Android motion photo", () => {
     }
     // the video left in the file (an attempt before sent it): not read now, so not noted either
     expect((await up(mp4(300), { noMotion: true })).gps_read).toBeUndefined();
+  });
+
+  it("a photo with anything else in its file (an MP4 nobody found, Samsung's trailer) isn't noted as read", async () => {
+    srv.photoInfo = { exif: {} };
+    for (const bytes of [cat(jpeg(), mp4(300)), samsung(mp4(300)), cat(jpeg(), new Uint8Array([1, 2, 3]))]) {
+      srv.calls = [];
+      phone.set("content://p/6", bytes);
+      await uploadShared({ uri: "content://p/6", name: "a.jpg", size: bytes.length, mime: "image/jpeg", deletable: true }, () => {}, { cancelled: false });
+      const all = await finalized();
+      expect(all[all.length - 1].meta.gps_read).toBeUndefined();
+    }
   });
 
   it("a plain photo stays one item", async () => {

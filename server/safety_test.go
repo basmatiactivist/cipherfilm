@@ -65,9 +65,6 @@ func (s *sharer) block(uid string) (int, map[string]any) {
 func TestSharingNeedsNoRules(t *testing.T) {
 	e, p := sharingEnv(t, 1)
 	owner, m1 := p[0], p[1]
-	for _, s := range []*sharer{owner, m1} {
-		e.app.db.Exec(`UPDATE users SET sharing_rules=0, sharing_rules_at=0 WHERE id=?`, s.id)
-	}
 	_, st := owner.c.do("GET", "/api/me/sharing", nil, false)
 	if st["rules_ok"] != true {
 		t.Fatalf("standing: %v", st)
@@ -453,19 +450,16 @@ func TestRestoreKeepsBlocksAndReports(t *testing.T) {
 	owner, m1 := p[0], p[1]
 	a := e.newShare(owner, "album")
 	a.join(m1, roleView)
-	// the unused sharing rules columns of 2.16.0 are carried too
-	e.app.db.Exec(`UPDATE users SET sharing_rules=1, sharing_rules_at=5 WHERE id=?`, m1.id)
 	if err := runBackup(e.app.dataDir); err != nil {
 		t.Fatal(err)
 	}
 	m1.block(owner.id)
 	m1.c.do("POST", "/api/reports", map[string]any{"user_id": owner.id, "share_id": a.id, "reason": "spam"}, true)
 	app2 := restoredApp(t, e)
-	var blocks, reports, rules int
+	var blocks, reports int
 	app2.db.QueryRow(`SELECT COUNT(*) FROM blocks WHERE user_id=? AND blocked_id=?`, m1.id, owner.id).Scan(&blocks)
 	app2.db.QueryRow(`SELECT COUNT(*) FROM reports WHERE reporter_id=?`, m1.id).Scan(&reports)
-	app2.db.QueryRow(`SELECT sharing_rules FROM users WHERE id=?`, m1.id).Scan(&rules)
-	if blocks != 1 || reports != 1 || rules != 1 {
-		t.Fatalf("after the restore: %d blocks, %d reports, rules %d", blocks, reports, rules)
+	if blocks != 1 || reports != 1 {
+		t.Fatalf("after the restore: %d blocks, %d reports", blocks, reports)
 	}
 }

@@ -92,7 +92,7 @@ func runAfterRestore(dataDir string) error {
 		}
 		defer conn.ExecContext(ctx, `DETACH DATABASE prev`)
 		var n int
-		conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='revoked_sessions'`).Scan(&n)
+		scanned(conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name='revoked_sessions'`).Scan(&n))
 		carry = n > 0 // a database from before signed-out devices were remembered has none
 		// the accounts' later state only from the same server (same secret): never from a database of another one
 		old, err1 := os.ReadFile(filepath.Join(dataDir, ".previous", "secret"))
@@ -100,8 +100,8 @@ func runAfterRestore(dataDir string) error {
 		accounts = err1 == nil && err2 == nil && len(cur) > 0 && string(old) == string(cur)
 		if accounts {
 			var cols, tables int
-			conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('kdf','auth_hash','wrapped_master_pw','wrapped_master_recovery','recovery_hash','role','status')`).Scan(&cols)
-			conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('invites','audit_log')`).Scan(&tables)
+			scanned(conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('kdf','auth_hash','wrapped_master_pw','wrapped_master_recovery','recovery_hash','role','status')`).Scan(&cols))
+			scanned(conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('invites','audit_log')`).Scan(&tables))
 			accounts = cols == 7 && tables == 2
 		} else {
 			fmt.Println("the replaced data has no secret of this server: accounts are taken as the backup has them")
@@ -223,19 +223,11 @@ func bumpNoticeIDs(tx *sql.Tx, now time.Time) error {
 // administrator's reset of two-step sign-in is, until dismissed). The authenticator secrets are sealed under this
 // server's secret, which the caller checked is the same (so are the passkey records).
 func carryAccounts(tx *sql.Tx) error {
-	disabled := []string{}
-	rows, err := tx.Query(`SELECT email FROM main.users m WHERE status='active' AND (NOT EXISTS (SELECT 1 FROM prev.users p WHERE p.id=m.id)
+	disabled, err := queryCol[string](tx, `SELECT email FROM main.users m WHERE status='active' AND (NOT EXISTS (SELECT 1 FROM prev.users p WHERE p.id=m.id)
 		OR EXISTS (SELECT 1 FROM prev.users p WHERE p.id=m.id AND p.status<>'active'))`)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var e string
-		if rows.Scan(&e) == nil {
-			disabled = append(disabled, e)
-		}
-	}
-	rows.Close()
 	for _, q := range []string{
 		`UPDATE main.users SET kdf=p.kdf, auth_hash=p.auth_hash, wrapped_master_pw=p.wrapped_master_pw,
 			wrapped_master_recovery=p.wrapped_master_recovery, recovery_hash=p.recovery_hash, role=p.role, status=p.status
@@ -416,7 +408,7 @@ func carryAccounts(tx *sql.Tx) error {
 	if err := carrySharing(tx); err != nil {
 		return err
 	}
-	if err := carrySafety(tx); err != nil { // blocks, reports, the unused sharing rules columns (safety.go)
+	if err := carrySafety(tx); err != nil { // blocks and reports (safety.go)
 		return err
 	}
 	for _, e := range disabled {
@@ -466,7 +458,7 @@ func carrySharing(tx *sql.Tx) error {
 		}
 	}
 	// the shares that get a new key: changed since the backup, waiting for one there, or not carried whole
-	due, err := queryIDs(tx, `SELECT m.id FROM main.shares m JOIN prev.shares p ON p.id=m.id
+	due, err := queryCol[string](tx, `SELECT m.id FROM main.shares m JOIN prev.shares p ON p.id=m.id
 		WHERE p.needs_rotation<>0 OR p.seq<>m.seq OR p.epoch<>m.epoch
 		OR EXISTS (SELECT 1 FROM prev.share_members pm WHERE pm.share_id=m.id AND pm.user_id NOT IN (SELECT id FROM main.users))`)
 	if err != nil {
@@ -561,23 +553,6 @@ func commonCols(tx *sql.Tx, table string, only ...string) ([]string, error) {
 	return out, rows.Err()
 }
 
-func queryIDs(tx *sql.Tx, q string) ([]string, error) {
-	rows, err := tx.Query(q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
 // checkSnapshot opens a freshly written snapshot on its own and runs SQLite's integrity check on it. Read-only and
 // immutable: the check must not turn the file into a WAL database or leave -wal/-shm files next to it.
 func checkSnapshot(path string) error {
@@ -644,9 +619,9 @@ func checkDB(db *sql.DB, dataDir string) (*checkResult, error) {
 	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&r.Integrity); err != nil {
 		return nil, err
 	}
-	db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&r.Users)
-	db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NULL`).Scan(&r.Items)
-	db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NOT NULL`).Scan(&r.Trashed)
+	scanned(db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&r.Users))
+	scanned(db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NULL`).Scan(&r.Items))
+	scanned(db.QueryRow(`SELECT COUNT(*) FROM items WHERE state='ready' AND trashed_at IS NOT NULL`).Scan(&r.Trashed))
 	rows, err := db.Query(`SELECT id, segment_count FROM items WHERE state='ready'`)
 	if err != nil {
 		return nil, err
@@ -654,13 +629,17 @@ func checkDB(db *sql.DB, dataDir string) (*checkResult, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var n int
-		if rows.Scan(&id, &n) != nil || !idRe.MatchString(id) {
+		var n int64
+		if rows.Scan(&id, &n) != nil {
+			continue
+		}
+		dir, err := blobDir(dataDir, id)
+		if err != nil { // not an item id: no path is built from it
 			continue
 		}
 		r.BlobDirs++
-		for i := 0; i < n; i++ {
-			if _, err := os.Stat(filepath.Join(dataDir, "blobs", id[:2], id, fmt.Sprintf("seg%06d", i))); err != nil {
+		for i := int64(0); i < n; i++ {
+			if _, err := os.Stat(filepath.Join(dir, segName(i))); err != nil {
 				r.MissingBlobs = append(r.MissingBlobs, id)
 				break
 			}

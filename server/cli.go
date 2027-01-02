@@ -134,7 +134,7 @@ func lastAdmin(a *App, u *user) bool {
 		return false
 	}
 	var others int
-	a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role='admin' AND status='active' AND id<>?`, u.ID).Scan(&others)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role='admin' AND status='active' AND id<>?`, u.ID).Scan(&others))
 	return others == 0
 }
 
@@ -175,9 +175,9 @@ func parseQuota(s string) (int64, error) {
 func cliStatus(a *App, out io.Writer, _ []string) error {
 	var users, admins, disabled, items, trash, sessions int
 	var stored int64
-	a.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(role='admin'),0), COALESCE(SUM(status='disabled'),0) FROM users`).Scan(&users, &admins, &disabled)
-	a.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(trashed_at IS NOT NULL),0), COALESCE(SUM(stored_bytes),0) FROM items WHERE state='ready'`).Scan(&items, &trash, &stored)
-	a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE expires_at > ?`, a.now().Unix()).Scan(&sessions)
+	scanned(a.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(role='admin'),0), COALESCE(SUM(status='disabled'),0) FROM users`).Scan(&users, &admins, &disabled))
+	scanned(a.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(trashed_at IS NOT NULL),0), COALESCE(SUM(stored_bytes),0) FROM items WHERE state='ready'`).Scan(&items, &trash, &stored))
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE expires_at > ?`, a.now().Unix()).Scan(&sessions))
 	last := int64(0)
 	if fi, err := os.Stat(filepath.Join(a.dataDir, "backup")); err == nil {
 		last = fi.ModTime().Unix()
@@ -300,7 +300,7 @@ func cliDeleteUser(a *App, out io.Writer, args []string) error {
 		return errors.New("this is the only active administrator: make someone else an administrator first")
 	}
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM items WHERE user_id=?`, u.ID).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM items WHERE user_id=?`, u.ID).Scan(&n))
 	if !hasFlag(args, "--yes") {
 		return fmt.Errorf("this permanently deletes %s and its %d photos and videos; nobody can bring them back.\nRun it again with --yes to confirm", u.Email, n)
 	}

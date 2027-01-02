@@ -63,25 +63,12 @@ CREATE INDEX IF NOT EXISTS reports_reporter ON reports(reporter_id, state);
 CREATE INDEX IF NOT EXISTS reports_at ON reports(state, at);
 `
 
-// migrateSafety adds the blocks and reports tables, and the two columns of the sharing rules 2.16.0 asked for; every
-// step can run again.
-// Run from migrateSharing.
+// migrateSafety adds the blocks and reports tables; it can run again. Run from migrateSharing.
+//
+// The sharing rules 2.16.0 asked people to accept are gone, and so are the columns it added for them
+// (users.sharing_rules, sharing_rules_at): a database that has them keeps them, unread.
 func migrateSafety(db *sql.DB) error {
-	ucols, err := tableCols(db, "users")
-	if err != nil {
-		return err
-	}
-	// users.sharing_rules and sharing_rules_at: the version of the sharing rules the account accepted in 2.16.0, and
-	// when. There are no sharing rules to accept any more (removed after 2.16.0); the columns stay so older databases migrate and a
-	// restore can carry them (carrySafety), but nothing reads them.
-	for _, col := range []string{"sharing_rules", "sharing_rules_at"} {
-		if !ucols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
-	}
-	_, err = db.Exec(safetySchema)
+	_, err := db.Exec(safetySchema)
 	return err
 }
 
@@ -102,7 +89,7 @@ func (a *App) mySharing(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	blocked := []map[string]any{}
 	rows, err := a.db.Query(`SELECT b.blocked_id, u.email, b.at FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? ORDER BY u.email`, u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -121,35 +108,35 @@ func (a *App) mySharing(w http.ResponseWriter, r *http.Request, u *user, s *sess
 // related: the other account did something toward this one in a share: it owns a share this account is in (an
 // invitation counts: it was sent), or it joined a share this account owns or is in. Someone this account only
 // invited, who never joined, is not related: a block or a report names only people who acted (audit of 2.16).
-func related(q queryRower, me, other string) bool {
+func related(q dbtx, me, other string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE
 		(s.owner_id=? AND EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)) OR
 		(EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined') AND
 		 (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?)))`,
-		other, me, other, me, me).Scan(&n)
+		other, me, other, me, me).Scan(&n))
 	return n > 0
 }
 
 // actedIn: the account owns the share or joined it (an open invitation alone is not enough).
-func actedIn(q queryRower, shareID, userID string) bool {
+func actedIn(q dbtx, shareID, userID string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined'))`,
-		shareID, userID, userID).Scan(&n)
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=? AND state='joined'))`,
+		shareID, userID, userID).Scan(&n))
 	return n > 0
 }
 
 // blocked: who blocked whom.
-func (a *App) blocked(q queryRower, blocker, other string) bool {
+func (a *App) blocked(q dbtx, blocker, other string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM blocks WHERE user_id=? AND blocked_id=?`, blocker, other).Scan(&n)
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM blocks WHERE user_id=? AND blocked_id=?`, blocker, other).Scan(&n))
 	return n > 0
 }
 
 // blockedActor: userID blocked the account with this e-mail (a sharing notice's actor).
 func (a *App) blockedActor(userID, actorEmail string) bool {
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? AND u.email=?`, userID, actorEmail).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM blocks b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? AND u.email=?`, userID, actorEmail).Scan(&n))
 	return n > 0
 }
 
@@ -188,21 +175,15 @@ func (a *App) block(w http.ResponseWriter, r *http.Request, u *user, s *session)
 			return
 		}
 		if _, err := a.db.Exec(`INSERT OR IGNORE INTO blocks(user_id,blocked_id,at) VALUES (?,?,?)`, u.ID, req.UserID, a.now().Unix()); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	// their open invitations to the caller: declined, exactly as the caller declining them would (the owner is told
 	// the person left, as for any decline)
 	var open []string
-	if rows, err := a.db.Query(`SELECT m.share_id FROM share_members m JOIN shares s ON s.id=m.share_id WHERE m.user_id=? AND m.state='invited' AND s.owner_id=?`, u.ID, req.UserID); err == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				open = append(open, id)
-			}
-		}
-		rows.Close()
+	if got, err := queryCol[string](a.db, `SELECT m.share_id FROM share_members m JOIN shares s ON s.id=m.share_id WHERE m.user_id=? AND m.state='invited' AND s.owner_id=?`, u.ID, req.UserID); err == nil {
+		open = got
 	}
 	for _, id := range open {
 		people := a.sharePeople(a.db, id)
@@ -227,7 +208,7 @@ func (a *App) unblock(w http.ResponseWriter, r *http.Request, u *user, s *sessio
 		return
 	}
 	if _, err := a.db.Exec(`DELETE FROM blocks WHERE user_id=? AND blocked_id=?`, u.ID, uid); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.changed(u.ID, tShares)
@@ -267,10 +248,10 @@ func newReportID() string {
 }
 
 // inShare: the account owns the share or is a member of it (invited or joined).
-func inShare(q queryRower, shareID, userID string) bool {
+func inShare(q dbtx, shareID, userID string) bool {
 	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?))`,
-		shareID, userID, userID).Scan(&n)
+	scanned(q.QueryRow(`SELECT COUNT(*) FROM shares s WHERE s.id=? AND (s.owner_id=? OR EXISTS (SELECT 1 FROM share_members WHERE share_id=s.id AND user_id=?))`,
+		shareID, userID, userID).Scan(&n))
 	return n > 0
 }
 
@@ -326,7 +307,7 @@ func (a *App) report(w http.ResponseWriter, r *http.Request, u *user, s *session
 	if rowsAffected(res, err) == 0 {
 		if _, err := a.db.Exec(`INSERT INTO reports(id,reporter_id,reported_id,reporter_email,reported_email,share_id,comment_id,reason,text,at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 			newReportID(), u.ID, req.UserID, u.Email, email, req.ShareID, req.CommentID, req.Reason, text, now.Unix()); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
@@ -349,7 +330,7 @@ func (a *App) adminReports(w http.ResponseWriter, r *http.Request, u *user, s *s
 		LEFT JOIN shares s ON s.id=r.share_id LEFT JOIN users o ON o.id=s.owner_id
 		ORDER BY r.state<>'open', r.at DESC, r.id LIMIT ?`, adminReportsListed)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -365,7 +346,7 @@ func (a *App) adminReports(w http.ResponseWriter, r *http.Request, u *user, s *s
 			"state": state, "handled_by": by, "handled_at": hat, "reporter": from, "reported": about})
 	}
 	open := 0
-	a.db.QueryRow(`SELECT COUNT(*) FROM reports WHERE state='open'`).Scan(&open)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM reports WHERE state='open'`).Scan(&open))
 	writeJSON(w, 200, map[string]any{"reports": out, "open": open})
 }
 
@@ -390,7 +371,7 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 		state = "sharing_off"
 		res, err := a.db.Exec(`UPDATE users SET sharing_off=1 WHERE id=? AND sharing_off=0`, reported)
 		if err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		if rowsAffected(res, nil) == 1 {
@@ -398,7 +379,7 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 		}
 	}
 	if _, err := a.db.Exec(`UPDATE reports SET state=?, handled_by=?, handled_at=? WHERE id=?`, state, u.Email, a.now().Unix(), id); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if req.Action == "dismiss" {
@@ -408,21 +389,17 @@ func (a *App) adminHandleReport(w http.ResponseWriter, r *http.Request, u *user,
 }
 
 // carrySafety takes over from the replaced database, at a restore (backup.go carryAccounts), the people each account
-// blocked, the reports and what the administrators did with them, and the unused sharing rules columns: a restore must not
-// lift a block made since or lose a report. Only from a replaced database that had them.
+// blocked, and the reports and what the administrators did with them: a restore must not lift a block made since or
+// lose a report. Only from a replaced database that had them.
 func carrySafety(tx *sql.Tx) error {
 	var tables, cols int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM prev.sqlite_master WHERE type='table' AND name IN ('blocks','reports')`).Scan(&tables); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users','prev') WHERE name IN ('sharing_rules','sharing_rules_at')`).Scan(&cols); err != nil {
-		return err
-	}
-	if tables != 2 || cols != 2 {
+	if tables != 2 {
 		return nil
 	}
 	for _, q := range []string{
-		`UPDATE main.users SET sharing_rules=p.sharing_rules, sharing_rules_at=p.sharing_rules_at FROM prev.users p WHERE p.id=users.id`,
 		`DELETE FROM main.blocks`,
 		`INSERT OR IGNORE INTO main.blocks(user_id,blocked_id,at) SELECT user_id,blocked_id,at FROM prev.blocks
 			WHERE user_id IN (SELECT id FROM main.users) AND blocked_id IN (SELECT id FROM main.users)`,

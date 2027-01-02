@@ -173,7 +173,7 @@ func TestCrashLeftoversAreSweptAtStart(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.setupAdmin("admin@x.org")
 	id := e.readyItem(admin)
-	old, fresh := filepath.Join(e.app.itemDir(id), ".tmp-1"), filepath.Join(e.app.itemDir(id), ".tmp-2")
+	old, fresh := filepath.Join(e.app.testItemDir(id), ".tmp-1"), filepath.Join(e.app.testItemDir(id), ".tmp-2")
 	os.WriteFile(old, []byte("x"), 0o600)
 	os.WriteFile(fresh, []byte("x"), 0o600)
 	started := time.Now()

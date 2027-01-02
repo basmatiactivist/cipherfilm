@@ -9,8 +9,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"net/mail"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -78,11 +84,69 @@ func fail(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+// serverError answers 500 "server error" and logs once where it happened and why. The reason is logged with e-mail
+// addresses and every long token (keys, hashes, ids, base64) cut out, so the log holds no secret and names no one.
+func serverError(w http.ResponseWriter, err error) {
+	where := "?"
+	if _, file, line, ok := runtime.Caller(1); ok {
+		where = filepath.Base(file) + ":" + strconv.Itoa(line)
+	}
+	log.Printf("server error at %s: %s", where, logSafe(err))
+	fail(w, http.StatusInternalServerError, "server error")
+}
+
+// scanned reports whether a QueryRow's Scan read a row, for the reads whose caller keeps its defaults without one.
+// No row (sql.ErrNoRows) is simply false; any other error is false too and is logged, with where it happened, so a
+// failing database doesn't go unnoticed behind a default.
+func scanned(err error) bool {
+	if err == nil {
+		return true
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		where := "?"
+		if _, file, line, ok := runtime.Caller(1); ok {
+			where = filepath.Base(file) + ":" + strconv.Itoa(line)
+		}
+		log.Printf("database read failed at %s, default kept: %s", where, logSafe(err))
+	}
+	return false
+}
+
+var (
+	logEmailRe = regexp.MustCompile(`[^\s@"'<>(),;:]+@[^\s@"'<>(),;:]+`)
+	logTokenRe = regexp.MustCompile(`[A-Za-z0-9+/_=-]{20,}`)
+)
+
+// logSafe is an error's text fit for the log: e-mail addresses and long tokens replaced, at most 300 bytes.
+func logSafe(err error) string {
+	if err == nil {
+		return "(no error value)"
+	}
+	s := logEmailRe.ReplaceAllString(err.Error(), "<e-mail>")
+	s = logTokenRe.ReplaceAllString(s, "<…>")
+	if len(s) > 300 {
+		s = s[:300] + "…"
+	}
+	return strings.ToValidUTF8(s, "?")
+}
+
 // readJSON enforces a small body cap and rejects unknown fields.
 // A body that trickles in slower than jsonReadTime is cut off, so slow clients cannot hold handlers open.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	bodyDeadline(w, jsonReadTime)
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	return readJSONIn(w, r, v, 64<<10, jsonReadTime)
+}
+
+// readJSONMax is readJSON with a larger body cap (and twice the time), for the requests that carry many rows, a
+// roster or a sealed blob.
+func readJSONMax(w http.ResponseWriter, r *http.Request, v any, max int64) bool {
+	return readJSONIn(w, r, v, max, 2*jsonReadTime)
+}
+
+// readJSONIn decodes a body of at most max bytes, read within d, into v, with no unknown fields; false after
+// answering 400.
+func readJSONIn(w http.ResponseWriter, r *http.Request, v any, max int64, d time.Duration) bool {
+	bodyDeadline(w, d)
+	r.Body = http.MaxBytesReader(w, r.Body, max)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {

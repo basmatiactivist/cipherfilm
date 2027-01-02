@@ -68,12 +68,7 @@ func hashSecret(secretB64 string) (string, error) {
 	return b64.EncodeToString(salt) + "$" + b64.EncodeToString(h), nil
 }
 
-func verifySecret(stored, secretB64 string) bool {
-	good, _ := verifySecretCtx(context.Background(), false, stored, secretB64)
-	return good
-}
-
-// verifySecretCtx is verifySecret for a request: err is set when no slot was had (see argonTurn), and nothing was
+// verifySecretCtx checks secretB64 against stored (hashSecret) for a request: err is set when no slot was had (see argonTurn), and nothing was
 // checked.
 func verifySecretCtx(ctx context.Context, capped bool, stored, secretB64 string) (bool, error) {
 	secret, err := b64.DecodeString(secretB64)

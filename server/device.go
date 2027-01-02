@@ -98,7 +98,7 @@ func (a *App) moveEpoch(userID string) {
 // (login, recoverStart). It says whether any ended.
 func (a *App) endIdleSessions(userID string) bool {
 	var idle int
-	a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle)
+	scanned(a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle))
 	cut := a.now().Unix() - idleLimit(idle)
 	const where = `user_id=? AND last_seen < ?`
 	var n int64

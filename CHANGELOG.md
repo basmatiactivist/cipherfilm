@@ -52,6 +52,14 @@ version into the GitHub release notes, so a release cannot be published without 
   cipherfilm:// address the phone's camera app could hand to another app that claims it. Scan it in the app with
   Scan code from the web; update the app first, older versions don't read the new code. The app still reads the old
   code in its scanner, and an old code opened with the camera app only opens the scanner.
+- Web and Android: with "Include places" off, a photo or video could be shared with its original file, and so with
+  its place, when the place sat where the upload didn't look. Such files now go without their original (a video asks
+  first): a motion photo whose video holds a place, or a photo with other data after the image; a video whose place
+  is in a track of its own (GPS telemetry, subtitles), in XMP or in a box that isn't read, or whose file couldn't be
+  read through; a photo whose GPS block the browser's reader couldn't read, or whose GPS block another page or the
+  thumbnail part of its EXIF points to; and on Android a WebP with a second EXIF block.
+- Web and Android: a photo whose details could only be checked against an older copy, and which was cropped or
+  turned, is drawn anew with the crop instead of leaving as its uncropped pixels when downloaded or shared.
 - Sharing an album for the first time, its first link, and adding album photos that aren't shared yet ("Review and
   add" on the web, "Share new photos" on Android) now show the photos as thumbnails, all selected, and add only those
   you keep selected; a tap or click leaves one out. Archived photos are no longer offered there. The album's list of

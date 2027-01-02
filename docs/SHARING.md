@@ -508,18 +508,41 @@ asserts this. So:
   place stored in XMP; the app looks through the file's bytes for XMP's markers, on the web in files up to 256 MiB)
   and at most one EXIF block (each reader reads one: a second EXIF segment, the EXIF of a further image in a
   multi-picture file, or a second EXIF item in HEIF may hold a place it didn't read; the same look through the bytes
-  counts their headers). The web reads the whole file for its EXIF, not only the first part, and takes the place from
-  the GPS tags it read. Anything else (WebP on the web, PNG, a read that failed or had errors, a file with XMP or more
-  than one EXIF block, a crafted file the reader isn't given, an image uploaded before 2.17 or by the command-line
-  tool) may hold a place nobody read, so it goes without its original unless places are included.
+  counts their headers, also a WebP's EXIF chunks). The web reads the whole file for its EXIF, not only the first part,
+  and takes the place from the GPS tags it read; it also keeps the EXIF's pointer to its GPS block and doesn't count a
+  file as read when that pointer is there but no place came out of it (exifr drops errors in the GPS block without
+  reporting them). On both apps a file doesn't count as read when its EXIF points to a GPS block from where the
+  readers don't look (IFD1 or a later IFD: a TIFF's further pages, a JPEG's thumbnail IFD; the Exif IFD; or sub-IFDs; on Android
+  also IFD0's own pointer when the reader found no place behind it), or when its
+  EXIF can't be found and walked for that: a JPEG's first EXIF segment, a WebP's first EXIF chunk, a HEIF's one Exif
+  item through its iinf and iloc (one stored in more than one extent, or more than one Exif item, counts as not read).
+  A photo's file also counts as read only when every byte of it is the image's own (a JPEG to its EOI, a HEIF's own
+  top-level boxes, a WebP's RIFF chunk) or a **motion photo**'s video cut out of it (docs/MOTION.md), reaching to the
+  file's end with at most Samsung's marker, zero padding or an mpvd box header before it, and that video's own read
+  says it holds no place (the original keeps it byte for byte). Anything else after the image (an MP4 nobody found,
+  Samsung's trailer after the video, any other data), a video found but not uploaded with it, or a file these walks
+  can't take apart (TIFF, PNG) makes the photo count as not read. Anything else (WebP on the web, PNG, a read that failed or had errors, a
+  file with XMP or more than one EXIF block, a crafted file the reader isn't given, an image uploaded before 2.17 or by
+  the command-line tool) may hold a place nobody read, so it goes without its original unless places are included.
 - A file uploaded **without a file type** counts as a photo or video by its mime type or its name's extension
   (`placeKind` in `web/src/crypto/share.ts`; one with neither counts as a photo), so the rules above hold for it and its
   original is not shared when places are off (unless its file was read for a place); a PDF or ZIP stays "other".
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
   may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
-  it at upload when they read the file's location atom to the end (and found none). Videos uploaded before 2.6.1
-  were never read, and relocation (docs/MAP.md) reads them only while the map is on, so without places they are
+  it at upload only when the file was read through and holds no place anywhere one may be
+  (`web/src/places/videoLocation.ts`): every top-level box walked to the end of the file, each of a kind that holds no
+  place (ftyp, moov, mdat, free, skip, wide, pdin; not a uuid box, which may carry XMP, a top-level meta or udta, a
+  movie fragment or a maker's own box), exactly one moov box read whole (up to 32 MiB), no place in moov/udta/©xyz or
+  the ISO 6709 key, and no other store a place may be in: moov, its tracks and their udta and meta boxes may hold only
+  boxes from a list of kinds that hold none (headers, tracks, sample tables, text and tool fields; meta keys that
+  don't name a place), so a maker's own box (a uuid, Nikon's NCTG, a dashcam's "gps "), an XMP_ or loci box makes
+  the video count as not read, as does a place marker anywhere in moov (a ©xyz or location key that doesn't parse, an
+  XMP packet in UTF-8 or UTF-16); and only tracks of pictures, sound, timecodes or hints (an Apple metadata
+  track whose keys, in moov, name no location, and a Pixel motion photo's own metadata track, count as such; a GPS
+  telemetry track such as GoPro's or DJI's, subtitles and any other track do not). A file that can't be read that
+  way (no or two moov boxes, a broken or cut-short box, too many boxes) isn't noted as read. Videos uploaded before
+  2.6.1 were never read, and relocation (docs/MAP.md) reads them only while the map is on, so without places they are
   asked about like a video with a place.
 
 The server enforces `orig` (no segments for `orig = 0`). A server working together with a member could still give the

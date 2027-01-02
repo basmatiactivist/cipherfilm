@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Uploading a motion photo (docs/MOTION.md): an Android motion photo's video goes up first, as its own item read from
 // the photo's file at its offset, wrapped like the photo and noted as this phone's own; then the photo, naming it. A
 // Live Photo's MOV goes up the same way with its photo. Crypto is real; the server and the phone's files are stand-ins.
-const srv = vi.hoisted(() => ({ next: 0, calls: [] as string[], bodies: new Map<string, any>(), failVideo: false }));
+const srv = vi.hoisted(() => ({ next: 0, calls: [] as string[], bodies: new Map<string, any>(), failVideo: false, photoInfo: {} as Record<string, unknown> }));
 vi.mock("./api", () => ({
   newSignIn: () => {},
   api: async (method: string, path: string, body?: any) => {
@@ -29,7 +29,7 @@ vi.mock("../modules/cf-native/src/CfNativeModule", async () => {
     sha256_init: () => new Uint8Array(0),
     sha256_update: (st: Uint8Array, m: Uint8Array) => { const out = new Uint8Array(st.length + m.length); out.set(st); out.set(m, st.length); return out; },
     sha256_final: (st: Uint8Array) => new Sha256().update(st).digest(),
-    jpeg: async () => null, mediaInfo: async () => ({}),
+    jpeg: async () => null, mediaInfo: async (_uri: string, video: boolean) => (video ? {} : srv.photoInfo),
     readRange: async (uri: string, o: number, n: number) => {
       const b = phone.get(uri)!;
       if (o + n > b.length) throw new Error("ERR_SHORT_READ");
@@ -42,7 +42,7 @@ vi.mock("../modules/cf-native/src/CfNativeModule", async () => {
 const { uploadShared, uploadFile } = await import("./upload");
 const { getSodium, unb64 } = await import("@crypto/sodium");
 const { decryptMeta, unwrapItemKey } = await import("@crypto/item");
-const { motionPhoto, samsung, mp4, jpeg, appleMov } = await import("@motion/fixtures");
+const { motionPhoto, samsung, mp4, jpeg, appleMov, cat } = await import("@motion/fixtures");
 const master = new Uint8Array(32).fill(7);
 
 /** Every finalized item, in the order finalized, with its decrypted metadata. */
@@ -57,7 +57,7 @@ async function finalized() {
 }
 
 beforeEach(() => {
-  srv.next = 0; srv.calls = []; srv.bodies = new Map(); srv.failVideo = false;
+  srv.next = 0; srv.calls = []; srv.bodies = new Map(); srv.failVideo = false; srv.photoInfo = {};
   own.length = 0; phone.clear();
   sess.now = { me: { user: { id: "u1" } }, masterKey: master };
 });
@@ -81,6 +81,46 @@ describe("an Android motion photo", () => {
       expect(own).toEqual([["u1", v.id, v.wrapped], ["u1", p.id, p.wrapped]]);
     });
   }
+
+  it("the photo is noted as holding no place only when the video in its file holds none either", async () => {
+    srv.photoInfo = { exif: {} }; // Android's EXIF reader opened it and found no place
+    const up = async (video: Uint8Array, link = {}) => {
+      srv.calls = [];
+      // Samsung's form without its trailer: no XMP packet (which alone keeps a photo from being noted as read), and
+      // nothing in the file but the image, the marker and the video
+      const bytes = cat(jpeg(), new TextEncoder().encode("MotionPhoto_Data"), video);
+      phone.set("content://p/5", bytes);
+      await uploadShared({ uri: "content://p/5", name: "PXL_5.MP.jpg", size: bytes.length, mime: "image/jpeg", deletable: true }, () => {}, { cancelled: false }, link);
+      const all = await finalized();
+      return all[all.length - 1].meta;
+    };
+    expect((await up(mp4(300))).gps_read).toBe(true);
+    // the video has a place (a ©xyz), or may hold one that isn't read (a GPS track): the photo's original carries it
+    const u32 = (n: number) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+    const box = (t: string, ...p: Uint8Array[]) => { const b = cat(...p); return cat(u32(8 + b.length), Uint8Array.from(t, (c) => c.charCodeAt(0) & 255), b); };
+    const iso = new TextEncoder().encode("+47.3769+008.5417/");
+    const withMoov = (...parts: Uint8Array[]) => cat(box("ftyp", new TextEncoder().encode("isom\x00\x00\x02\x00mp41")), box("moov", box("mvhd", new Uint8Array(100)), ...parts), box("mdat", new Uint8Array(300)));
+    const placed = withMoov(box("udta", box("\u00a9xyz", new Uint8Array([0, iso.length, 0x15, 0xc7]), iso)));
+    const track = withMoov(box("trak", box("mdia", box("hdlr", u32(0), u32(0), new TextEncoder().encode("meta"), new Uint8Array(12)), box("minf", box("stbl", box("stsd", u32(0), u32(1), box("gpmd", new Uint8Array(8))))))));
+    for (const v of [placed, track]) {
+      const p = await up(v);
+      expect(p.motion?.from).toBe("file");
+      expect(p.gps_read).toBeUndefined();
+    }
+    // the video left in the file (an attempt before sent it): not read now, so not noted either
+    expect((await up(mp4(300), { noMotion: true })).gps_read).toBeUndefined();
+  });
+
+  it("a photo with anything else in its file (an MP4 nobody found, Samsung's trailer) isn't noted as read", async () => {
+    srv.photoInfo = { exif: {} };
+    for (const bytes of [cat(jpeg(), mp4(300)), samsung(mp4(300)), cat(jpeg(), new Uint8Array([1, 2, 3]))]) {
+      srv.calls = [];
+      phone.set("content://p/6", bytes);
+      await uploadShared({ uri: "content://p/6", name: "a.jpg", size: bytes.length, mime: "image/jpeg", deletable: true }, () => {}, { cancelled: false });
+      const all = await finalized();
+      expect(all[all.length - 1].meta.gps_read).toBeUndefined();
+    }
+  });
 
   it("a plain photo stays one item", async () => {
     const bytes = jpeg();

@@ -17,7 +17,7 @@ import { kindOf } from "@shared/kind";
 import { progressText } from "./notifyText";
 import { videoLocationOf } from "./videoGps";
 import { uploadDate } from "./captureDate";
-import { ANDROID_READS, HEAD_BYTES, imageFormat, XmpScan } from "@places/fileLocation";
+import { ANDROID_READS, exifMayPointElsewhere, HEAD_BYTES, imageFormat, onlyImageAnd, XmpScan } from "@places/fileLocation";
 import { videoLocation } from "@places/videoLocation";
 import { plausible, videoDate } from "@places/captureDate";
 import { findMotion, motionName } from "@motion/motion";
@@ -150,22 +150,29 @@ export async function uploadShared(f: Shared, onProgress: (done: number, total: 
 
 /** Looks for an Android motion photo's video in the photo's file and uploads it as its own item, linked to the photo
  *  `id`; a Live Photo's MOV (`link.pair`) goes up the same way. Wrapped like the photo (`wrap`), to the same server.
- *  Returns the photo's `motion` field, or undefined. */
-async function uploadMotion(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id: string) => Uint8Array, mine: () => void, id: string, meta: ItemMeta, link: UploadLink, to?: Remote): Promise<ItemMeta["motion"]> {
+ *  Returns the photo's `motion` field, or undefined, and `placeInFile`: the photo's own file may hold a place in bytes
+ *  that aren't the image's (its original keeps them byte for byte): anything besides the image and a video cut out of
+ *  it (@places/fileLocation onlyImageAnd), or that video isn't known to hold no place (it has one, it wasn't read to
+ *  the end, or it isn't uploaded now). The photo then isn't noted as read for a place either (gps_read). */
+async function uploadMotion(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id: string) => Uint8Array, mine: () => void, id: string, meta: ItemMeta, link: UploadLink, to?: Remote): Promise<{ motion?: ItemMeta["motion"]; placeInFile: boolean }> {
+  const read = (o: number, n: number) => bounded(N.readRange(f.uri, o, Math.min(n, f.size - o)), READ_MS);
   if (link.pair) {
     const vid = await uploadFile(link.pair, s, wrap, mine, () => {}, to, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
     link.pairDone = true;
     link.motionId = vid;
-    return { id: vid, from: link.pairFrom ?? "pair" };
+    return { motion: { id: vid, from: link.pairFrom ?? "pair" }, placeInFile: !(await bounded(onlyImageAnd(f.size, read, null), 30_000).catch(() => false)) };
   }
-  if (link.noMotion || f.range || !mayMove(f)) return undefined;
-  const found = await findMotion(f.size, (o, n) => bounded(N.readRange(f.uri, o, n), READ_MS));
-  if (!found) return undefined;
+  if (f.range) return { placeInFile: true };
+  const found = await findMotion(f.size, read);
+  const clean = await bounded(onlyImageAnd(f.size, read, found), 30_000).catch(() => false); // too slow: not clean
+  if (!found) return { placeInFile: !clean };
+  if (link.noMotion || !mayMove(f)) return { placeInFile: true };
   mine();
   const video: Shared = { uri: f.uri, name: motionName(f.name), size: found.length, mime: "video/mp4", deletable: false, range: { offset: found.offset, ts: meta.capture_ts } };
-  const vid = await uploadFile(video, s, wrap, mine, () => {}, to, { motionOf: id });
+  let noPlace = false;
+  const vid = await uploadFile(video, s, wrap, mine, () => {}, to, { motionOf: id, meta: (m) => { noPlace = m.gps_read === true && !m.gps; return m; } });
   link.motionId = vid;
-  return { id: vid, from: "file" };
+  return { motion: { id: vid, from: "file" }, placeInFile: !(noPlace && clean) };
 }
 
 /** SHA-256 part by part through the native module (the state crosses back and forth); null once anything fails. */
@@ -265,7 +272,11 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     // reads only the main image's); without that a share without places gives members only its preview
     if (kind === "image" && info.exif && !xmp.found && xmp.exifBlocks <= 1) {
       const head = await bounded(N.readRange(f.uri, 0, Math.min(HEAD_BYTES, f.size)), READ_MS).catch(() => null);
-      gpsRead = !!head && ANDROID_READS.has(imageFormat(head));
+      const format = head ? imageFormat(head) : "other";
+      // and no GPS block pointed to from where the reader doesn't look (a later IFD, the Exif IFD, sub-IFDs), nor,
+      // when the reader found no place, one IFD0 points to (it then couldn't read it), as far as the bytes tell
+      // (@places/fileLocation exifMayPointElsewhere; a look that fails counts as such a pointer)
+      gpsRead = ANDROID_READS.has(format) && !(await bounded(exifMayPointElsewhere(format, f.size, readAt, xmp, info.lat == null), 30_000).catch(() => true));
     }
     const now = Date.now();
     // the file's own date, else what the phone's media library knows, else now (captureDate.ts); lastModified stays
@@ -285,15 +296,20 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     };
     if (link?.meta) meta = link.meta(meta);
     if (link?.motionOf && kind === "video") meta.motion_of = link.motionOf;
-    if (kind === "image" && link) {
+    if (kind === "image") {
       // the moving part first, so the photo is finalized already naming it; if it fails, the photo goes up without
-      // (a stop meanwhile: the check right below ends the photo too)
+      // (a stop meanwhile: the check right below ends the photo too). A video in the photo's own file that may hold a
+      // place, or anything else besides the image: the photo isn't noted as read for one (its original carries it);
+      // so too when the look failed
+      let placeInFile = true;
       try {
-        const motion = await uploadMotion(f, s, wrap, mine, id, meta, link, to);
-        if (motion) meta.motion = motion;
+        const r = await uploadMotion(f, s, wrap, mine, id, meta, link ?? { noMotion: true }, to); // no link: no moving part asked for
+        if (r.motion) meta.motion = r.motion;
+        placeInFile = r.placeInFile;
       } catch (e) {
         console.log("upload: the motion part didn't upload", e instanceof Error ? e.name : typeof e); // no names
       }
+      if (placeInFile) delete meta.gps_read;
     }
     mine();
     await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) }, to);

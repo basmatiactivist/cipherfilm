@@ -71,8 +71,8 @@ type accountStorage struct {
 func (a *App) storageOf(u *user, current string) accountStorage {
 	out := accountStorage{ID: u.ID, Email: u.Email, Role: u.Role, Status: u.Status, Devices: []storageDevice{}}
 	// all counters kept up to date by triggers (usage.go): one row, whatever the size of the library
-	a.db.QueryRow(`SELECT quota_bytes, used_bytes, split_photos, split_videos, split_other, split_aux, ready_items FROM users WHERE id=?`, u.ID).
-		Scan(&out.QuotaBytes, &out.UsedBytes, &out.Split.Photos, &out.Split.Videos, &out.Split.Other, &out.Split.Thumbs, &out.ItemCount)
+	scanned(a.db.QueryRow(`SELECT quota_bytes, used_bytes, split_photos, split_videos, split_other, split_aux, ready_items FROM users WHERE id=?`, u.ID).
+		Scan(&out.QuotaBytes, &out.UsedBytes, &out.Split.Photos, &out.Split.Videos, &out.Split.Other, &out.Split.Thumbs, &out.ItemCount))
 	out.Unlimited = out.QuotaBytes == 0
 	out.Split.Index = max(0, out.UsedBytes-out.Split.Photos-out.Split.Videos-out.Split.Other-out.Split.Thumbs)
 	now := a.now().Unix()
@@ -116,19 +116,11 @@ func diskSpace(dir string) (free, total uint64) {
 
 // adminStorage is every account's overview plus the server's totals and its free disk space.
 func (a *App) adminStorage(w http.ResponseWriter, r *http.Request, u *user, s *session) {
-	rows, err := a.db.Query(`SELECT id FROM users ORDER BY created_at`)
+	ids, err := queryCol[string](a.db, `SELECT id FROM users ORDER BY created_at`)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
 	accounts := []accountStorage{}
 	var used, items, stale int64
 	for _, id := range ids {

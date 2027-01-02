@@ -122,9 +122,9 @@ func raiseFor(u *user, newKDF *kdfParams, newAuth string) *kdfRaise {
 }
 
 // openRaise leaves the raise a sign-in brought open for the session it started, and says so in the sign-in's answer.
-func (a *App) openRaise(bundle map[string]any, up *kdfRaise, s *session) map[string]any {
+func (a *App) openRaise(bundle *sessionOut, up *kdfRaise, s *session) *sessionOut {
 	if up != nil && a.raises.put(s.IDHash, up, a.now()) {
-		bundle["kdf_upgrade"] = true
+		bundle.KDFUpgrade = true
 	}
 	return bundle
 }
@@ -161,7 +161,7 @@ func (a *App) finishRaise(w http.ResponseWriter, r *http.Request, u *user, s *se
 		AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND user_id=?) AND (? OR `+noSecondStep+`)`,
 		up.newKDF, ah, req.NewWrappedMasterPW, u.ID, up.authHash, up.kdf, s.IDHash, u.ID, up.checked)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {

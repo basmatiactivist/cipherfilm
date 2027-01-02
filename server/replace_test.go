@@ -204,7 +204,7 @@ func TestReplacingAtTheLimitStagesNothingOnDiskFirst(t *testing.T) {
 	}
 	e.app.db.Exec(`UPDATE users SET quota_bytes=(SELECT stored_bytes FROM items WHERE id=?) WHERE email='bob@x.org'`, id)
 	staged := func() int {
-		m, _ := filepath.Glob(filepath.Join(e.app.itemDir(id), ".tmp-*"))
+		m, _ := filepath.Glob(filepath.Join(e.app.testItemDir(id), ".tmp-*"))
 		return len(m)
 	}
 	for _, p := range []struct{ size, want int }{{maxPreviewBytes, 413}, {40000, 200}} {
@@ -263,7 +263,7 @@ func TestHeldReplacementsAreReservedOrOneAtATime(t *testing.T) {
 		t.Fatalf("finalize: %d", code)
 	}
 	staged := func() int {
-		m, _ := filepath.Glob(filepath.Join(e.app.itemDir(id), ".tmp-*"))
+		m, _ := filepath.Glob(filepath.Join(e.app.testItemDir(id), ".tmp-*"))
 		return len(m)
 	}
 	path := "/api/items/" + id + "/replace/preview"

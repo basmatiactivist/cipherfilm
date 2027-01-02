@@ -73,6 +73,7 @@ func TestKEMPubkeyMigration(t *testing.T) {
 		`CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, csrf TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
 		`CREATE TABLE item_index (item_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data_enc TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
 		`CREATE TABLE invites (id TEXT)`,
+		`CREATE TABLE revoked_sessions (id_hash TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
 		`INSERT INTO users VALUES ('u1','a@x.org')`,
 	} {
 		if _, err := db.Exec(q); err != nil {

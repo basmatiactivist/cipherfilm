@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const schema = `
@@ -205,13 +206,13 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	// shared albums and share links (shares.go): tables, columns and triggers; after migrate, before the usage
+	// shared albums and share links (share_schema.go): tables, columns and triggers; after migrate, before the usage
 	// counter's triggers, which count the share rows
 	if err := migrateSharing(db); err != nil {
 		db.Close()
 		return nil, err
 	}
-	// list pages read only their own rows (items.go listItems, index.go listIndex): the library alone (finished, not
+	// list pages read only their own rows (listing.go listItems, index.go listIndex): the library alone (finished, not
 	// in the trash) in its order, and one model's index entries in theirs. After migrate, which gives item_index its
 	// model.
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_lib ON items(user_id, created_at DESC, id) WHERE state='ready' AND trashed_at IS NULL;
@@ -238,178 +239,75 @@ CREATE INDEX IF NOT EXISTS item_index_model ON item_index(user_id, model, update
 
 // migrate adds columns introduced after the first release. SQLite has no "ADD COLUMN IF NOT EXISTS".
 func migrate(db *sql.DB) error {
-	have := map[string]bool{}
-	rows, err := db.Query(`PRAGMA table_info(items)`)
-	if err != nil {
+	if err := ensureCols(db, "items",
+		colDef{"thumb_bytes", "INTEGER NOT NULL DEFAULT 0"},
+		colDef{"preview_bytes", "INTEGER NOT NULL DEFAULT 0"},
+		colDef{"favorite", "INTEGER NOT NULL DEFAULT 0"},
+		// counts replacements of a finished item's thumbnail or preview (items.go replaceAux), so the change list
+		// (since.go) shows the item again even when has_thumb/has_preview stay 1; adding it rewrites nothing
+		colDef{"aux_ver", "INTEGER NOT NULL DEFAULT 0"},
+	); err != nil {
 		return err
 	}
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notnull, pk int
-		var dflt sql.NullString
-		if rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil {
-			have[name] = true
-		}
-	}
-	rows.Close()
-	// items.aux_ver: counts replacements of a finished item's thumbnail or preview (items.go replaceAux), so the change
-	// list (since.go) shows the item again even when has_thumb/has_preview stay 1; adding it rewrites nothing
-	for _, col := range []string{"thumb_bytes", "preview_bytes", "favorite", "aux_ver"} {
-		if !have[col] {
-			if _, err := db.Exec(`ALTER TABLE items ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
-	}
-	// users.last_login_at: when the person last signed in (the server sees this anyway)
-	urows, err := db.Query(`PRAGMA table_info(users)`)
-	if err != nil {
+	if err := ensureCols(db, "users",
+		// when the person last signed in (the server sees this anyway)
+		colDef{"last_login_at", "INTEGER NOT NULL DEFAULT 0"},
+		// the admin allows this person search of explicit content (search results unfiltered); off by default
+		colDef{"nsfw", "INTEGER NOT NULL DEFAULT 0"},
+		// how long a device may go unused before it is signed out, the person's choice of 7, 14 or 30 days
+		// (sessions.go idleLimit)
+		colDef{"device_idle_days", "INTEGER NOT NULL DEFAULT 30"},
+		// the one device (session pub id) that computes the search index; the others only read it
+		colDef{"indexer", "TEXT NOT NULL DEFAULT ''"},
+		// two-step sign-in (twofactor.go): totp_secret is the authenticator secret while it is on, totp_pending one
+		// shown but not yet confirmed with a code (both encrypted under a key derived from the server's secret file,
+		// '' = none), totp_last the last time step a code was accepted for (a code is never accepted twice)
+		colDef{"totp_secret", "TEXT NOT NULL DEFAULT ''"},
+		colDef{"totp_pending", "TEXT NOT NULL DEFAULT ''"},
+		colDef{"totp_last", "INTEGER NOT NULL DEFAULT 0"},
+		// part of the device cookie (device.go); signing a device out from another one moves it on, so the cookies of
+		// browsers signed out that way no longer count as known
+		colDef{"device_epoch", "INTEGER NOT NULL DEFAULT 0"},
+		// the session (pub) that made the account's current recovery key and the device's label, '' when it came with
+		// the account or a recovery; a password change from another session tells that device the key is still valid
+		// (changePassword)
+		colDef{"recovery_made_by", "TEXT NOT NULL DEFAULT ''"},
+		colDef{"recovery_made_on", "TEXT NOT NULL DEFAULT ''"},
+		// the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3), derived from the master key by the
+		// clients and set by them (PUT /api/me/kem-pubkey); '' until one has
+		colDef{"kem_pubkey", "TEXT NOT NULL DEFAULT ''"},
+	); err != nil {
 		return err
 	}
-	userCols := map[string]bool{}
-	for urows.Next() {
-		var cid int
-		var name, typ string
-		var notnull, pk int
-		var dflt sql.NullString
-		if urows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil {
-			userCols[name] = true
-		}
-	}
-	urows.Close()
-	// users.nsfw: the admin allows this person search of explicit content (search results unfiltered); off by default
-	for _, col := range []string{"last_login_at", "nsfw"} {
-		if !userCols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
-	}
-	// users.device_idle_days: how long a device may go unused before it is signed out, the person's choice of 7, 14
-	// or 30 days (sessions.go idleLimit)
-	if !userCols["device_idle_days"] {
-		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN device_idle_days INTEGER NOT NULL DEFAULT 30`); err != nil {
-			return err
-		}
-	}
-	// invites.quota_bytes: storage limit chosen when inviting (NULL = the server default)
-	irows, err := db.Query(`PRAGMA table_info(invites)`)
-	if err != nil {
+	if err := ensureCols(db, "invites",
+		// storage limit chosen when inviting (NULL = the server default)
+		colDef{"quota_bytes", "INTEGER"},
+		// the session (pub id) that made the invite; signing that session out, or the creator's password change from
+		// another one, ends the invite ('' for older ones and the server console's)
+		colDef{"created_session", "TEXT NOT NULL DEFAULT ''"},
+	); err != nil {
 		return err
 	}
-	hasInvQuota := false
-	for irows.Next() {
-		var cid int
-		var name, typ string
-		var notnull, pk int
-		var dflt sql.NullString
-		if irows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk) == nil && name == "quota_bytes" {
-			hasInvQuota = true
-		}
-	}
-	irows.Close()
-	if !hasInvQuota {
-		if _, err := db.Exec(`ALTER TABLE invites ADD COLUMN quota_bytes INTEGER`); err != nil {
-			return err
-		}
-	}
-	// invites.created_session: the session (pub id) that made the invite; signing that session out, or the creator's
-	// password change from another one, ends the invite ('' for older ones and the server console's)
-	if invCols, err := tableCols(db, "invites"); err != nil {
-		return err
-	} else if !invCols["created_session"] {
-		if _, err := db.Exec(`ALTER TABLE invites ADD COLUMN created_session TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
-	}
-	// users.indexer: the one device (session pub id) that computes the search index; the others only read it
-	if !userCols["indexer"] {
-		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN indexer TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
-	}
-	// two-step sign-in (twofactor.go): totp_secret is the authenticator secret while it is on, totp_pending one shown
-	// but not yet confirmed with a code (both encrypted under a key derived from the server's secret file, '' = none),
-	// totp_last the last time step a code was accepted for (a code is never accepted twice)
-	for _, col := range []string{"totp_secret", "totp_pending"} {
-		if !userCols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return err
-			}
-		}
-	}
-	if !userCols["totp_last"] {
-		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	// sessions.pub: an id for the device list that is not the cookie's hash; sessions.device: what the device calls itself
-	scols, err := tableCols(db, "sessions")
-	if err != nil {
+	if err := ensureCols(db, "sessions",
+		// an id for the device list that is not the cookie's hash
+		colDef{"pub", "TEXT NOT NULL DEFAULT ''"},
+		// what the device calls itself
+		colDef{"device", "TEXT NOT NULL DEFAULT ''"},
+		// when the device last finished an upload (storage.go, the backup overview); only the newest time, never
+		// which items
+		colDef{"last_upload_at", "INTEGER NOT NULL DEFAULT 0"},
+		// the Android app's version as it says (X-CF-App, appversion.go), for oldAndroidApps
+		colDef{"app_version", "TEXT NOT NULL DEFAULT ''"},
+		// the sign-in passkey (signin_passkeys.id) a session was started with, '' for a password sign-in; removing
+		// that passkey ends the session (signinDelete)
+		colDef{"signin_key", "TEXT NOT NULL DEFAULT ''"},
+	); err != nil {
 		return err
 	}
-	for _, col := range []string{"pub", "device"} {
-		if !scols[col] {
-			if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return err
-			}
-		}
-	}
-	// sessions.last_upload_at: when the device last finished an upload (storage.go, the backup overview); only the
-	// newest time, never which items
-	if !scols["last_upload_at"] {
-		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN last_upload_at INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	// sessions.app_version: the Android app's version as it says (X-CF-App, appversion.go), for oldAndroidApps
-	if !scols["app_version"] {
-		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN app_version TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
-	}
-	// revoked_sessions.reason: why the session was ended from another device (revokeReason*), told to that device with
-	// X-CF-Session-Reason; '' for a sign-out from Account › Devices and for every session ended before 2.18
-	rcols, err := tableCols(db, "revoked_sessions")
-	if err != nil {
+	// why the session was ended from another device (revokeReason*), told to that device with X-CF-Session-Reason; ''
+	// for a sign-out from Account › Devices and for every session ended before 2.18
+	if err := ensureCols(db, "revoked_sessions", colDef{"reason", "TEXT NOT NULL DEFAULT ''"}); err != nil {
 		return err
-	}
-	if len(rcols) > 0 && !rcols["reason"] { // a database from before the table gets it whole from the schema
-		if _, err := db.Exec(`ALTER TABLE revoked_sessions ADD COLUMN reason TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
-	}
-	// sessions.signin_key: the sign-in passkey (signin_passkeys.id) a session was started with, '' for a password
-	// sign-in; removing that passkey ends the session (signinDelete)
-	if !scols["signin_key"] {
-		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN signin_key TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
-	}
-	// users.device_epoch: part of the device cookie (device.go); signing a device out from another one moves it on,
-	// so the cookies of browsers signed out that way no longer count as known
-	if !userCols["device_epoch"] {
-		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN device_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	// users.recovery_made_by, recovery_made_on: the session (pub) that made the account's current recovery key and the
-	// device's label, '' when it came with the account or a recovery; a password change from another session tells
-	// that device the key is still valid (changePassword)
-	for _, col := range []string{"recovery_made_by", "recovery_made_on"} {
-		if !userCols[col] {
-			if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return err
-			}
-		}
-	}
-	// users.kem_pubkey: the account's X-Wing public key (docs/CRYPTO.md, sealed blobs version 3), derived from the master
-	// key by the clients and set by them (PUT /api/me/kem-pubkey); '' until one has
-	if !userCols["kem_pubkey"] {
-		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN kem_pubkey TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
 	}
 	if _, err := db.Exec(`UPDATE sessions SET pub=lower(hex(randomblob(12))) WHERE pub=''`); err != nil {
 		return err
@@ -506,7 +404,7 @@ func migrateNotices(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	var seq int64
-	tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notices'`).Scan(&seq)
+	scanned(tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notices'`).Scan(&seq))
 	for _, q := range []string{
 		`DROP TABLE IF EXISTS notices_new`,
 		`CREATE TABLE notices_new (
@@ -532,6 +430,61 @@ func migrateNotices(db *sql.DB) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// isUniqueViolation: err is SQLite refusing a row whose unique key (a UNIQUE column or the primary key) another row
+// has already, for an answer such as "already exists" instead of a server error.
+func isUniqueViolation(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	return se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || se.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
+}
+
+// colDef is a column a migration adds to a table that lacks it: its name and its declaration.
+type colDef struct{ name, decl string }
+
+// ensureCols adds the columns the table lacks, in the order given (SQLite has no "ADD COLUMN IF NOT EXISTS"); it can
+// run again.
+func ensureCols(db *sql.DB, table string, cols ...colDef) error {
+	have, err := tableCols(db, table)
+	if err != nil {
+		return err
+	}
+	for _, c := range cols {
+		if !have[c.name] {
+			if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + c.name + ` ` + c.decl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// dbtx is what *sql.DB and *sql.Tx have in common, for code that runs in a transaction or outside one.
+type dbtx interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// queryCol runs a query of one column and returns its values in order (an empty list, not nil, when there are none).
+func queryCol[T any](q dbtx, query string, args ...any) ([]T, error) {
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []T{}
+	for rows.Next() {
+		var v T
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 func tableCols(db *sql.DB, table string) (map[string]bool, error) {

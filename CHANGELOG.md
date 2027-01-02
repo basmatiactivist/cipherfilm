@@ -47,6 +47,13 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android: a photo or video uploaded without a file type could be shared with its original file, and so
   with its place, while "Include places" was off. Such files now go without their original (a video asks first).
 - Web: a few more checks against a misbehaving server (names in notices, comment paging, album addresses, search).
+- Web and Android: Duplicates never suggests keeping a photo that anyone with the account's public key could have
+  added over your own copy of it, so your own copy is no longer chosen for the trash in its place.
+- Android: choosing another server, or none, deletes the previous account's key behind fingerprint unlock.
+- Web and the command-line tool: a crafted photo can no longer hang the viewer or the import while looking for a
+  motion photo's video, and a crafted HEIC no longer freezes the page while its details are read at upload.
+- Command-line tool: an export that continues a stopped download keeps the parts only if they came under the same
+  item key, and refuses a link or any other non-regular file in its partial folder on every system, Windows too.
 - Web and Android now run the same checks on what the server sends, always the stricter of the two: the web refuses
   malformed password settings before signing in and keeps nothing of a photo that fails its checks, and Android
   refuses a shared album of an unknown kind or with the wrong owner.

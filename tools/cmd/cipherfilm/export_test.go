@@ -453,6 +453,62 @@ func TestExportContinuesAnInterruptedDownload(t *testing.T) {
 	}
 }
 
+// Parts kept from a stopped run belong to the key they were checked under: an item the server lists later under the
+// same id but with another key (one it sealed to the account's public key itself, say) starts from the first part.
+func TestExportDropsPartsOfAnotherKey(t *testing.T) {
+	e := newExportRun(t)
+	id := hex.EncodeToString(cfcrypto.RandBytes(16))
+	size := 5*cfcrypto.SegPlain + 9
+	e.fake.add("inserted.mov", cfcrypto.RandBytes(size), time.Now(), itemOpt{id: id, sealed: true})
+	e.fake.failSegsFrom = 3
+	if code, _, _ := e.run(exportOptions{parallel: 1}); code == 0 {
+		t.Fatal("reported success although the download broke")
+	}
+	if fi, err := os.Stat(filepath.Join(e.out, privDirName, "partial", id)); err != nil || fi.Size() != 3*cfcrypto.SegPlain {
+		t.Fatalf("partial file: %v %v", fi, err)
+	}
+	e.fake.items = nil
+	real := e.fake.add("real.mov", cfcrypto.RandBytes(size), time.Now(), itemOpt{id: id})
+	e.fake.failSegsFrom, e.fake.segGets, e.fake.cookie = 0, 0, "s2"
+	code, log, _ := e.run(exportOptions{})
+	if code != 0 || strings.Contains(log, "1 continued") {
+		t.Fatalf("second run: %d\n%s", code, log)
+	}
+	if e.fake.segGets != int(real.count) {
+		t.Fatalf("fetched %d parts, want all %d", e.fake.segGets, real.count)
+	}
+	got := e.files()
+	if len(got) != 1 {
+		t.Fatalf("files: %v", got)
+	}
+	for _, v := range got {
+		if v != sha256.Sum256(real.data) {
+			t.Fatal("the exported file is not the real item")
+		}
+	}
+}
+
+// A link planted where a partial file goes is refused: the file it points to is never truncated or written.
+func TestExportRefusesALinkInThePartialFolder(t *testing.T) {
+	e := newExportRun(t)
+	it := e.fake.add("a.jpg", cfcrypto.RandBytes(100), time.Now(), itemOpt{})
+	dir := filepath.Join(e.out, privDirName, "partial")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(target, []byte("keep me"), 0o600)
+	if err := os.Symlink(target, filepath.Join(dir, it.id)); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	if code, log, _ := e.run(exportOptions{}); code == 0 || !strings.Contains(log, "unexpected file") {
+		t.Fatalf("code %d\n%s", code, log)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep me" {
+		t.Fatalf("the link's target was changed: %q", b)
+	}
+}
+
 // A hostile server can withhold or damage items, but whatever it sends that does not authenticate under the account's
 // keys is not written, and nothing lands outside --out.
 func TestExportRefusesWhatDoesNotAuthenticate(t *testing.T) {

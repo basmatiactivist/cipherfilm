@@ -1713,6 +1713,13 @@ The phone's background backup has no master key, so it can't wrap a new photo's 
   frozen (sharing turned off by an administrator) or a new key is due; and, with people chosen but this device's face
   groups not ready, adds nothing and removes only for reasons that don't depend on the people, so a device without the
   faces never empties the share.
+- **Chosen people come from vouched faces only.** Index entries are sealed to the account's public key, which the
+  server holds, so it could make one with a chosen person's face vector for a photo the owner never chose. The people
+  filter therefore groups only the faces of entries an unlocked device of the owner computed and tagged under the
+  master key (docs/SEARCH.md "Vouched faces"); while a photo of the library has faces only in an entry without a good
+  tag (the background indexer's, an older app's, or an inserted one) the device counts as not ready (above) until the
+  indexing phone has computed those faces again at its next unlock. An inserted entry can so hold the share still, but
+  never make it grow.
 - A photo another device of the owner shared but this one can't vouch for (its key only sealed to the public key, not
   yet wrapped again by the phone that uploaded it) keeps its own row; it is never added from here. Two devices so never
   take turns adding and removing it.

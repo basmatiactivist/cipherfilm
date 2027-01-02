@@ -59,6 +59,9 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
 }));
 vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32), sk: new Uint8Array(32) }) }));
 vi.mock("@crypto/search", () => ({
+  indexAuthKey: () => new Uint8Array(32),
+  indexEntryVouched: (_s: unknown, e: { a?: string }) => e.a === "ok",
+  vouchIndexEntry: (_s: unknown, e: object) => ({ ...e, a: "ok" }),
   openIndexEntry: () => { st.opened++; return { ...st.entry }; },
   entryText: (e: { t?: string }) => (e.t ?? "").trim(),
   OCR_TAG: "ppocr3det+ppocr5latin/1",
@@ -127,7 +130,7 @@ describe("search after unlocking", () => {
 
   it("then opens only the entries that changed since, and keeps the copy up to date", async () => {
     const enc = (s: string) => `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA${s}`;
-    st.copy = JSON.stringify({ v: 2, items: { a: ["laionb32/1", enc("aaaaaaaaaaaaaaaaaaaaaaaa").slice(-24)], b: ["laionb32/1", enc("bbbbbbbbbbbbbbbbbbbbbbbb").slice(-24)] } });
+    st.copy = JSON.stringify({ v: 3, items: { a: ["laionb32/1", enc("aaaaaaaaaaaaaaaaaaaaaaaa").slice(-24)], b: ["laionb32/1", enc("bbbbbbbbbbbbbbbbbbbbbbbb").slice(-24)] } });
     st.entries = [
       { item_id: "a", data_enc: enc("aaaaaaaaaaaaaaaaaaaaaaaa"), updated_at: 1 }, // unchanged
       { item_id: "b", data_enc: enc("BBBBBBBBBBBBBBBBBBBBBBBB"), updated_at: 2 }, // made again on another device
@@ -156,8 +159,8 @@ describe("search after unlocking", () => {
     expect(engine.photoText("a")).toBe("BAKERY OPEN Zürich");
     expect(engine.textHits(["a", "b"], "zurich bake")).toEqual([{ id: "a", snippet: "BAKERY OPEN Zürich" }]);
     const saved = JSON.parse(st.saves.at(-1)!.extra);
-    expect(saved.v).toBe(2);
-    expect(saved.items.a).toEqual(["laionb32/1", "aaaaaaaaaaaaaaaaaaaaaaaa", "ppocr3det+ppocr5latin/1", "BAKERY OPEN Zürich"]);
+    expect(saved.v).toBe(3);
+    expect(saved.items.a).toEqual(["laionb32/1", "aaaaaaaaaaaaaaaaaaaaaaaa", "ppocr3det+ppocr5latin/1", "BAKERY OPEN Zürich", ""]);
     // after a lock, the new copy brings the text back without opening anything
     st.wipe(); st.master = new Uint8Array(32).fill(7); st.opened = 0;
     expect(engine.photoText("a")).toBe("");
@@ -165,6 +168,23 @@ describe("search after unlocking", () => {
     await engine.startSearch(lib(["a"]));
     expect(st.opened).toBe(0);
     expect(engine.photoText("a")).toBe("BAKERY OPEN Zürich");
+  });
+
+  it("keeps which entries are vouched and have faces, and a copy from before that (v 2) opens every entry once", async () => {
+    const enc = (s: string) => `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA${s}`;
+    st.copy = JSON.stringify({ v: 2, items: { a: ["laionb32/1", enc("aaaaaaaaaaaaaaaaaaaaaaaa").slice(-24)] } });
+    st.entries = [{ item_id: "a", data_enc: enc("aaaaaaaaaaaaaaaaaaaaaaaa"), updated_at: 1 }];
+    st.entry = { v: 1, m: "laionb32/1", clip: "AAAA", a: "ok" };
+    await engine.startSearch(lib(["a"]));
+    expect(st.opened).toBe(1);
+    const saved = JSON.parse(st.saves.at(-1)!.extra);
+    expect(saved.items.a).toEqual(["laionb32/1", "aaaaaaaaaaaaaaaaaaaaaaaa", "", "", "v"]);
+    // after a lock, the copy says so without opening anything
+    st.wipe(); st.master = new Uint8Array(32).fill(7); st.opened = 0;
+    st.copy = st.saves.at(-1)!.extra;
+    await engine.startSearch(lib(["a"]));
+    expect(st.opened).toBe(0);
+    expect(engine.vouchedFaced(["a"])).toEqual([]); // vouched, no faces (faces are off here)
   });
 
   it("a copy still loading when the library locks is dropped", async () => {

@@ -73,6 +73,10 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android now run the same checks on what the server sends, always the stricter of the two: the web refuses
   malformed password settings before signing in and keeps nothing of a photo that fails its checks, and Android
   refuses a shared album of an unknown kind or with the wrong owner.
+- Web and Android: a library shared only for chosen people now adds photos only by faces that your own unlocked
+  devices found. The search index can be written with your account's public key, so a misbehaving server could have
+  made up faces to get other photos into the share. The phone that indexes finds the faces of older and background
+  entries again once, after everything else; until it is done, the shared library gets no new photos by people.
 - Web and Android: revoking an album link while the server leaves the album out of its list no longer says the link
   was revoked. The revoke fails, and the album still gets its new key as soon as it is listed again.
 - Web and Android: renaming a shared album while its new key is still due makes the new key first, so someone who

@@ -13,10 +13,13 @@ import {
   createAlbumLink, createSelectionLink, EXPIRY_CHOICES, linkAddress, loadMyLinks, MIN_LINK_PASSWORD, revokeLink, shareable,
   type LinkOptions, type MyLink,
 } from "./linkowner";
+import { PickPhotos, usePicked } from "./ui";
 
 type LinkTarget =
   | { kind: "album"; album: { id: string; name: string }; items: Item[] }
   | { kind: "selection"; items: Item[] };
+
+const NONE: Item[] = [];
 
 const fmtDate = (sec: number) => shortDate.format(sec * 1000);
 
@@ -104,7 +107,11 @@ function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => void }) {
   const [name, setName] = useState("Shared photos");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const usable = shareable(p.target.items);
+  // an album's first link shares the album: its photos as the server lists them are shown first, all selected, and
+  // only those still selected go behind the link (the list isn't authenticated, docs/SHARING.md §4.1)
+  const first = p.target.kind === "album" && p.target.items.length > 0;
+  const pick = usePicked(first ? p.target.items : NONE);
+  const usable = shareable(first ? pick.chosen : p.target.items);
   // the photos the "Include places" choice changes something for: a place, or a video that may hold one in its file
   const placeMatters = (i: Item) => !!i.meta && origFor(i.meta, false, i.kind) !== origFor(i.meta, true, i.kind);
   const withPlace = usable.filter(placeMatters).length;
@@ -119,7 +126,7 @@ function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => void }) {
     try {
       const target = p.target;
       const r = target.kind === "album"
-        ? await createAlbumLink(target.album, target.items, o, setBusy)
+        ? await createAlbumLink(target.album, first ? pick.chosen : [], o, setBusy)
         : await createSelectionLink(usable, name, o);
       p.onMade(r.url);
     } catch (x) { setError(msg(x)); } finally { setBusy(""); }
@@ -132,6 +139,12 @@ function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => void }) {
           <input id="link-name" type="text" value={name} maxLength={100} autocomplete="off" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           <p class="hint">Shown to the people you send the link to.</p>
         </div>
+      )}
+      {first && pick.choosable.length > 0 && (
+        <>
+          <p class="small">Making this link shares the album. Only the photos selected go in; photos you add to the album later go in too.</p>
+          <PickPhotos items={pick.choosable} picked={pick.picked} onPicked={pick.setPicked} label="Photos behind the link" />
+        </>
       )}
       <fieldset class="idle">
         <legend>Link works for</legend>

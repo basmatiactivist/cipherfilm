@@ -41,6 +41,11 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ### Security
 
+- Sharing an album for the first time, its first link, and adding album photos that aren't shared yet ("Review and
+  add" on the web, "Share new photos" on Android) now show the photos as thumbnails, all selected, and add only those
+  you keep selected; a tap or click leaves one out. Archived photos are no longer offered there. The album's list of
+  photos comes from the server, so a server could otherwise have slipped other photos of your library into what you
+  share. On Android a photo in the trash is never added to a shared album.
 - Android: photos in shared albums and in your library are checked as strictly as in the browser. A photo whose size or
   number of parts on the server doesn't match its encrypted details shows as not verified instead of opening; whether it
   is a photo or a video always comes from the encrypted details, and a date that can't be shown no longer breaks the grid.

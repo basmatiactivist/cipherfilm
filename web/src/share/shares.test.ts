@@ -7,7 +7,7 @@ import type { Item } from "../items";
 import type { ItemMeta } from "../media";
 import { checkIdentity, contactList, ensureContacts, loadContacts, notedRosterSeq, pinContact } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById, withoutLocked,
+  accept, addPlanned, albumPhotos, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById, withoutLocked,
   forgetShareDevice, forgetShares, noteSeq, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
 } from "../shares";
 import { decryptSharedMeta, openGrant } from "../crypto/share";
@@ -520,6 +520,13 @@ describe("planning what goes in (§3.6)", () => {
     await upkeep([listed, archived]);
     expect(srv.shares.get(ALBUM)!.rows.size).toBe(0);
     expect(missingFromShare(sh, { itemIds: [listed.id, archived.id] }, [listed, archived], [])).toEqual([listed]);
+  });
+
+  it("an album's photos as the server lists them are offered without archived, trashed, locked or others' photos", () => {
+    const listed = photo(11), archived = photo(12, { archived: true }), locked = photo(13, { locked: true });
+    const trashed = { ...photo(14), trashed_at: 5 }, copy: Item = { ...photo(15), src: {} as Item["src"] };
+    const lib = [listed, archived, locked, trashed, copy];
+    expect(albumPhotos([listed.id, archived.id, locked.id, trashed.id, copy.id, "00".repeat(16), listed.id], lib)).toEqual([listed]);
   });
 
   it("an edit updates the shared copy, keeping the place out when it was left out", async () => {

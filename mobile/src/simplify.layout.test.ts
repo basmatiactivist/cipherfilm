@@ -34,6 +34,20 @@ describe("one Share, one Add to album", () => {
   });
 });
 
+describe("photos go into a share only as the person selects them on screen", () => {
+  it("shows each photo in the add dialog, all selected, and plans only those still selected", () => {
+    const dlg = src("./ShareAddDialog.tsx");
+    expect(dlg).toMatch(/<PickGrid items=\{choosable\} picked=\{picked\} onPicked=\{setPicked\}/);
+    expect(dlg).toMatch(/planAdd\(chosen, places/);
+    expect(dlg).not.toMatch(/planAdd\(items, places/);
+  });
+  it("offers an album's photos as the server lists them only through albumPhotos (archived ones left out)", () => {
+    expect(src("./app/shared/[id].tsx")).toMatch(/const notShared = useMemo\(\(\) => \(album && list \? albumPhotos\(album\.itemIds, lib \?\? \[\], inShare\)/);
+    expect(src("./app/shared/people.tsx")).toMatch(/const albumItems = useMemo\(\(\) => \(album && items \? albumPhotos\(album\.itemIds, items\)/);
+    for (const f of ["./app/shared/[id].tsx", "./app/shared/people.tsx"]) expect(src(f)).not.toMatch(/filter\(\(i\) => album\.itemIds\.includes\(i\.id\)|new Set\(album\.itemIds\)/);
+  });
+});
+
 describe("one Passkeys page", () => {
   it("lists the account's passkeys once, in Account, and Two-step sign-in only points to it", () => {
     expect(src("./app/account.tsx")).not.toMatch(/t\("Sign in with passkey"\)/);

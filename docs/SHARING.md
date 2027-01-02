@@ -385,8 +385,8 @@ On the owner's device (web, or Android later): album › Share › enter an e-ma
    needs to open Cipherfilm once on an updated app first").
 2. The device verifies the identity statement, pins or checks the pin (§2.6) and shows Verify encryption ("Compare
    with Anna (optional)".
-3. If the album isn't shared yet: make `K_S` (epoch 1), the share name, the owner copy, and the wraps of every item key
-   of the album; `POST /api/shares` (roster with only the owner's links, none yet, and no members, `seq` 1), then
+3. If the album isn't shared yet: make `K_S` (epoch 1), the share name, the owner copy, and the wraps of the item keys
+   of the album's photos the person kept selected in the add dialog (§3.4); `POST /api/shares` (roster with only the owner's links, none yet, and no members, `seq` 1), then
    `PUT /api/shares/{id}/items` in batches of 500.
 4. Make the grant for the person, a new roster (`seq + 1`) with them in it, `POST /api/shares/{id}/members`.
 
@@ -441,6 +441,16 @@ selection's More, open it with "Add to a shared album" (the same list, for every
 the invitation form) and its links; a shared album's owner gets its people, the invite form and its links in one
 dialog, titled the same ("Share “album”"). Members keep "Who's in it". In a shared album's viewer Share stays as it was: only the owner makes links, and a photo of
 someone else's can't be re-shared.
+
+**Which photos go in is chosen on screen.** The album's list of photos comes from the server and isn't authenticated, so
+a server could list any photo of the owner's library in it. Wherever photos go into a share from that list (the first
+share of an album: Invite people… on the web, the first invitation or link on Android; the first link of an album on
+the web; "Review and add" on the web and "Share {n} new photos" on Android for album photos not in the share yet), the
+apps leave out archived photos (and those in the trash or the locked folder, shared copies and photos of others), and
+the add dialog (on the web also the form of an album's first link) shows the photos as thumbnails, all selected: a
+tap or click leaves one out, Select all / Deselect all (Android: Alle auswählen / Keine auswählen) switch all. Only the
+photos still selected go in; those left out stay in the album, not in the share, and are offered again later. The same
+dialog shows the photos picked in the library or the viewer too.
 
 For each item: unwrap the item key, make the item key wrap under the current `K_S`, the shared metadata (§3.6), and
 decide `orig` (§3.6); `PUT /api/shares/{id}/items {epoch, items: [...]}`, at most 500 per request. The server accepts
@@ -623,7 +633,8 @@ remove dialog: "Anna keeps anything she already downloaded."
 A link belongs to a share, and only the owner makes one:
 
 - **Album link:** shows the shared album as it is now, including photos added later. If the album isn't shared with
-  anyone yet, making the link makes the share (with no members).
+  anyone yet, making the link makes the share (with no members), with the album's photos the person keeps selected in
+  the link form (archived ones not offered, §3.4).
 - **Selection link:** a share of kind `selection`, made for the photos picked (own photos only), with an optional name
   ("Photos from Anna" by default). It isn't shown in anyone's album list; the owner sees it under Account › Shared
   links. Adding to it later isn't offered in v1.
@@ -1073,7 +1084,7 @@ share); an app built without it shows the still.
 |---|---|---|
 | 2.15.0 app of a member | Sees nothing of the share; its library and albums unchanged. | All share data is in new tables and new routes. |
 | 2.15.0 app of the owner: album list | Shows the album as before, with the owner's photos only, under the private name. | The share uses its own name copy and its own item table; `album_items` holds only the owner's photos, as before. |
-| …adds a photo to the shared album | It goes into `album_items` only, not to members. The owner's new-version app shows on the shared album's screen that photos of the album aren't shared yet and offers to add them with the usual question (places, videos); nothing is added without the person (archived photos aren't offered). | The share needs a wrap under `K_S`, which old apps can't make. The album's list of photos comes from the server unauthenticated, so adding from it at unlock would let a server put any photo of the library into a share. |
+| …adds a photo to the shared album | It goes into `album_items` only, not to members. The owner's new-version app shows on the shared album's screen that photos of the album aren't shared yet and offers to add them in the add dialog, which shows each photo, all selected, to keep or leave out, with the usual question (places, videos); nothing is added without the person, and only the photos they keep selected (archived photos aren't offered). | The share needs a wrap under `K_S`, which old apps can't make. The album's list of photos comes from the server unauthenticated, so adding from it at unlock would let a server put any photo of the library into a share. |
 | …takes a photo out of the album | The trigger takes it out of the share too. | §6.1 trigger. |
 | …renames the album | Only the private name changes; members keep the old one until renamed from a new device. | Documented limit. |
 | …deletes the album | 409 `album_shared`; the old app shows its usual error. | Protects members from an old device. |

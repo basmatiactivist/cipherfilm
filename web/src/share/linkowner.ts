@@ -42,6 +42,8 @@ export const MIN_LINK_PASSWORD = 6;
 export interface MyLink {
   shareId: string;
   shareKind: ShareKind;
+  /** the share's epoch as listed (a revoke notes the new key due at it before it loads the share again) */
+  shareEpoch: number;
   /** the share's own name (an album's or a selection's), decrypted here */
   name: string;
   id: string;
@@ -112,7 +114,7 @@ export async function loadMyLinks(): Promise<MyLink[]> {
     } catch { /* shown under the plain name */ }
     for (const l of sh.links) {
       out.push({
-        shareId: sh.id, shareKind: sh.kind, name, id: l.id, expiresAt: l.expires_at, hasPassword: l.has_password, createdAt: l.created_at,
+        shareId: sh.id, shareKind: sh.kind, shareEpoch: sh.epoch, name, id: l.id, expiresAt: l.expires_at, hasPassword: l.has_password, createdAt: l.created_at,
         lastUsedAt: l.last_used_at, opens: l.opens, wrongRecent: l.wrong_recent, count: sh.item_count,
       });
     }
@@ -292,17 +294,30 @@ export async function createAlbumLink(album: { id: string; name: string }, items
 /**
  * Revokes a link: the server deletes it and ends its sessions at once. A selection's last link takes the selection
  * with it. An album link's holders had the album key, so the album then gets a new one right away (shares.ts rotate,
- * the one rotation driver), noted as due on this device before the revoke goes (markKeyDue): whether the server says
- * so or not, and also when it no longer lists the link the owner signed (it may still serve it). rotated false: the
- * new key couldn't be made now (it is tried again at the next unlock); droppedLinks: older links with a password
- * whose owner copy holds f alone (no K_L), which had to go; droppedRows: photos whose key couldn't be opened, taken
- * out at the new key.
+ * the one rotation driver), noted as due on this device before the revoke goes (markKeyDue): before the share is
+ * loaded again, from what this device knows of it (the checked share store first, else `known`, the link as it
+ * was listed), whether the server says so or not, and also when it no
+ * longer lists the link the owner signed (it may still serve it). An album the server leaves out of the list is not
+ * reported revoked: the revoke fails, the new key stays due and is made once the album is listed again. rotated
+ * false: the new key couldn't be made now (it is tried again at the next unlock); droppedLinks: older links with a
+ * password whose owner copy holds f alone (no K_L), which had to go; droppedRows: photos whose key couldn't be
+ * opened, taken out at the new key.
  */
-export async function revokeLink(shareId: string, linkId: string, onProgress?: (text: string) => void): Promise<{ rotated: boolean; droppedLinks: number; droppedRows: number; replaced?: boolean; error?: string }> {
+export async function revokeLink(
+  shareId: string, linkId: string, onProgress?: (text: string) => void, known?: { kind: ShareKind; epoch: number },
+): Promise<{ rotated: boolean; droppedLinks: number; droppedRows: number; replaced?: boolean; error?: string }> {
   const { me } = need();
   const s = await getSodium();
+  const stored = sharesNow()?.find((x) => x.id === shareId && x.state === "owner" && !x.problem);
+  const album = stored?.kind === "album" || known?.kind === "album";
+  const epoch = stored?.epoch ?? known?.epoch ?? 0; // the checked epoch first; the listed one only without it
+  if (album && epoch > 0) markKeyDue(s, shareId, epoch);
   const sh = (await loadShares()).find((x) => x.id === shareId && x.state === "owner");
-  if (!sh) return { rotated: true, droppedLinks: 0, droppedRows: 0 }; // the share is gone (a selection's last link took it)
+  if (!sh) {
+    // a selection's last link took it; an album's share stays until the owner stops sharing, so the server left it out
+    if (album) throw new Error("The server didn't list this shared album, so the link couldn't be revoked. Try again; the album gets a new key as soon as it is listed.");
+    return { rotated: true, droppedLinks: 0, droppedRows: 0 };
+  }
   const keys = await signingKeysReady(s);
   const prev = ownRoster(s, keys, sh, me.user.id);
   const listed = !!sh.links?.some((l) => l.id === linkId);

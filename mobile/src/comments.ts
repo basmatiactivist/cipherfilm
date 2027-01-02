@@ -12,7 +12,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { cleanCommentText, commentKey, encryptComment, signComment } from "@crypto/comment";
 import {
-  emptyCommentState, fetchComments as sharedFetch, heartsOn, newCommentId, openComments, unreadOf, type CommentState, type CommentsPage, type CommentView,
+  emptyCommentState, fetchComments as sharedFetch, heartsOn, inAlbumNow, newCommentId, openComments, unreadOf, type CommentState, type CommentsPage, type CommentView,
 } from "@crypto/commentview";
 import type { SigningKeys } from "@crypto/sign";
 import type { ContactsDoc } from "@crypto/contacts";
@@ -273,7 +273,7 @@ export async function openFor(id: string, force = false): Promise<void> {
   const { keys } = ownSigning(s, u.masterKey);
   const doc = await loadContacts().catch(() => null);
   if (mine !== gen || !sh.key) return;
-  const views = openComments(s, e.st, { shareId: id, epoch: sh.epoch, shareKey: sh.key, authorKey: authorKeys(s, sh, { id: u.me.user.id, sigPk: keys.pk }, doc), blocked });
+  const views = openComments(s, e.st, { shareId: id, epoch: sh.epoch, shareKey: sh.key, authorKey: authorKeys(s, sh, { id: u.me.user.id, sigPk: keys.pk }, doc), blocked, current: inAlbumNow(sh.ownerId, sh.members) });
   // newer comments arrived meanwhile: they open in their own turn
   if (mine !== gen || entries.get(id)?.st !== e.st) return;
   setEntry(id, { views, openedWith: { share: sh, blocked: blockedGen } });

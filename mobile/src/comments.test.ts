@@ -51,7 +51,7 @@ vi.mock("./shares", () => ({
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { fingerprint, signingKeys, type SigningKeys } from "@crypto/sign";
 import { commentKey, decryptComment, verifyComment, type CommentPlace } from "@crypto/comment";
-import { applyCommentsPage, emptyCommentState, openComments, type CommentsPage, type RawComment } from "@crypto/commentview";
+import { applyCommentsPage, emptyCommentState, inAlbumNow, openComments, type CommentsPage, type RawComment } from "@crypto/commentview";
 import type { ContactsDoc, Identity } from "@crypto/contacts";
 import { ApiError } from "./api";
 import {
@@ -339,14 +339,16 @@ describe("whose key checks a comment", () => {
     expect(f(member.id)).toEqual(member.keys.pk);
   });
 
-  it("a comment by someone without a trusted key shows as not verified, without its text", async () => {
+  it("a comment by someone without a trusted key, or by a former member, shows as not verified, without its text", async () => {
     server.write(other, "who am I");
     server.write(gone, "from before");
+    server.write(owner, "still here");
     st.doc = doc(gone);
     await refreshComments(SHARE);
     const v = commentsNow(SHARE)!.views!;
-    // written in the same second: shown in id order, which is random here
-    expect(v.map((x) => [x.authorId, x.status, x.text]).sort()).toEqual([[other.id, "unverified", null], [gone.id, "ok", "from before"]].sort());
+    // written in the same second: shown in id order, which is random here. A former member's pinned key checks their
+    // signature, but nothing says they wrote it before they lost access (with the server they could add one dated so)
+    expect(v.map((x) => [x.authorId, x.status, x.text]).sort()).toEqual([[other.id, "unverified", null], [gone.id, "unverified", null], [owner.id, "ok", "still here"]].sort());
   });
 
   it("a comment written under an older key the chain doesn't reach shows as unreadable", () => {
@@ -354,7 +356,7 @@ describe("whose key checks a comment", () => {
     const b = buildComment(s, { id: SHARE, epoch: 1, key: old }, null, "old", owner.id, owner.keys, 5);
     const state = applyCommentsPage(emptyCommentState(), { comments: [{ ...b, author_id: owner.id, created_at: 5 }], hearts: [], removed: [], chain: {}, cursor: "1", more: false, reset: false });
     const sh = shareFor(member, 2);
-    const views = openComments(s, state, { shareId: SHARE, epoch: 2, shareKey: key, authorKey: authorKeys(s, sh, { id: member.id, sigPk: member.keys.pk }, null), blocked: new Set() });
+    const views = openComments(s, state, { shareId: SHARE, epoch: 2, shareKey: key, authorKey: authorKeys(s, sh, { id: member.id, sigPk: member.keys.pk }, null), blocked: new Set(), current: inAlbumNow(sh.ownerId, sh.members) });
     expect(views.map((x) => x.status)).toEqual(["unreadable"]);
   });
 });

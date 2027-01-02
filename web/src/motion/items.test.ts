@@ -7,7 +7,7 @@ import { appleMov, jpeg, motionPhoto, mp4 } from "./fixtures";
 // Motion photos in the web app's library code (docs/MOTION.md): the upload stores the moving part as its own item and
 // links both ways; the library leaves the linked video out and takes it along to the trash and back. Crypto is real;
 // the server is a stand-in.
-const server = vi.hoisted(() => ({ calls: [] as { method: string; path: string; body: any }[], next: 0, list: [] as unknown[], trash: [] as unknown[] }));
+const server = vi.hoisted(() => ({ calls: [] as { method: string; path: string; body: any }[], next: 0, list: [] as unknown[], trash: [] as unknown[], video: {} as Record<string, unknown> }));
 vi.mock("../api", () => ({
   api: async (method: string, path: string, body?: any) => {
     server.calls.push({ method, path, body });
@@ -22,7 +22,8 @@ vi.mock("../api", () => ({
 vi.mock("../media", async (orig) => ({
   ...(await orig<typeof import("../media")>()),
   // no EXIF or video reading here: the name and type are enough
-  readMeta: async (f: File) => ({ name: f.name, mime: f.type, size: f.size, lastModified: f.lastModified, capture_ts: 1, gps_read: true }),
+  // (a video's place as a test sets it in server.video)
+  readMeta: async (f: File) => ({ name: f.name, mime: f.type, size: f.size, lastModified: f.lastModified, capture_ts: 1, gps_read: true, ...(f.type.startsWith("video/") ? server.video : {}) }),
   thumbsInWorker: async () => null,
   decodeImage: async () => { throw new Error("no decoder in tests"); },
   decodeVideoFrame: async () => { throw new Error("no decoder in tests"); },
@@ -36,7 +37,7 @@ beforeAll(async () => { s = await getSodium(); });
 beforeEach(async () => {
   vi.resetModules();
   store.clear();
-  server.calls = []; server.next = 0; server.list = []; server.trash = [];
+  server.calls = []; server.next = 0; server.list = []; server.trash = []; server.video = {};
   const { mem } = await import("../state");
   mem.me = accountMe(s, master) as never;
   mem.masterKey = master.slice();
@@ -59,12 +60,31 @@ describe("upload", () => {
     expect(p.meta.motion).toEqual({ id: v.id, from: "file" });
   });
 
+  it("a motion photo is noted as holding no place only when the video in its file holds none either", async () => {
+    const { uploadFile } = await import("../items");
+    const photo = () => new File([motionPhoto(mp4(700)) as BlobPart], "PXL_1.MP.jpg", { type: "image/jpeg" });
+    await uploadFile(photo(), () => {});
+    expect(finalized()[1].meta.gps_read).toBe(true);
+    // the video has a place, or wasn't read to the end: the photo's original carries it, so it isn't noted as read
+    for (const video of [{ gps: { lat: 47.37, lon: 8.54 } }, { gps_read: undefined }]) {
+      server.calls = [];
+      server.video = video;
+      await uploadFile(photo(), () => {});
+      const [v, p] = finalized();
+      expect(v.meta.motion_of).toBe(p.id);
+      expect(p.meta.gps_read).toBeUndefined();
+      const { origFor } = await import("../crypto/share");
+      expect(origFor(p.meta, false, "image")).toBe(0);
+    }
+  });
+
   it("a plain photo stays one item", async () => {
     const { uploadFile } = await import("../items");
     await uploadFile(new File([jpeg() as BlobPart], "a.jpg", { type: "image/jpeg" }), () => {});
     const all = finalized();
     expect(all).toHaveLength(1);
     expect(all[0].meta.motion).toBeUndefined();
+    expect(all[0].meta.gps_read).toBe(true);
   });
 
   it("a Live Photo: the MOV goes up with its photo", async () => {
@@ -75,6 +95,7 @@ describe("upload", () => {
     expect(link.pairDone).toBe(true);
     expect(v.meta).toMatchObject({ name: "IMG_1.MOV", motion_of: id });
     expect(p.meta.motion).toEqual({ id: v.id, from: "pair" });
+    expect(p.meta.gps_read).toBe(true); // its own file holds no video
   });
 });
 
@@ -97,6 +118,7 @@ describe("upload of a copy saved from a share (share/keep.ts)", () => {
     const all = finalized();
     expect(all).toHaveLength(1);
     expect(all[0].meta.motion).toBeUndefined();
+    expect(all[0].meta.gps_read).toBeUndefined(); // the video left in its file isn't read here: it may hold a place
   });
 });
 

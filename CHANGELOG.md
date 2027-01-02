@@ -41,6 +41,14 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ### Security
 
+- Web and Android: with "Include places" off, a photo or video could be shared with its original file, and so with
+  its place, when the place sat where the upload didn't look. Such files now go without their original (a video asks
+  first): a motion photo whose video holds a place; a video whose place is in a track of its own (GPS telemetry,
+  subtitles), in XMP or in a box that isn't read, or whose file couldn't be read through; a photo whose GPS block the
+  browser's reader couldn't read, or whose GPS block another page of the file points to; and on Android a WebP with a
+  second EXIF block.
+- Web and Android: a photo whose details could only be checked against an older copy, and which was cropped or
+  turned, is drawn anew with the crop instead of leaving as its uncropped pixels when downloaded or shared.
 - Android: photos in shared albums and in your library are checked as strictly as in the browser. A photo whose size or
   number of parts on the server doesn't match its encrypted details shows as not verified instead of opening; whether it
   is a photo or a video always comes from the encrypted details, and a date that can't be shown no longer breaks the grid.

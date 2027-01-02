@@ -4,7 +4,7 @@ import type { Edit, Orig } from "./edit/edit";
 import type { Created } from "./edit/create";
 import { fileVideoLocation } from "./places/videoLocation";
 import { captureDate, exifCapture, videoDate } from "./places/captureDate";
-import { gpsFromTags, HEAD_BYTES, heifMetaReachable, imageFormat, scanFile, WEB_READS } from "./places/fileLocation";
+import { gpsFromTags, HEAD_BYTES, heifMetaReachable, imageFormat, laterIfdGps, scanFile, WEB_READS } from "./places/fileLocation";
 
 export const THUMB_PX = 640; // sharp enough for a wide photo stretched across a row on a 2x screen
 export const PREVIEW_PX = 2048;
@@ -67,23 +67,30 @@ export async function readMeta(f: File, dims?: { width: number; height: number; 
     const readable = head.length < 2 || head[0] !== 0 || head[1] !== 0 || (await heifMetaReachable(f.size, read).catch(() => false));
     if (readable) try {
       // as written (no revived Dates): the offsets are applied here, the same way as on Android
-      // the GPS tags too, so a GPS block exifr couldn't read shows in its (otherwise silent) errors, and the place is
-      // taken from them. The whole file: read in chunks, exifr looks only in the first one for EXIF, which a large
-      // segment before it (a thumbnail, a color profile) can push past
-      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model", "GPSLatitudeRef", "GPSLatitude", "GPSLongitudeRef", "GPSLongitude", "Orientation"], reviveValues: false, chunked: false });
+      // the GPS tags too, and with sanitize off IFD0's pointer to the GPS block (GpsIFD) stays in the result: exifr
+      // drops errors in the GPS block itself (they never reach `errors`), so a file that points to a GPS block from
+      // which no place came out holds one that wasn't read. The whole file: read in chunks, exifr looks only in the
+      // first one for EXIF, which a large segment before it (a thumbnail, a color profile) can push past
+      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model", "GPSLatitudeRef", "GPSLatitude", "GPSLongitudeRef", "GPSLongitude", "Orientation"], reviveValues: false, chunked: false, sanitize: false });
       own = exifCapture(x);
       if (x?.Make) meta.make = String(x.Make);
       if (x?.Model) meta.model = String(x.Model);
       const g = gpsFromTags(x);
       if (g) meta.gps = g;
-      // read for its place in a format exifr finds it in, without errors (exifr keeps them in `errors`), with no XMP
-      // packet (exifr doesn't read a place there) and at most one EXIF block, which exifr then read (it found tags in
-      // it): without gps the file holds none (shares may then give the original without places; any other image
-      // doesn't go with its original then: crypto/share.ts origFor)
+      // read for its place in a format exifr finds it in, without errors (exifr keeps some in `errors`), with no GPS
+      // block it couldn't read, no XMP packet (exifr doesn't read a place there), at most one EXIF block, which exifr
+      // then read (it found tags in it), and no GPS block pointed to from where exifr doesn't look (a later IFD: a
+      // TIFF's further pages, a JPEG's thumbnail IFD): without gps the file holds none (shares may then give the
+      // original without places; any other image doesn't go with its original then: crypto/share.ts origFor)
       const clean = !(Array.isArray(x?.errors) && x.errors.length > 0);
-      if (clean && WEB_READS.has(imageFormat(head))) {
+      const unreadGps = !g && (x?.GpsIFD !== undefined || x?.[0x8825] !== undefined);
+      const format = imageFormat(head);
+      if (clean && !unreadGps && WEB_READS.has(format)) {
         const scan = await scanFile(f.size, read);
-        if (!scan.xmp && (scan.exifBlocks === 0 || (scan.exifBlocks === 1 && x != null))) meta.gps_read = true;
+        if (!scan.xmp && (scan.exifBlocks === 0 || (scan.exifBlocks === 1 && x != null))) {
+          const tiff = format === "tiff" ? { base: 0, limit: f.size } : scan.jpegExifAt !== undefined ? await jpegTiff(scan.jpegExifAt, read) : undefined;
+          if (!tiff || !(await laterIfdGps(tiff.base, tiff.limit, read))) meta.gps_read = true;
+        }
       }
     } catch {
       /* no readable EXIF: the file's date stays */
@@ -100,6 +107,14 @@ export async function readMeta(f: File, dims?: { width: number; height: number; 
   // a dropped or picked file's lastModified is when it was saved on this device: the right "when" for one without a date
   meta.capture_ts = captureDate(own, { modified: f.lastModified }, Date.now()).ts;
   return meta;
+}
+
+/** The TIFF structure in the JPEG EXIF segment at `at` (FF E1, length, "Exif\0\0"): where it starts and how long it
+ *  is (the segment's length less its header). */
+async function jpegTiff(at: number, read: (offset: number, length: number) => Promise<Uint8Array>): Promise<{ base: number; limit: number }> {
+  const h = await read(at, 4);
+  const len = h.length === 4 ? (h[2] << 8) | h[3] : 0;
+  return { base: at + 10, limit: Math.max(0, len - 8) };
 }
 
 export interface Decoded { source: CanvasImageSource; width: number; height: number; duration?: number; close: () => void }

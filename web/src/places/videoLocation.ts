@@ -132,12 +132,87 @@ export async function moovOf(size: number, read: ReadAt): Promise<Uint8Array | n
   return null;
 }
 
-/** The location of an MP4 or QuickTime video of `size` bytes, read through `read`; null when it has none. */
-export async function videoLocation(size: number, read: ReadAt): Promise<{ lat: number; lon: number } | null> {
-  const moov = await moovOf(size, read);
-  return moov ? locationInMoov(moov) : null;
+// What a file may hold a place in besides the two forms read above, as bytes anywhere in its moov box: a ©xyz or a
+// location key whose value isn't read as a place (ISO 6709 that doesn't parse, or a place in a track's own udta or
+// meta), a 3GPP location box (loci) and an XMP packet (udta/XMP_, where exif:GPSLatitude may sit).
+const OTHER_PLACE = ["\u00a9xyz", "location", "loci", "XMP_", "http://ns.adobe.com/xap/1.0/", "adobe:ns:meta/", "<x:xmpmeta", "<?xpacket"]
+  .map((m) => Uint8Array.from(m, (c) => c.charCodeAt(0) & 0xff));
+/** Top-level boxes that never carry a place; any other (a uuid box with XMP, a top-level meta or udta, a maker's own)
+ *  may. */
+const TOP_PLAIN = new Set(["ftyp", "moov", "mdat", "free", "skip", "wide", "pdin", "moof", "mfra", "styp", "sidx"]);
+/** Tracks of these kinds hold pictures, sound, timecodes or hints, never a place. Others may: a GPS track (GoPro's
+ *  gpmd, DJI's djmd, camm), subtitles with the place in them (drones), a timed metadata track. */
+const PLAIN_TRACKS = new Set(["vide", "soun", "tmcd", "hint"]);
+/** A Pixel motion photo's own metadata track (frame timing, no place). */
+const MICROVIDEO = Uint8Array.from("application/microvideo-meta-stream", (c) => c.charCodeAt(0));
+
+const holds = (b: Uint8Array, m: Uint8Array) => {
+  for (let p = b.indexOf(m[0]); p !== -1 && p + m.length <= b.length; p = b.indexOf(m[0], p + 1)) {
+    let k = 1;
+    while (k < m.length && b[p + k] === m[k]) k++;
+    if (k === m.length) return true;
+  }
+  return false;
+};
+const child = (b: Uint8Array, box: Box | undefined, t: string) => (box ? children(b, box.start, box.end).find((c) => c.type === t) : undefined);
+
+/** Whether a moov box may hold a place that locationInMoov doesn't read: a marker above anywhere in it, or a track
+ *  that isn't a plain one. A timed metadata track is plain only when each of its sample entries is an Apple "mebx" one
+ *  (its key names are in moov, looked through above) or a Pixel motion photo's own. */
+export function mayHoldOtherPlace(moov: Uint8Array): boolean {
+  if (OTHER_PLACE.some((m) => holds(moov, m))) return true;
+  for (const trak of children(moov, 0, moov.length)) {
+    if (trak.type !== "trak") continue;
+    const mdia = child(moov, trak, "mdia");
+    const hdlr = child(moov, mdia, "hdlr");
+    if (!hdlr || hdlr.end - hdlr.start < 12) return true;
+    const handler = type(moov, hdlr.start + 8);
+    if (PLAIN_TRACKS.has(handler)) continue;
+    if (handler !== "meta") return true;
+    const stsd = child(moov, child(moov, child(moov, mdia, "minf"), "stbl"), "stsd");
+    if (!stsd || stsd.end - stsd.start < 8) return true;
+    const entries = children(moov, stsd.start + 8, stsd.end);
+    if (!entries.length || !entries.every((e) => e.type === "mebx" || (e.type === "mett" && holds(moov.subarray(e.start, e.end), MICROVIDEO)))) return true;
+  }
+  return false;
 }
 
-/** For an upload: the location of a video file; null: it holds none; undefined: the file couldn't be read. */
+/**
+ * The location of an MP4 or QuickTime video of `size` bytes, read through `read`. null only when the file was read
+ * through and holds none anywhere a place may be: its top-level boxes walked to the end (each of a kind that holds
+ * none, besides one moov box), the moov box read whole, and no other place store in it (mayHoldOtherPlace).
+ * undefined: not known (no moov box, a broken or cut-short box, one too large, too many boxes, or a place may sit
+ * where it isn't read); the upload then doesn't note the file as read for a place, so a share without places asks
+ * before it gives out the original.
+ */
+export async function videoLocation(size: number, read: ReadAt): Promise<{ lat: number; lon: number } | null | undefined> {
+  let o = 0, moov: Uint8Array | undefined, other = false;
+  for (let n = 0; o < size; n++) {
+    if (n >= MAX_BOXES || o + 8 > size) return undefined;
+    const h = await read(o, 16);
+    if (h.length < 8) return undefined;
+    let len = u32(h, 0), head = 8;
+    if (len === 1) {
+      if (h.length < 16) return undefined;
+      len = u32(h, 8) * 2 ** 32 + u32(h, 12);
+      head = 16;
+    } else if (len === 0) len = size - o;
+    if (len < head || o + len > size) return undefined;
+    const t = type(h, 4);
+    if (t === "moov") {
+      if (moov || len - head > MAX_MOOV) return undefined;
+      const b = await read(o + head, len - head);
+      if (b.length !== len - head) return undefined;
+      moov = b;
+    } else if (!TOP_PLAIN.has(t)) other = true;
+    o += len;
+  }
+  if (!moov) return undefined;
+  const g = locationInMoov(moov);
+  if (g) return g;
+  return other || mayHoldOtherPlace(moov) ? undefined : null;
+}
+
+/** For an upload: the location of a video file; null: it holds none; undefined: not known (videoLocation). */
 export const fileVideoLocation = (f: Blob): Promise<{ lat: number; lon: number } | null | undefined> =>
   videoLocation(f.size, async (offset, length) => new Uint8Array(await f.slice(offset, offset + length).arrayBuffer())).catch(() => undefined);

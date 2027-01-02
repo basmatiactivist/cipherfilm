@@ -46,7 +46,11 @@ metadata (`meta_enc`, docs/CRYPTO.md) link the two:
 
 `from: "file"`: extracted from the photo's own file (the photo's original still holds it); `"pair"`: a separate file
 uploaded with it. The video's metadata is otherwise that of any video (name, type, size, date, its own `gps` if its
-file holds a place, `gps_read` when its file was read to the end for one).
+file holds a place, `gps_read` when its file was read to the end for one). The photo's `gps_read` follows its video
+for `from: "file"`: the photo's original still holds the video, so the photo counts as read for a place only when the
+video's own read says it holds none (no `gps`, and `gps_read`); a video found in the photo's file that isn't uploaded
+with it (its upload failed, or a retry or a saved copy leaves it out) makes the photo count as not read, so with
+places off the photo goes without its original (docs/SHARING.md §3.6).
 
 The video is uploaded first, finalized with `motion_of`, then the photo is finalized with `motion`; both item ids
 exist from the start of the upload (`POST /api/items`), so neither needs a second write. If the video's upload fails,

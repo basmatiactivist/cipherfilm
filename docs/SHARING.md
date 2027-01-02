@@ -498,18 +498,32 @@ asserts this. So:
   place stored in XMP; the app looks through the file's bytes for XMP's markers, on the web in files up to 256 MiB)
   and at most one EXIF block (each reader reads one: a second EXIF segment, the EXIF of a further image in a
   multi-picture file, or a second EXIF item in HEIF may hold a place it didn't read; the same look through the bytes
-  counts their headers). The web reads the whole file for its EXIF, not only the first part, and takes the place from
-  the GPS tags it read. Anything else (WebP on the web, PNG, a read that failed or had errors, a file with XMP or more
-  than one EXIF block, a crafted file the reader isn't given, an image uploaded before 2.17 or by the command-line
-  tool) may hold a place nobody read, so it goes without its original unless places are included.
+  counts their headers, also a WebP's EXIF chunks). The web reads the whole file for its EXIF, not only the first part,
+  and takes the place from the GPS tags it read; it also keeps the EXIF's pointer to its GPS block and doesn't count a
+  file as read when that pointer is there but no place came out of it (exifr drops errors in the GPS block without
+  reporting them), nor when a GPS block is pointed to from where exifr doesn't look (IFD1 or a later IFD: a TIFF's
+  further pages, a JPEG's thumbnail IFD, or sub-IFDs), nor when the IFD chain can't be walked to its end. A **motion
+  photo** whose file holds a video (Android's motion photos, docs/MOTION.md) counts as read only when that video's own
+  read says it holds no place (its original keeps the video byte for byte); a video found in the file but not uploaded
+  with it makes the photo count as not read. Anything else (WebP on the web, PNG, a read that failed or had errors, a
+  file with XMP or more than one EXIF block, a crafted file the reader isn't given, an image uploaded before 2.17 or by
+  the command-line tool) may hold a place nobody read, so it goes without its original unless places are included.
 - A file uploaded **without a file type** counts as a photo or video by its mime type or its name's extension
   (`placeKind` in `web/src/crypto/share.ts`; one with neither counts as a photo), so the rules above hold for it and its
   original is not shared when places are off (unless its file was read for a place); a PDF or ZIP stays "other".
 - A **video** with `gps` and places not included: its preview is a still, so the dialog asks: "This video's file
   may contain where it was filmed. Share it anyway / Leave it out." Share anyway sets `orig = 1`.
 - A **video without `gps`** counts as one that may hold a place unless its metadata has `gps_read: true`: the apps set
-  it at upload when they read the file's location atom to the end (and found none). Videos uploaded before 2.6.1
-  were never read, and relocation (docs/MAP.md) reads them only while the map is on, so without places they are
+  it at upload only when the file was read through and holds no place anywhere one may be
+  (`web/src/places/videoLocation.ts`): every top-level box walked to the end of the file, each of a kind that holds no
+  place (ftyp, moov, mdat, free, skip, wide and the like; not a uuid box, which may carry XMP, nor a top-level meta or a
+  maker's own box), exactly one moov box read whole (up to 32 MiB), no place in moov/udta/©xyz or the ISO 6709 key,
+  no other store a place may be in anywhere in moov (a ©xyz or location key that doesn't parse, one in a track's own
+  udta, a 3GPP loci box, an XMP packet), and only tracks of pictures, sound, timecodes or hints (an Apple metadata
+  track whose keys, in moov, name no location, and a Pixel motion photo's own metadata track, count as such; a GPS
+  telemetry track such as GoPro's or DJI's, subtitles and any other track do not). A file that can't be read that
+  way (no or two moov boxes, a broken or cut-short box, too many boxes) isn't noted as read. Videos uploaded before
+  2.6.1 were never read, and relocation (docs/MAP.md) reads them only while the map is on, so without places they are
   asked about like a video with a place.
 
 The server enforces `orig` (no segments for `orig = 0`). A server working together with a member could still give the

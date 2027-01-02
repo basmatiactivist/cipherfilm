@@ -400,18 +400,23 @@ export interface UploadLink {
 }
 
 /** Looks for an Android motion photo's video in the file and uploads it as its own item, linked to the photo `id`;
- *  a Live Photo's MOV (`pair`) goes up the same way. Returns the photo's `motion` field, or undefined. */
-async function uploadMotion(f: File, id: string, link: UploadLink | undefined, stop?: { cancelled: boolean }): Promise<ItemMeta["motion"]> {
+ *  a Live Photo's MOV (`pair`) goes up the same way. Returns the photo's `motion` field, or undefined, and
+ *  `placeInFile`: a video sits in the photo's own file (its original keeps it byte for byte) and that video isn't known
+ *  to hold no place (it has one, it wasn't read to the end, or it wasn't uploaded: `noMotion`); the photo then isn't
+ *  noted as read for a place either (gps_read). */
+async function uploadMotion(f: File, id: string, link: UploadLink | undefined, stop?: { cancelled: boolean }): Promise<{ motion?: ItemMeta["motion"]; placeInFile: boolean }> {
   if (link?.pair) {
     const vid = await uploadFile(link.pair, () => {}, stop, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
     link.pairDone = true;
-    return { id: vid, from: link.pairFrom ?? "pair" };
+    return { motion: { id: vid, from: link.pairFrom ?? "pair" }, placeInFile: false };
   }
-  if (link?.noMotion) return undefined;
   const found = await findMotion(f.size, async (o, n) => new Uint8Array(await f.slice(o, o + n).arrayBuffer()));
-  if (!found) return undefined;
+  if (!found) return { placeInFile: false };
+  if (link?.noMotion) return { placeInFile: true };
   const video = new File([f.slice(found.offset, found.offset + found.length)], motionName(f.name), { type: "video/mp4", lastModified: f.lastModified });
-  return { id: await uploadFile(video, () => {}, stop, { motionOf: id }), from: "file" };
+  let noPlace = false;
+  const vid = await uploadFile(video, () => {}, stop, { motionOf: id, meta: (m) => { noPlace = m.gps_read === true && !m.gps; return m; } });
+  return { motion: { id: vid, from: "file" }, placeInFile: !noPlace };
 }
 
 /** For a file made here (edit/create.ts): its metadata changed before it is encrypted (the date and place of its
@@ -529,14 +534,19 @@ export async function uploadFile(f: File, onProgress: (done: number, total: numb
     if (opts?.meta) meta = opts.meta(meta);
     if (opts?.motionOf && kind === "video") meta.motion_of = opts.motionOf;
     if (kind === "image") {
-      // the moving part first, so the photo is finalized already naming it; if it fails, the photo goes up without
+      // the moving part first, so the photo is finalized already naming it; if it fails, the photo goes up without.
+      // A video in the photo's own file that may hold a place: the photo isn't noted as read for one (its original
+      // carries the video); so too when the look failed, unless the moving part is a Live Photo's own MOV
+      let placeInFile = !opts?.pair;
       try {
-        const motion = await uploadMotion(f, id, opts, stop);
-        if (motion) meta.motion = motion;
+        const r = await uploadMotion(f, id, opts, stop);
+        if (r.motion) meta.motion = r.motion;
+        placeInFile = r.placeInFile;
       } catch (e) {
         if (e instanceof Cancelled || e instanceof SignedOut) throw e;
         console.warn("motion part failed:", e);
       }
+      if (placeInFile) delete meta.gps_read;
     }
     mine();
     await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) });

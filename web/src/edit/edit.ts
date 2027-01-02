@@ -196,13 +196,14 @@ export const placeChanged = (m: Pick<EditableMeta, "orig"> | undefined) => !!m &
 export const isEdited = (m: Pick<EditableMeta, "edit" | "orig"> | undefined) => !!m && (!!normEdit(m.edit) || !!normOrig(m.orig));
 
 /** How a photo leaves the app unless its original is asked for (docs/EDITING.md; with `stale` metadata, an older copy
- *  than seen before, as "retag" or "redraw" with no place): "edited" when it was turned or
+ *  than seen before, as "retag" or "redraw" with no place, and always "redraw" when that copy records a turn or crop,
+ *  so the crop it has is still applied): "edited" when it was turned or
  *  cropped (drawn anew); "retag" when only its date or place changed and it is a JPEG (its own bytes, with the metadata
  *  as last set: a removed place is not handed out in the file); "redraw" for such a change in another image format
  *  (drawn anew as a JPEG with the metadata as set); "original" otherwise (also for videos, whose place stays in the file). */
 export function leavesAs(kind: string, m: (Pick<EditableMeta, "edit" | "orig"> & { mime?: string; name?: string }) | undefined, stale = false): "edited" | "retag" | "redraw" | "original" {
   if (kind !== "image" || !m) return "original";
-  if (normEdit(m.edit) && !stale) return "edited";
+  if (normEdit(m.edit)) return stale ? "redraw" : "edited";
   // stale: the server gave older metadata than seen before (crypto/metaVersion.ts): never the original, and no place
   if (!normOrig(m.orig) && !stale) return "original";
   return m.mime === "image/jpeg" || (!m.mime && /\.jpe?g$/i.test(m.name ?? "")) ? "retag" : "redraw";

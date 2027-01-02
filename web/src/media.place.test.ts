@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { readMeta } from "./media";
 import { appSegment, exifSegment, jpeg } from "./places/testFiles";
-import { gpsFromTags, heifMetaReachable, imageFormat, mayHoldXmp, scanFile, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
+import { gpsFromTags, heifMetaReachable, imageFormat, laterIfdGps, mayHoldXmp, scanFile, XmpScan, XMP_SCAN_MAX } from "./places/fileLocation";
 import { origFor } from "./crypto/share";
 
 // Whether a web upload's file was read for a place (`gps_read`), which decides whether a share without places may give
@@ -80,6 +80,26 @@ describe("the EXIF blocks in the file", () => {
       expect((await scanFile(two.length, reader(two), piece)).exifBlocks, `pieces of ${piece}`).toBe(2);
       expect((await scanFile(heif.length, reader(heif), piece)).exifBlocks, `pieces of ${piece}`).toBe(2);
     }
+  });
+
+  it("counts a WebP's EXIF chunks (Android reads only the first), and no such letters in a JPEG", async () => {
+    const chunk = (t: string, body: Uint8Array) => cat(enc(t), new Uint8Array([body.length, 0, 0, 0]), body);
+    const riff = (...chunks: Uint8Array[]) => { const body = cat(enc("WEBP"), ...chunks); return cat(enc("RIFF"), new Uint8Array([body.length & 255, body.length >> 8, 0, 0]), body); };
+    const tiff = jpeg().subarray(10, 30);
+    const one = riff(chunk("VP8 ", new Uint8Array(10)), chunk("EXIF", tiff));
+    const two = riff(chunk("VP8 ", new Uint8Array(10)), chunk("EXIF", tiff), chunk("EXIF", tiff));
+    expect((await scanFile(one.length, reader(one))).exifBlocks).toBe(1);
+    expect((await scanFile(two.length, reader(two))).exifBlocks).toBe(2);
+    for (const piece of [1, 3, 5, 11]) expect((await scanFile(two.length, reader(two), piece)).exifBlocks, `pieces of ${piece}`).toBe(2);
+    const j = cat(jpeg(), enc("EXIF 2.3"));
+    expect((await scanFile(j.length, reader(j))).exifBlocks).toBe(1);
+  });
+
+  it("where a JPEG's first EXIF segment starts", async () => {
+    const before = appSegment(0xe2, new Uint8Array(300));
+    const j = jpeg({}, { before: [before] });
+    expect((await scanFile(j.length, reader(j), 7)).jpegExifAt).toBe(2 + before.length);
+    expect((await scanFile(png().length, reader(png()))).jpegExifAt).toBeUndefined();
   });
 
   it("the place from the GPS tags: south and west negative, nothing for a malformed one", () => {
@@ -176,6 +196,76 @@ describe("a web upload's place", () => {
       expect(m.gps_read).toBeUndefined();
       expect(origFor(m, false, "image")).toBe(0);
     }
+  });
+
+  it("a JPEG whose GPS block exifr couldn't read (it drops that error): not noted as read, so no original without places", async () => {
+    const zurich = { lat: 47.37, lon: 8.54 };
+    const broken = (how: "type" | "offset") => {
+      const j = jpeg({}, { gps: zurich });
+      // the GPS IFD: 4 entries, the first GPSLatitudeRef (tag 1, type 2)
+      const at = j.findIndex((_, i) => j[i] === 4 && j[i + 1] === 0 && j[i + 2] === 1 && j[i + 3] === 0 && j[i + 4] === 2 && j[i + 5] === 0);
+      if (how === "type") { j[at + 4] = 0x7f; } // a value type that doesn't exist, before the coordinates
+      else { j[at + 2 + 12 + 8] = 0xf0; j[at + 2 + 12 + 9] = 0xff; } // GPSLatitude's values far outside the segment
+      return j;
+    };
+    for (const how of ["type", "offset"] as const) {
+      const m = await readMeta(file(broken(how), "a.jpg", "image/jpeg"));
+      expect(m.gps, how).toBeUndefined();
+      expect(m.gps_read, how).toBeUndefined();
+      expect(origFor(m, false, "image"), how).toBe(0);
+    }
+  });
+
+  // a TIFF structure (little-endian) of IFDs given as lists of [tag, type, count, 4-byte value]; `gpsIn`: the index of
+  // the IFD that points to a GPS block with a place; as a TIFF file, or as a JPEG's EXIF segment
+  const le16 = (n: number) => new Uint8Array([n & 255, n >> 8]);
+  const le32 = (n: number) => new Uint8Array([n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255]);
+  const tiffOf = (ifds: number, gpsIn: number | null, extra: [number, number, number, number][] = []) => {
+    const ifdSize = (n: number) => 2 + n * 12 + 4;
+    const entries = Array.from({ length: ifds }, (_, i) => [[0x0112, 3, 1, 1] as [number, number, number, number], ...(i === 0 ? extra : []), ...(i === gpsIn ? [[0x8825, 4, 1, 0] as [number, number, number, number]] : [])]);
+    let off = 8;
+    const at = entries.map((e) => { const a = off; off += ifdSize(e.length); return a; });
+    const gpsAt = off;
+    const rational3 = (v: number) => cat(le32(Math.floor(v)), le32(1), le32(Math.round((v % 1) * 60)), le32(1), le32(0), le32(1));
+    const gpsEntries = [[1, 2, 2, 0x4e], [2, 5, 3, gpsAt + ifdSize(4)], [3, 2, 2, 0x45], [4, 5, 3, gpsAt + ifdSize(4) + 24]];
+    const ifd = (list: number[][], next: number) => cat(le16(list.length), ...list.sort((a, b) => a[0] - b[0]).map(([t, ty, c, v]) => cat(le16(t), le16(ty), le32(c), le32(t === 0x8825 ? gpsAt : v))), le32(next));
+    const gps = gpsIn === null ? new Uint8Array(0) : cat(ifd(gpsEntries, 0), rational3(47.5), rational3(8.5));
+    return cat(enc("II"), le16(42), le32(8), ...entries.map((e, i) => ifd(e, i + 1 < ifds ? at[i + 1] : 0)), gps);
+  };
+  const inJpeg = (t: Uint8Array) => cat(new Uint8Array([0xff, 0xd8]), appSegment(0xe1, cat(enc("Exif\0\0"), t)), new Uint8Array([0xff, 0xda, 0, 4, 1, 2, 3, 4, 5, 0xff, 0xd9]));
+
+  it("a GPS block pointed to from a later IFD (a TIFF's further page, a JPEG's thumbnail IFD), which exifr never reads: not noted as read", async () => {
+    // exifr reads IFD0's pointer
+    const first = await readMeta(file(tiffOf(1, 0), "a.tif", "image/tiff"));
+    expect(first.gps?.lat).toBeCloseTo(47.5, 4);
+    // single pages, or more without a GPS pointer: noted as read
+    for (const t of [tiffOf(1, null), tiffOf(3, null)]) {
+      expect((await readMeta(file(t, "a.tif", "image/tiff"))).gps_read).toBe(true);
+      expect((await readMeta(file(inJpeg(t), "a.jpg", "image/jpeg"))).gps_read).toBe(true);
+    }
+    // the place only behind IFD1's or IFD2's pointer: exifr doesn't find it, and the file isn't noted as read
+    for (const t of [tiffOf(2, 1), tiffOf(3, 2)]) {
+      for (const f of [file(t, "a.tif", "image/tiff"), file(inJpeg(t), "a.jpg", "image/jpeg")]) {
+        const m = await readMeta(f);
+        expect(m.gps, f.name).toBeUndefined();
+        expect(m.gps_read, f.name).toBeUndefined();
+        expect(origFor(m, false, "image"), f.name).toBe(0);
+      }
+    }
+    // sub-IFDs, which exifr doesn't follow either
+    expect((await readMeta(file(tiffOf(1, null, [[0x014a, 4, 1, 8]]), "a.tif", "image/tiff"))).gps_read).toBeUndefined();
+  });
+
+  it("the IFD chain: walked to its end, anything it can't walk counts as a GPS block not read", async () => {
+    const r = (b: Uint8Array) => async (o: number, n: number) => b.slice(o, o + n);
+    const one = tiffOf(1, null);
+    expect(await laterIfdGps(0, one.length, r(one))).toBe(false);
+    expect(await laterIfdGps(0, one.length, r(tiffOf(2, 1)))).toBe(true);
+    const loop = tiffOf(2, null);
+    loop.set(le32(8), 8 + 18 + 2 + 12); // IFD1's next points back to IFD0
+    expect(await laterIfdGps(0, loop.length, r(loop))).toBe(true);
+    expect(await laterIfdGps(0, 20, r(one))).toBe(true); // past the end
+    expect(await laterIfdGps(0, 8, r(cat(enc("XX"), new Uint8Array(6))))).toBe(true);
   });
 
   it("a HEIC whose box walk would never end is not given to exifr: the upload goes on, without EXIF and not noted as read", async () => {

@@ -150,22 +150,26 @@ export async function uploadShared(f: Shared, onProgress: (done: number, total: 
 
 /** Looks for an Android motion photo's video in the photo's file and uploads it as its own item, linked to the photo
  *  `id`; a Live Photo's MOV (`link.pair`) goes up the same way. Wrapped like the photo (`wrap`), to the same server.
- *  Returns the photo's `motion` field, or undefined. */
-async function uploadMotion(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id: string) => Uint8Array, mine: () => void, id: string, meta: ItemMeta, link: UploadLink, to?: Remote): Promise<ItemMeta["motion"]> {
+ *  Returns the photo's `motion` field, or undefined, and `placeInFile`: a video sits in the photo's own file (its
+ *  original keeps it byte for byte) and that video isn't known to hold no place (it has one, it wasn't read to the end,
+ *  or it isn't uploaded now); the photo then isn't noted as read for a place either (gps_read). */
+async function uploadMotion(f: Shared, s: Sodium, wrap: (itemKey: Uint8Array, id: string) => Uint8Array, mine: () => void, id: string, meta: ItemMeta, link: UploadLink, to?: Remote): Promise<{ motion?: ItemMeta["motion"]; placeInFile: boolean }> {
   if (link.pair) {
     const vid = await uploadFile(link.pair, s, wrap, mine, () => {}, to, { motionOf: id, ...(link.pairMeta ? { meta: link.pairMeta } : {}) });
     link.pairDone = true;
     link.motionId = vid;
-    return { id: vid, from: link.pairFrom ?? "pair" };
+    return { motion: { id: vid, from: link.pairFrom ?? "pair" }, placeInFile: false };
   }
-  if (link.noMotion || f.range || !mayMove(f)) return undefined;
+  if (f.range) return { placeInFile: false };
   const found = await findMotion(f.size, (o, n) => bounded(N.readRange(f.uri, o, n), READ_MS));
-  if (!found) return undefined;
+  if (!found) return { placeInFile: false };
+  if (link.noMotion || !mayMove(f)) return { placeInFile: true };
   mine();
   const video: Shared = { uri: f.uri, name: motionName(f.name), size: found.length, mime: "video/mp4", deletable: false, range: { offset: found.offset, ts: meta.capture_ts } };
-  const vid = await uploadFile(video, s, wrap, mine, () => {}, to, { motionOf: id });
+  let noPlace = false;
+  const vid = await uploadFile(video, s, wrap, mine, () => {}, to, { motionOf: id, meta: (m) => { noPlace = m.gps_read === true && !m.gps; return m; } });
   link.motionId = vid;
-  return { id: vid, from: "file" };
+  return { motion: { id: vid, from: "file" }, placeInFile: !noPlace };
 }
 
 /** SHA-256 part by part through the native module (the state crosses back and forth); null once anything fails. */
@@ -285,15 +289,20 @@ export async function uploadFile(f: Shared, s: Sodium, wrap: (itemKey: Uint8Arra
     };
     if (link?.meta) meta = link.meta(meta);
     if (link?.motionOf && kind === "video") meta.motion_of = link.motionOf;
-    if (kind === "image" && link) {
+    if (kind === "image") {
       // the moving part first, so the photo is finalized already naming it; if it fails, the photo goes up without
-      // (a stop meanwhile: the check right below ends the photo too)
+      // (a stop meanwhile: the check right below ends the photo too). A video in the photo's own file that may hold a
+      // place: the photo isn't noted as read for one (its original carries the video); so too when the look failed,
+      // unless the moving part is a Live Photo's own MOV
+      let placeInFile = !link?.pair;
       try {
-        const motion = await uploadMotion(f, s, wrap, mine, id, meta, link, to);
-        if (motion) meta.motion = motion;
+        const r = await uploadMotion(f, s, wrap, mine, id, meta, link ?? { noMotion: true }, to); // no link: no moving part asked for
+        if (r.motion) meta.motion = r.motion;
+        placeInFile = r.placeInFile;
       } catch (e) {
         console.log("upload: the motion part didn't upload", e instanceof Error ? e.name : typeof e); // no names
       }
+      if (placeInFile) delete meta.gps_read;
     }
     mine();
     await api("POST", `/api/items/${id}/finalize`, { wrapped_item_key: wrapped, meta_enc: b64(s, encryptMeta(s, meta, itemKey, id)) }, to);

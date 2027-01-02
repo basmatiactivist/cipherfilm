@@ -28,7 +28,7 @@ import { checkIdentity, pinContact } from "../contacts";
 import { VerifyPanel } from "./verify";
 import {
   accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, onShares, withoutLocked, placesDefault, planAdd, rememberPlaces,
-  removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, type AddPlan, type Member, type Share,
+  removeFromShare, removeMember, renameShare, rotate, setRole, sharesNow, stopSharing, addable, keepPicked, type AddPlan, type Member, type Share,
 } from "../shares";
 import { blockedInvite } from "./safety";
 import { ReportForm, usePersonSafety, type AfterBlock } from "./safetyui";
@@ -168,18 +168,50 @@ export function SharedWithMe(p: { shares: Share[]; onOpen: (id: string) => void 
 
 // ---- adding photos ----
 
-/** The question before own photos go into a shared album (§3.6): places off by default (remembered in this browser),
- *  what that means for the originals, and for videos whose file holds a place, share or leave out. */
+/** The photos about to go into a share, each shown and picked (docs/SHARING.md §3.4): the list may come from the
+ *  server's album list, which isn't authenticated, so only the photos the person keeps selected here go in. All are
+ *  selected at first; a click leaves one out. `items`: those that can go in (addable). */
+export function PickPhotos(p: { items: Item[]; picked: Set<string>; onPicked: (s: Set<string>) => void; label: string }) {
+  const toggle = (id: string) => { const n = new Set(p.picked); n.has(id) ? n.delete(id) : n.add(id); p.onPicked(n); };
+  const all = p.picked.size === p.items.length;
+  return (
+    <div class="pickphotos" role="group" aria-label={p.label}>
+      <div class="row pickhead">
+        <span class="small">{all ? `All ${plural(p.items.length, "photo")} selected. Click a photo to leave it out.` : `${p.picked.size} of ${plural(p.items.length, "photo")} selected.`}</span>
+        <button type="button" class="link" onClick={() => p.onPicked(all ? new Set() : new Set(p.items.map((i) => i.id)))}>{all ? "Deselect all" : "Select all"}</button>
+      </div>
+      <div class="pickgrid"><Timeline items={p.items} selectMode selected={p.picked} onToggle={(id) => toggle(id)} onOpen={(id) => toggle(id)} /></div>
+    </div>
+  );
+}
+
+/** PickPhotos' state: the addable photos of `items`, all selected when the dialog opens; a later change of the list
+ *  keeps what the person left out, and photos new to it start unselected (keepPicked). */
+export function usePicked(items: Item[]): { choosable: Item[]; picked: Set<string>; setPicked: (s: Set<string>) => void; chosen: Item[] } {
+  const choosable = useMemo(() => items.filter((i) => !i.broken && addable(i)), [items]);
+  const ids = choosable.map((i) => i.id).join(",");
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(choosable.map((i) => i.id)));
+  const first = useRef(ids);
+  useEffect(() => { if (first.current !== ids) { first.current = ids; setPicked((prev) => keepPicked(prev, choosable.map((i) => i.id))); } }, [ids]);
+  const chosen = useMemo(() => choosable.filter((i) => picked.has(i.id)), [choosable, picked]);
+  return { choosable, picked, setPicked, chosen };
+}
+
+/** The question before own photos go into a shared album (§3.6): which photos (each shown, all selected, any can be
+ *  left out), places off by default (remembered in this browser), what that means for the originals, and for videos
+ *  whose file holds a place, share or leave out. Only the photos still selected are planned and added. */
 export function AddDialog(p: { share: Share; items: Item[]; uploads?: { videos: boolean }; sharing?: boolean; onDone: (r: { plan: AddPlan; places: boolean; videos: "share" | "leave" }) => Promise<void>; onClose: () => void }) {
   const [places, setPlaces] = useState(placesDefault);
   const [videos, setVideos] = useState<"share" | "leave">("leave");
-  const plan = useMemo(() => planAdd(p.items, places, videos), [p.items, places, videos]);
+  const { choosable, picked, setPicked, chosen } = usePicked(p.items);
+  const plan = useMemo(() => ({ ...planAdd(chosen, places, videos), skipped: p.items.length - choosable.length }), [chosen, choosable, p.items, places, videos]);
   const { busy, error, run } = useAction();
   const n = p.uploads ? 0 : plan.add.length;
   const askVideos = !places && (p.uploads ? p.uploads.videos : plan.videosWithPlace > 0);
   return (
-    <Dialog title={p.sharing ? `Share “${p.share.name}”` : `Add to “${p.share.name}”`} onClose={p.onClose}>
+    <Dialog title={p.sharing ? `Share “${p.share.name}”` : `Add to “${p.share.name}”`} wide={!p.uploads && choosable.length > 0} onClose={p.onClose}>
       <p>{p.uploads ? "New photos are encrypted here, added to your library, and then to this album." : `${plural(n, "photo")} will be ${p.sharing ? "shared" : "added"}.`} Everyone in the album can see them.</p>
+      {!p.uploads && choosable.length > 0 && <PickPhotos items={choosable} picked={picked} onPicked={setPicked} label={p.sharing ? "Photos to share" : "Photos to add"} />}
       <label class="check">
         <input type="checkbox" checked={places} onChange={(e) => setPlaces((e.target as HTMLInputElement).checked)} />
         <span><strong>Include places</strong><span class="small"> Where each photo was taken. Off: the album shows no places.</span></span>

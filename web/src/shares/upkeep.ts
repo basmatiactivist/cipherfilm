@@ -9,6 +9,7 @@ import { editedInFile } from "../crypto/share";
 import { kindOfMeta, type ItemMeta } from "../media";
 import { mem } from "../state";
 import { loadShareRows } from "./photos";
+import { albumPhotos } from "./offer";
 import { runRotations } from "./rotate";
 import { need, type RawRow, type Share, sharesNow } from "./store";
 
@@ -94,7 +95,8 @@ export const hookEdits = () => { if (!hooked) { hooked = true; metaWritten.add((
  * a row whose key is the photo's own (rewriteShared).
  * Photos of an own shared album that aren't in the share (added by an app of 2.15.0 or before, §9) are never added
  * here: the album's list of photos comes from the server unauthenticated, so a server could name any photo of the
- * library. missingFromShare finds them, and the album screen offers to add them with the usual question.
+ * library. missingFromShare finds them, and the album screen offers them: the person sees each photo and adds only
+ * those they keep picked (AddDialog).
  */
 export async function upkeep(library: Item[], onRotate?: (share: Share, done: number, total: number) => void): Promise<{ rotations: { share: Share; error: string }[] }> {
   const rotations = await runRotations(onRotate);
@@ -118,8 +120,6 @@ export async function upkeep(library: Item[], onRotate?: (share: Share, done: nu
   return { rotations };
 }
 
-/** The own photos of an own shared album that aren't in the share (put in the album by an app of 2.15.0 or before):
- *  offered on the album screen, added only when the person says so (AddDialog). Archived ones are left out. */
 /** A shared album's photos as this account sees them: without its own photos it moved into the locked folder (`locked`:
  *  the library's locked items, edit/folders.ts splitLocked), which show only in that folder (docs/EDITING.md). The
  *  move doesn't take them out of the share, so members still see them; this account just doesn't, outside the folder
@@ -130,10 +130,11 @@ export function withoutLocked<T extends { id: string }>(shared: readonly T[], lo
   return shared.filter((x) => !ids.has(x.id));
 }
 
+/** The own photos of an own shared album that aren't in the share (put in the album by an app of 2.15.0 or before):
+ *  offered on the album screen, added only as the person picks them on screen (AddDialog shows each one, all picked,
+ *  any can be left out). Archived ones are left out (albumPhotos). */
 export function missingFromShare(share: Share, album: { itemIds: string[] }, library: Item[], shared: Item[]): Item[] {
   if (share.state !== "owner" || share.problem || !share.canAdd) return [];
   const inShare = new Set(shared.map((x) => x.id));
-  const lib = new Map(library.map((i) => [i.id, i]));
-  return album.itemIds.filter((id) => !inShare.has(id)).map((id) => lib.get(id))
-    .filter((i): i is Item => !!i && !i.src && writable(i) && !i.trashed_at && i.meta?.locked !== true && i.meta?.archived !== true);
+  return albumPhotos(album.itemIds.filter((id) => !inShare.has(id)), library);
 }

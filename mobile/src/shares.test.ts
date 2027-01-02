@@ -24,7 +24,7 @@ import { emptyContacts, markCompared, pin, verifyIdentity, type ContactsDoc, typ
 import { compareStep, personOf, verifyStatusOf } from "./contacts";
 import { linkKey, linkKeyFrom, newLinkKdf, openLinkKey, openLinkOwnerKeys, wrapLinkKey, wrapLinkOwnerCopy } from "@crypto/link";
 import { openShare, signRoster, baseOf, type Ctx, type RawShare } from "./shares";
-import { fileHasPlace, planAdd, shareRow } from "./shareAdd";
+import { albumPhotos, fileHasPlace, keepPicked, planAdd, shareRow } from "./shareAdd";
 import { openShareItem, toItemMeta, type RawShareItem } from "./shareItems";
 import { nextEpochParts, nextSharedMeta, unkeptLinksOf } from "./sharesUpkeep";
 import { openOwnerCopy, wrapOwnerCopy } from "./linkOwnerCopy";
@@ -281,6 +281,28 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     const p = planAdd(list, false, (it) => it.id !== hexId(4), new Set([hexId(5)]));
     expect(p.rows).toEqual([]);
     expect(p.skipped).toBe(6);
+  });
+
+  it("a change of the offered list keeps what was left out and never selects a photo new to it", () => {
+    expect([...keepPicked(new Set(["a", "c"]), ["a", "b", "d"])]).toEqual(["a"]);
+    expect(keepPicked(new Set(), ["a", "b"]).size).toBe(0);
+  });
+
+  it("never adds a photo in the trash", () => {
+    expect(planAdd([item(1, "image", meta(), { trashed_at: 5 })], false, () => true)).toMatchObject({ rows: [], skipped: 1 });
+  });
+
+  it("offers of an album's photos as the server lists them leave out archived, trashed, locked, shared copies and those in the share", () => {
+    const listed = item(1, "image", meta());
+    const archived = item(2, "image", meta({ archived: true }));
+    const trashed = item(3, "image", meta(), { trashed_at: 5 });
+    const locked = item(4, "image", meta({ locked: true }));
+    const copy = item(5, "image", meta(), { share: { id: SHARE, orig: true, addedBy: "", addedAt: 0, own: false, metaEnc: "" } });
+    const inShare = item(6, "image", meta());
+    const lib = [listed, archived, trashed, locked, copy, inShare];
+    const ids = [listed.id, archived.id, trashed.id, locked.id, copy.id, inShare.id, hexId(9), listed.id];
+    expect(albumPhotos(ids, lib, new Set([inShare.id]))).toEqual([listed]);
+    expect(albumPhotos(ids, lib).map((i) => i.id)).toEqual([listed.id, inShare.id]);
   });
 
   it("the row: the item key under the share's key, the shared metadata without the place, the camera or the hash", () => {

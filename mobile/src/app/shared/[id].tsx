@@ -22,6 +22,7 @@ import { pickToShare } from "../../sharePick";
 import { useSession } from "../../session";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 import type { Item } from "../../library";
+import { albumPhotos } from "../../shareAdd";
 import { CommentsButton, CommentsSheet } from "../../CommentsSheet";
 import { openFor, refreshComments, unreadIn, useCommentsStore } from "../../comments";
 import { keepable, keepShared, keptAlready, keptNote } from "../../keepShared";
@@ -71,8 +72,9 @@ export default function SharedAlbum() {
   const raw = sh ? items.get(sh.id) ?? null : null;
   const list = useMemo(() => withoutLocked(raw), [raw, lib]);
   const inShare = useMemo(() => new Set((list ?? []).map((i) => i.id)), [list]);
-  // photos in the owner's album that aren't in its share (added on a device that didn't share them)
-  const notShared = useMemo(() => (album && list ? (lib ?? []).filter((i) => album.itemIds.includes(i.id) && !inShare.has(i.id) && !i.broken && !i.meta?.locked) : []), [album, list, lib, inShare]);
+  // photos in the owner's album that aren't in its share (added on a device that didn't share them), archived ones left
+  // out: the album's list comes from the server, so they are only offered, each shown in the add dialog to keep or leave out
+  const notShared = useMemo(() => (album && list ? albumPhotos(album.itemIds, lib ?? [], inShare) : []), [album, list, lib, inShare]);
 
   // back from uploading for this album: what was uploaded is offered here
   useEffect(() => {

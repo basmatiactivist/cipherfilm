@@ -67,11 +67,12 @@ export class FaceIndex {
    * Groups faces into people. Faces too small or unclear to compare well are left out. Greedy clustering against each
    * group's running mean; groups whose means are close are joined. The person's own choices win: faces they named
    * (anchors) pull their groups together under that person, faces they took out (rejects) are never in it.
-   * Anchors are a list, not an object: their order decides which person a shared group goes to.
+   * Anchors are a list, not an object: their order decides which person a shared group goes to. only: just the faces
+   * of these items (the vouched ones, for the partner share), the others as if they weren't there.
    */
-  cluster(threshold: number, anchors: [string, string[]][], rejects: Record<string, string[]>, minFaces: number): FaceGroup[] {
+  cluster(threshold: number, anchors: [string, string[]][], rejects: Record<string, string[]>, minFaces: number, only?: ReadonlySet<string>): FaceGroup[] {
     const weight = (f: FaceRec) => Math.fround(f.score * f.size);
-    const usable = [...this.faces.values()].filter((f) => f.score >= Math.fround(0.86) && f.size >= Math.fround(0.04))
+    const usable = [...this.faces.values()].filter((f) => (!only || only.has(f.item)) && f.score >= Math.fround(0.86) && f.size >= Math.fround(0.04))
       .sort((a, b) => weight(b) - weight(a)); // stable, like Kotlin's sortedByDescending
     const t = Math.fround(threshold);
     const means: Float32Array[] = [];

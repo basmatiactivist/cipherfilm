@@ -174,7 +174,8 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   indexHasAll(items: string[]): Promise<boolean[]>;
   /** the cosine of the image vectors of a[k] and b[k]; -2 where either has none */
   indexScores(a: string[], b: string[]): Promise<number[]>;
-  indexCluster(threshold: number, anchors: Record<string, string[]>, rejects: Record<string, string[]>, minFaces: number): Promise<FaceGroup[]>;
+  /** only: group just the faces of these items (null: all of them) */
+  indexCluster(threshold: number, anchors: Record<string, string[]>, rejects: Record<string, string[]>, minFaces: number, only: string[] | null): Promise<FaceGroup[]>;
   phoneMedia(): Promise<PhoneMedia[]>;
 
   // videos: the player decrypts in memory, see android/.../VideoVault.kt

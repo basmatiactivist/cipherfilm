@@ -211,8 +211,8 @@ class CfNativeModule : Module() {
     // duplicates and similar photos: which items have a vector, and the cosine of pairs (src/app/duplicates.tsx)
     AsyncFunction("indexHasAll") Coroutine { items: List<String> -> withContext(Lanes.index) { SearchIndex.hasAll(items) } }
     AsyncFunction("indexScores") Coroutine { a: List<String>, b: List<String> -> withContext(Lanes.index) { SearchIndex.scores(a, b) } }
-    AsyncFunction("indexCluster") Coroutine { threshold: Double, anchors: Map<String, List<String>>, rejects: Map<String, List<String>>, minFaces: Int ->
-      withContext(Lanes.index) { SearchIndex.cluster(threshold, anchors, rejects, minFaces) }
+    AsyncFunction("indexCluster") Coroutine { threshold: Double, anchors: Map<String, List<String>>, rejects: Map<String, List<String>>, minFaces: Int, only: List<String>? ->
+      withContext(Lanes.index) { SearchIndex.cluster(threshold, anchors, rejects, minFaces, only) }
     }
     // every photo and video on the phone, for "Free up space" (BackupNative.kt)
     AsyncFunction("phoneMedia") { BackupNative.allMedia(appContext.reactContext!!) }.runOnQueue(files)

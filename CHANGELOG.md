@@ -49,6 +49,11 @@ version into the GitHub release notes, so a release cannot be published without 
   thumbnail part of its EXIF points to; and on Android a WebP with a second EXIF block.
 - Web and Android: a photo whose details could only be checked against an older copy, and which was cropped or
   turned, is drawn anew with the crop instead of leaving as its uncropped pixels when downloaded or shared.
+- Sharing an album for the first time, its first link, and adding album photos that aren't shared yet ("Review and
+  add" on the web, "Share new photos" on Android) now show the photos as thumbnails, all selected, and add only those
+  you keep selected; a tap or click leaves one out. Archived photos are no longer offered there. The album's list of
+  photos comes from the server, so a server could otherwise have slipped other photos of your library into what you
+  share. On Android a photo in the trash is never added to a shared album.
 - Server: one member of a shared album can hold at most a fifth of the album's 10,000 comments, so one member alone
   can no longer use up the cap and stop everyone else commenting.
 - Server: Admin › Activity shows every kept entry of each part (500), not only the newest 100, so one account making
@@ -76,6 +81,10 @@ version into the GitHub release notes, so a release cannot be published without 
 - Web and Android now run the same checks on what the server sends, always the stricter of the two: the web refuses
   malformed password settings before signing in and keeps nothing of a photo that fails its checks, and Android
   refuses a shared album of an unknown kind or with the wrong owner.
+- Web and Android: a library shared only for chosen people now adds photos only by faces that your own unlocked
+  devices found. The search index can be written with your account's public key, so a misbehaving server could have
+  made up faces to get other photos into the share. The phone that indexes finds the faces of older and background
+  entries again once, after everything else; until it is done, the shared library gets no new photos by people.
 - Web and Android: revoking an album link while the server leaves the album out of its list no longer says the link
   was revoked. The revoke fails, and the album still gets its new key as soon as it is listed again.
 - Web and Android: renaming a shared album while its new key is still due makes the new key first, so someone who

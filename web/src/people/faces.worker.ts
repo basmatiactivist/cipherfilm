@@ -5,7 +5,7 @@ export type Req =
   | { t: "put"; entries: { item: string; faces: FaceFound[] }[] }
   | { t: "remove"; items: string[] }
   | { t: "clear" }
-  | { t: "cluster"; id: number; threshold: number; anchors: [string, string[]][]; rejects: Record<string, string[]>; minFaces: number };
+  | { t: "cluster"; id: number; threshold: number; anchors: [string, string[]][]; rejects: Record<string, string[]>; minFaces: number; only?: string[] };
 
 const idx = new FaceIndex();
 
@@ -18,7 +18,7 @@ self.onmessage = (e: MessageEvent<Req>) => {
   else if (r?.t === "clear") idx.clear();
   else if (r?.t === "cluster") {
     try {
-      self.postMessage({ id: r.id, ok: true, groups: idx.cluster(r.threshold, r.anchors, r.rejects, r.minFaces) });
+      self.postMessage({ id: r.id, ok: true, groups: idx.cluster(r.threshold, r.anchors, r.rejects, r.minFaces, Array.isArray(r.only) ? new Set(r.only) : undefined) });
     } catch (err) {
       self.postMessage({ id: r.id, ok: false, error: String(err) });
     }

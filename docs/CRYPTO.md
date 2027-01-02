@@ -164,7 +164,7 @@ docs/SEARCH.md.
 
 The full design is docs/SHARING.md; these are the formats, as built in `web/src/crypto/sign.ts`, `share.ts`,
 `link.ts` and `contacts.ts` (shared with Android through `@crypto/*`) and read by the server
-(`server/sharekeys.go`) and the `cipherfilm` command-line tool (`tools/upload/sign.go`, `share.go`). Integers are
+(`server/sharekeys.go`) and the `cipherfilm` command-line tool (`tools/cmd/cipherfilm/sign.go`, `share.go`). Integers are
 big-endian; an epoch inside an associated-data string is decimal; `H(x)` = BLAKE2b-256 without a key;
 `id16` = the 16 raw bytes of a server id.
 
@@ -376,10 +376,11 @@ Each blob carries a 1-byte version; each user row stores `kdf_params.v`. New ver
 
 Round trip at every layer; wrong key, flipped bit, swapped segment, truncated segment/stream, wrong item id must all fail; recovery and password change leave items readable; KDF contexts are unique (a test asserts no two labels collide).
 
-## 10. Independent decryption (tools/decrypt)
+## 10. Independent decryption (cipherfilm-decrypt)
 
-`tools/decrypt` re-implements the decrypt side of this document in Go with no shared code, so a backup stays readable
-without the app. Its tests decrypt `testdata/vectors.json`, which the app's own TypeScript code produced
+`cipherfilm-decrypt` (`tools/cmd/cipherfilm-decrypt`, the format in `tools/internal/cfcrypto`) re-implements the
+decrypt side of this document in Go with no code of the app or the server, so a backup stays readable without the app.
+Its tests decrypt `tools/decrypt/testdata/vectors.json`, which the app's own TypeScript code produced
 (`web/src/crypto/vectors.gen.test.ts`), and they check that bit flips, other item ids, other total sizes and truncation are
 rejected. Two details are easy to get wrong when implementing the format from scratch:
 

@@ -158,7 +158,7 @@ export function suggestName(ua: string): string {
 
 /** Which app asked: the Android app (its release or test build). A hand-off that names no app, or another one, is
  *  refused: only these fixed addresses are ever answered. */
-export type HandoffApp = "android" | "android-test";
+type HandoffApp = "android" | "android-test";
 /** Where each app's answer goes: fixed here, never an address taken from the hand-off. */
 const RETURN: Record<HandoffApp, string> = {
   android: "cipherfilm://passkey#",

@@ -5,7 +5,7 @@
 // What is held here are the phone's own content:// links and what Android says of them (name, size): never a copy of a
 // file. A lock stops the uploads (upload.ts: each stops before sending more) and keeps this list, so after unlocking
 // the person sees what went and can try the rest again; a sign-out or server change forgets it (pending.ts as well).
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { clearSharedPayloads, getSharedPayloads } from "expo-sharing";
 import N from "../modules/cf-native/src/CfNativeModule";
 import { away } from "./autolock";
@@ -17,6 +17,7 @@ import { noteRemoved, noteSafe, updateOffer } from "./freeSpaceOffer";
 import { refreshLibrary } from "./libraryStore";
 import { setPendingAdd } from "./sharesStore";
 import { t, tn } from "./i18n";
+import { errText } from "./errText";
 
 export interface UploadFile {
   file: Shared;
@@ -72,16 +73,16 @@ let seen = false;
 let removed = false;
 let viewers = 0;
 let snap: UploadJob | null = null;
-const subs = new Set<() => void>();
+const subs = emitter();
 
 function emit() {
   const shown = files.map((f) => { let c = copies.get(f); if (!c) { c = { ...f }; copies.set(f, c); } return c; });
   snap = files.length ? { files: shown, running: !!run, finished: !run, seen, removed } : null;
-  subs.forEach((f) => f());
+  subs.emit();
 }
 
 /** The uploads the app runs or has just finished; null when there are none. */
-export const useUploadJobs = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => snap);
+export const useUploadJobs = () => subs.use(() => snap);
 export const uploadJobs = () => snap;
 
 // a row of a run that was stopped and forgotten changes nothing shown
@@ -186,7 +187,7 @@ async function worker(r: Run) {
         r.results.set(job.file.uri, true);
         if (withMov && !movDone()) { patch(withMov, { state: "queued" }); r.queue.push(withMov); }
       } catch (e) {
-        const msg = e instanceof Error ? e.message : t("Upload failed.");
+        const msg = errText(e, t("Upload failed."));
         const stopped = e instanceof SignedOut;
         fail(r, job, msg, stopped);
         // the photo didn't go up: its MOV waits for it (Try again takes both), unless it went up already

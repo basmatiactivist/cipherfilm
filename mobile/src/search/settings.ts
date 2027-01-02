@@ -7,6 +7,7 @@ import { accountKeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
 import { kemToPin } from "../crypto/sealed3";
 import { t } from "../i18n";
+import { emitter } from "../emitter";
 
 export interface SearchSettings {
   enabled: boolean;
@@ -37,8 +38,8 @@ const DEFAULTS: SearchSettings = { enabled: false, faces: true, background: true
 const DIR = () => new Directory(Paths.document, "search");
 const FILE = () => new File(DIR(), "settings.json");
 
-const subs = new Set<() => void>();
-export const onSettingsChange = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+const subs = emitter();
+export const onSettingsChange = subs.subscribe;
 
 let cached: SearchSettings | null = null;
 let reading: Promise<SearchSettings> | null = null;
@@ -71,7 +72,7 @@ export function saveSettings(patch: Partial<SearchSettings>): Promise<SearchSett
     DIR().create({ intermediates: true, idempotent: true });
     await FILE().write(JSON.stringify(next));
     cached = next;
-    subs.forEach((f) => f());
+    subs.emit();
     return next;
   });
   writing = done;
@@ -115,5 +116,5 @@ export const settingsDir = DIR;
 export function forgetSettings() {
   try { const d = DIR(); if (d.exists) d.delete(); } catch { /* best effort */ }
   cached = null; offered = false; answered = false; forgotten++;
-  subs.forEach((f) => f());
+  subs.emit();
 }

@@ -2,8 +2,6 @@
 // (custom.ts has the rules, reviews.ts the encrypted document). The search runs here like the search box does
 // (library.tsx findFor): nothing about a review leaves this browser except in the encrypted document.
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Item } from "../items";
-import { Tile } from "../grid";
 import { Icon } from "../icons";
 import { COUNTS, MAX_REVIEWS, MAX_TEXT, isDue, nextDue, type Every, type Review, type ReviewDoc } from "./custom";
 import { draft, removeReview, saveReview } from "./reviews";

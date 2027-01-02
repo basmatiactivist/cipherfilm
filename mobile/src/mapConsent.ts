@@ -1,6 +1,6 @@
 // The map is off until the person turns it on (docs/MAP.md): the base map's server sees this phone's IP address and
 // the areas looked at, so nothing is loaded from it before a yes. Per account on this phone; Account › Map turns it off.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import * as SecureStore from "expo-secure-store";
 import { File, Paths } from "expo-file-system";
 import { privacyUrl } from "./store";
@@ -14,8 +14,8 @@ const name = (userId: string) => `map_on_${userId}`;
 let on: { userId: string; stored: string | null } | null = null;
 const agreed = () => mapHosts(session().me?.map).join(" ");
 const isOn = (stored: string | null | undefined) => !!stored && stored === agreed();
-const subs = new Set<() => void>();
-const changed = () => subs.forEach((f) => f());
+const subs = emitter();
+const changed = () => subs.emit();
 
 /** Reads the setting for the signed-in account (once per account). */
 export async function loadMapOn(): Promise<boolean> {
@@ -41,7 +41,7 @@ export async function setMapOn(value: boolean) {
 /** Whether the map is on for the signed-in account; false until it was read. */
 export function useMapOn(): boolean {
   const id = session().me?.user.id;
-  const v = useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => (on && on.userId === id ? isOn(on.stored) : false));
+  const v = subs.use(() => (on && on.userId === id ? isOn(on.stored) : false));
   if (id && on?.userId !== id) loadMapOn();
   return v;
 }

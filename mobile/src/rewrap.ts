@@ -137,4 +137,3 @@ onWipe(forget);
 
 /** For tests: what is queued, and whether it gave up for this unlock. */
 export const rewrapState = () => ({ queued: [...queue.keys()], givenUp, failures, noV3 });
-export const resetRewrap = forget;

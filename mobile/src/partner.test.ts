@@ -186,7 +186,6 @@ describe("a library shared with this account", () => {
   });
 
   it("the owner's own partner share is the one under Account › Sharing", () => {
-    const owner = account(1, "owner@example.test");
     const mine = { id: SHARE, kind: "partner", state: "owner" } as never;
     expect(ownPartnerShare([mine])).toBe(mine);
     expect(invitationsOf([mine])).toEqual([]);

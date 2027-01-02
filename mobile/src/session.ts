@@ -1,6 +1,6 @@
 // Who is signed in, and whether the library is unlocked. The master key lives in memory only, plus (if the person
 // chose it) in the phone's hardware keystore, released only after a fingerprint or face check.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import * as SecureStore from "expo-secure-store";
 import { getSodium, b64, unb64 } from "@crypto/sodium";
 import { loginProof, loginProofs, newRecoveryKit, normEmail, type Raise, rewrapForPassword, unlockMasterKey, unlockWithPasskey as openWithPasskey, wrapForPasskey, wrapForRaise } from "@crypto/account";
@@ -56,12 +56,12 @@ interface State {
 }
 
 let state: State = { phase: "starting", server: "", me: null, masterKey: null, biometric: false };
-const subs = new Set<() => void>();
+const subs = emitter();
 const set = (patch: Partial<State>) => {
   // only https map styles, from the hosts the question before the map names (mapHosts.ts)
   if (patch.me) patch = { ...patch, me: { ...patch.me, map: httpsMap(patch.me.map) } };
   state = { ...state, ...patch };
-  subs.forEach((f) => f());
+  subs.emit();
 };
 
 /** Everything derived from the master key (item keys, decrypted names and images) registers here and is wiped at
@@ -99,7 +99,7 @@ function handedOver() {
   for (const f of handovers) { try { f(); } catch { /* tell the rest */ } }
 }
 
-export const useSession = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state);
+export const useSession = () => subs.use(() => state);
 export const session = () => state;
 
 const SERVER = "cf.server";

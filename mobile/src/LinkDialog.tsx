@@ -14,13 +14,14 @@ import { placesDescription, planLines, VideoPlaceSwitch } from "./ShareAddDialog
 import { refreshShares } from "./sharesStore";
 import type { LinkView, Share } from "./shares";
 import type { Item } from "./library";
+import { errText } from "./errText";
 
 const EXPIRIES: { v: Expiry; label: () => string }[] = [
   { v: "1d", label: () => t("1 day") }, { v: "7d", label: () => t("7 days") }, { v: "30d", label: () => t("30 days") }, { v: "never", label: () => t("Never") },
 ];
 
-export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }: {
-  visible: boolean; onDismiss: () => void; onNote: (m: string) => void;
+export function LinkDialog({ visible, onDismiss, albumShare, selection }: {
+  visible: boolean; onDismiss: () => void;
   /** a link to this shared album */
   albumShare?: Share;
   /** or a selection link of these own photos */
@@ -47,7 +48,7 @@ export function LinkDialog({ visible, onDismiss, albumShare, selection, onNote }
         : await makeSelectionLink(selection ?? [], name, expiry, places, pass, videos ? plan?.ask ?? [] : []);
       setUrl(u);
       refreshShares().catch(() => {});
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   const close = () => { setUrl(null); onDismiss(); };
   return (
@@ -110,11 +111,11 @@ export function LinkRow({ share, link, title, onNote }: { share: Share; link: Li
   const th = useAppTheme();
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
-  const again = async () => { try { await shareLink(await linkUrlOf(link)); } catch (e) { onNote(e instanceof Error ? e.message : t("That didn't work.")); } };
+  const again = async () => { try { await shareLink(await linkUrlOf(link)); } catch (e) { onNote(errText(e)); } };
   const revoke = async () => {
     setBusy(true);
     try { await revokeLink(share.id, link.id); await refreshShares(); setAsk(false); onNote(t("The link no longer works.")); }
-    catch (e) { onNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { onNote(errText(e)); } finally { setBusy(false); }
   };
   return (
     <>

@@ -346,7 +346,6 @@ export const explicitChosen = () => doc.explicit === true;
 /** Whether search leaves out explicit photos and words: unless an admin allows explicit search and the person chose
  *  it. (Only what is shown changes: one model and one index for everyone.) */
 export const searchFiltered = () => !unfiltered({ allowed: !!mem.me?.user.nsfw, chosen: doc.explicit === true });
-export const peopleLoaded = () => loaded;
 
 /** Explicit search on or off for the account: its devices show explicit photos in search, or leave them out. Nothing
  *  is indexed again or deleted. */

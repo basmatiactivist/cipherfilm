@@ -91,6 +91,7 @@ vi.mock("./models", async (orig) => ({ ...(await orig<typeof import("./models")>
 vi.mock("./tokenizer", () => ({ Tokenizer: class { encode() { return [1]; } } }));
 
 const engine = await import("./engine");
+const lookup = await import("./lookup");
 const settings = await import("./settings");
 const lib = (ids: string[]) => ids.map((id) => ({ id, kind: "image", size: 1, segment_count: 1, created_at: 0, has_thumb: true, has_preview: true, itemKey: new Uint8Array(32) })) as never[];
 const ids = (n: number, p = "i") => Array.from({ length: n }, (_, i) => `${p}${String(i).padStart(31, "0")}`);
@@ -143,7 +144,7 @@ describe("indexing while the app is in use", () => {
     await until(() => engine.searchReady()); // the entries are in while the models still open
     expect(st.vision.image).toBe(false);
     st.files.set("file:///doc/models/clip-b32-tokenizer.json", "{}");
-    const found = engine.textSearch("dog");
+    const found = lookup.textSearch("dog");
     release();
     await Promise.all([run, found]);
     // opened once: not closed by the search and opened again (seconds, on a phone)

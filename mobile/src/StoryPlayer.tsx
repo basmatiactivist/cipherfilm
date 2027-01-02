@@ -165,7 +165,7 @@ export function StoryPlayer<S>({ slides, title, label, emptyText, ms, items, des
       {/* bars and buttons on top */}
       <View style={[st.top, { paddingTop: inset.top + 8, paddingLeft: inset.left + 12, paddingRight: inset.right + 12 }]} pointerEvents="box-none">
         <View style={st.bars} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-          {slides.map((s, k) => (
+          {slides.map((_, k) => (
             <View key={k} style={st.bar}>
               {k < i ? <View style={[StyleSheet.absoluteFill, st.barFill]} /> : k === i ? (
                 <Animated.View style={[StyleSheet.absoluteFill, st.barFill, { transformOrigin: "left", transform: [{ scaleX: last || manual ? 1 : progress }] }]} />

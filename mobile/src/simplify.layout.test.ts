@@ -14,7 +14,7 @@ describe("Admin: the disk's free space only under Storage", () => {
 
 describe("one Share, one Add to album", () => {
   it("has no second share path (Share by link…, Add to shared album…) in the viewer or the grid", () => {
-    for (const f of ["./app/photo/[id].tsx", "./Gallery.tsx", "./ShareFromViewer.tsx"]) {
+    for (const f of ["./app/photo/[id].tsx", "./viewer/Page.tsx", "./viewer/Info.tsx", "./Gallery.tsx", "./ShareFromViewer.tsx"]) {
       expect(src(f)).not.toMatch(/Share by link…|Add to shared album…|SharedAlbumPicker/);
     }
   });

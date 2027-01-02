@@ -5,6 +5,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import N from "../../modules/cf-native/src/CfNativeModule";
 import LIST from "../../../server/models.json";
 import { t } from "../i18n";
+import { emitter } from "../emitter";
 
 /** The image/text model: LAION's OpenCLIP ViT-B/32, for everyone (docs/SEARCH.md, docs/MODELS.md). MobileCLIP S2,
  *  used before, was dropped for its license; explicit content is filtered from search instead of using another model
@@ -104,8 +105,8 @@ let checked = new Set<string>(); // verified this run: the hash is computed once
 interface Agreed { at: number | null; sha: string[] }
 const consentFile = () => new File(modelDir(), "consent.json");
 let agreed: Agreed | null | undefined; // undefined: not read yet
-const consentSubs = new Set<() => void>();
-export const onConsentChange = (f: () => void) => { consentSubs.add(f); return () => { consentSubs.delete(f); }; };
+const consentSubs = emitter();
+export const onConsentChange = consentSubs.subscribe;
 
 function readAgreed(): Agreed | null {
   if (agreed !== undefined) return agreed;
@@ -123,7 +124,7 @@ function writeAgreed(v: Agreed | null) {
     if (v) { modelDir().create({ intermediates: true, idempotent: true }); consentFile().write(JSON.stringify(v)); }
     else if (consentFile().exists) consentFile().delete();
   } catch { /* kept for this run */ }
-  consentSubs.forEach((f) => f());
+  consentSubs.emit();
 }
 
 /** What a download would fetch that the person hasn't agreed to: empty when nothing needs asking. A file on the phone
@@ -146,7 +147,7 @@ export async function checkModelsHere(): Promise<void> {
     else { try { new File(modelDir(), m.name).delete(); } catch { /* next time */ } }
     any = true;
   }
-  if (any) consentSubs.forEach((f) => f());
+  if (any) consentSubs.emit();
 }
 
 /** The yes: what using these settings needs may be downloaded. */

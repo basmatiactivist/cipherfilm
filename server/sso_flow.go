@@ -20,9 +20,12 @@ import (
 
 func (a *App) ssoRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/auth/sso", a.ssoInfo)
+	m.HandleFunc("POST /api/auth/sso/app", a.ssoAppBegin)
 	m.HandleFunc("GET /api/auth/sso/start", a.ssoStart)
 	m.HandleFunc("GET /api/auth/sso/callback", a.ssoCallback)
 	m.HandleFunc("POST /api/auth/sso/claim", a.ssoClaim)
+	m.HandleFunc("POST /api/auth/sso/app/check", a.ssoAppCheck)
+	m.HandleFunc("POST /api/auth/sso/app/cancel", a.ssoAppCancel)
 	m.HandleFunc("POST /api/auth/sso/signup", a.ssoSignup)
 	m.HandleFunc("GET /api/me/sso", a.auth(false, a.ssoMe))
 	m.HandleFunc("POST /api/me/sso/link", a.auth(false, a.ssoLinkStart))
@@ -112,19 +115,63 @@ func (a *App) ssoOAuth(c *ssoConfig, secret string, p *oidc.Provider, redirect s
 	return &oauth2.Config{ClientID: c.ClientID, ClientSecret: secret, Endpoint: p.Endpoint(), RedirectURL: redirect, Scopes: c.Scopes}
 }
 
+type ssoAppReq struct {
+	App       string `json:"app"`
+	State     string `json:"state"`
+	Challenge string `json:"challenge"`
+}
+
+// ssoAppBegin is the Android app's first step of a round trip, sent by the app itself: which app (android|android-test),
+// its state (given back) and its challenge (base64url SHA-256 of a verifier it keeps). It answers a one-time token that
+// the browser's start takes (ssoStart, ?t=…). A JSON POST no other site can send (sameOrigin) nor read, so a page
+// can't start an app's round trip with a challenge of its own and have the result handed to whichever app takes the
+// app's address (any app can register the scheme).
+func (a *App) ssoAppBegin(w http.ResponseWriter, r *http.Request) {
+	var req ssoAppReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, ok := ssoApps[req.App]; !ok || !ssoStateRe.MatchString(req.State) || !ssoChallengeRe.MatchString(req.Challenge) {
+		fail(w, 400, "invalid request")
+		return
+	}
+	ip := limiterIP(a.clientIP(r))
+	if !a.ssoStarts.take("app|" + ip) {
+		fail(w, 429, "too many attempts, try later")
+		return
+	}
+	if c, _ := a.ssoActive(); c == nil {
+		fail(w, 404, "single sign-on is off")
+		return
+	}
+	t := randToken()
+	if !a.ssoState.addAppStart(sha256hex(t), &ssoAppStart{app: req.App, appState: req.State, appChallenge: req.Challenge,
+		source: challengeSource(ip), expires: a.now().Add(ssoAppStartTTL)}, a.now()) {
+		failBusy(w)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"t": t})
+}
+
 // ssoStart begins a round trip (a top-level navigation): a state, a nonce and a PKCE verifier, kept here, the browser
-// given a cookie that names them, and sent on to the IdP. With app=android|android-test (the Android app, through the
-// browser), s (its state, given back) and c (base64url SHA-256 of a verifier it keeps): the result goes back to the
-// app's fixed address as a code that counts only with that verifier. With link=…: a link asked for under Account
-// (ssoLinkStart), from the same browser session.
+// given a cookie that names them, and sent on to the IdP. With t=… (the Android app's start token, ssoAppBegin): the
+// result goes back to that app's fixed address with its state, as a code that counts only with the verifier of its
+// challenge. The older form with the app's request in the address (app=, s=, c=) is refused: any page could send it.
+// With link=…: a link asked for under Account (ssoLinkStart), from the same browser session.
 func (a *App) ssoStart(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	app, appState, appChallenge := q.Get("app"), q.Get("s"), q.Get("c")
-	if app != "" {
-		if _, ok := ssoApps[app]; !ok || !ssoStateRe.MatchString(appState) || !ssoChallengeRe.MatchString(appChallenge) {
-			fail(w, 400, "invalid request")
+	if q.Has("app") || q.Has("s") || q.Has("c") {
+		fail(w, 400, "update the app to sign in with single sign-on")
+		return
+	}
+	var app, appState, appChallenge string
+	if t := q.Get("t"); t != "" {
+		x := a.ssoState.takeAppStart(sha256hex(t), a.now())
+		if x == nil {
+			fail(w, 400, "this single sign-on expired; start again in the app")
 			return
 		}
+		app, appState, appChallenge = x.app, x.appState, x.appChallenge
 	}
 	back := func(err string) { ssoBack(w, r, app, appState, err, "") }
 	ip := limiterIP(a.clientIP(r))
@@ -526,6 +573,57 @@ func (a *App) ssoClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"token": tok, "kind": res.kind, "email": res.email, "display_name": name,
 		"expires_in": int(ssoResultTTL.Seconds())})
+}
+
+type ssoAppCodeReq struct {
+	Code string `json:"code"`
+}
+
+// ssoAppCheck: the /sso page asks, before it hands an Android app's result to the app's address, which account the
+// result is for, so the person can confirm that they just started it in the app (the address can reach any app that
+// registered the scheme, and anyone can start a round trip). The result stays, unclaimed.
+func (a *App) ssoAppCheck(w http.ResponseWriter, r *http.Request) {
+	var req ssoAppCodeReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ip := "ssoclaim|" + limiterIP(a.clientIP(r))
+	if !a.loginIP.allowed(ip) {
+		fail(w, 429, "too many attempts, try later")
+		return
+	}
+	var kind, email string
+	if req.Code != "" && len(req.Code) <= 100 {
+		a.ssoState.peekResult(sha256hex(req.Code), a.now(), func(x *ssoResult) bool {
+			if x.claimed || x.app == "" {
+				return false
+			}
+			kind, email = x.kind, x.email
+			return true
+		})
+	}
+	if kind == "" {
+		a.loginIP.fail(ip)
+		writeJSON(w, 401, map[string]string{"error": "this single sign-on expired; start again", "code": "sso_expired"})
+		return
+	}
+	name := "single sign-on"
+	if c, _ := a.ssoActive(); c != nil {
+		name = c.DisplayName
+	}
+	writeJSON(w, 200, map[string]any{"kind": kind, "email": email, "display_name": name})
+}
+
+// ssoAppCancel: the person said no on the /sso page: the app's result is dropped, so no app can claim it.
+func (a *App) ssoAppCancel(w http.ResponseWriter, r *http.Request) {
+	var req ssoAppCodeReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Code != "" && len(req.Code) <= 100 {
+		a.ssoState.takeResult(sha256hex(req.Code), a.now(), func(x *ssoResult) bool { return !x.claimed && x.app != "" })
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // ssoTake takes a claimed result for the account u (signin or link) at the password step; nil when there is none.

@@ -27,10 +27,8 @@ describe("a tap on a notice's notification", () => {
     expect(redirectSystemPath({ path: "cipherfilm://passkey#error=cancelled", initial: false })).toBe("");
   });
 
-  it("sends the web's QR code, opened by the camera app, to the pairing screen without its secret in the route", async () => {
-    const { takeAddress } = await import("./pair");
+  it("opens the scanner for an older web's QR code, opened by the camera app, and drops the address with its secret", () => {
     const url = "cipherfilm://pair?h=https%3A%2F%2Fphotos.example.org&p=0123456789abcdef0123456789abcdef&s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     expect(redirectSystemPath({ path: url, initial: true })).toBe("/pair");
-    expect(takeAddress()).toBe(url);
   });
 });

@@ -29,7 +29,9 @@ In the apps the button reads "Sign in with *display name*" (you choose the name;
    the second step (below).
 
 The Android app does the IdP's part in the phone's browser and gets back to the app with a one-time code that only
-counts together with a secret the app made for that one request and kept in memory. Then the password unlocks as
+counts together with a secret the app made for that one request and kept in memory. Before the browser goes back to the app, the
+server's page shows the account's e-mail and asks whether to continue in the app: continue only if you just started
+signing in from the Cipherfilm app on that phone; Cancel ends the sign-in. Then the password unlocks as
 usual (the fingerprint unlock works as always once the app is signed in). Creating an account through SSO is done once
 in the browser; the app then signs in.
 

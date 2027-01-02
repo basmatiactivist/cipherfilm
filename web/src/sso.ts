@@ -23,7 +23,7 @@ export function startSso(link?: string): void {
 // ---- where the round trip ends: /sso#done, /sso#linked, /sso#error=<code> ----
 
 type SsoErrorCode = "expired" | "cancelled" | "failed" | "disabled" | "busy" | "not_allowed" | "unverified_email" | "no_account" | "linked_elsewhere" | "setup";
-export type SsoReturn = { t: "done" } | { t: "linked" } | { t: "error"; code: string } | { t: "app"; to: string } | { t: "none" };
+export type SsoReturn = { t: "done" } | { t: "linked" } | { t: "error"; code: string } | { t: "app"; to: string; code?: string; error?: string } | { t: "none" };
 
 /** The Android apps' fixed addresses (as server/sso.go ssoApps): the page sends the browser on to one of these only,
  *  never to an address the fragment names. */
@@ -34,8 +34,8 @@ const APPS: Record<string, string> = { android: "cipherfilm://sso", "android-tes
  *  counts only with the verifier that stays in the app. */
 export function parseReturn(hash: string): SsoReturn {
   const h = hash.replace(/^#/, "");
-  const a = h.match(/^to=(android|android-test)&(s=[A-Za-z0-9_-]{16,64}&(?:c=[A-Za-z0-9_-]{16,100}|error=[a-z_]{1,40}))$/);
-  if (a) return { t: "app", to: `${APPS[a[1]]}#${a[2]}` };
+  const a = h.match(/^to=(android|android-test)&(s=[A-Za-z0-9_-]{16,64}&(?:c=([A-Za-z0-9_-]{16,100})|error=([a-z_]{1,40})))$/);
+  if (a) return a[3] ? { t: "app", to: `${APPS[a[1]]}#${a[2]}`, code: a[3] } : { t: "app", to: `${APPS[a[1]]}#${a[2]}`, error: a[4] };
   if (h === "done") return { t: "done" };
   if (h === "linked") return { t: "linked" };
   const m = h.match(/^error=([a-z_]{1,40})$/);
@@ -70,6 +70,21 @@ export interface SsoClaim { token: string; kind: "signin" | "link" | "signup"; e
 export const EXPIRED = "This single sign-on has ended. Start again.";
 export const LINKED_ELSEWHERE = "This account at your identity provider is already linked to another account here. Nothing was changed.";
 export const TOO_MANY = "Too many tries. Wait a while, then try again.";
+
+/** An Android app's result, before the page hands it to the app's address: which account it is for. The result stays
+ *  unclaimed; an ended one is SsoEnded. */
+export async function appCheck(code: string): Promise<{ kind: string; email: string; display_name: string }> {
+  try {
+    const r = await api<{ kind: string; email: string; display_name: string }>("POST", "/api/auth/sso/app/check", { code });
+    if (!r || !["signin", "link", "signup"].includes(r.kind) || typeof r.email !== "string" || !r.email) throw new Error(GENERIC_ERROR);
+    return r;
+  } catch (e) {
+    throw claimProblem(e);
+  }
+}
+
+/** The person said no: the app's result is dropped on the server, so no app can claim it. */
+export const appCancel = (code: string): Promise<unknown> => api("POST", "/api/auth/sso/app/cancel", { code }).catch(() => {});
 
 /** The token is kept in memory only: never in storage, never in the address. */
 export async function claim(): Promise<SsoClaim> {

@@ -6,7 +6,7 @@ import type { PairLink } from "@crypto/pair";
 import { codeGroups } from "@crypto/pair";
 import { Column, Dialog, Lead, Problem, Screen, Title, useAppTheme } from "../ui";
 import { declineBiometric, enableBiometric, offerBiometric, pairIO, pairReplaces, signInPaired, useSession } from "../session";
-import { hostOfOrigin, join, onAddress, readCode, takeAddress, type Joined, type Offered } from "../pair";
+import { hostOfOrigin, join, readCode, type Joined, type Offered } from "../pair";
 import { QrScanner } from "../../modules/cf-native/src/CfNativeModule";
 import { away } from "../autolock";
 import { Loading } from "../Loader";
@@ -43,20 +43,6 @@ export default function PairScreen() {
   const reading = useRef(false);
   // leaving the screen while it waits or asks: the one-time key goes, nothing is claimed
   useEffect(() => () => { answer(false); joinedRef.current?.cancel(); }, []);
-
-  // opened by the phone's camera app with the code's address, also while this screen already shows: straight to the
-  // question, unless a connection is under way (then the address is dropped: its secret isn't kept)
-  const busy = useRef(false);
-  busy.current = step.at === "joining" || step.at === "waiting" || step.at === "signing" || step.at === "signedIn";
-  useEffect(() => {
-    const take = () => {
-      const held = takeAddress();
-      if (!held || busy.current) return;
-      readCode(held).then((l) => { if (!busy.current) { setNotCode(false); setStep(l ? { at: "confirm", link: l } : { at: "failed", message: t("That isn't a code from Cipherfilm on the web.") }); } });
-    };
-    take();
-    return onAddress(take);
-  }, []);
 
   // the camera, asked for only here
   const [allowed, setAllowed] = useState<boolean | null>(null);
@@ -115,7 +101,7 @@ export default function PairScreen() {
   const fresh = (to: "/library" | "/") => { if (router.canDismiss()) router.dismissAll(); router.replace(to); };
   const done = () => fresh("/library");
 
-  // already signed in (the camera app opened the address): nothing to connect
+  // already signed in (an older code opened the app): nothing to connect
   if ((phase === "locked" || phase === "unlocked") && step.at !== "signedIn" && step.at !== "signing") {
     return (
       <Screen form>

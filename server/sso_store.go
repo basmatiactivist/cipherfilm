@@ -47,21 +47,53 @@ type ssoIntent struct {
 	expires          time.Time
 }
 
+// ssoAppStart is an Android app's request to start a round trip (ssoAppBegin), made by the app itself (a JSON POST,
+// which no other site can send or read): the browser's start takes it by its one-time token.
+type ssoAppStart struct {
+	app, appState, appChallenge string
+	source                      string
+	expires                     time.Time
+}
+
+func (s *ssoAppStart) heldBy() (string, string) { return s.source, "" }
+func (s *ssoAppStart) expiry() time.Time        { return s.expires }
+
 type ssoStore struct {
 	mu      sync.Mutex
-	flows   map[string]*ssoFlow   // SHA-256 of the state ->
-	results map[string]*ssoResult // SHA-256 of the code, the result cookie or the token ->
-	intents map[string]*ssoIntent // SHA-256 of a link intent ->
+	flows   map[string]*ssoFlow     // SHA-256 of the state ->
+	results map[string]*ssoResult   // SHA-256 of the code, the result cookie or the token ->
+	intents map[string]*ssoIntent   // SHA-256 of a link intent ->
+	apps    map[string]*ssoAppStart // SHA-256 of an app's start token ->
 }
 
 func newSSOStore() *ssoStore {
-	return &ssoStore{flows: map[string]*ssoFlow{}, results: map[string]*ssoResult{}, intents: map[string]*ssoIntent{}}
+	return &ssoStore{flows: map[string]*ssoFlow{}, results: map[string]*ssoResult{}, intents: map[string]*ssoIntent{}, apps: map[string]*ssoAppStart{}}
 }
 
 func (s *ssoStore) sweep(now time.Time) {
 	sweepMap(s.flows, func(f *ssoFlow) bool { return now.After(f.expires) })
 	sweepMap(s.results, func(r *ssoResult) bool { return now.After(r.expires) })
 	sweepMap(s.intents, func(i *ssoIntent) bool { return now.After(i.expires) })
+	sweepMap(s.apps, func(x *ssoAppStart) bool { return now.After(x.expires) })
+}
+
+func (s *ssoStore) addAppStart(k string, x *ssoAppStart, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweep(now)
+	return putHeld(s.apps, k, x, ssoEntriesMax, ssoPerSource, 0)
+}
+
+// takeAppStart: single use, whatever comes of it.
+func (s *ssoStore) takeAppStart(k string, now time.Time) *ssoAppStart {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x := s.apps[k]
+	delete(s.apps, k)
+	if x == nil || now.After(x.expires) {
+		return nil
+	}
+	return x
 }
 
 func (s *ssoStore) addFlow(k string, f *ssoFlow, now time.Time) bool {
@@ -104,6 +136,17 @@ func (s *ssoStore) takeResult(k string, now time.Time, ok func(*ssoResult) bool)
 	}
 	delete(s.results, k)
 	return r
+}
+
+// peekResult calls ok with the result under k while holding the lock; the result stays.
+func (s *ssoStore) peekResult(k string, now time.Time, ok func(*ssoResult) bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.results[k]
+	if r == nil || now.After(r.expires) {
+		return false
+	}
+	return ok(r)
 }
 
 func (s *ssoStore) addIntent(k string, i *ssoIntent, now time.Time) bool {

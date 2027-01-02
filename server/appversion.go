@@ -70,7 +70,7 @@ func isAndroidApp(device, appVer string) bool {
 func (a *App) oldAndroidApps(userID string) bool {
 	now := a.now().Unix()
 	var idle int
-	a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle)
+	scanned(a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle))
 	rows, err := a.db.Query(`SELECT device, app_version FROM sessions WHERE user_id=? AND expires_at>=? AND last_seen>=?`,
 		userID, now, now-idleLimit(idle))
 	if err != nil {

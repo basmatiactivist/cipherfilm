@@ -108,13 +108,6 @@ type App struct {
 	now        func() time.Time
 }
 
-type ctxKey int
-
-const (
-	userKey ctxKey = iota
-	sessKey
-)
-
 type user struct {
 	ID, Email, Role, Status                string
 	KDF, AuthHash, Pubkey                  string
@@ -525,7 +518,7 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID, authH
 	// the password) pushes out its own sessions, not the devices that are shown the notices about it. A device pushed
 	// out otherwise is asked to sign in again; nothing is wiped.
 	var idle int
-	a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle)
+	scanned(a.db.QueryRow(`SELECT device_idle_days FROM users WHERE id=?`, userID).Scan(&idle))
 	limit := idleLimit(idle)
 	over := `user_id=? AND id_hash NOT IN (SELECT id_hash FROM sessions WHERE user_id=?
 		ORDER BY id_hash=? DESC, ?-last_seen > ? ASC, created_at > ? ASC, last_seen DESC, created_at DESC LIMIT ?)`

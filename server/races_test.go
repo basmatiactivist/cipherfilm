@@ -84,7 +84,7 @@ func TestFailedSegmentWriteDoesNotStallThePool(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the segment handler is stuck waiting for a database connection")
 	}
-	if _, err := os.Stat(e.app.itemDir(id)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(id)); !os.IsNotExist(err) {
 		t.Fatal("the deleted item's files were left behind")
 	}
 }
@@ -101,7 +101,7 @@ func TestPreviewThatArrivesAfterFinalizeIsNotStored(t *testing.T) {
 	if code := admin.putDuring("/api/items/"+id+"/preview", randBytes(3000), finalize); code != 409 {
 		t.Fatalf("preview after finalize: %d", code)
 	}
-	got, err := os.ReadFile(filepath.Join(e.app.itemDir(id), "preview"))
+	got, err := os.ReadFile(filepath.Join(e.app.testItemDir(id), "preview"))
 	if err != nil || !bytes.Equal(got, first) {
 		t.Fatal("a preview that was refused replaced the counted one")
 	}
@@ -111,7 +111,7 @@ func TestPreviewThatArrivesAfterFinalizeIsNotStored(t *testing.T) {
 		t.Fatalf("preview on disk %d bytes, counted %d", len(got), counted)
 	}
 	// and nothing is left over from the refused body
-	ents, _ := os.ReadDir(e.app.itemDir(id))
+	ents, _ := os.ReadDir(e.app.testItemDir(id))
 	for _, d := range ents {
 		if d.Name() != "preview" {
 			t.Fatalf("left behind: %s", d.Name())

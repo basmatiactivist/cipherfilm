@@ -348,53 +348,17 @@ func (c *challengeStore) take(key string, now time.Time) *waChallenge {
 }
 
 // putFrom stores a challenge from ch.source. A source that has perSource open ones has its oldest replaced, so one
-// source holds only a small share of the store. When the store holds max open ones, the new one takes the place of
-// the oldest of the source that holds the most, as long as that is more than the new one's source holds: so filling
-// the store from many sources never shuts out a new source, the sources only end up with equal shares. It refuses
-// (false) only when no source holds more than the new one's.
+// source holds only a small share of the store; a full store makes room source-fairly (putHeld). It refuses (false)
+// only when no source holds more than the new one's.
 func (c *challengeStore) putFrom(key string, ch *waChallenge, now time.Time, max, perSource int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	bySource := map[string][]string{}
-	for k, x := range c.m {
-		if now.After(x.expires) {
-			delete(c.m, k)
-		} else {
-			bySource[x.source] = append(bySource[x.source], k)
-		}
-	}
-	oldest := func(keys []string) string {
-		o := keys[0]
-		for _, k := range keys[1:] {
-			if c.m[k].expires.Before(c.m[o].expires) {
-				o = k
-			}
-		}
-		return o
-	}
-	mine := bySource[ch.source]
-	switch {
-	case len(mine) >= perSource:
-		for len(mine) >= perSource {
-			o := oldest(mine)
-			delete(c.m, o)
-			mine = slices.DeleteFunc(mine, func(k string) bool { return k == o })
-		}
-	case len(c.m) >= max:
-		heavy := ""
-		for src, keys := range bySource {
-			if len(keys) > len(bySource[heavy]) || (len(keys) == len(bySource[heavy]) && src < heavy) {
-				heavy = src
-			}
-		}
-		if len(bySource[heavy]) <= len(mine) {
-			return false
-		}
-		delete(c.m, oldest(bySource[heavy]))
-	}
-	c.m[key] = ch
-	return true
+	sweepMap(c.m, func(x *waChallenge) bool { return now.After(x.expires) })
+	return putHeld(c.m, key, ch, max, perSource, 0)
 }
+
+func (ch *waChallenge) heldBy() (string, string) { return ch.source, "" }
+func (ch *waChallenge) expiry() time.Time        { return ch.expires }
 
 // live drops expired challenges and returns how many are still open, so a full store frees itself after waTTL.
 func (c *challengeStore) live(now time.Time) int {
@@ -484,7 +448,7 @@ func (a *App) hasPasskeysHere(r *http.Request, u *user) bool {
 		return false
 	}
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=? AND rp_id=?`, u.ID, name).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=? AND rp_id=?`, u.ID, name).Scan(&n))
 	return n > 0
 }
 
@@ -534,7 +498,7 @@ func (a *App) loginPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if opts == nil {
@@ -557,7 +521,7 @@ func (a *App) proofPasskeyBegin(w http.ResponseWriter, r *http.Request, u *user,
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if opts == nil {
@@ -581,7 +545,7 @@ type passkeyView struct {
 func (a *App) passkeyList(w http.ResponseWriter, r *http.Request, u *user, s *session) {
 	l, err := a.passkeysOf(u.ID, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	name, _, rpErr := a.rpName(r)
@@ -609,7 +573,7 @@ func (a *App) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request, u *us
 	}
 	all, err := a.passkeysOf(u.ID, "")
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if len(all) >= passkeyMax {
@@ -626,7 +590,7 @@ func (a *App) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request, u *us
 	}
 	opts, sd, err := rp.BeginRegistration(waUser{u, nil}, webauthn.WithExclusions(exclude))
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.waReg.put(s.IDHash, &waChallenge{sd: *sd, rpID: rp.Config.RPID, userID: u.ID, authHash: u.AuthHash, twoFactorAtBegin: u.twoFactor(),
@@ -682,12 +646,12 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 	credID := base64.RawURLEncoding.EncodeToString(cred.ID)
 	sealed, err := a.sealPasskey(u.ID, credID, cred)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -701,7 +665,7 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 	for _, k := range ch.keysAtBegin {
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE id=? AND user_id=?`, k, u.ID).Scan(&n); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 		kept += n
@@ -724,29 +688,29 @@ func (a *App) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request, u *u
 	now := a.now().Unix()
 	if _, err := tx.Exec(`INSERT INTO passkeys(id,user_id,cred_id,rp_id,cred,name,created_at,last_used_at) VALUES (?,?,?,?,?,?,?,0)`,
 		id, u.ID, credID, ch.rpID, sealed, name, now); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if isUniqueViolation(err) {
 			fail(w, http.StatusConflict, "this passkey is already added")
 			return
 		}
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// an authenticator setup still open is dropped: it was begun under other conditions (see twoFactorEnable)
 	if _, err := tx.Exec(`UPDATE users SET totp_pending='' WHERE id=?`, u.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	var codes []string
 	first := !on
 	if first {
 		codes = newRecoveryCodes()
-		if a.replaceCodes(tx, u.ID, codes) != nil {
-			fail(w, 500, "server error")
+		if err := a.replaceCodes(tx, u.ID, codes); err != nil {
+			serverError(w, err)
 			return
 		}
 	}
-	if tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	if first {
@@ -793,7 +757,7 @@ func (a *App) passkeyDelete(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE id=? AND user_id=?`, r.PathValue("id"), u.ID).Scan(&n))
 	if n != 1 {
 		fail(w, 404, "not found")
 		return
@@ -807,7 +771,7 @@ func (a *App) passkeyDelete(w http.ResponseWriter, r *http.Request, u *user, s *
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if off {

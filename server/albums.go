@@ -32,7 +32,7 @@ func (a *App) ownsAlbum(w http.ResponseWriter, r *http.Request, u *user) (string
 		fail(w, 404, "not found")
 		return "", false
 	}
-	a.db.QueryRow(`SELECT COUNT(*) FROM albums WHERE id=? AND user_id=?`, id, u.ID).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM albums WHERE id=? AND user_id=?`, id, u.ID).Scan(&n))
 	if n != 1 {
 		fail(w, 404, "not found")
 		return "", false
@@ -50,12 +50,12 @@ func (a *App) listAlbums(w http.ResponseWriter, r *http.Request, u *user, s *ses
 	// read before the list itself, so the list holds at least everything up to it
 	st, err := a.albumSyncState(u.ID)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	list, err := a.albumsOf(u.ID, false, 0, 0)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"albums": list, "cursor": st.cursor(st.rev)})
@@ -153,13 +153,13 @@ func (a *App) addAlbumItems(w http.ResponseWriter, r *http.Request, u *user, s *
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	var have int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM album_items ai JOIN albums al ON al.id=ai.album_id WHERE al.user_id=?`, u.ID).Scan(&have); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if have+len(req.ItemIDs) > maxAlbumEntries {
@@ -173,18 +173,18 @@ func (a *App) addAlbumItems(w http.ResponseWriter, r *http.Request, u *user, s *
 			return
 		}
 		// only the caller's own, finished items can be added
-		tx.QueryRow(`SELECT COUNT(*) FROM items WHERE id=? AND user_id=? AND state='ready' AND trashed_at IS NULL`, iid, u.ID).Scan(&n)
+		scanned(tx.QueryRow(`SELECT COUNT(*) FROM items WHERE id=? AND user_id=? AND state='ready' AND trashed_at IS NULL`, iid, u.ID).Scan(&n))
 		if n != 1 {
 			fail(w, 404, "not found")
 			return
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO album_items(album_id,item_id,added_at) VALUES (?,?,?)`, id, iid, a.now().Unix()); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.changed(u.ID, tAlbums)

@@ -586,7 +586,7 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.noticeSignIn(u, ss, r)
@@ -602,7 +602,7 @@ func (a *App) login2fa(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) recoveryCodesLeft(userID string) int {
 	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM recovery_codes WHERE user_id=?`, userID).Scan(&n)
+	scanned(a.db.QueryRow(`SELECT COUNT(*) FROM recovery_codes WHERE user_id=?`, userID).Scan(&n))
 	return n
 }
 
@@ -660,14 +660,10 @@ const stepUpRequired = "second_step_required"
 // step is stored only if this still holds, so two-step sign-in turned on meanwhile isn't skipped.
 const noSecondStep = `(totp_secret='' AND NOT EXISTS (SELECT 1 FROM passkeys WHERE user_id=users.id))`
 
-type queryRower interface {
-	QueryRow(query string, args ...any) *sql.Row
-}
-
 // stepUpLate answers a change that stepUp let through without a second step when, by the time it was to be stored,
 // two-step sign-in had been turned on: the client asks for the second step and sends the change again. False when
 // that isn't why it wasn't stored.
-func stepUpLate(w http.ResponseWriter, q queryRower, userID string, checked bool) bool {
+func stepUpLate(w http.ResponseWriter, q dbtx, userID string, checked bool) bool {
 	var on bool
 	if checked || q.QueryRow(`SELECT NOT `+noSecondStep+` FROM users WHERE id=?`, userID).Scan(&on) != nil || !on {
 		return false
@@ -817,7 +813,7 @@ func (a *App) twoFactorEnable(w http.ResponseWriter, r *http.Request, u *user, s
 	codes := newRecoveryCodes()
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -830,18 +826,18 @@ func (a *App) twoFactorEnable(w http.ResponseWriter, r *http.Request, u *user, s
 		return
 	}
 	var keys int
-	if tx.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=?`, u.ID).Scan(&keys) != nil {
-		fail(w, 500, "server error")
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=?`, u.ID).Scan(&keys); err != nil {
+		serverError(w, err)
 		return
 	}
 	if keys > 0 {
 		codes = nil
-	} else if a.replaceCodes(tx, u.ID, codes) != nil {
-		fail(w, 500, "server error")
+	} else if err := a.replaceCodes(tx, u.ID, codes); err != nil {
+		serverError(w, err)
 		return
 	}
-	if tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	at.success()
@@ -928,7 +924,7 @@ func (a *App) twoFactorRemoveTOTP(w http.ResponseWriter, r *http.Request, u *use
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -938,18 +934,18 @@ func (a *App) twoFactorRemoveTOTP(w http.ResponseWriter, r *http.Request, u *use
 		return
 	}
 	var keys int
-	if tx.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=?`, u.ID).Scan(&keys) != nil {
-		fail(w, 500, "server error")
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM passkeys WHERE user_id=?`, u.ID).Scan(&keys); err != nil {
+		serverError(w, err)
 		return
 	}
 	if keys == 0 {
 		if _, err := tx.Exec(`DELETE FROM recovery_codes WHERE user_id=?`, u.ID); err != nil {
-			fail(w, 500, "server error")
+			serverError(w, err)
 			return
 		}
 	}
-	if tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	// the passkey registrations begun meanwhile go, also when passkeys stay: one checked with a code of this app would
@@ -978,7 +974,7 @@ func (a *App) twoFactorNewCodes(w http.ResponseWriter, r *http.Request, u *user,
 	codes := newRecoveryCodes()
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -990,8 +986,12 @@ func (a *App) twoFactorNewCodes(w http.ResponseWriter, r *http.Request, u *user,
 		fail(w, http.StatusConflict, "two-step sign-in changed meanwhile; try again")
 		return
 	}
-	if a.replaceCodes(tx, u.ID, codes) != nil || tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := a.replaceCodes(tx, u.ID, codes); err != nil {
+		serverError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	a.audit(u.Email, "made new recovery codes", u.Email, "")

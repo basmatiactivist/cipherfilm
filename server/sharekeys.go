@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/mldsa"
 	"crypto/rand"
-	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -175,31 +174,6 @@ func parseRoster(p []byte) (*roster, error) {
 	return r, nil
 }
 
-// encode writes the roster's payload (used by the tests, and so they and parseRoster agree on the layout).
-func (r *roster) encode() []byte {
-	p := append([]byte{}, id16(r.ShareID)...)
-	p = append(p, id16(r.OwnerID)...)
-	p = append(p, r.Kind)
-	p = binary.BigEndian.AppendUint64(p, r.Seq)
-	p = binary.BigEndian.AppendUint32(p, r.Epoch)
-	p = append(p, r.NameHash[:]...)
-	p = binary.BigEndian.AppendUint16(p, uint16(len(r.Members)))
-	for _, m := range r.Members {
-		p = append(p, id16(m.UserID)...)
-		p = append(p, m.FP[:]...)
-		p = append(p, m.GrantHash[:]...)
-		p = append(p, m.Role)
-	}
-	p = binary.BigEndian.AppendUint16(p, uint16(len(r.Links)))
-	for _, l := range r.Links {
-		p = append(p, id16(l.LinkID)...)
-		p = append(p, l.KeyHash[:]...)
-		p = binary.BigEndian.AppendUint64(p, l.ExpiresAt)
-		p = append(p, l.HasPassword)
-	}
-	return p
-}
-
 type byteReader struct {
 	b   []byte
 	bad bool
@@ -275,12 +249,12 @@ func (a *App) possessionChallenge(w http.ResponseWriter, u *user, s *session, st
 	}
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	sealed, err := box.SealAnonymous(nil, secret, (*[32]byte)(pub), rand.Reader)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	store.put(s.IDHash, &waChallenge{userID: u.ID, secret: secret, expires: a.now().Add(waTTL)}, a.now())
@@ -387,7 +361,7 @@ func (a *App) putSigPubkey(w http.ResponseWriter, r *http.Request, u *user, s *s
 	res, err := a.db.Exec(`UPDATE users SET sig_pubkey=?, identity_sig=? WHERE id=? AND auth_hash=? AND status='active' AND sig_pubkey=? AND kem_pubkey=?
 		AND (? OR `+noSecondStep+`)`, req.SigPubkey, req.IdentitySig, u.ID, u.AuthHash, u.SigPubkey, u.KEMPubkey, checked)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {
@@ -449,7 +423,7 @@ func (a *App) adminSharing(w http.ResponseWriter, r *http.Request, u *user, s *s
 	off := []map[string]string{}
 	rows, err := a.db.Query(`SELECT id,email FROM users WHERE sharing_off<>0 ORDER BY email`)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -475,7 +449,7 @@ func (a *App) adminPatchSharing(w http.ResponseWriter, r *http.Request, u *user,
 		v = "1"
 	}
 	if _, err := a.db.Exec(`INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, settingSharingOff, v); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.audit(u.Email, map[bool]string{true: "turned sharing on", false: "turned sharing off"}[*req.Enabled], "", "server")
@@ -500,7 +474,7 @@ func (a *App) adminPatchUserSharing(w http.ResponseWriter, r *http.Request, u *u
 		off = 1
 	}
 	if _, err := a.db.Exec(`UPDATE users SET sharing_off=? WHERE id=?`, off, target.ID); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.audit(u.Email, map[bool]string{true: "turned sharing on", false: "turned sharing off"}[*req.Enabled], target.Email, "")
@@ -509,23 +483,15 @@ func (a *App) adminPatchUserSharing(w http.ResponseWriter, r *http.Request, u *u
 
 // pingSharesOf tells everyone in a share the account owns or is a member of that the share changed.
 func (a *App) pingSharesOf(userID string) {
-	rows, err := a.db.Query(`SELECT id FROM shares WHERE owner_id=? UNION SELECT share_id FROM share_members WHERE user_id=?`, userID, userID)
+	ids, err := queryCol[string](a.db, `SELECT id FROM shares WHERE owner_id=? UNION SELECT share_id FROM share_members WHERE user_id=?`, userID, userID)
 	if err != nil {
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
 	a.pingShares(ids...)
 }
 
 // sharePeople is the owner and every member (invited and joined) of the shares, each once.
-func (a *App) sharePeople(q queryer, ids ...string) []string {
+func (a *App) sharePeople(q dbtx, ids ...string) []string {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -537,23 +503,11 @@ func (a *App) sharePeople(q queryer, ids ...string) []string {
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := q.Query(`SELECT owner_id FROM shares WHERE id IN (`+ph+`) UNION SELECT user_id FROM share_members WHERE share_id IN (`+ph+`)`, args...)
+	out, err := queryCol[string](q, `SELECT owner_id FROM shares WHERE id IN (`+ph+`) UNION SELECT user_id FROM share_members WHERE share_id IN (`+ph+`)`, args...)
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
-		}
-	}
 	return out
-}
-
-type queryer interface {
-	Query(query string, args ...any) (*sql.Rows, error)
 }
 
 // pingShares sends the "shares" live update to everyone in these shares.
@@ -576,17 +530,9 @@ func (a *App) sharesOfItems(ids []string) []string {
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := a.db.Query(`SELECT DISTINCT share_id FROM share_items WHERE item_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+	out, err := queryCol[string](a.db, `SELECT DISTINCT share_id FROM share_items WHERE item_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
 	if err != nil {
 		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
-		}
 	}
 	return out
 }

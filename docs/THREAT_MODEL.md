@@ -137,14 +137,16 @@ administrator let the IdP's sign-in count as it.
   exchanged with the PKCE verifier only the server has, and the ID token's nonce must be the round trip's. The Android
   app's round trip ends with a one-time code at the app's fixed address (through the server's `/sso` page, which goes on
   to it); another app that receives that address can't use it, since the code counts only with the verifier of the
-  challenge the app made for that request and kept in its memory, once, within 10 minutes. Only the app itself can start
-  such a round trip: it sends its state and challenge in a JSON request (`POST /api/auth/sso/app`, which no other site
-  can send or read) and opens the browser with the one-time token of the answer only (5 minutes, single use); a start
-  address that names an app and a challenge itself is refused. So a page can't start a round trip with a challenge of
-  its own and have the result handed to a malicious app that registered `cipherfilm:` (which would then claim a sign-up
-  in the person's name). Limit: a malicious app on the phone can start its own round trip for a server it knows and
-  open the browser with it; if the identity provider signs the person in without asking and that app receives the
-  answer, it gets the result (for a sign-in or a link it still needs the password; a sign-up, where open, it can claim).
+  challenge the app made for that request and kept in its memory, once, within 10 minutes. The app starts
+  such a round trip with a JSON request (`POST /api/auth/sso/app`, its state and challenge) and opens the browser with
+  the one-time token of the answer only (5 minutes, single use); a start address that names an app and a challenge
+  itself is refused. A web page in the person's browser can't send that request or read its answer, but the token is
+  not bound to whoever asked for it: any other client (a site's own server, a script) can get one with a challenge of
+  its own and send the person's browser to `/api/auth/sso/start?t=…`. Limit: whoever holds the verifier of such a
+  round trip gets its result only if a malicious app on the phone that registered `cipherfilm:` receives the answer,
+  the same limit as a malicious app that starts a round trip itself; if the identity provider signs the person in
+  without asking, that app gets the result (for a sign-in or a link it still needs the password; a sign-up, where
+  open, it can claim).
 - **A malicious server** gains nothing new from SSO: it serves the web app's code anyway (the hard limit above).
 - **Someone removed from the allowed groups** keeps the devices already signed in until those end (30 days unused by
   default) or until a refused SSO sign-in in required mode signs them out; administrators should disable the account

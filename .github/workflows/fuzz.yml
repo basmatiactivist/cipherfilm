@@ -1,5 +1,5 @@
 name: Fuzz
-# Once a week, every Go fuzz target of the server and the two command-line tools for 3 minutes each
+# Once a week, every Go fuzz target of the server and the two command-line tools (one module, tools/) for 3 minutes each
 # (scripts/fuzz.sh; locally: make fuzz). `go test` in CI only runs the seeds; this explores beyond them. A failing input
 # fails the run and is kept as the artifact fuzz-<module> (the new files under testdata/fuzz/): copy it into the same
 # path, fix the bug, and commit the input with the fix so it stays a regression test. A failed scheduled run is
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [server, tools/decrypt, tools/upload]
+        module: [server, tools]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

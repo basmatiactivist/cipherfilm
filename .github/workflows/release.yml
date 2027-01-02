@@ -47,10 +47,8 @@ jobs:
         run: mkdir -p server/static && cd server && go vet ./... && go test ./...
       - name: Web tests
         run: cd web && npm ci --ignore-scripts && npm run build && npm test
-      - name: Decrypt tool tests
-        run: cd tools/decrypt && go vet ./... && go test ./...
-      - name: Command-line tool tests
-        run: cd tools/upload && go vet ./... && go test ./...
+      - name: Command-line tool tests (cipherfilm, cipherfilm-decrypt and their shared format code)
+        run: cd tools && go vet ./... && go test ./...
 
   e2e:
     needs: on-master
@@ -150,17 +148,13 @@ jobs:
         id: build
         run: |
           mkdir -p dist
-          cd tools/decrypt
+          cd tools  # one module: the offline decrypt tool and the cipherfilm command-line tool (import and export)
           for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
             os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=".exe"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../../dist/cipherfilm-decrypt-$os-$arch$ext" .
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../dist/cipherfilm-decrypt-$os-$arch$ext" ./cmd/cipherfilm-decrypt
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o "../dist/cipherfilm-$os-$arch$ext" ./cmd/cipherfilm
           done
-          cd ../upload  # the cipherfilm command-line tool (import and export)
-          for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
-            os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=".exe"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o "../../dist/cipherfilm-$os-$arch$ext" .
-          done
-          cd ../../dist && sha256sum cipherfilm-decrypt-* cipherfilm-darwin-* cipherfilm-linux-* cipherfilm-windows-* > SHA256SUMS
+          cd ../dist && sha256sum cipherfilm-decrypt-* cipherfilm-darwin-* cipherfilm-linux-* cipherfilm-windows-* > SHA256SUMS
           echo "sums=$(base64 -w0 SHA256SUMS)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: decrypt-tool, path: dist/ }

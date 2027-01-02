@@ -93,7 +93,7 @@ encrypted parts from the server). An earlier Live Photo pair stays two items.
   file at its offset, so it has no thumbnail, size in pixels or duration (it is never shown on its own in this version).
   The viewer plays the video muted in the native player without controls; touches go through to the photo. The setting
   is in Account, on this phone.
-- **`cipherfilm import`** (tools/upload/motion.go): pairs within one run, by name only within one folder (by content
+- **`cipherfilm import`** (tools/cmd/cipherfilm/motion.go): pairs within one run, by name only within one folder (by content
   identifier across folders). It sets no `gps_read` on any video, so with places off such a video stays out of shares.
 
 ## Sharing

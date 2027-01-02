@@ -19,23 +19,17 @@ updates:
     open-pull-requests-limit: 2
     groups: { go-server: { patterns: ["*"] } }
   - package-ecosystem: gomod
-    directory: /tools/decrypt
+    directory: /tools  # both command-line tools, one module
     schedule: { interval: weekly }
     cooldown: { default-days: 7, semver-major-days: 30, semver-minor-days: 7, semver-patch-days: 3 }
     open-pull-requests-limit: 2
-    groups: { go-decrypt: { patterns: ["*"] } }
+    groups: { go-tools: { patterns: ["*"] } }
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
     cooldown: { default-days: 7, semver-major-days: 30, semver-minor-days: 7, semver-patch-days: 3 }
     open-pull-requests-limit: 2
     groups: { web: { patterns: ["*"] } }
-  - package-ecosystem: gomod
-    directory: /tools/upload
-    schedule: { interval: weekly }
-    cooldown: { default-days: 7, semver-major-days: 30, semver-minor-days: 7, semver-patch-days: 3 }
-    open-pull-requests-limit: 2
-    groups: { go-upload: { patterns: ["*"] } }
   # the Android app: Expo pins React Native and its modules per SDK, so a pull request here is checked with
   # `npx expo install --check` before merging; SDK upgrades are done by hand (npx expo install expo@next --fix)
   - package-ecosystem: npm
@@ -69,7 +63,7 @@ updates:
   # follows e2e/package.json). The Makefile's helper images are the Dockerfile's; what Dependabot can't see at all
   # (libsodium, the NDK, the release's images, …) is checked weekly by workflows/pins.yml.
   - package-ecosystem: docker-compose
-    directories: ["/", "/mobile/dev", "/tools/upload/e2e"]
+    directories: ["/", "/mobile/dev", "/tools/e2e"]
     cooldown: { default-days: 7 }   # docker, docker-compose and github-actions take no per-semver days
     multi-ecosystem-group: e2e-stack
     patterns: ["*"]

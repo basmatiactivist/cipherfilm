@@ -1,5 +1,5 @@
 {
-  "comment": "Motion photo and Live Photo metadata for items of vectors.json; see tools/decrypt/motion_test.go",
+  "comment": "Motion photo and Live Photo metadata for items of vectors.json; see tools/cmd/cipherfilm-decrypt/motion_test.go",
   "items": [
     {
       "file": 1,

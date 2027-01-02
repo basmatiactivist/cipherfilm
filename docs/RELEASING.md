@@ -219,10 +219,10 @@ the public repository. Further checks of the code itself:
 - **Race detector:** the `server`, `decrypt-tool` and `upload-tool` jobs run `go test -race ./...` (cgo on the
   runner; the server's with `-timeout 30m`, its argon2-heavy tests take about 13 minutes under the detector in
   Docker on an arm64 Mac). Tests that hold the server to a wall-clock budget scale it by `raceSlowdown`
-  (`server/race_on_test.go`). Locally: `make test-server-race` (all three, in the Debian `golang` image, which has gcc).
+  (`server/race_on_test.go`). Locally: `make test-server-race` (both modules, in the Debian `golang` image, which has gcc).
 - **govulncheck** (`govulncheck.yml`, job `govulncheck`) on every pull request, every push to master and every
   Monday: the Go team's checker, at a fixed version (`go run golang.org/x/vuln/cmd/govulncheck@vX.Y.Z`; `pins.yml`
-  reports a newer one), over `server`, `tools/decrypt` and `tools/upload`. It fails when the code reaches a known
+  reports a newer one), over `server` and `tools`. It fails when the code reaches a known
   vulnerability, in a dependency or in the standard library of the CI's Go; a vulnerability in code that is never
   called is listed but doesn't fail. Fix by raising the module (`go get <module>@<fixed> && go mod tidy`) or Go.
   Since the database grows on its own, a pull request can fail without having changed anything: fix master first.

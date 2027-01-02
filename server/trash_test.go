@@ -63,7 +63,7 @@ func TestTrashRestorePurge(t *testing.T) {
 	if code, out := admin.do("POST", "/api/trash/purge", map[string]any{"item_ids": []string{i2}}, true); code != 200 || out["removed"].(float64) != 1 {
 		t.Fatalf("empty trash: %d %v", code, out)
 	}
-	if _, err := os.Stat(e.app.itemDir(i2)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(i2)); !os.IsNotExist(err) {
 		t.Fatal("blobs of purged item left on disk")
 	}
 	if count("/api/trash") != 0 || count("/api/items") != 2 {
@@ -84,10 +84,10 @@ func TestTrashExpiresAfterThirtyDays(t *testing.T) {
 	e.app.db.Exec(`UPDATE items SET trashed_at=? WHERE id=?`, time.Now().Add(-29*24*time.Hour).Unix(), fresh)
 	e.app.now = time.Now
 	e.app.purgeExpiredTrash()
-	if _, err := os.Stat(e.app.itemDir(old)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(old)); !os.IsNotExist(err) {
 		t.Fatal("expired item's blobs not purged")
 	}
-	if _, err := os.Stat(e.app.itemDir(fresh)); err != nil {
+	if _, err := os.Stat(e.app.testItemDir(fresh)); err != nil {
 		t.Fatal("item inside the retention window was purged")
 	}
 	var n int

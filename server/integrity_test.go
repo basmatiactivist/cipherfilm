@@ -70,7 +70,7 @@ func TestBrokenRetryKeepsTheStoredSegment(t *testing.T) {
 	if code, _ := admin.put("/api/items/"+id+"/segments/0", seg0[:100]); code != 400 {
 		t.Fatalf("short retry: %d", code)
 	}
-	if got, err := os.ReadFile(filepath.Join(e.app.itemDir(id), "seg000000")); err != nil || !bytes.Equal(got, seg0) {
+	if got, err := os.ReadFile(filepath.Join(e.app.testItemDir(id), "seg000000")); err != nil || !bytes.Equal(got, seg0) {
 		t.Fatal("the stored segment was removed or replaced by a failed retry")
 	}
 	admin.put("/api/items/"+id+"/segments/1", seg1)
@@ -93,7 +93,7 @@ func TestFinalizeRefusesMissingSegmentFilesAndAsksForThemAgain(t *testing.T) {
 	id := e.newItem(admin, 10)
 	seg := randBytes(int(cipherLen(10)))
 	admin.put("/api/items/"+id+"/segments/0", seg)
-	os.Remove(filepath.Join(e.app.itemDir(id), "seg000000")) // the row says it arrived, the file is gone
+	os.Remove(filepath.Join(e.app.testItemDir(id), "seg000000")) // the row says it arrived, the file is gone
 	if code, _ := admin.do("POST", "/api/items/"+id+"/finalize", finalizeBody(), true); code != 409 {
 		t.Fatalf("finalize with a missing file: %d, want 409", code)
 	}
@@ -140,7 +140,7 @@ func TestCleanupKeepsFilesWhenTheDatabaseFails(t *testing.T) {
 	e.app.sweepOrphans()
 	e.app.cleanupIfGone(id)
 	e.app.db = live
-	if _, err := os.Stat(filepath.Join(e.app.itemDir(id), "seg000000")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.app.testItemDir(id), "seg000000")); err != nil {
 		t.Fatal("a failed query made the cleanup delete a live item's files")
 	}
 }

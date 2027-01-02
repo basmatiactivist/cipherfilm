@@ -220,7 +220,7 @@ func (a *App) listNotices(w http.ResponseWriter, r *http.Request, u *user, s *se
 	rows, err := a.db.Query(fmt.Sprintf(sel, "NOT IN")+` UNION ALL `+fmt.Sprintf(sel, "IN")+` ORDER BY id DESC`,
 		append(q, q...)...)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()

@@ -44,3 +44,12 @@ func (r *roster) encode() []byte {
 	}
 	return p
 }
+
+// testItemDir is itemDir for an id the test knows is valid.
+func (a *App) testItemDir(id string) string {
+	dir, err := a.itemDir(id)
+	if err != nil {
+		panic(err)
+	}
+	return dir
+}

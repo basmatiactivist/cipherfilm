@@ -242,7 +242,7 @@ func (a *App) pairApprove(w http.ResponseWriter, r *http.Request, u *user, s *se
 	var still bool
 	if err := a.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM users WHERE id=? AND auth_hash=? AND status='active' AND (? OR `+noSecondStep+`))`,
 		u.ID, u.AuthHash, checked).Scan(&still); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if !still {
@@ -322,8 +322,8 @@ func (a *App) pairJoin(w http.ResponseWriter, r *http.Request) {
 // pairOwnerLive: the session that started the pairing still exists and its account is active.
 func (a *App) pairOwnerLive(x *pairing) bool {
 	var ok bool
-	a.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.user_id=? AND u.status='active' AND s.expires_at>=?)`,
-		x.sessHash, x.userID, a.now().Unix()).Scan(&ok)
+	scanned(a.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.user_id=? AND u.status='active' AND s.expires_at>=?)`,
+		x.sessHash, x.userID, a.now().Unix()).Scan(&ok))
 	return ok
 }
 
@@ -397,7 +397,7 @@ func (a *App) pairClaimSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.noticeSignIn(u, ss, r)

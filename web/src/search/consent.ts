@@ -27,7 +27,6 @@ function write(v: Agreed | null) {
 export const filesFor = (f: Family): ModelFile[] => [TEXT_MODELS[f], TOKENIZER];
 const ALL = [TOKENIZER, ...Object.values(TEXT_MODELS)];
 export const bytesOf = (files: ModelFile[]) => files.reduce((n, m) => n + m.size, 0);
-export const mb = (n: number) => `${Math.round(n / 1e6)} MB`;
 
 /** Whether the person agreed to download this model's files (or they were already here). */
 export function modelsAgreed(f: Family): boolean {
@@ -39,14 +38,6 @@ export function modelsAgreed(f: Family): boolean {
 export function agreeModels(f: Family) {
   const a = read();
   write({ at: Date.now(), sha: [...new Set([...(a?.sha ?? []), ...filesFor(f).map((m) => m.sha256)])] });
-}
-
-/** A model's files were deleted (switching between explicit and standard search): downloading them again asks again. */
-export function unagree(files: ModelFile[]) {
-  const a = read();
-  if (!a) return;
-  const sha = a.sha.filter((x) => !files.some((m) => m.sha256 === x));
-  if (sha.length !== a.sha.length) write(sha.length ? { ...a, sha } : null);
 }
 
 /** Files that were downloaded before this question existed count as a yes (they are here; no nagging). Looks only in

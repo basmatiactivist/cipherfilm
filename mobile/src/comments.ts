@@ -7,12 +7,12 @@
 // The text stays in memory only, dropped at every lock: never in a file. What this phone keeps of it on disk is the
 // unread marker, per album the highest created_at (the server's clock) seen, in the app's private files like the
 // roster seqs (shares.ts), named by the account's keys, deleted at the person's own sign-out.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import { cleanCommentText, commentKey, encryptComment, signComment } from "@crypto/comment";
 import {
-  applyCommentsPage, emptyCommentState, heartsOn, newCommentId, openComments, unreadOf, type CommentState, type CommentsPage, type CommentView,
+  emptyCommentState, fetchComments as sharedFetch, heartsOn, inAlbumNow, newCommentId, openComments, unreadOf, type CommentState, type CommentsPage, type CommentView,
 } from "@crypto/commentview";
 import type { SigningKeys } from "@crypto/sign";
 import type { ContactsDoc } from "@crypto/contacts";
@@ -33,24 +33,10 @@ export type { CommentView };
 /** The server has no comments (an older one): nothing of them is shown. */
 const noComments = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 405);
 
-/** Every page from the state's cursor on, applied; a reset starts again from the beginning (at most twice). */
-export async function fetchComments(shareId: string, st: CommentState, get: (path: string) => Promise<CommentsPage> = (p) => api<CommentsPage>("GET", p)): Promise<CommentState> {
-  let cur = st;
-  let resets = 0;
-  for (let i = 0; i < 1000; i++) {
-    const page = await get(`/api/shares/${checkedId(shareId)}/comments${cur.cursor ? `?since=${encodeURIComponent(cur.cursor)}` : ""}`);
-    if (page?.reset) {
-      if (++resets > 2) throw new Error(t("The comments couldn't be loaded. Try again later."));
-      cur = emptyCommentState();
-      continue;
-    }
-    const next = applyCommentsPage(cur, page);
-    // a page that says "more" without moving on would loop: what came is kept
-    if (!page.more || next.cursor === cur.cursor) return next;
-    cur = next;
-  }
-  return cur;
-}
+/** Every page from the state's cursor on, applied; a reset starts again from the beginning (at most twice;
+ *  @crypto/commentview fetchComments, as on the web). */
+export const fetchComments = (shareId: string, st: CommentState, get: (path: string) => Promise<CommentsPage> = (p) => api<CommentsPage>("GET", p)): Promise<CommentState> =>
+  sharedFetch(shareId, st, get, { failed: t("The comments couldn't be loaded. Try again later."), badId: () => new Error(t("This shared album couldn't be found.")) });
 
 /**
  * The sharing key this phone trusts for each author: its own; the owner's checked and pinned key; a member's where the
@@ -198,9 +184,9 @@ let blocked: ReadonlySet<string> = new Set();
 let blockedGen = 0;
 let blockedLoaded: Promise<void> | null = null;
 let gen = 0;
-const subs = new Set<() => void>();
+const subs = emitter();
 let snap = { entries, blocked, seen: {} as Record<string, number> };
-const emit = () => { snap = { entries, blocked, seen: seenMarks().m }; subs.forEach((f) => f()); };
+const emit = () => { snap = { entries, blocked, seen: seenMarks().m }; subs.emit(); };
 function setEntry(id: string, p: Partial<Entry>) {
   const cur = entries.get(id) ?? { st: emptyCommentState(), views: null, loading: false };
   entries = new Map(entries).set(id, { ...cur, ...p });
@@ -218,10 +204,8 @@ onWipe(() => {
   emit();
 });
 
-const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-export const useCommentsStore = () => useSyncExternalStore(subscribe, () => snap);
+export const useCommentsStore = () => subs.use(() => snap);
 export const commentsNow = (id: string) => entries.get(id) ?? null;
-export const blockedNow = () => blocked;
 
 /** The people this account blocked (GET /api/me/sharing), once per unlock and after every "comments" ping. A block
  *  list that changed loads every album's comments again from the start (the server leaves blocked people's rows out). */
@@ -289,7 +273,7 @@ export async function openFor(id: string, force = false): Promise<void> {
   const { keys } = ownSigning(s, u.masterKey);
   const doc = await loadContacts().catch(() => null);
   if (mine !== gen || !sh.key) return;
-  const views = openComments(s, e.st, { shareId: id, epoch: sh.epoch, shareKey: sh.key, authorKey: authorKeys(s, sh, { id: u.me.user.id, sigPk: keys.pk }, doc), blocked });
+  const views = openComments(s, e.st, { shareId: id, epoch: sh.epoch, shareKey: sh.key, authorKey: authorKeys(s, sh, { id: u.me.user.id, sigPk: keys.pk }, doc), blocked, current: inAlbumNow(sh.ownerId, sh.members) });
   // newer comments arrived meanwhile: they open in their own turn
   if (mine !== gen || entries.get(id)?.st !== e.st) return;
   setEntry(id, { views, openedWith: { share: sh, blocked: blockedGen } });

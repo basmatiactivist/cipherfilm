@@ -18,7 +18,7 @@ metadata (`meta_enc`), which only the person's devices can read, and goes up thr
 
 "Revert to original" puts `capture_ts` and `gps` back from `orig`, drops `edit` and `orig`, and makes the thumbnail
 and preview from the original again. Every field is optional; older apps ignore what they don't know (checked for the
-web and Android decoders and `tools/decrypt`). Whatever a device reads is checked again (`normEdit`, `normOrig`):
+web and Android decoders and `cipherfilm-decrypt`). Whatever a device reads is checked again (`normEdit`, `normOrig`):
 a nonsense edit becomes "no edit", never an unreadable item.
 
 The rules (turning a crop with the picture, the crop in the original's pixels, the crop shapes, dragging the crop
@@ -85,6 +85,9 @@ touched.
   written, and nothing after the picture's end is kept (a motion photo's video). Another format (HEIC, PNG) is drawn
   anew as a JPEG, as an edited copy. "Download original", "Share original" and "Save original" give the file as
   uploaded. Videos keep their place in the file (it is not rewritten).
+- **A stale photo** (older metadata than seen before, docs/CRYPTO.md "Metadata version") never leaves as its original
+  by default and carries no place: a JPEG keeps its own pixels as above, unless the metadata it has records a turn or
+  crop, which is then drawn anew (a copy of its own pixels would hand out what the crop cut away).
 - **`cipherfilm-decrypt` and `cipherfilm export`** (docs/TOOLS.md) export the originals as uploaded (filed under the
   date as last set); the edit is not applied.
 

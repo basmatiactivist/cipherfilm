@@ -1,0 +1,1 @@
+Show only photos or only videos, select a whole day at once, uploads keep going while you use the app, and a new switch to pause backup while roaming. Sharing now shows the photos before they go, so you choose exactly what is shared. Sign in and phone pairing are safer: scan the pairing code in the app. Many fixes and security improvements.

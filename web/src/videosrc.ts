@@ -6,8 +6,8 @@ import { fetchOriginal, type Item } from "./items";
 import { BLOB_LIMIT, forgetStream, prepareStream, streamingAvailable } from "./player";
 import { playMime } from "./sw-range";
 
-export const TOO_LARGE = "This video is too large to play in this browser. Download the original to watch it.";
-export const NOT_LOADED = "This video couldn't be loaded or verified. Try downloading the original.";
+const TOO_LARGE = "This video is too large to play in this browser. Download the original to watch it.";
+const NOT_LOADED = "This video couldn't be loaded or verified. Try downloading the original.";
 
 export function useVideoSrc(item: Item): { src: string; err: string; status: string; setErr: (e: string) => void } {
   const [src, setSrc] = useState("");

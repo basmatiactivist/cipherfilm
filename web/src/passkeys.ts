@@ -2,26 +2,14 @@
 // keys; only instead of the code from an authenticator app. The server sends WebAuthn options as JSON (binary fields
 // base64url); the browser wants ArrayBuffers, and the answer goes back as JSON again.
 import { api } from "./api";
+import { fromB64u, toB64u } from "./shared/b64";
+import { passkeyUses, type AccountPasskey, type Passkey, type SigninPasskey } from "./shared/passkeyList";
 
 type J = Record<string, any>;
 
-/** cred_id: the credential id (base64url), from a server of 2.18 on; one passkey for both uses has the same one in both
- *  lists. */
-export interface Passkey { id: string; cred_id?: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
+export { mergePasskeys, type AccountPasskey, type Passkey, type SigninPasskey } from "./shared/passkeyList";
 
-const fromB64u = (s: string): Uint8Array<ArrayBuffer> => {
-  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
-  const out = new Uint8Array(new ArrayBuffer(b.length));
-  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
-  return out;
-};
-
-export const toB64u = (buf: ArrayBuffer | ArrayBufferView): string => {
-  const u = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  let s = "";
-  for (const b of u) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
+export { toB64u };
 
 const descriptors = (l?: J[]) => l?.map((d) => ({ ...d, id: fromB64u(d.id) }));
 
@@ -158,7 +146,7 @@ export function suggestName(ua: string): string {
 
 /** Which app asked: the Android app (its release or test build). A hand-off that names no app, or another one, is
  *  refused: only these fixed addresses are ever answered. */
-export type HandoffApp = "android" | "android-test";
+type HandoffApp = "android" | "android-test";
 /** Where each app's answer goes: fixed here, never an address taken from the hand-off. */
 const RETURN: Record<HandoffApp, string> = {
   android: "cipherfilm://passkey#",
@@ -256,8 +244,6 @@ export function handoffReturn(answer: J | null, error: string, app: HandoffApp, 
 
 // ---- sign-in passkeys (server/signinpasskeys.go): apart from those of two-step sign-in ----
 
-export interface SigninPasskey { id: string; cred_id?: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number }
-
 export const signinList = () => api<{ passkeys: SigninPasskey[]; available: boolean; max: number }>("GET", "/api/me/signin-passkeys");
 export const signinRename = (id: string, name: string) => api("PATCH", `/api/me/signin-passkeys/${encodeURIComponent(id)}`, { name });
 export const signinRemove = (id: string) => api("DELETE", `/api/me/signin-passkeys/${encodeURIComponent(id)}`, {});
@@ -278,29 +264,8 @@ export async function signinAsSecondStep(id: string, proof: Proof): Promise<stri
   return r.recovery_codes ?? null;
 }
 
-// ---- one list of the account's passkeys (Account › Passkeys) ----
-
-/** A passkey as the person sees it: what it is used for, signing in (`signin`), as a second step (`step`) or both. The
- *  server keeps the two lists apart; one passkey for both is in both, with the same credential id. Without that id (a
- *  server before 2.18) nothing is matched, so each is shown with its one use. */
-export interface AccountPasskey { key: string; name: string; rp_id: string; here: boolean; created_at: number; last_used_at: number; signin?: SigninPasskey; step?: Passkey }
-
-export function mergePasskeys(signin: SigninPasskey[], steps: Passkey[]): AccountPasskey[] {
-  const byCred = new Map<string, Passkey>();
-  for (const k of steps) if (k.cred_id) byCred.set(k.cred_id, k);
-  const out: AccountPasskey[] = [];
-  const taken = new Set<string>();
-  for (const k of signin) {
-    const step = k.cred_id ? byCred.get(k.cred_id) : undefined;
-    if (step) taken.add(step.id);
-    out.push({ key: "s:" + k.id, name: k.name, rp_id: k.rp_id, here: k.here, created_at: Math.min(k.created_at, step?.created_at ?? k.created_at),
-      last_used_at: Math.max(k.last_used_at, step?.last_used_at ?? 0), signin: k, step });
-  }
-  for (const k of steps) if (!taken.has(k.id)) out.push({ key: "t:" + k.id, name: k.name, rp_id: k.rp_id, here: k.here, created_at: k.created_at, last_used_at: k.last_used_at, step: k });
-  return out.sort((a, b) => a.created_at - b.created_at || a.key.localeCompare(b.key));
-}
+// ---- one list of the account's passkeys (Account › Passkeys; shared/passkeyList.ts) ----
 
 /** What a passkey is used for, in the words of the list. */
-export function passkeyUse(k: Pick<AccountPasskey, "signin" | "step">): string {
-  return k.signin && k.step ? "Signs in, and is a second step" : k.signin ? "Signs in without the password" : "Second step after the password";
-}
+const USE = { both: "Signs in, and is a second step", signin: "Signs in without the password", step: "Second step after the password" };
+export const passkeyUse = (k: Pick<AccountPasskey, "signin" | "step">): string => USE[passkeyUses(k)];

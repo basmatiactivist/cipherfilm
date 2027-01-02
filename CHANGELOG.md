@@ -7,20 +7,109 @@ version into the GitHub release notes, so a release cannot be published without 
 
 ## [Unreleased]
 
+## [2.19.0] - 2027-01-02
+
+**Update the phones with the server:** single sign-on on Android and connecting a phone by QR code need the server and
+the Android app at 2.19.0. An older app can't start single sign-on with this server and doesn't read the new pairing
+code; everything else keeps working. Shares without places now hold back the original of more files (motion photos
+with a trailer, videos with maker-specific metadata), because their place couldn't be ruled out.
+
 ### Added
 
 - Web: selecting is quicker. A faint check shows on a photo under the pointer; clicking it selects the photo without
   choosing Select first. Each day's heading has a check that selects or deselects the whole day. With Shift held, the
   range a click would add is marked before the click. In select mode a magnifier opens a photo and keeps the selection,
   and deselecting the last photo ends select mode.
+- Android: while selecting, each day's heading has a check that selects or deselects the whole day.
+- Android: Photos and Favorites can show only photos or only videos. All, Photos and Videos sit under the title, one
+  tap switches, and each screen keeps its choice until you sign out or close the app. Selecting, also a whole day,
+  takes only what is shown.
+- Android: uploads from Upload in Photos or shared from another app keep going while you use the rest of the app. In
+  the background closes the upload screen without stopping; a line on Photos shows how far they are and opens it
+  again, with Stop. An upload started meanwhile joins the one running. When they are done, the app asks whether to
+  remove the uploaded photos from the phone (at once, or when you come back to the app); failed ones can be tried
+  again.
+- Android: with Only on Wi-Fi off, a new switch Not while roaming (on by default) keeps the automatic backup from
+  using mobile data abroad; it waits until the phone is no longer roaming. Back up now still works while roaming.
 
 ### Fixed
+- Web: after a dialog or menu is closed with the mouse, the button that opened it no longer shows the keyboard focus ring (it looked bigger than the buttons beside it).
+- Web: a tall photo such as a phone screenshot is scaled down to fit the viewer instead of overflowing it and scrolling.
 
 - Web: buttons after a small button no longer sit lower than the first one (selection bar, users list).
 - Web: the share-by-link form is compact: the link's lifetime is one row of joined buttons, the button its own size.
 - Web: admin pages use the width of a desktop screen. The single sign-on page is compact: fields side by side, Test connection next to its heading, the redirect address
   with its Copy button on one line. Admin pages no longer repeat the page title as the first card's heading.
 - Web: the keyboard shortcuts list shows its groups side by side on a wide screen, and lists the new ways to select.
+- Web: on a phone the viewer's actions stay on one row; the trash button no longer wraps to a line of its own.
+- Android: Account › Sharing no longer says Loading… for ever when sharing is stopped or the list can't be loaded;
+  it says why, with Try again. Your links loads again each time the screen shows, so a new link is there.
+- Web and Android: a file without a file type gets the same kind (photo, video or other) in the browser and on the phone.
+
+### Security
+
+- Android single sign-on starts with the app's own request for a one-time start token, and the browser opens only that
+  token; a start link that names the app and its check value itself is refused, so a web page in the browser can no
+  longer start one on its own. After the identity provider, the browser no longer jumps back to the app by itself:
+  the page shows the account's e-mail and asks to continue only if you just started signing in from the Cipherfilm
+  app on this phone, and Cancel ends that sign-in on the server. So another app that claims the app's address can't
+  quietly take a sign-in or sign-up started elsewhere. Update the app: older versions can't start single sign-on
+  with this server version.
+- The QR code of Account › Connect a phone is now plain text that only the app's own scanner reads, no longer a
+  cipherfilm:// address the phone's camera app could hand to another app that claims it. Scan it in the app with
+  Scan code from the web; update the app first, older versions don't read the new code. The app still reads the old
+  code in its scanner, and an old code opened with the camera app only opens the scanner.
+- Web and Android: with "Include places" off, a photo or video could be shared with its original file, and so with
+  its place, when the place sat where the upload didn't look. Such files now go without their original (a video asks
+  first): a motion photo whose video holds a place, or a photo with other data after the image; a video whose place
+  is in a track of its own (GPS telemetry, subtitles), in XMP or in a box that isn't read, or whose file couldn't be
+  read through; a photo whose GPS block the browser's reader couldn't read, or whose GPS block another page or the
+  thumbnail part of its EXIF points to; and on Android a WebP with a second EXIF block.
+- Web and Android: a photo whose details could only be checked against an older copy, and which was cropped or
+  turned, is drawn anew with the crop instead of leaving as its uncropped pixels when downloaded or shared.
+- Sharing an album for the first time, its first link, and adding album photos that aren't shared yet ("Review and
+  add" on the web, "Share new photos" on Android) now show the photos as thumbnails, all selected, and add only those
+  you keep selected; a tap or click leaves one out. Archived photos are no longer offered there. The album's list of
+  photos comes from the server, so a server could otherwise have slipped other photos of your library into what you
+  share. On Android a photo in the trash is never added to a shared album.
+- Server: one member of a shared album can hold at most a fifth of the album's 10,000 comments, so one member alone
+  can no longer use up the cap and stop everyone else commenting.
+- Server: Admin › Activity shows every kept entry of each part (500), not only the newest 100, so one account making
+  and revoking links, or changing its own sign-in, can no longer hide the other accounts' entries there.
+- Server: an invite made from a session stops working as soon as that session has reached its end or gone unused for
+  longer than the account allows, not only once the ended session is cleaned up.
+- Server: a single sign-on refused because of the groups, for someone linked to no account, is no longer logged under
+  the e-mail the identity provider sends (it may be unverified or another person's), so it can't push a real account's
+  own sign-in entries out of the activity log.
+- Server: a link page's photo list gives up its place among all links' lists before it sends the answer, and the answer
+  has a time limit, so a client that stops reading can no longer hold up other links' pages.
+- Android: photos in shared albums and in your library are checked as strictly as in the browser. A photo whose size or
+  number of parts on the server doesn't match its encrypted details shows as not verified instead of opening; whether it
+  is a photo or a video always comes from the encrypted details, and a date that can't be shown no longer breaks the grid.
+- Web and Android: a photo or video uploaded without a file type could be shared with its original file, and so
+  with its place, while "Include places" was off. Such files now go without their original (a video asks first).
+- Web: a few more checks against a misbehaving server (names in notices, comment paging, album addresses, search).
+- Web and Android: Duplicates never suggests keeping a photo that anyone with the account's public key could have
+  added over your own copy of it, so your own copy is no longer chosen for the trash in its place.
+- Android: choosing another server, or none, deletes the previous account's key behind fingerprint unlock.
+- Web and the command-line tool: a crafted photo can no longer hang the viewer or the import while looking for a
+  motion photo's video, and a crafted HEIC no longer freezes the page while its details are read at upload.
+- Command-line tool: an export that continues a stopped download keeps the parts only if they came under the same
+  item key, and refuses a link or any other non-regular file in its partial folder on every system, Windows too.
+- Web and Android now run the same checks on what the server sends, always the stricter of the two: the web refuses
+  malformed password settings before signing in and keeps nothing of a photo that fails its checks, and Android
+  refuses a shared album of an unknown kind or with the wrong owner.
+- Web and Android: a library shared only for chosen people now adds photos only by faces that your own unlocked
+  devices found. The search index can be written with your account's public key, so a misbehaving server could have
+  made up faces to get other photos into the share. The phone that indexes finds the faces of older and background
+  entries again once, after everything else; until it is done, the shared library gets no new photos by people.
+- Web and Android: revoking an album link while the server leaves the album out of its list no longer says the link
+  was revoked. The revoke fails, and the album still gets its new key as soon as it is listed again.
+- Web and Android: renaming a shared album while its new key is still due makes the new key first, so someone who
+  lost access can't read the new name. If the key can't be made right now, the rename waits.
+- Web and Android: comments by people who are no longer in a shared album show as "couldn't be verified". With the
+  server's help, a former member who kept the old key could otherwise add comments that looked genuine and dated
+  from before they were removed.
 
 ## [2.18.0] - 2026-12-27
 

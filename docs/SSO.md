@@ -29,7 +29,9 @@ In the apps the button reads "Sign in with *display name*" (you choose the name;
    the second step (below).
 
 The Android app does the IdP's part in the phone's browser and gets back to the app with a one-time code that only
-counts together with a secret the app made for that one request and kept in memory. Then the password unlocks as
+counts together with a secret the app made for that one request and kept in memory. Before the browser goes back to the app, the
+server's page shows the account's e-mail and asks whether to continue in the app: continue only if you just started
+signing in from the Cipherfilm app on that phone; Cancel ends the sign-in. Then the password unlocks as
 usual (the fingerprint unlock works as always once the app is signed in). Creating an account through SSO is done once
 in the browser; the app then signs in.
 
@@ -125,7 +127,9 @@ step" they don't, after an SSO sign-in (linking an account by its e-mail still a
 ## Groups, and people who leave
 
 The groups are checked at every SSO sign-in. Someone no longer in the allowed groups is refused (in the activity log as
-"single sign-on refused (groups)"):
+"single sign-on refused (groups)", under the account it refused; an identity-provider account linked to no account
+is logged under one fixed name, with its e-mail only when the provider says it is verified, so a made-up e-mail can't
+crowd out a real account's entries):
 
 - **Required mode:** that refused attempt also signs out all their devices (as if from another device: the devices
   delete what they keep of the library). Their password alone doesn't sign in either.

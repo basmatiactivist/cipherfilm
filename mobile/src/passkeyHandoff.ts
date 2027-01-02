@@ -6,6 +6,7 @@
 // (cipherfilm://passkey#…, cipherfilm-test:// for a test build), which +native-intent.ts hands here.
 // The options travel in the address's fragment, which the browser never sends to the server. An answer counts only when
 // the browser made it on the configured server's own page for this request (answerFor: origin, kind and challenge).
+import { fromB64u, toB64u } from "@shared/b64";
 import { getSodium } from "@crypto/sodium";
 import { t } from "./i18n";
 
@@ -63,16 +64,8 @@ export async function viaBrowser(server: string): Promise<boolean> {
   return privateHost(host);
 }
 
-const b64u = (s: string) => {
-  const bytes = new TextEncoder().encode(s);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
-const unb64u = (s: string) => {
-  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
-  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-};
+const b64u = (s: string) => toB64u(new TextEncoder().encode(s));
+const unb64u = (s: string) => new TextDecoder().decode(fromB64u(s));
 
 /** A random state for one request (libsodium's random bytes, as everywhere in the app): the page gives it back with
  *  the answer, and only the request with it takes it. */

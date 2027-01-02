@@ -8,7 +8,7 @@
 // While the app is on screen the bell next to Account counts them (NoticesButton) and nothing is posted; what the app
 // loaded is marked seen here, so it doesn't come as a notification later. On by default, Account turns it off; this phone's
 // setting, kept in the app's private files. Which ones and their words: noticeAlerts.ts; showing them: Notices.kt.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { AppState } from "react-native";
 import { Directory, File, Paths } from "expo-file-system";
 import N from "../modules/cf-native/src/CfNativeModule";
@@ -24,17 +24,16 @@ const SEEN = () => new File(DIR(), "seen.json");
 
 let on = true;
 try { const f = SETTING(); if (f.exists) on = JSON.parse(f.textSync()).on !== false; } catch { /* default */ }
-const subs = new Set<() => void>();
+const subs = emitter();
 
-export const useNoticeAlerts = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => on);
-export const noticeAlertsOn = () => on;
+export const useNoticeAlerts = () => subs.use(() => on);
 
 /** Account's switch. The caller schedules the background task again (backup.ts scheduleBackground). */
 export function setNoticeAlerts(v: boolean) {
   on = v;
   SETTING().write(JSON.stringify({ on: v })).catch(() => { /* stays for this run */ });
-  if (!v) { try { N.noticeCancelAll(); } catch { /* older native build */ } }
-  subs.forEach((f) => f());
+  if (!v) { try { N.noticeCancelAll(); } catch { /* best effort */ } }
+  subs.emit();
 }
 
 /** Whether the background task should run for the notices: switched on, and the app has loaded the account's notices
@@ -59,14 +58,14 @@ export async function shownInApp(list: Notice[], server: string): Promise<boolea
   const first = !SEEN().exists;
   const seen = await loadSeen();
   const p = plan(list, seen, server, Date.now() / 1000, true);
-  try { for (const id of [...list.map((n) => n.id), ...p.cancel]) N.noticeCancel(alertId(id)); } catch { /* older native build */ }
+  try { for (const id of [...list.map((n) => n.id), ...p.cancel]) N.noticeCancel(alertId(id)); } catch { /* best effort */ }
   await saveSeen(remember(seen, server, list.map((n) => n.id))).catch(() => {});
   return first;
 }
 
 /** Dismissed in the app: its notification goes too. */
 export function dismissedInApp(id: number) {
-  try { N.noticeCancel(alertId(id)); } catch { /* older native build */ }
+  try { N.noticeCancel(alertId(id)); } catch { /* best effort */ }
 }
 
 /**
@@ -92,11 +91,11 @@ export async function checkNotices(): Promise<number> {
   for (const n of p.show) {
     const w = alertText(n);
     let ok = false;
-    try { ok = N.noticeShow(alertId(n.id), w.title, w.text, w.publicTitle); } catch { /* older native build */ }
+    try { ok = N.noticeShow(alertId(n.id), w.title, w.text, w.publicTitle); } catch { /* best effort */ }
     // not allowed by Android now: shown once it is (while still recent)
     if (ok) done.push(n.id);
   }
-  try { for (const id of p.cancel) N.noticeCancel(alertId(id)); } catch { /* older native build */ }
+  try { for (const id of p.cancel) N.noticeCancel(alertId(id)); } catch { /* best effort */ }
   // only while still signed in to that server (a sign-out meanwhile deleted the list)
   if (SEEN().exists && (await savedServer()) === server) await saveSeen(remember(seen, server, done)).catch(() => {});
   return done.length - p.quiet.length;
@@ -106,7 +105,7 @@ export async function checkNotices(): Promise<number> {
 onSignOut(() => {
   try { const d = DIR(); if (d.exists) d.delete(); } catch { /* gone */ }
   try { const f = SETTING(); if (f.exists) f.delete(); } catch { /* gone */ }
-  try { N.noticeCancelAll(); } catch { /* older native build */ }
+  try { N.noticeCancelAll(); } catch { /* best effort */ }
   on = true;
-  subs.forEach((f) => f());
+  subs.emit();
 });

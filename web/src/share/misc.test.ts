@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { noticeAction, noticeText, usable } from "../notices";
 import { LIBRARY, shareSource, SW_BASE, srcOf } from "../source";
 import { previewName } from "../downloads";
-import { ALL } from "../live";
+import { ALL } from "../shared/live";
 
 describe("sharing notices (§6.3)", () => {
   const raw = (kind: string, actor?: unknown) => ({ notices: [{ id: 1, kind, device: "", at: 1_700_000_000, ...(actor === undefined ? {} : { actor }) }] });

@@ -4,7 +4,8 @@
 // shown as chips under the box, and the words left: matched against file names and cameras, the text in photos, and
 // what is in them (the image model). All of it runs on the decrypted library in memory; nothing is sent anywhere.
 import { when, type Item } from "../library";
-import { textHits, textSearch } from "./engine";
+import { textHits } from "./engine";
+import { textSearch } from "./lookup";
 import { peopleGroups, type Group } from "./people";
 import { locale, t } from "../i18n";
 import { inPlace, placeIndex } from "../places";

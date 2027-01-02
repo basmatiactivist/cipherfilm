@@ -207,7 +207,7 @@ type DetectorClass = { new (o: { formats: string[] }): Detector; getSupportedFor
 const detectorClass = (): DetectorClass | null => (globalThis as { BarcodeDetector?: DetectorClass }).BarcodeDetector ?? null;
 
 /** Whether this browser can scan: a camera API and a QR reader of its own. */
-export async function cameraReady(): Promise<boolean> {
+async function cameraReady(): Promise<boolean> {
   const D = detectorClass();
   if (!D || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return false;
   try { return (await D.getSupportedFormats?.())?.includes("qr_code") ?? true; } catch { return false; }

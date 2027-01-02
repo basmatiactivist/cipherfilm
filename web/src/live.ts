@@ -1,50 +1,9 @@
 // Live updates: the server tells this tab (GET /api/events, Server-Sent Events) when something in the account changed
 // on another device, a photo uploaded on the phone, an album renamed on another computer, and the library loads again what
 // changed. A ping says only which lists changed (never what is in them); the lists come through the usual API.
+import { ALL, realClock, type Clock, type Topic } from "./shared/live";
 
-export type Topic = "items" | "trash" | "albums" | "people" | "index" | "notices" | "reviews" | "shares" | "contacts" | "comments";
-export const ALL: Topic[] = ["items", "trash", "albums", "people", "index", "notices", "reviews", "shares", "contacts", "comments"];
 const TOPICS = new Set<string>(ALL);
-
-interface Clock {
-  setTimeout: (f: () => void, ms: number) => unknown;
-  clearTimeout: (t: any) => void;
-  now: () => number;
-}
-const realClock: Clock = { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t), now: () => Date.now() };
-
-/** Runs `run` for what was pinged: `delay` after the first ping (so a burst arrives as one), never two at once, and
- *  at least `gap` apart or twice as long as the last run took (a big library takes a while to load; another device's
- *  import must not keep this one loading it). Pings that come in meanwhile are merged into the next run. */
-export function coalesce(run: (what: Set<Topic>) => Promise<unknown>, opts: { delay?: number; gap?: number } = {}, clock: Clock = realClock) {
-  const delay = opts.delay ?? 300, gap = opts.gap ?? 1500;
-  let pending = new Set<Topic>();
-  let timer: unknown = null;
-  let running = false;
-  let lastEnd = -Infinity, lastTook = 0;
-  let stopped = false;
-  const schedule = () => {
-    if (timer !== null || running || stopped || !pending.size) return;
-    timer = clock.setTimeout(fire, Math.max(delay, lastEnd + Math.max(gap, 2 * lastTook) - clock.now()));
-  };
-  const fire = async () => {
-    timer = null;
-    if (stopped) return;
-    const what = pending;
-    pending = new Set();
-    running = true;
-    const began = clock.now();
-    try { await run(what); } catch { /* the next ping tries again */ }
-    running = false;
-    lastEnd = clock.now();
-    lastTook = lastEnd - began;
-    schedule();
-  };
-  return {
-    ping(what: Iterable<Topic>) { for (const t of what) pending.add(t); schedule(); },
-    stop() { stopped = true; if (timer !== null) clock.clearTimeout(timer); timer = null; },
-  };
-}
 
 /** What the tab needs of an EventSource (a stand-in in the tests). */
 export interface Source {

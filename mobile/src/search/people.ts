@@ -9,9 +9,10 @@ import { onWipe, session } from "../session";
 import { currentUnlock, type Unlock } from "../unlock";
 import { libraryItems } from "../libraryStore";
 import { thumbBytes } from "../library";
-import { indexVersion, searchProgress, searchReady } from "./engine";
+import { indexVersion, searchProgress, searchReady, vouchedFaced } from "./engine";
 import { loadSettings } from "./settings";
 import { t } from "../i18n";
+import { emitter } from "../emitter";
 
 export interface Person { id: string; name: string; hidden?: boolean; anchors: string[]; rejects: string[] }
 interface Doc { v: 1; people: Person[]; /** explicit search chosen: search unfiltered (docs/SEARCH.md), only while an admin allows it */ explicit?: boolean }
@@ -140,8 +141,8 @@ export async function forgetPerson(person: Person) {
 let groups: Group[] = [];
 let groupsAt = -1;
 let ver = 0;
-const subs = new Set<() => void>();
-const bump = () => { ver++; groupsAt = -1; subs.forEach((f) => f()); };
+const subs = emitter();
+const bump = () => { ver++; groupsAt = -1; subs.emit(); };
 
 /** Another device changed the people document (live.ts): it is read again when the groups are next needed. */
 export function peopleChanged() {
@@ -160,7 +161,7 @@ export async function peopleGroups(): Promise<Group[]> {
   const anchors: Record<string, string[]> = {}, rejects: Record<string, string[]> = {};
   for (const p of doc.people) { anchors[p.id] = p.anchors; rejects[p.id] = p.rejects; }
   // every group, also those under three photos: the viewer names the faces of one photo from these
-  const raw = await N.indexCluster(THRESHOLD, anchors, rejects, 1);
+  const raw = await N.indexCluster(THRESHOLD, anchors, rejects, 1, null);
   const live = new Set(libraryItems().map((i) => i.id));
   const byId = new Map(doc.people.map((p) => [p.id, p]));
   const seen = new Set<string>();
@@ -175,15 +176,25 @@ export async function peopleGroups(): Promise<Group[]> {
 
 let allGroups: Group[] = [];
 
-/** The photos showing one of these people (ids of the people document), for the partner share (partnerCatchUp.ts);
- *  null while this phone can't tell: search or faces off, or the index not complete, so a share limited to people is
- *  never emptied by a phone that hasn't found them yet. */
+/** The photos showing one of these people (ids of the people document), for the partner share (partnerCatchUp.ts),
+ *  grouped from vouched faces only: those in entries the account's unlocked devices computed and tagged, never one the
+ *  server could have made with the public key (docs/SEARCH.md "Vouched faces"). Null while this phone can't tell:
+ *  search or faces off, the index not complete, or a photo of the library with faces only in an entry that isn't
+ *  vouched (the phone that indexes computes those again), so a share limited to people is never emptied by a phone
+ *  that hasn't found them yet, and never grows from faces it can't vouch for. */
 export async function photosOfPeople(ids: string[]): Promise<Set<string> | null> {
   const st = await loadSettings();
   if (!st.enabled || !st.faces || !searchReady() || searchProgress().phase !== "ready") return null;
+  if (!loaded) await loadPeople();
+  const live = new Set(libraryItems().map((i) => i.id));
+  const only = vouchedFaced(live);
+  if (!only) return null;
   const want = new Set(ids);
   const out = new Set<string>();
-  for (const g of await peopleGroups()) if (g.person && want.has(g.person.id)) for (const x of g.items) out.add(x);
+  if (!only.length || !doc.people.some((p) => want.has(p.id))) return out;
+  const anchors: Record<string, string[]> = {}, rejects: Record<string, string[]> = {};
+  for (const p of doc.people) { anchors[p.id] = p.anchors; rejects[p.id] = p.rejects; }
+  for (const g of await N.indexCluster(THRESHOLD, anchors, rejects, 1, only)) if (g.person && want.has(g.person)) for (const x of g.items) if (live.has(x)) out.add(x);
   return out;
 }
 
@@ -226,16 +237,10 @@ export function usePeople(): { groups: Group[] | null; reload: () => void } {
     if (groups.length) setList((l) => (l === null ? l : groups));
     peopleGroups().then((g) => live && setList(g), () => live && setList([]));
     const f = () => setTick((t) => t + 1);
-    subs.add(f);
-    return () => { live = false; subs.delete(f); };
+    const off = subs.subscribe(f);
+    return () => { live = false; off(); };
   }, [tick, indexVersion()]);
   return { groups: list, reload: () => setTick((t) => t + 1) };
-}
-
-/** The people in one photo, by name where they have one. */
-export async function peopleIn(itemId: string): Promise<Group[]> {
-  const gs = await peopleGroups();
-  return gs.filter((g) => g.items.includes(itemId) && !g.person?.hidden);
 }
 
 // ---- face pictures, cropped from the decrypted thumbnail, in memory only ----

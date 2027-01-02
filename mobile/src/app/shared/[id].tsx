@@ -9,7 +9,7 @@ import { Dialog, Problem, useAppTheme } from "../../ui";
 import { text } from "../../tokens";
 import { busyIcon, Loading } from "../../Loader";
 import { t, tn } from "../../i18n";
-import { refreshShareItems, refreshShares, shareById, takePendingAdd, hasPendingAdd, useShareItems, useShares } from "../../sharesStore";
+import { refreshShareItems, refreshShares, takePendingAdd, hasPendingAdd, useShareItems, useShares } from "../../sharesStore";
 import { accept, leave, renameShare, stopSharing, takeOut, type Share } from "../../shares";
 import { deleteAlbum, removeFromAlbum, renameAlbum } from "../../albums";
 import { refreshAlbums, useAlbums } from "../../albumsStore";
@@ -22,9 +22,11 @@ import { pickToShare } from "../../sharePick";
 import { useSession } from "../../session";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
 import type { Item } from "../../library";
+import { albumPhotos } from "../../shareAdd";
 import { CommentsButton, CommentsSheet } from "../../CommentsSheet";
 import { openFor, refreshComments, unreadIn, useCommentsStore } from "../../comments";
 import { keepable, keepShared, keptAlready, keptNote } from "../../keepShared";
+import { errText } from "../../errText";
 
 const ID = /^[0-9a-f]{32}$/;
 
@@ -70,8 +72,9 @@ export default function SharedAlbum() {
   const raw = sh ? items.get(sh.id) ?? null : null;
   const list = useMemo(() => withoutLocked(raw), [raw, lib]);
   const inShare = useMemo(() => new Set((list ?? []).map((i) => i.id)), [list]);
-  // photos in the owner's album that aren't in its share (added on a device that didn't share them)
-  const notShared = useMemo(() => (album && list ? (lib ?? []).filter((i) => album.itemIds.includes(i.id) && !inShare.has(i.id) && !i.broken && !i.meta?.locked) : []), [album, list, lib, inShare]);
+  // photos in the owner's album that aren't in its share (added on a device that didn't share them), archived ones left
+  // out: the album's list comes from the server, so they are only offered, each shown in the add dialog to keep or leave out
+  const notShared = useMemo(() => (album && list ? albumPhotos(album.itemIds, lib ?? [], inShare) : []), [album, list, lib, inShare]);
 
   // back from uploading for this album: what was uploaded is offered here
   useEffect(() => {
@@ -102,7 +105,7 @@ export default function SharedAlbum() {
   const doLeave = async () => {
     setBusy(true);
     try { await leave(sh, me!.user.id); await refreshShares(); setLeaving(false); setAfterBlock(false); router.back(); }
-    catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setNote(errText(e)); } finally { setBusy(false); }
   };
   const ownCount = (list ?? []).filter((i) => i.share?.own).length;
   const owner = sh.state === "owner";
@@ -116,7 +119,7 @@ export default function SharedAlbum() {
       await refreshAlbums();
       setEnding(null);
       if (ending === "delete") router.back(); else router.replace({ pathname: "/album/[id]", params: { id: sh.id } });
-    } catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { setNote(errText(e)); } finally { setBusy(false); }
   };
   // someone's whole library shared with this account (docs/SHARING.md section 19): view only, never re-shared
   const partner = sh.kind === "partner";
@@ -127,7 +130,7 @@ export default function SharedAlbum() {
     keepRun.cancelled = false;
     setKeeping({ done: 0, total: Math.min(toKeep.length, 500) });
     try { setNote(keptNote(await keepShared(toKeep, (done, total) => setKeeping({ done, total }), keepRun))); }
-    catch (e) { setNote(e instanceof Error ? e.message : t("That didn't work.")); }
+    catch (e) { setNote(errText(e)); }
     finally { setKeeping(null); }
   };
 
@@ -283,7 +286,7 @@ function Invitation({ sh }: { sh: Share }) {
       if (how === "accept") await accept(sh); else await leave(sh, me!.user.id);
       await refreshShares();
       if (how === "decline") router.back();
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(""); }
+    } catch (e) { setError(errText(e)); } finally { setBusy(""); }
   };
   // blocked: the server declined the invitation, it is gone from the list
   const blocked = () => { setBlocking(false); refreshShares().catch(() => {}); router.back(); };

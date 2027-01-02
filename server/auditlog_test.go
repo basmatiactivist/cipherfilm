@@ -2,6 +2,10 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -112,6 +116,62 @@ func TestOneAccountCantFillItsPart(t *testing.T) {
 		e.app.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE actor='eve@x.org' AND ` + cond).Scan(&n)
 		if n != auditPerActor {
 			t.Fatalf("one account kept %d, want %d", n, auditPerActor)
+		}
+	}
+	// nor out of what administrators are shown
+	admin, _ := e.setupAdmin("admin@x.org")
+	_, out := admin.do("GET", "/api/admin/audit", nil, false)
+	shown := 0
+	for _, x := range out["entries"].([]any) {
+		if x.(map[string]any)["actor"] == "bob@x.org" {
+			shown++
+		}
+	}
+	if shown != 2 {
+		t.Fatalf("bob's entries shown to administrators: %d, want 2", shown)
+	}
+}
+
+// Every action an audit call writes is in auditActions, so none is filed under the wrong part of the log by a typo.
+// The action is a string literal or a map of literals picked from ([true/false], a status).
+func TestAuditActionsListed(t *testing.T) {
+	call := regexp.MustCompile(`\.audit\([^,]+, (map\[[a-z]+\]string\{[^}]*\}|"[^"]*"|[a-z]+)`)
+	lit := regexp.MustCompile(`"([^"]*)"`)
+	files, _ := filepath.Glob("*.go")
+	seen := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range call.FindAllStringSubmatch(string(b), -1) {
+			arg := m[1]
+			found := lit.FindAllStringSubmatch(arg, -1)
+			if strings.HasPrefix(arg, "map[") {
+				found = nil
+				for _, kv := range strings.Split(strings.Trim(arg[strings.Index(arg, "{"):], "{}"), ",") {
+					if _, v, ok := strings.Cut(kv, ": "); ok {
+						found = append(found, lit.FindStringSubmatch(v))
+					}
+				}
+			}
+			if len(found) == 0 {
+				t.Errorf("%s: an audit action that isn't a literal: %s", f, m[0])
+			}
+			for _, x := range found {
+				seen[x[1]] = true
+				if _, ok := auditActions[x[1]]; !ok {
+					t.Errorf("%s: audit action %q is not in auditActions", f, x[1])
+				}
+			}
+		}
+	}
+	for action := range auditActions {
+		if !seen[action] {
+			t.Errorf("%q is listed in auditActions but no call writes it", action)
 		}
 	}
 }

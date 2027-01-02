@@ -6,11 +6,8 @@
 import { fetch } from "expo/fetch";
 import { AppState } from "react-native";
 import { server } from "./api";
+import { ALL, type Topic } from "@shared/live";
 
-// "notices": a new sign-in or an admin's change for the person to see (notices.ts); "reviews": the custom reviews
-// document (reviews.ts); "comments": comments or hearts in a shared album, or a block or unblock (comments.ts)
-export type Topic = "items" | "trash" | "albums" | "people" | "index" | "notices" | "reviews" | "shares" | "contacts" | "comments";
-export const ALL: Topic[] = ["items", "trash", "albums", "people", "index", "notices", "reviews", "shares", "contacts", "comments"];
 const TOPICS = new Set<string>(ALL);
 
 /** One event of the stream; a heartbeat (a comment line) has the name ":". */
@@ -41,37 +38,6 @@ export function sseParser() {
       }
     }
     return out;
-  };
-}
-
-/** Runs `run` for what was pinged: `delay` after the first ping, never two at once, and at least `gap` apart or twice
- *  as long as the last run took. Pings that come in meanwhile are merged into the next run. (As web/src/live.ts.) */
-export function coalesce(run: (what: Set<Topic>) => Promise<unknown>, opts: { delay?: number; gap?: number } = {}) {
-  const delay = opts.delay ?? 300, gap = opts.gap ?? 2000;
-  let pending = new Set<Topic>();
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let running = false, stopped = false;
-  let lastEnd = -Infinity, lastTook = 0;
-  const schedule = () => {
-    if (timer !== null || running || stopped || !pending.size) return;
-    timer = setTimeout(fire, Math.max(delay, lastEnd + Math.max(gap, 2 * lastTook) - Date.now()));
-  };
-  const fire = async () => {
-    timer = null;
-    if (stopped) return;
-    const what = pending;
-    pending = new Set();
-    running = true;
-    const began = Date.now();
-    try { await run(what); } catch { /* the next ping tries again */ }
-    running = false;
-    lastEnd = Date.now();
-    lastTook = lastEnd - began;
-    schedule();
-  };
-  return {
-    ping(what: Iterable<Topic>) { for (const t of what) pending.add(t); schedule(); },
-    stop() { stopped = true; if (timer !== null) clearTimeout(timer); timer = null; },
   };
 }
 

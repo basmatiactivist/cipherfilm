@@ -53,12 +53,33 @@ export interface Plan {
   skipped: number;
 }
 
+/** Whether an item can go into a share: this account's own, readable here, not a shared copy, not in the trash or the
+ *  locked folder, and not in the album already (`inShare`). planAdd skips the rest. */
+export const addable = (it: Item, inShare?: Set<string>): boolean =>
+  !it.broken && !it.stale && !!it.meta && !!it.itemKey && !it.share && !it.trashed_at && !it.meta.locked && !inShare?.has(it.id);
+
+/** The photos of an own album that sharing it may offer (the first share, "Share {n} new photos"). The album's list of
+ *  ids comes from the server unauthenticated, so this is only what is offered: the add dialog shows each photo, and
+ *  only those the person keeps selected go in. Archived photos are left out, as on the web (shares/add.ts
+ *  albumPhotos): the person put them out of sight, and a server could list any of them in the album. */
+export function albumPhotos(itemIds: readonly string[], library: readonly Item[], inShare?: Set<string>): Item[] {
+  const lib = new Map(library.map((i) => [i.id, i]));
+  return [...new Set(itemIds)].map((id) => lib.get(id)).filter((i): i is Item => !!i && addable(i, inShare) && i.meta?.archived !== true);
+}
+
+/** The selection after the offered list changed while the dialog is shown (a refresh, a live update): what the person
+ *  left out stays out, and a photo new to the list starts unselected, so a change from the server never selects one. */
+export function keepPicked(prev: ReadonlySet<string>, ids: readonly string[]): Set<string> {
+  const now = new Set(ids);
+  return new Set([...prev].filter((id) => now.has(id)));
+}
+
 /** What adding `items` would do (nothing is sent). `inShare`: the ids already in the album. */
 export function planAdd(items: Item[], includePlaces: boolean, myItems: (it: Item) => boolean, inShare: Set<string> = new Set()): Plan {
   const plan: Plan = { rows: [], ask: [], withheld: 0, skipped: 0 };
   for (const it of items) {
-    if (it.broken || it.stale || !it.meta || !it.itemKey || it.share || !myItems(it) || it.meta.locked || inShare.has(it.id)) { plan.skipped++; continue; }
-    const o = origFor(it.meta as { gps?: unknown; orig?: unknown }, includePlaces, it.kind);
+    if (!addable(it, inShare) || !myItems(it)) { plan.skipped++; continue; }
+    const o = origFor(it.meta!, includePlaces, it.kind);
     if (o === "ask") plan.ask.push(it);
     else { plan.rows.push({ item: it, orig: o }); if (o === 0) plan.withheld++; }
   }

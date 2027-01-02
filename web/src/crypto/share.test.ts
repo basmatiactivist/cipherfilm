@@ -9,7 +9,7 @@ import { kemKeyPair } from "./sealed";
 import { fingerprint, sign, signingKeys, SIGN_LABEL, ED_SIG_LEN } from "./sign";
 import {
   buildRoster, checkRoster, decodeRoster, decryptShareName, decryptSharedMeta, encodeRoster, encryptShareName, encryptSharedMeta,
-  GRANT_LEN, editedInFile, fileHasPlace, hash32, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, unwrapShareItemKey,
+  GRANT_LEN, editedInFile, fileHasPlace, placeKind, sharedRewrite, hash32, newShareKey, openGrant, openOwnShareKey, origFor, ROLE, RosterError, sealGrant, sharedMetaOf, unwrapShareItemKey,
   wrapOwnShareKey, wrapShareItemKey, type Roster,
 } from "./share";
 
@@ -106,11 +106,32 @@ describe("shared metadata", () => {
     expect(sharedMetaOf({ ...meta, gps: { lat: 1, lon: 2, alt: 3 } }, true).gps).toEqual({ lat: 1, lon: 2 });
   });
 
+  test("a photo or video without a file type (shown as other) still counts as one that may hold a place", () => {
+    const untyped: [string, string, 0 | 1 | "ask"][] = [
+      ["application/octet-stream", "IMG_1.jpg", 0], ["application/octet-stream", "a.PNG", 0], ["application/octet-stream", "a.dng", 0],
+      ["", "a.webp", 0], ["", "a.gif", 0], ["", "a.tif", 0], ["", "clip.webm", "ask"], ["", "clip.3gp", "ask"], ["video/x-matroska", "a.mkv", "ask"],
+      ["image/x-raw", "a.raw", 0], ["", "IMG_1", 0] /* no type, no extension: unsure, held back */,
+      ["application/pdf", "a.pdf", 1], ["", "notes.txt", 1], ["application/zip", "a.zip", 1], ["application/octet-stream", "a.bin", 1],
+    ];
+    for (const [mime, name, want] of untyped) {
+      expect(origFor({ mime, name }, false, "other"), `${mime} ${name}`).toBe(want);
+      expect(origFor({ mime, name, gps_read: true }, false, "other"), `${mime} ${name} read`).toBe(1);
+      expect(origFor({ mime, name }, true, "other"), `${mime} ${name} places on`).toBe(1);
+    }
+    // the shown kind, when it says photo or video, stays what counts
+    expect(placeKind({ mime: "", name: "a.pdf" }, "image")).toBe("image");
+    expect(origFor({}, false, "other")).toBe(0);
+    // a rewrite after a date change takes the original away from such a file too
+    expect(sharedRewrite({ mime: "", name: "a.jpg", orig: { capture_ts: 1 } }, null, null, true, "other").lowerOrig).toBe(true);
+    expect(sharedRewrite({ mime: "", name: "a.jpg" }, null, null, true, "other").lowerOrig).toBe(true);
+    expect(sharedRewrite({ mime: "application/pdf", name: "a.pdf" }, null, null, true, "other").lowerOrig).toBe(false);
+  });
+
   test("the original: kept with places or without a place; an image with one gets 0, a video asks", () => {
     expect(origFor({ gps: { lat: 1, lon: 2 } }, true, "image")).toBe(1);
     expect(origFor({ gps_read: true }, false, "image")).toBe(1);
     expect(origFor({ gps_read: true }, false, "video")).toBe(1);
-    expect(origFor({}, false, "other")).toBe(1);
+    expect(origFor({ mime: "application/pdf", name: "a.pdf" }, false, "other")).toBe(1);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "image")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "other")).toBe(0);
     expect(origFor({ gps: { lat: 1, lon: 2 } }, false, "video")).toBe("ask");

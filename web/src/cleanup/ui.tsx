@@ -6,17 +6,19 @@ import type { Item } from "../items";
 import { Tile } from "../grid";
 import { Icon } from "../icons";
 import { Loading } from "../loader";
-import { fmtGB } from "../components";
+import { fmtGB } from "../shared/format";
 import { hasIndex, refreshIndex } from "../people/people";
 import { FAMILY as family } from "../search/rank";
 import { hasVector, scorePairs } from "../search/content";
 import { bytesOf, chosenWith, findGroups, similarCheck, type Candidate, type Found, type Group } from "./duplicates";
 
-/** What the grouping needs of an item. Broken items (and the trash, which isn't in the list) are left out. */
+/** What the grouping needs of an item. Broken items (and the trash, which isn't in the list) are left out. One whose
+ *  key is only sealed to the public key (items.ts ownedHere) is never suggested to keep over one of the person's own. */
 export const candidateOf = (it: Item): Candidate | null =>
   it.broken || !it.meta ? null : {
     id: it.id, ts: it.meta.capture_ts, name: it.meta.name, size: it.meta.size || it.size, width: it.meta.width, height: it.meta.height,
     gps: !!it.meta.gps, uploaded: it.created_at, image: it.kind === "image", ...(it.meta.sha256 ? { sha256: it.meta.sha256 } : {}),
+    sealed: !!it.sealed,
   };
 
 const SHOWN = 40; // groups at first; more on request

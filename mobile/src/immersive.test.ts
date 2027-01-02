@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-const calls = vi.hoisted(() => ({ native: [] as boolean[], status: [] as boolean[], hasNative: true }));
-vi.mock("react-native", () => ({ StatusBar: { setHidden: (h: boolean) => { calls.status.push(h); } } }));
+const calls = vi.hoisted(() => ({ native: [] as boolean[] }));
 vi.mock("../modules/cf-native/src/CfNativeModule", () => ({
-  default: new Proxy({}, { get: (_t, k) => (k === "systemBars" && calls.hasNative ? (h: boolean) => { calls.native.push(h); } : undefined) }),
+  default: { systemBars: (h: boolean) => { calls.native.push(h); } },
 }));
 const { hideSystemBars, largestInsets } = await import("./immersive");
 
@@ -11,14 +10,6 @@ describe("the viewer's full screen", () => {
   it("hides and shows both system bars through the app's module", () => {
     hideSystemBars(true); hideSystemBars(false);
     expect(calls.native).toEqual([true, false]);
-    expect(calls.status).toEqual([]);
-  });
-
-  it("without it (an older installed app), at least the status bar", () => {
-    calls.hasNative = false;
-    hideSystemBars(true);
-    expect(calls.status).toEqual([true]);
-    calls.hasNative = true;
   });
 
   it("keeps the room the system bars take while they are hidden", () => {

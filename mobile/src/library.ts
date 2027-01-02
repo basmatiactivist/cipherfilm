@@ -19,14 +19,14 @@ import { onOwnSignOut, onWipe, session, type Me } from "./session";
 import { currentUnlock, type Unlock } from "./unlock";
 import { matchable } from "./ownUploads";
 import { t } from "./i18n";
-import { ThumbBatcher } from "./thumbbatch";
-import { kindOf } from "./kind";
-import { ListSync, type Page } from "./sync";
-import { normEdit, normOrig, pictureKey, type Edit, type Orig } from "@edit/edit";
-import { SHA256_HEX } from "@crypto/sha256";
+import { ThumbBatcher } from "@shared/thumbbatch";
+import { kindOf } from "@shared/kind";
+import { ListSync, type Page } from "@shared/sync";
+import { pictureKey, type Edit, type Orig } from "@edit/edit";
+import { checkRecord, isItemId, sizeMatches, wellFormed, WHOLE_MS } from "@shared/record";
 import { HighWater, KEEP_VERSIONS, metaDigest, metaVersion, versionStoreId } from "@crypto/metaVersion";
-import { asLocked, isLocked, normFolders, splitLocked } from "@edit/folders";
-import { normCreatedIn, type Created } from "@edit/create";
+import { asLocked, isLocked, splitLocked } from "@edit/folders";
+import type { Created } from "@edit/create";
 import { linkParts, setTrashParts } from "./motionParts";
 
 export interface ItemMeta {
@@ -53,18 +53,9 @@ export interface ItemMeta {
   motion_of?: string;
 }
 
-/** What an edit says is checked like the rest: what doesn't make sense is dropped, not trusted. */
-export function checkedMeta(m: ItemMeta): ItemMeta {
-  const edit = normEdit(m.edit), orig = normOrig(m.orig);
-  if (edit) m.edit = edit; else delete m.edit;
-  if (orig) m.orig = orig; else delete m.orig;
-  if (Number.isFinite(m.capture_ts)) m.capture_ts = Math.round(m.capture_ts);
-  if (m.sha256 !== undefined && !(typeof m.sha256 === "string" && SHA256_HEX.test(m.sha256))) delete m.sha256;
-  if (m.mv !== undefined && metaVersion(m) !== m.mv) delete m.mv;
-  normFolders(m);
-  normCreatedIn(m);
-  return m;
-}
+/** Decrypted metadata comes from whichever client (or, for a key sealed to the account's public key, whoever) wrote it:
+ *  checked as on the web (@shared/record wellFormed), times kept in whole milliseconds. */
+export const checkedMeta = (m: ItemMeta, createdAt = 0): ItemMeta => wellFormed(m, createdAt, WHOLE_MS);
 
 export interface Item {
   id: string;
@@ -99,6 +90,7 @@ export interface Item {
 export interface SharedFrom { id: string; orig: boolean; addedBy: string; addedAt: number; own: boolean; metaEnc: string }
 
 export { itemBase } from "./itemPath";
+export { isItemId };
 import { itemBase } from "./itemPath";
 
 // what was decrypted already, by id: the server's list after the cached one (and every reload after an upload)
@@ -117,7 +109,7 @@ let versions: { owner: string; master: Uint8Array; hw: HighWater } | null = null
 const readVersions = (f: File): unknown => {
   try { return f.exists ? JSON.parse(f.textSync()) : null; } catch { return null; } // unreadable: started anew
 };
-function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): HighWater {
+function highWater(master: Uint8Array, me: Me, pair: () => KeyPair): HighWater {
   if (versions?.master === master) return versions.hw;
   const owner = versionStoreId(pair().pk);
   if (versions?.owner === owner) {
@@ -142,26 +134,30 @@ function highWater(s: Sodium, master: Uint8Array, me: Me, pair: () => KeyPair): 
 }
 
 function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => KemPair, x: any, hw?: HighWater, rewrap = false): Item {
-  const it: Item = { id: x.id, kind: x.kind, size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
+  // the kind comes from the metadata only (@shared/kind); until then, and for a broken item, none
+  const it: Item = { id: x.id, kind: "other", size: x.size, segment_count: x.segment_count, created_at: x.created_at, has_thumb: x.has_thumb, has_preview: x.has_preview, trashed_at: x.trashed_at, purge_at: x.purge_at, favorite: !!x.favorite, wrapped: x.wrapped_item_key };
   const k = known.get(x.id);
   // the same copy as decrypted before, and still not older than the newest seen here (this phone's own write since
   // raised it: the copy from before is then checked below and handled as any older copy)
-  if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && k.meta.size === x.size && (!hw || hw.accepts(x.id, metaVersion(k.meta), k.d))) {
+  if (k && k.master === master && k.w === x.wrapped_item_key && k.m === x.meta_enc && k.key && k.meta && sizeMatches(k.meta, x.size, x.segment_count) && (!hw || hw.accepts(x.id, metaVersion(k.meta), k.d))) {
     it.itemKey = k.key; it.meta = k.meta; it.kind = kindOf(k.meta); it.base = k.d;
     return it;
   }
   try {
+    // the id goes into the paths of its files: only one of the server's own form
+    if (!isItemId(x.id)) throw new Error("bad item id");
     it.base = metaDigest(x.meta_enc);
     const wrapped = unb64(s, x.wrapped_item_key);
     it.itemKey = unwrapAnyItemKey(s, wrapped, master, pair, x.id, kem);
-    it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id));
-    if (it.meta.size !== it.size) throw new Error("size mismatch");
+    it.meta = checkedMeta(decryptMeta<ItemMeta>(s, unb64(s, x.meta_enc), it.itemKey, x.id), x.created_at);
+    // the size and the number of segments are the server's plain record: both must match what the metadata says
+    const kind = checkRecord(it, it.meta);
     // sealed to X25519 alone, and the key opened the metadata: moved off X25519 (rewrap.ts) where the server can, under
     // the master key if this phone uploaded it, else sealed again to the X-Wing key
     // sealed as version 3 by this phone's own background backup: under the master key too (rewrap.ts checks it is)
     if (rewrap && wrapped[0] === SEALED_V2) noteSealedV2(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
     else if (rewrap && wrapped[0] === SEALED_V3) noteSealedV3(x.id, x.wrapped_item_key, it.itemKey, x.created_at);
-    it.kind = kindOf(it.meta);
+    it.kind = kind;
     // an item whose key is only sealed to a public key may have been added by anyone holding it: its entry is one of
     // those that make room in the version store (@crypto/metaVersion), so such items can't crowd out the rest
     if (hw && !hw.check(x.id, metaVersion(it.meta), it.base, wrapped[0] !== WRAPPED_V1)) {
@@ -179,6 +175,9 @@ function decrypt(s: Sodium, master: Uint8Array, pair: () => KeyPair, kem: () => 
     if (k?.meta && (pictureKey(x.id, k.meta) !== pictureKey(x.id, it.meta) || (isLocked(it.meta) && !isLocked(k.meta)))) forgetPictures(x.id);
     known.set(x.id, { w: x.wrapped_item_key, m: x.meta_enc, d: it.base, master, key: it.itemKey, meta: it.meta });
   } catch {
+    // shown as a plain tile, never trusted: nothing of what was opened stays with it
+    it.itemKey?.fill(0);
+    delete it.itemKey; delete it.meta;
     it.broken = true;
   }
   return it;
@@ -214,7 +213,7 @@ function decryptSome(raw: any[]): Item[] {
   // and those of the version 3 kind to the X-Wing pair, computed from the master key, also only if needed
   let xw: KemPair | undefined;
   const kem = () => (xw ??= kemKeyPair(s, master));
-  const hw = highWater(s, master, me, pair);
+  const hw = highWater(master, me, pair);
   // only a server that knows version 3 (its bundle has kem_pubkey) has POST /api/items/{id}/rewrap
   const rewrap = serverHasKem(me);
   const out = raw.map((x) => decrypt(s, master, pair, kem, x, hw, rewrap)).sort(newest);
@@ -255,8 +254,9 @@ let records = new Map<string, any>();
 let dirty = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+const endless = () => t("The server's list doesn't end.");
 const library = new ListSync<Item>({
-  path: "/api/items", get: (p) => api<Page>("GET", p), decrypt: decryptSome, order: newest,
+  path: "/api/items", get: (p) => api<Page>("GET", p), decrypt: decryptSome, order: newest, endless,
   onPage: (raw, removed, full) => {
     if (full) records = new Map();
     for (const id of removed) records.delete(id);
@@ -266,7 +266,7 @@ const library = new ListSync<Item>({
 });
 const trash = new ListSync<Item>({
   path: "/api/trash", get: (p) => api<Page>("GET", p), decrypt: decryptSome,
-  order: (a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0),
+  order: (a, b) => (b.trashed_at ?? 0) - (a.trashed_at ?? 0), endless,
 });
 
 /** Drops both lists and their cursors (every lock and sign-out, and with the list on screen): the item keys they share
@@ -386,7 +386,7 @@ export function forgetPictures(id: string) {
   previews.forget(id);
   const dir = userDir();
   if (dir && ID.test(id)) for (const kind of ["thumb", "preview"]) try { const f = new File(dir, `${kind}-${id}`); if (f.exists) f.delete(); } catch { /* only a cache */ }
-  try { N.thumbsForget?.([id]); } catch { /* an older native module: its bitmaps go at the next lock */ }
+  try { N.thumbsForget([id]); } catch { /* its bitmaps go at the next lock */ }
 }
 const inflight = new Map<string, Promise<string>>();
 
@@ -515,7 +515,7 @@ export async function writeMeta(it: Item, meta: ItemMeta, u: Unlock = currentUnl
   u.check(it.itemKey); // as it is after the waits (locked meanwhile: nothing written)
   const { masterKey: master, me: now } = u;
   let kp: KeyPair | undefined;
-  const hw = highWater(s, master, now, () => (kp ??= accountKeyPair(s, unb64(s, now.wrapped_privkey), master, normEmail(now.user.email))));
+  const hw = highWater(master, now, () => (kp ??= accountKeyPair(s, unb64(s, now.wrapped_privkey), master, normEmail(now.user.email))));
   if (kp) s.memzero(kp.sk);
   // a higher version than any seen here: no device goes back to an older copy the server kept
   const next: ItemMeta = { ...meta, mv: Math.max(metaVersion(meta), metaVersion(it.meta), hw.highest(it.id)) + 1 };
@@ -560,8 +560,8 @@ onWipe(() => { known = new Map(); forgetLists(); });
 
 onWipe((how) => {
   clearImages();
-  N.forgetThumbs?.(); // thumbnail keys and bitmaps
-  N.forgetVideos?.(); // video keys and decrypted segments
+  N.forgetThumbs(); // thumbnail keys and bitmaps
+  N.forgetVideos(); // video keys and decrypted segments
   if (how === "ended") try { const r = ROOT(); if (r.exists) r.delete(); } catch { /* best effort */ }
   // the versions' file stays: a session the server ended is not the person's sign-out (onOwnSignOut)
   if (how === "ended") { versions = null; ahead = new Set(); }

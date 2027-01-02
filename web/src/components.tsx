@@ -1,7 +1,9 @@
 import { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { paint } from "./auth";
 import { Loader } from "./loader";
+
+/** Give the browser a frame to paint a busy state before Argon2 blocks the thread. */
+const paint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 export const MIN_PASSWORD = 10;
 
@@ -99,4 +101,3 @@ export function KeepButton(p: { label: string; onClick: () => void }) {
   return <button ref={ref} class="btn secondary small" onClick={p.onClick}>{p.label}</button>;
 }
 
-export const fmtGB = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(0) + " MB" : n > 0 ? "less than 1 MB" : "0 MB");

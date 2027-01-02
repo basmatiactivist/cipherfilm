@@ -7,7 +7,7 @@ import { api, ApiError } from "../api";
 import { getSodium, b64, unb64 } from "../crypto/sodium";
 import { accountKeyPair, kemKeyPair, type KemPair } from "../crypto/item";
 import { normEmail } from "../crypto/account";
-import { decryptPeople, encryptPeople, entryText, openIndexEntry } from "../crypto/search";
+import { decryptPeople, encryptPeople, entryText, indexAuthKey, indexEntryVouched, openIndexEntry } from "../crypto/search";
 import { mem } from "../state";
 import { FaceIndex, type Cover, type FaceFound, type FaceGroup } from "./faces";
 import type { Req } from "./faces.worker";
@@ -58,10 +58,11 @@ function send(r: Req) {
   worker.postMessage(r);
 }
 
-function cluster(anchors: [string, string[]][], rejects: Record<string, string[]>): Promise<FaceGroup[]> {
-  if (typeof Worker === "undefined") return Promise.resolve((local ??= new FaceIndex()).cluster(THRESHOLD, anchors, rejects, 1));
+/** only: group just the faces of these items (the vouched ones, for the partner share); all of them without it. */
+function cluster(anchors: [string, string[]][], rejects: Record<string, string[]>, only?: string[]): Promise<FaceGroup[]> {
+  if (typeof Worker === "undefined") return Promise.resolve((local ??= new FaceIndex()).cluster(THRESHOLD, anchors, rejects, 1, only && new Set(only)));
   const id = nextId++;
-  return new Promise((ok, fail) => { waiting.set(id, { ok, fail }); send({ t: "cluster", id, threshold: THRESHOLD, anchors, rejects, minFaces: 1 }); });
+  return new Promise((ok, fail) => { waiting.set(id, { ok, fail }); send({ t: "cluster", id, threshold: THRESHOLD, anchors, rejects, minFaces: 1, only }); });
 }
 
 // ---- the index: fetched page by page, opened with the account's private key, faces only ----
@@ -71,6 +72,9 @@ let entries = 0;
 let fetchedAt = 0;
 let fetching: Promise<void> | null = null;
 const facesByItem = new Map<string, { key: string; box: number[] }[]>();
+/** The items whose entry carries a good tag of this account's unlocked devices (crypto/search.ts indexEntryVouched):
+ *  only their faces decide what a partner share limited to people adds (vouchedPeopleItems). */
+const vouched = new Set<string>();
 
 interface Page { entries: { item_id: string; data_enc: string; updated_at: number }[]; next: string }
 
@@ -82,6 +86,7 @@ async function fetchIndex(): Promise<void> {
   let kem: KemPair | undefined;
   const boxPair = () => (pair ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), masterKey, normEmail(me.user.email)));
   const kemPair = () => (kem ??= kemKeyPair(s, masterKey));
+  const authKey = indexAuthKey(s, masterKey);
   try {
     for (let after = ""; ;) {
       const page = await api<Page>("GET", `/api/index?${after ? `after=${encodeURIComponent(after)}` : `since=${since}`}`);
@@ -91,8 +96,10 @@ async function fetchIndex(): Promise<void> {
       for (const e of page.entries) {
         since = Math.max(since, e.updated_at);
         let faces: FaceFound[] = [];
+        vouched.delete(e.item_id);
         try {
           const entry = openIndexEntry(s, unb64(s, e.data_enc), boxPair, e.item_id, kemPair);
+          if (indexEntryVouched(s, entry, authKey, e.item_id)) vouched.add(e.item_id);
           let clip: Uint8Array | undefined;
           try { clip = entry.clip ? unb64(s, entry.clip) : undefined; } catch { /* unreadable vector: not searchable */ }
           vecs.push({ item: e.item_id, m: entry.m, clip, text: entry.o ? entryText(entry) : undefined });
@@ -115,6 +122,7 @@ async function fetchIndex(): Promise<void> {
     fetchedAt = Date.now();
     bump();
   } finally {
+    s.memzero(authKey);
     if (pair) s.memzero(pair.sk);
     if (kem) s.memzero(kem.sk);
   }
@@ -257,6 +265,31 @@ function allFor(live: Set<string>): Promise<Group[]> {
   return grouping.then((g) => (groupsAt === ver && groupsFor === live ? g : allFor(live)));
 }
 
+/**
+ * The photos showing one of these people (ids of the people document), for the partner share (partner.ts), grouped
+ * from vouched faces only: those in entries the account's unlocked devices computed and tagged. An entry the server
+ * could have made itself (sealed to the public key only: the background indexer's, an older app's, or an inserted one)
+ * never decides what is shared. Null (nothing added, nothing taken out for the people) while any photo of the library
+ * has faces only in such an entry: the indexing phone computes those again and tags them at its next unlock
+ * (docs/SEARCH.md "Vouched faces"). live: the library's ids, as for usePeople.
+ */
+export async function vouchedPeopleItems(ids: string[], live: Set<string>): Promise<Set<string> | null> {
+  if (!loaded) await loadPeople();
+  const only: string[] = [];
+  for (const id of live) {
+    if (!facesByItem.get(id)?.length) continue;
+    if (!vouched.has(id)) return null;
+    only.push(id);
+  }
+  const want = new Set(ids);
+  const people = doc.people.filter((p) => want.has(p.id));
+  const out = new Set<string>();
+  if (!people.length || !only.length) return out;
+  const raw = await cluster(doc.people.map((p) => [p.id, p.anchors]), Object.fromEntries(doc.people.map((p) => [p.id, p.rejects])), only);
+  for (const g of raw) if (g.person && want.has(g.person)) for (const x of g.items) if (live.has(x)) out.add(x);
+  return out;
+}
+
 /** The people for the People page and the groups a photo's faces belong to, kept current. Null while loading.
  *  live: the ids of the items in the library (not in the trash), the same Set as long as the library is the same. */
 export function usePeople(live: Set<string>): { groups: Group[] | null; all: Group[]; ready: boolean; error: string } {
@@ -346,7 +379,6 @@ export const explicitChosen = () => doc.explicit === true;
 /** Whether search leaves out explicit photos and words: unless an admin allows explicit search and the person chose
  *  it. (Only what is shown changes: one model and one index for everyone.) */
 export const searchFiltered = () => !unfiltered({ allowed: !!mem.me?.user.nsfw, chosen: doc.explicit === true });
-export const peopleLoaded = () => loaded;
 
 /** Explicit search on or off for the account: its devices show explicit photos in search, or leave them out. Nothing
  *  is indexed again or deleted. */
@@ -359,7 +391,7 @@ export function clearPeople(signOut = false) {
   crops.forEach((u) => URL.revokeObjectURL(u)); crops.clear();
   send({ t: "clear" });
   clearContent(signOut);
-  facesByItem.clear(); since = 0; entries = 0; fetchedAt = 0;
+  facesByItem.clear(); vouched.clear(); since = 0; entries = 0; fetchedAt = 0;
   doc = { v: 1, people: [] }; version = 0; loaded = false;
   groups = []; allGroups = []; groupsAt = -1; groupsFor = null; bump();
 }

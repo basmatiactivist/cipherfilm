@@ -54,10 +54,13 @@ const media = vi.hoisted(() => [] as { id: number; uri: string; name: string; si
 const contents = vi.hoisted(() => new Map<string, Uint8Array>());
 // files whose reads longer than this fail (by uri)
 const unreadable = vi.hoisted(() => new Map<string, number>());
+// what the phone's network is like, over the defaults below (roaming tests), and what watchNewMedia was told
+const device = vi.hoisted(() => ({} as Record<string, unknown>));
+const watched = vi.hoisted(() => [] as [boolean, boolean | undefined][]);
 vi.mock("../modules/cf-native/src/CfNativeModule", () => {
   return {
     default: {
-      backupState: () => ({ media: "all", online: true, unmetered: true, charging: true }),
+      backupState: () => ({ media: "all", online: true, unmetered: true, charging: true, ...device }),
       countFolderAfter: async (_b: string, after: number) => media.filter((m) => m.id > after).length,
       folderMedia: async (_b: string, after: number, n: number) => media.filter((m) => m.id > after).slice(0, n),
       readRange: async (u: string, o: number, len: number) => {
@@ -66,7 +69,7 @@ vi.mock("../modules/cf-native/src/CfNativeModule", () => {
       },
       jpeg: async () => null,
       mediaInfo: async () => ({}),
-      backupNotify: (title: string, text: string, _p: number, ongoing: boolean) => { notes.push([title, text, ongoing]); }, backupNotifyCancel: () => {}, retryBackupSoon: () => {}, watchNewMedia: () => {},
+      backupNotify: (title: string, text: string, _p: number, ongoing: boolean) => { notes.push([title, text, ongoing]); }, backupNotifyCancel: () => {}, retryBackupSoon: () => {}, watchNewMedia: (on: boolean, notRoaming?: boolean) => { watched.push([on, notRoaming]); },
       keepRunningLost: () => false, clearCookies: () => {},
     },
   };
@@ -860,11 +863,86 @@ describe("changing the server", () => {
     expect(srv.log).toEqual(["https://new.test params", "https://new.test login bob"]);
   });
 
+  it("another server, or none, takes the old account's fingerprint key with it", async () => {
+    const { session } = await load();
+    await session.start();
+    store.set("cf.user", "alice"); store.set("cf.mk.alice", "key"); store.set("cf.bio.alice", "1");
+    await session.chooseServer(SERVER); // the same server again: kept
+    expect(store.has("cf.mk.alice")).toBe(true);
+    await session.chooseServer("new.test");
+    expect(["cf.mk.alice", "cf.bio.alice", "cf.user"].filter((k) => store.has(k))).toEqual([]);
+    store.set("cf.user", "bob"); store.set("cf.mk.bob", "key");
+    await session.forgetServer();
+    expect(store.has("cf.mk.bob")).toBe(false);
+  });
+
   it("an address that doesn't answer leaves the app's server as it was", async () => {
     const { session, api } = await load();
     await session.start();
     srv.hook = () => { throw new TypeError("no route"); };
     await expect(session.chooseServer("nowhere.test")).rejects.toThrow();
     expect(api.server()).toBe(SERVER);
+  });
+});
+
+describe("not while roaming", () => {
+  beforeEach(() => {
+    store.clear(); files.clear();
+    store.set("cf.server", SERVER);
+    Object.assign(srv, { cookie: "alice", alive: new Set(["alice"]), log: [], hook: () => {}, items: 0, wraps: [], fins: [], kem: true });
+    notes.length = 0; watched.length = 0;
+    media.splice(0, media.length, ...photos(1));
+  });
+  afterEach(() => { for (const k of Object.keys(device)) delete device[k]; });
+  const roaming = () => Object.assign(device, { unmetered: false, roaming: true });
+
+  it("is on for a config saved before the setting existed", async () => {
+    const { backup, pubkey } = await load();
+    const old: Record<string, unknown> = config(pubkey);
+    delete old.noRoaming;
+    files.set("/doc/backup/config.json", JSON.stringify(old));
+    const c = (await backup.loadConfig())!;
+    expect(c.noRoaming).toBeUndefined();
+    expect(backup.avoidsRoaming(c)).toBe(true);
+    roaming();
+    expect(backup.blocker(c, false)).toBe("Waiting until you're no longer roaming.");
+  });
+
+  it("waits on mobile data abroad, not at home and not when switched off", async () => {
+    const { backup, pubkey } = await load();
+    const c = { ...config(pubkey), noRoaming: true };
+    Object.assign(device, { unmetered: false, roaming: false });
+    expect(backup.blocker(c, false)).toBeUndefined(); // mobile data at home
+    roaming();
+    expect(backup.blocker(c, false)).toBe("Waiting until you're no longer roaming.");
+    expect(backup.blocker({ ...c, noRoaming: false }, false)).toBeUndefined();
+    // "Only on Wi-Fi" says it first
+    expect(backup.blocker({ ...c, wifiOnly: true }, false)).toBe("Waiting for Wi-Fi.");
+    // offline is offline
+    Object.assign(device, { online: false });
+    expect(backup.blocker(c, false)).toBe("Waiting for an internet connection.");
+  });
+
+  it("\"Back up now\" still uploads while roaming", async () => {
+    const { session, backup, pubkey } = await load();
+    await session.start();
+    await backup.saveConfig({ ...config(pubkey), noRoaming: true });
+    roaming();
+    expect(backup.blocker((await backup.loadConfig())!, true)).toBeUndefined();
+    await backup.runBackup("app");
+    expect((await backup.loadStatus()).problem).toBe("Waiting until you're no longer roaming.");
+    expect(srv.items).toBe(0);
+    await backup.runBackup("manual");
+    expect(srv.log).toContain("finalize 01 as alice");
+  });
+
+  it("tells Android's jobs to wait for a network that isn't roaming", async () => {
+    const { backup, pubkey } = await load();
+    await backup.saveConfig(config(pubkey)); // no field: on
+    await backup.scheduleBackground();
+    await backup.saveConfig({ ...config(pubkey), noRoaming: false });
+    await backup.scheduleBackground();
+    await backup.disableBackup();
+    expect(watched).toEqual([[true, true], [true, false], [false, false]]);
   });
 });

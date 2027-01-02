@@ -13,7 +13,7 @@ vi.mock("./api", async () => {
     dropRequests: () => {},
     api: async (method: string, path: string, body: any) => {
       server.calls.push(path);
-      if (path.startsWith("/api/auth/params")) return { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "x" };
+      if (path.startsWith("/api/auth/params")) return { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" };
       if (path === "/api/auth/login") {
         if (body.auth === "auth:passkey") throw new real.ApiError(401, "Two-step.", { code: "two_factor_required", pending: "pend-1", expires_in: 300, totp: false, passkey: true });
         if (body.auth !== "auth:right") throw new real.ApiError(401, "Wrong e-mail or password.", { error: "wrong e-mail or password" });

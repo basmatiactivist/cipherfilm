@@ -52,7 +52,7 @@ beforeEach(() => {
 describe("connecting a phone from the web", () => {
   it("shows a code, checks the phone, and seals the master key to it alone", async () => {
     const shown = await pair.showCode("https://photos.example.org");
-    expect(shown.link).toMatch(/^cipherfilm:\/\/pair\?h=https%3A%2F%2Fphotos\.example\.org&p=0123456789abcdef0123456789abcdef&s=/);
+    expect(shown.link.startsWith("CIPHERFILM PAIR1 https://photos.example.org 0123456789abcdef0123456789abcdef ")).toBe(true);
     // the secret never goes to the server
     expect(JSON.stringify(server.calls)).not.toContain(b64(s, shown.secret));
     server.view = { state: "waiting", expires_at: 1000 };

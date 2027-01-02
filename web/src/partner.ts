@@ -26,7 +26,7 @@ import { motionGoesAlong } from "./motion/link";
 import { mem } from "./state";
 import { loadShares, rotate, seqAbove, shareKeyOf, sharesNow, signedRoster, type Share } from "./shares";
 
-export const PARTNER_NAME = "Library";
+const PARTNER_NAME = "Library";
 /** people one library can be shared with (the server's maxPartnerMembers) */
 export const MAX_PARTNER_MEMBERS = 5;
 const BATCH = 500;
@@ -188,7 +188,7 @@ export function candidateOf(it: Item, hasOwnRow = false): PartnerCandidate {
 
 /** The library with the motion photos' linked videos (docs/MOTION.md; the lists leave them out, items.ts motionPart),
  *  each as a candidate that follows its photo: in only where it may go along under these places (motionGoesAlong). */
-export function withMotionParts(library: Item[], places: boolean, ownRows: ReadonlySet<string>): { items: Item[]; candidates: PartnerCandidate[] } {
+function withMotionParts(library: Item[], places: boolean, ownRows: ReadonlySet<string>): { items: Item[]; candidates: PartnerCandidate[] } {
   const items: Item[] = [], candidates: PartnerCandidate[] = [];
   const seen = new Set(library.map((it) => it.id));
   for (const it of library) {
@@ -220,8 +220,9 @@ export interface PassResult { added: number; removed: number; narrowed: number; 
 
 const code = (e: unknown) => (e instanceof ApiError ? e.code : undefined);
 
-/** The face groups as this browser has them (people/people.ts usePeople): which photos show whom. */
-export interface PeopleNow { all: { person?: { id: string }; items: string[] }[]; ready: boolean }
+/** The people as this browser has them: ready once the index was fetched (people/people.ts usePeople); vouched: the
+ *  photos showing one of these people, from vouched faces only, or null while it can't tell (vouchedPeopleItems). */
+export interface PeopleNow { ready: boolean; vouched: (people: string[]) => Promise<ReadonlySet<string> | null> }
 
 /** One pass over the owner's partner share with the library as loaded now (the locked folder's items included). */
 export async function partnerPass(library: Item[], people: PeopleNow, limits = { add: CATCH_UP_ADD, remove: CATCH_UP_REMOVE }): Promise<PassResult> {
@@ -232,7 +233,7 @@ export async function partnerPass(library: Item[], people: PeopleNow, limits = {
   if (!share || share.problem) return none;
   const st0 = current ?? await loadPartnerSettings();
   const settings = usable(st0, share.id);
-  const personItems = personItemsOf(st0, people.all, people.ready);
+  const personItems = await personItemsOf(st0, people);
   // a new key due (someone lost access): made first, so nothing new goes in under the key they still hold
   if (share.keyDue && settings && !share.frozen) {
     await rotate(share).catch(() => {});
@@ -305,7 +306,7 @@ export async function partnerPass(library: Item[], people: PeopleNow, limits = {
 
 // ---- the driver: when passes run, and what the owner's screen shows ----
 
-export interface CatchUpStatus { running: boolean; added: number; removed: number; error: string; at: number }
+interface CatchUpStatus { running: boolean; added: number; removed: number; error: string; at: number }
 let status: CatchUpStatus = { running: false, added: 0, removed: 0, error: "", at: 0 };
 const listeners = new Set<() => void>();
 const changed = () => { for (const f of listeners) f(); };
@@ -350,15 +351,12 @@ export function catchUpPartner(library: Item[], peopleNow: PeopleNow): Promise<v
   return running;
 }
 
-/** The photos showing one of the chosen people, from the face groups (people/people.ts Group), or null while they
- *  aren't ready on this device. */
-export function personItemsOf(st: SettingsState | null, groups: { person?: { id: string }; items: string[] }[], ready: boolean): ReadonlySet<string> | null {
+/** The photos showing one of the chosen people, grouped from vouched faces only (never from an index entry the server
+ *  could have made), or null while this device can't tell. */
+async function personItemsOf(st: SettingsState | null, people: PeopleNow): Promise<ReadonlySet<string> | null> {
   if (st?.state !== "ok" || !st.settings.people.length) return new Set();
-  if (!ready) return null;
-  const want = new Set(st.settings.people);
-  const out = new Set<string>();
-  for (const g of groups) if (g.person && want.has(g.person.id)) for (const id of g.items) out.add(id);
-  return out;
+  if (!people.ready) return null;
+  try { return await people.vouched(st.settings.people); } catch { return null; }
 }
 
 /** A photo moved into the locked folder or the archive here leaves the partner share at once (the next pass would

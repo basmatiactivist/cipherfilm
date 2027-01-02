@@ -9,20 +9,57 @@ type Nav = (to: string) => void;
 
 /** Where a single sign-on round trip ends (/sso#done, #linked, #error=…; the address was cleared already). */
 export function SsoReturn({ ret, nav, onKeys, onDone }: { ret: sso.SsoReturn; nav: Nav; onKeys: (k: auth.PendingKey) => void; onDone: () => void }) {
-  if (ret.t === "app") return <SsoToApp to={ret.to} />;
+  if (ret.t === "app") return <SsoToApp ret={ret} />;
   if (ret.t === "error") return <SsoError code={ret.code} nav={nav} />;
   if (ret.t === "linked") return <SsoLinked nav={nav} onDone={onDone} />;
   return <SsoDone nav={nav} onKeys={onKeys} onDone={onDone} />;
 }
 
-/** The Android app's round trip: on to the app at once, and a button for when the browser didn't go (it may drop a
- *  jump to an app that no tap started, as when the identity provider sent the browser back by itself). */
-function SsoToApp({ to }: { to: string }) {
-  useEffect(() => { location.href = to; }, [to]);
+/** The Android app's round trip. A result goes to the app's address only after the person confirms it here: that
+ *  address can reach any app that registered the scheme, and anyone can start a round trip, so a sign-in the person
+ *  didn't just start in the app is cancelled (and dropped on the server). Never forwarded without a tap. An error
+ *  carries nothing to take: it is shown, with a button back to the app. */
+function SsoToApp({ ret }: { ret: { to: string; code?: string; error?: string } }) {
+  const [who, setWho] = useState<{ email: string; name: string; signup: boolean } | null>(null);
+  const [ended, setEnded] = useState("");
+  const [state, setState] = useState<"ask" | "gone" | "cancelled">("ask");
+  const code = ret.code;
+  useEffect(() => {
+    if (!code) return;
+    sso.appCheck(code).then(
+      (r) => setWho({ email: r.email, name: sso.nameOf(r.display_name), signup: r.kind === "signup" }),
+      (e) => setEnded(e instanceof Error ? e.message : sso.GENERIC_ERROR),
+    );
+  }, [code]);
+  if (!code) {
+    return (
+      <Card title="Single sign-on didn't work">
+        <p class="error" role="alert">{sso.errorMessage(ret.error ?? "")}</p>
+        <p>Return to the Cipherfilm app to try again there.</p>
+        <a class="btn secondary" href={ret.to}>Back to the app</a>
+      </Card>
+    );
+  }
+  if (ended) return <Card title="Single sign-on"><p class="error" role="alert">{ended}</p><p>Start again in the Cipherfilm app.</p></Card>;
+  if (state === "cancelled") return <Card title="Cancelled"><p role="status">Nothing was handed to an app. You can close this page.</p></Card>;
+  if (state === "gone") {
+    return (
+      <Card title="Back to the app">
+        <p>Return to the Cipherfilm app to go on there.</p>
+        <a class="btn secondary" href={ret.to}>Open the app</a>
+      </Card>
+    );
+  }
+  if (!who) return <Card title="Single sign-on"><Loading inline label="Checking…" /></Card>;
+  const cancel = () => { setState("cancelled"); sso.appCancel(code); };
   return (
-    <Card title="Back to the app">
-      <p>Your sign-in in the browser is done. Return to the Cipherfilm app to go on there.</p>
-      <a class="btn" href={to}>Open the app</a>
+    <Card title="Continue in the app?">
+      <p>You signed in with {who.name} as <strong>{who.email}</strong>. {who.signup ? "Creating your account" : "Signing in"} continues in the Cipherfilm app on your Android phone.</p>
+      <p class="hint">Only continue if you just started signing in from the Cipherfilm app on this phone.</p>
+      <div class="row">
+        <button type="button" class="btn secondary" onClick={cancel}>Cancel</button>
+        <a class="btn" href={ret.to} onClick={() => setState("gone")}>Continue</a>
+      </div>
     </Card>
   );
 }

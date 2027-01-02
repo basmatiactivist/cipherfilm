@@ -19,7 +19,8 @@ the server stores the moving part as one more encrypted item like any other and 
 Whatever points at it, the bytes found must parse as an MP4 or QuickTime file: an `ftyp` box with a video brand (not
 a HEIF brand such as `heic` or `mif1`), then a walk of well-formed boxes that holds a `moov` box. Anything else is no
 motion photo. A file with motion markers but no offset that checks out is searched from the end for such a box chain
-(web/src/motion/motion.ts).
+(web/src/motion/motion.ts). The search is bounded: at most 64 `ftyp` candidates and 200,000 box reads in all, so a
+crafted file of many tiny boxes ends as "no motion photo" instead of hanging the viewer or the import.
 
 **Paired (Apple Live Photos).** The photo and the MOV are separate files. They are paired at upload when they are
 chosen or found together (one web upload, one `cipherfilm import`, one share to the Android app, one run of the
@@ -46,7 +47,12 @@ metadata (`meta_enc`, docs/CRYPTO.md) link the two:
 
 `from: "file"`: extracted from the photo's own file (the photo's original still holds it); `"pair"`: a separate file
 uploaded with it. The video's metadata is otherwise that of any video (name, type, size, date, its own `gps` if its
-file holds a place, `gps_read` when its file was read to the end for one).
+file holds a place, `gps_read` when its file was read to the end for one). The photo's `gps_read` follows its video
+for `from: "file"`: the photo's original still holds the video, so the photo counts as read for a place only when the
+video's own read says it holds none (no `gps`, and `gps_read`); a video found in the photo's file that isn't uploaded
+with it (its upload failed, or a retry or a saved copy leaves it out) makes the photo count as not read, and so do
+any other bytes in the photo's file besides the image and that video (Samsung's trailer after the video, an MP4 that
+isn't found as a motion photo's): with places off the photo then goes without its original (docs/SHARING.md §3.6).
 
 The video is uploaded first, finalized with `motion_of`, then the photo is finalized with `motion`; both item ids
 exist from the start of the upload (`POST /api/items`), so neither needs a second write. If the video's upload fails,
@@ -93,7 +99,7 @@ encrypted parts from the server). An earlier Live Photo pair stays two items.
   file at its offset, so it has no thumbnail, size in pixels or duration (it is never shown on its own in this version).
   The viewer plays the video muted in the native player without controls; touches go through to the photo. The setting
   is in Account, on this phone.
-- **`cipherfilm import`** (tools/upload/motion.go): pairs within one run, by name only within one folder (by content
+- **`cipherfilm import`** (tools/cmd/cipherfilm/motion.go): pairs within one run, by name only within one folder (by content
   identifier across folders). It sets no `gps_read` on any video, so with places off such a video stays out of shares.
 
 ## Sharing

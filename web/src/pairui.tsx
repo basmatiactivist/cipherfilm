@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "./icons";
 import { mem } from "./state";
 import { ErrorLine } from "./components";
-import { Acc, ProofForm } from "./screens";
+import { Acc } from "./screens/account";
+import { ProofForm } from "./screens/security";
 import * as pk from "./passkeys";
 import { qrFor } from "./twofactor";
 import { codeGroups, PAIR_TTL_S } from "./crypto/pair";
@@ -96,7 +97,7 @@ export function PairPanel() {
         const s = left(step.until);
         return (
           <>
-            <p>Scan this with the Cipherfilm app. Only scan it with your own phone, and don't share a picture of it.</p>
+            <p>Scan this in the Cipherfilm app with <strong>Scan code from the web</strong>; the phone's camera app doesn't open it. Only scan it with your own phone, and don't share a picture of it.</p>
             {qr && <svg class="qr pairqr" viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label="QR code to connect your phone" shape-rendering="crispEdges">
               <rect width={qr.size} height={qr.size} fill="#fff" />
               <path d={qr.d} fill="#000" />

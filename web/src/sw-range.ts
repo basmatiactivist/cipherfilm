@@ -1,6 +1,6 @@
 import { SEG_PLAIN } from "./crypto/file";
 
-export type ByteRange = { start: number; end: number }; // inclusive, like HTTP
+type ByteRange = { start: number; end: number }; // inclusive, like HTTP
 
 /** Parses a single `bytes=a-b` range. null = no Range header, "invalid" = unsatisfiable or unsupported. */
 export function parseRange(header: string | null, total: number): ByteRange | null | "invalid" {

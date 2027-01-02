@@ -38,8 +38,6 @@ export type Role = (typeof ROLE)[keyof typeof ROLE];
 export const KIND = { album: 1, selection: 2, partner: 3 } as const;
 export type ShareKind = keyof typeof KIND;
 
-const utf8 = new TextEncoder();
-
 function checkEpoch(epoch: number): void {
   if (!Number.isInteger(epoch) || epoch < 1 || epoch > MAX_EPOCH) throw new Error("bad epoch");
 }
@@ -248,12 +246,38 @@ export function fileHasPlace(meta: { gps?: unknown; orig?: unknown } | null | un
  * 1: yes; 0: no, members get the preview (an image that has or may have a place, places not included; anything edited
  * as above); "ask": a video that has or may have a place, places not included (its preview is a still): the person
  * decides.
+ * Whether the file is a photo or a video for this is decided by placeKind from the metadata itself, not only by the
+ * kind the app shows (which follows the mime type): a photo uploaded without a file type can still hold a place.
  */
-export function origFor(meta: { gps?: unknown; orig?: unknown; gps_read?: unknown }, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
+export function origFor(meta: PlaceMeta, includePlaces: boolean, kind: "image" | "video" | "other"): 0 | 1 | "ask" {
   if (editedInFile(meta)) return 0;
-  const mayHavePlace = fileHasPlace(meta) || ((kind === "image" || kind === "video") && meta.gps_read !== true);
-  if (mayHavePlace && !includePlaces) return kind === "video" ? "ask" : 0;
+  const k = placeKind(meta, kind);
+  const mayHavePlace = fileHasPlace(meta) || ((k === "image" || k === "video") && meta.gps_read !== true);
+  if (mayHavePlace && !includePlaces) return k === "video" ? "ask" : 0;
   return 1;
+}
+
+type PlaceMeta = { gps?: unknown; orig?: unknown; gps_read?: unknown; mime?: unknown; name?: unknown };
+
+// file formats that can carry a place (EXIF, XMP, a video's location atom), by name
+const PLACE_IMAGE = /\.(jpe?g|jfif|png|webp|heic|heif|avif|gif|dng|tiff?|cr2|cr3|nef|arw|orf|rw2|raf)$/i;
+const PLACE_VIDEO = /\.(mp4|mov|m4v|3gp|3g2|webm|mkv|avi)$/i;
+
+/**
+ * Photo, video or other, as far as a place in the file is concerned. The shown kind (media.ts kindOf) follows the mime
+ * type; here a file counts as a photo or video also by its name, and one without a type and without any extension
+ * counts as a photo: when unsure, the original is held back (fails closed). Only a file with another type, or without
+ * a type but with another extension (a PDF, a ZIP), is "other".
+ */
+export function placeKind(meta: { mime?: unknown; name?: unknown }, kind: "image" | "video" | "other"): "image" | "video" | "other" {
+  if (kind !== "other") return kind;
+  const mime = typeof meta.mime === "string" ? meta.mime.trim().toLowerCase() : "";
+  const name = typeof meta.name === "string" ? meta.name.trim() : "";
+  if (mime.startsWith("video/") || PLACE_VIDEO.test(name)) return "video";
+  if (mime.startsWith("image/") || PLACE_IMAGE.test(name)) return "image";
+  const untyped = mime === "" || mime === "application/octet-stream";
+  if (untyped && !/\.[0-9a-z]{1,10}$/i.test(name)) return "image";
+  return "other";
 }
 
 /** The person changed or removed a place the file holds, or changed the date: the file still has the old value. */

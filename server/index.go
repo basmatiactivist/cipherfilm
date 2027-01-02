@@ -72,7 +72,7 @@ func (a *App) setFavorite(w http.ResponseWriter, r *http.Request, u *user, s *se
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -88,7 +88,7 @@ func (a *App) setFavorite(w http.ResponseWriter, r *http.Request, u *user, s *se
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	a.changed(u.ID, tItems)
@@ -105,11 +105,10 @@ func (a *App) putIndex(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 		// the entry's model tag (the entry itself is sealed)
 		Model string `json:"model"`
 	}
-	bodyDeadline(w, jsonReadTime)
-	r.Body = http.MaxBytesReader(w, r.Body, maxIndexBytes*2)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if dec.Decode(&req) != nil || !blobOK(req.DataEnc, maxIndexBytes) || len(req.Model) > 64 {
+	if !readJSONIn(w, r, &req, maxIndexBytes*2, jsonReadTime) {
+		return
+	}
+	if !blobOK(req.DataEnc, maxIndexBytes) || len(req.Model) > 64 {
 		fail(w, 400, "invalid request")
 		return
 	}
@@ -142,7 +141,7 @@ func (a *App) putIndex(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 	// the entry costs storage like a file; replacing one (and the item's MobileCLIP entry, which goes) costs only the
 	// difference
 	var prev int64
-	a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM item_index WHERE item_id=?`, it.ID).Scan(&prev)
+	scanned(a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM item_index WHERE item_id=?`, it.ID).Scan(&prev))
 	release, ok := a.reserveBytes(u.ID, int64(len(req.DataEnc))-prev)
 	if !ok {
 		fail(w, 413, "this would go over your storage limit")
@@ -151,22 +150,22 @@ func (a *App) putIndex(w http.ResponseWriter, r *http.Request, u *user, s *sessi
 	defer release()
 	tx, err := a.db.Begin()
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err = tx.Exec(`INSERT INTO item_index(item_id,user_id,model,data_enc,updated_at) VALUES(?,?,?,?,?)
 		ON CONFLICT(item_id,model) DO UPDATE SET data_enc=excluded.data_enc, updated_at=excluded.updated_at`, it.ID, u.ID, indexFamily, req.DataEnc, a.now().UnixMilli()); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	// the item's MobileCLIP entry (or one from before 1.9.0) is replaced by this one
 	if _, err = tx.Exec(`DELETE FROM item_index WHERE item_id=? AND model<>?`, it.ID, indexFamily); err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
-	if tx.Commit() != nil {
-		fail(w, 500, "server error")
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
 		return
 	}
 	a.changed(u.ID, tIndex)
@@ -233,7 +232,7 @@ func (a *App) listIndex(w http.ResponseWriter, r *http.Request, u *user, s *sess
 			ORDER BY updated_at, item_id LIMIT ?`, append(wargs, since, indexPage)...)
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -260,7 +259,7 @@ func (a *App) listIndex(w http.ResponseWriter, r *http.Request, u *user, s *sess
 	// (another device switched models with an app that dropped them) and fetches everything again.
 	if after == "" {
 		var n int64
-		a.db.QueryRow(`SELECT COUNT(*) FROM item_index WHERE `+where, wargs...).Scan(&n)
+		scanned(a.db.QueryRow(`SELECT COUNT(*) FROM item_index WHERE `+where, wargs...).Scan(&n))
 		res["count"] = n
 	}
 	writeJSON(w, 200, res)
@@ -318,16 +317,15 @@ func (a *App) putUserBlob(w http.ResponseWriter, r *http.Request, u *user, s *se
 		DataEnc string `json:"data_enc"`
 		Version int64  `json:"version"`
 	}
-	bodyDeadline(w, 2*jsonReadTime)
-	r.Body = http.MaxBytesReader(w, r.Body, maxBlobBytes*2)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if dec.Decode(&req) != nil || !blobOK(req.DataEnc, maxBlobBytes) || req.Version < 0 {
+	if !readJSONMax(w, r, &req, maxBlobBytes*2) {
+		return
+	}
+	if !blobOK(req.DataEnc, maxBlobBytes) || req.Version < 0 {
 		fail(w, 400, "invalid request")
 		return
 	}
 	var prev int64
-	a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM user_blobs WHERE user_id=? AND name=?`, u.ID, name).Scan(&prev)
+	scanned(a.db.QueryRow(`SELECT COALESCE(SUM(LENGTH(data_enc)),0) FROM user_blobs WHERE user_id=? AND name=?`, u.ID, name).Scan(&prev))
 	release, ok := a.reserveBytes(u.ID, int64(len(req.DataEnc))-prev)
 	if !ok {
 		fail(w, 413, "this would go over your storage limit")
@@ -342,7 +340,7 @@ func (a *App) putUserBlob(w http.ResponseWriter, r *http.Request, u *user, s *se
 		res, err = a.db.Exec(`UPDATE user_blobs SET data_enc=?, version=version+1, updated_at=? WHERE user_id=? AND name=? AND version=?`, req.DataEnc, a.now().UnixMilli(), u.ID, name, req.Version)
 	}
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rowsAffected(res, nil) != 1 {
@@ -439,7 +437,7 @@ func (a *App) getModel(w http.ResponseWriter, r *http.Request, u *user, _ *sessi
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		fail(w, 500, "server error")
+		serverError(w, err)
 		return
 	}
 	if rg := r.Header.Get("Range"); rg != "" {

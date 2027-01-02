@@ -61,6 +61,27 @@ describe("embedded motion photos", () => {
     same(s, findMotionInTail(s, 0, s.length), v);
     expect(findMotionInTail(jpeg(), 0, jpeg().length)).toBeNull();
   });
+  it("searches a tail of many tiny ftyp boxes without moov in bounded time", () => {
+    // back to back: one chain, walked once
+    const one = box("ftyp", Uint8Array.from("isom", (c) => c.charCodeAt(0)), new Uint8Array(4));
+    const n = (8 * 1024 * 1024) / one.length;
+    const chain = new Uint8Array(n * one.length);
+    for (let i = 0; i < n; i++) chain.set(one, i * one.length);
+    const f = cat(jpeg(xmp(`GCamera:MicroVideo="1"`)), chain);
+    let t = Date.now();
+    expect(findMotionInTail(f, 0, f.length)).toBeNull();
+    expect(Date.now() - t).toBeLessThan(5000);
+    // overlapping: a 1600-byte ftyp box header every 16 bytes makes 100 separate chains
+    const over = new Uint8Array(8 * 1024 * 1024);
+    for (let p = 0; p + 16 <= over.length; p += 16) over.set([0, 0, 0x06, 0x40, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d], p);
+    const g = cat(jpeg(xmp(`GCamera:MicroVideo="1"`)), over);
+    t = Date.now();
+    expect(findMotionInTail(g, 0, g.length)).toBeNull();
+    expect(Date.now() - t).toBeLessThan(5000);
+    // a real video after the photo is still found
+    const v = mp4(400), h = cat(jpeg(xmp(`GCamera:MicroVideo="1"`)), v);
+    same(h, findMotionInTail(h, 0, h.length), v);
+  });
   it("names the extracted video after the photo", () => {
     expect(motionName("PXL_20240501_101010.MP.jpg")).toBe("PXL_20240501_101010.MP.mp4");
     expect(motionName("photo")).toBe("photo.mp4");

@@ -14,11 +14,19 @@ const TWO_FACTOR = ["totp_added", "totp_removed", "passkey_added", "passkey_remo
  *  member, being removed. They name the other person (actor, their e-mail as the server knows it). A new comment in a
  *  shared album (share_comment, section 18) names nobody and no album: one until it's dismissed. */
 const SHARING = ["share_invited", "share_joined", "share_left", "share_removed", "share_comment", "partner_invited"] as const;
-export type Kind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | (typeof TWO_FACTOR)[number] | (typeof SHARING)[number];
+type Kind = "sign_in" | "2fa_reset" | "password_used" | "recovery_key" | (typeof TWO_FACTOR)[number] | (typeof SHARING)[number];
 export interface Notice { id: number; kind: Kind; device: string; at: number; actor?: string }
 
 const KINDS = new Set<string>(["sign_in", "2fa_reset", "password_used", "recovery_key", ...TWO_FACTOR, ...SHARING]);
-export const isSharingNotice = (n: Notice) => (SHARING as readonly string[]).includes(n.kind);
+const isSharingNotice = (n: Notice) => (SHARING as readonly string[]).includes(n.kind);
+
+// the person named in a sharing notice, as the server sends it: without control or direction characters (which could
+// turn the text around it), as on the phone (mobile/src/notices.ts); the server refuses them too, this doesn't rely on it
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+function actorOf(a: unknown): { actor?: string } {
+  const actor = typeof a === "string" ? a.replace(INVISIBLE, "").slice(0, 254) : "";
+  return actor ? { actor } : {};
+}
 
 /** The notices to show from the server's answer: known kinds only (a newer server may add some), not the ones this
  *  tab already dismissed, newest first. */
@@ -27,7 +35,7 @@ export function usable(raw: unknown, dismissed: ReadonlySet<number> = new Set())
   if (!Array.isArray(list)) return [];
   return list
     .filter((n): n is Notice => !!n && typeof n === "object" && typeof n.id === "number" && KINDS.has(n.kind) && typeof n.at === "number")
-    .map((n) => ({ id: n.id, kind: n.kind, device: typeof n.device === "string" ? n.device : "", at: n.at, ...(typeof n.actor === "string" && n.actor ? { actor: n.actor.slice(0, 254) } : {}) }))
+    .map((n) => ({ id: n.id, kind: n.kind, device: typeof n.device === "string" ? n.device : "", at: n.at, ...actorOf(n.actor) }))
     .filter((n) => !dismissed.has(n.id))
     .sort((a, b) => b.at - a.at || b.id - a.id);
 }

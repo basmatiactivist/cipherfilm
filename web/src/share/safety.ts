@@ -3,7 +3,7 @@
 import { api, ApiError } from "../api";
 
 export interface Blocked { user_id: string; email: string; at: number }
-export interface SharingStanding { blocked: Blocked[] }
+interface SharingStanding { blocked: Blocked[] }
 
 export type ReportReason = "child_safety" | "illegal" | "harassment" | "spam" | "other";
 /** The reasons, in the order they are offered. */

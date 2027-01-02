@@ -1,4 +1,4 @@
-# Your own name inside the tailnet. Tailscale Serve hands every connection on :443 to Caddy (deploy/tailscale/serve-domain.json);
+# Your own name inside the tailnet. Tailscale Serve hands every connection on :443 to Caddy (deploy/tailnet/tailscale/serve-domain.json);
 # Caddy serves both names and forwards to the app. Plain HTTP and the admin API are off.
 # Serve puts a PROXY protocol header with the tailnet device's address in front of each connection; Caddy takes the
 # client's address from it (only from Serve, on loopback) and passes it on in X-Forwarded-For, replacing whatever the

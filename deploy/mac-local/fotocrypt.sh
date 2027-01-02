@@ -26,10 +26,10 @@ case "$cmd" in
     # Holt deine Originalfotos direkt aus ./data, ohne Sicherung und ohne laufende App.
     #   ./fotocrypt.sh export [zielordner] [weitere Optionen, z. B. --email du@example.org --recovery --verify]
     OUT="${2:-$HOME/Desktop/fotocrypt-export}"; [ $# -ge 2 ] && shift 2 || shift 1
-    case "$(uname -m)" in arm64) TOOL=tools/fotocrypt-decrypt-mac-arm64 ;; *) TOOL=tools/fotocrypt-decrypt-mac-intel ;; esac
+    case "$(uname -m)" in arm64) TOOL=tools/cipherfilm-decrypt-darwin-arm64 ;; *) TOOL=tools/cipherfilm-decrypt-darwin-amd64 ;; esac
     "$TOOL" --out "$OUT" "$@" data
     ;;
-  list)    case "$(uname -m)" in arm64) tools/fotocrypt-decrypt-mac-arm64 --list data ;; *) tools/fotocrypt-decrypt-mac-intel --list data ;; esac ;;
+  list)    case "$(uname -m)" in arm64) tools/cipherfilm-decrypt-darwin-arm64 --list data ;; *) tools/cipherfilm-decrypt-darwin-amd64 --list data ;; esac ;;
   restore)
     FILE="${2:-}"; [ -f "$FILE" ] || { echo "usage: ./fotocrypt.sh restore backups/fotocrypt-....tar --yes" >&2; exit 2; }
     [ "${3:-}" = "--yes" ] || { echo "Das ERSETZT alle Daten in ./data durch die Sicherung. Mit --yes bestaetigen." >&2; exit 2; }
@@ -77,9 +77,9 @@ case "$cmd" in
     echo "Fertig. Die alten Daten liegen noch in data.vorher-$TS (loeschen, wenn alles stimmt)."
     ;;
   update)
-    # Rebuild the app from the source folder (default: ../Crypt) and restart it. Your data stays.
-    SRC="${2:-$HOME/Desktop/Crypt}"
-    [ -f "$SRC/Dockerfile" ] || { echo "Quellordner nicht gefunden: $SRC (./fotocrypt.sh update /pfad/zu/Crypt)" >&2; exit 2; }
+    # Rebuild the app from the source folder (default: the repository this script is in) and restart it. Your data stays.
+    SRC="${2:-$(cd ../.. && pwd)}"  # the cd above made this the script's folder
+    [ -f "$SRC/Dockerfile" ] || { echo "Quellordner nicht gefunden: $SRC (./fotocrypt.sh update /pfad/zu/cipherfilm)" >&2; exit 2; }
     ./fotocrypt.sh backup
     docker build --build-arg VERSION="$(git -C "$SRC" describe --tags --abbrev=0 2>/dev/null | sed s/^v// || true)" -t fotocrypt:local "$SRC"
     docker compose up -d

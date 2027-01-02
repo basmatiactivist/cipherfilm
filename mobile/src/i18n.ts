@@ -2,7 +2,7 @@
 // by its English wording, so the code stays readable and a missing translation falls back to English instead of a key.
 // Placeholders are {name}: t("Backing up {n} of {total}", { n, total }). i18n.test.ts fails when a t("…") in the
 // app has no German entry, so nothing new ships half translated.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { de } from "./i18n.de";
 
 export type Lang = "en" | "de";
@@ -18,18 +18,18 @@ export function detectLang(locale?: string): Lang {
 }
 
 let lang: Lang = detectLang();
-const subs = new Set<() => void>();
+const subs = emitter();
 
 /** Sets the language; screens that follow it (useLang) render again when it changed. */
 export function setLang(l: Lang) {
   if (l === lang) return;
   lang = l;
-  subs.forEach((f) => f());
+  subs.emit();
 }
 export const currentLang = () => lang;
-export function subscribeLang(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }
+export const subscribeLang = subs.subscribe;
 /** The language, for the root that renders the screens again when it changes (app/_layout.tsx). */
-export const useLang = () => useSyncExternalStore(subscribeLang, currentLang);
+export const useLang = () => subs.use(currentLang);
 
 /**
  * Takes up a language change made while the app runs: the phone's language or the app's own (Android 13's per-app
@@ -49,14 +49,16 @@ export function refreshLang(now: () => string | null | undefined = nativeLocale)
 function nativeLocale(): string | null | undefined {
   try {
     // read when needed, not at import: the unit tests (plain Node) load this file
-    const N = require("../modules/cf-native/src/CfNativeModule").default as { appLocale?: () => string | null };
-    return N.appLocale?.();
+    const N = require("../modules/cf-native/src/CfNativeModule").default as { appLocale: () => string | null };
+    return N.appLocale();
   } catch {
     return undefined;
   }
 }
 /** The locale for dates and numbers that match the words around them. */
 export const locale = () => (lang === "de" ? "de-DE" : "en-US");
+/** A number with exactly `digits` digits after the point, in the person's language (for @shared/format). */
+export const localNum = (n: number, digits: number): string => n.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 /** A key may carry a context before "|" when one English word needs two German ones: t("action|Trash") shows
  *  "Trash" in English and "Löschen" in German, while t("Trash") (the screen) stays „Papierkorb“. */

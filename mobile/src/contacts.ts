@@ -7,11 +7,11 @@
 // The phone's copy is in its private files, encrypted like the server's (under the master key, bound to the account),
 // named by the account's public key as computed here (as the metadata versions, library.ts), never by what the server
 // says; deleted at the person's own sign-out.
-import { useSyncExternalStore } from "react";
+import { emitter } from "./emitter";
 import { Directory, File, Paths } from "expo-file-system";
 import { b64, getSodium, unb64, type Sodium } from "@crypto/sodium";
 import {
-  ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, emptyContacts, encryptContacts, markCompared, mergeContacts,
+  ContactsBlocked, contactsFresh, contactsProblem, ContactsRollback, decryptContacts, encryptContacts, markCompared, mergeContacts,
   noteKeyChanged, noteRosterSeqs, openSeen, pin, pinState, restartContacts, rosterSeqOf, sealSeen, seenName, sharesContradictFresh, verifyIdentity,
   type ContactsDoc, type ContactsProblem, type ContactsSources, type Identity, type PinState, type PublicKeys, type Seen,
 } from "@crypto/contacts";
@@ -21,7 +21,7 @@ import { accountKeyPair } from "@crypto/item";
 import { versionStoreId } from "@crypto/metaVersion";
 import { normEmail } from "@crypto/account";
 import { api, ApiError } from "./api";
-import { onOwnSignOut, onWipe, session } from "./session";
+import { onOwnSignOut, onWipe } from "./session";
 import { currentUnlock, type Unlock } from "./unlock";
 import { ownSigning } from "./sigkey";
 import { t } from "./i18n";
@@ -39,12 +39,12 @@ let rolledBack = false; // the server handed out an older document than this pho
 let blocked: ContactsProblem | null = null; // sharing stops until the person decides (Account › Sharing)
 let loading: Promise<ContactsDoc> | null = null;
 let wipes = 0;
-const subs = new Set<() => void>();
+const subs = emitter();
 let snap: { doc: ContactsDoc | null; rolledBack: boolean; blocked: ContactsProblem | null } = { doc: null, rolledBack: false, blocked: null };
-const emit = () => { snap = { doc, rolledBack, blocked }; subs.forEach((f) => f()); };
+const emit = () => { snap = { doc, rolledBack, blocked }; subs.emit(); };
 onWipe(() => { wipes++; doc = null; version = 0; loading = null; rolledBack = false; blocked = null; emit(); });
 export const contactsBlocked = () => blocked;
-export const useContacts = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => snap);
+export const useContacts = () => subs.use(() => snap);
 
 function deviceFile(s: Sodium, u: Unlock): File {
   const pair = accountKeyPair(s, unb64(s, u.me.wrapped_privkey), u.masterKey, normEmail(u.me.user.email));
@@ -258,11 +258,6 @@ function noticeChanged(s: Sodium, d: ContactsDoc, id: Identity) {
   change((cur) => noteKeyChanged(s, cur, id, Date.now() / 1000)).catch(() => { /* the next sight */ });
 }
 
-export async function lookPerson(k: PublicKeys): Promise<Person> {
-  const s = await getSodium();
-  return personOf(s, await loadContacts(), k);
-}
-
 /** Pins a key seen for the first time (TOFU), or a changed one after comparing (compared = true). */
 export async function pinPerson(id: Identity, compared = false): Promise<void> {
   const s = await getSodium();
@@ -347,9 +342,6 @@ export function pinnedPeople(s: Sodium, d: ContactsDoc): Person[] {
   }
   return out.sort((a, b) => a.identity!.email.localeCompare(b.identity!.email));
 }
-
-/** The emptied document for a new account (used by the tests). */
-export const freshContacts = emptyContacts;
 
 // the phone's copy goes at the person's own sign-out; the marker (cf-contacts-seen) stays: sealed under a key only
 // the account's master key gives, it says nothing to anyone else, and it keeps a server from treating the next

@@ -9,7 +9,8 @@ import { FaceAvatar } from "../Faces";
 import { Icon, type IconName } from "../icons";
 import { refreshLibrary, useLibrary } from "../libraryStore";
 import type { Item } from "../library";
-import { similarTo, useSearchProgress, useTextProgress, type Progress } from "../search/engine";
+import { useSearchProgress, useTextProgress, type Progress } from "../search/engine";
+import { similarTo } from "../search/lookup";
 import { usePeople } from "../search/people";
 import { EMPTY, removeChip, search, SUGGESTIONS, type Result } from "../search/query";
 import { loadSettings, onSettingsChange, type SearchSettings } from "../search/settings";
@@ -17,9 +18,10 @@ import { useAppTheme } from "../ui";
 import { radius, text } from "../tokens";
 import { Loader } from "../Loader";
 import { SearchTips } from "../SearchTips";
-import { locale, t, tn } from "../i18n";
+import { locale, localNum, t, tn } from "../i18n";
+import { fmtMB } from "@shared/format";
 
-const mb = (n: number) => `${Math.round(n / 1e6).toLocaleString(locale())} MB`;
+const mb = (n: number) => fmtMB(n, localNum);
 const num = (n: number) => n.toLocaleString(locale());
 
 /** Search: one box for people, things, places in time, file names; below it people, shortcuts and ideas. */

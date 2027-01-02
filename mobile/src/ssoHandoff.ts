@@ -1,6 +1,8 @@
-// Single sign-on through the browser (server/sso.go). The identity provider's sign-in happens in the phone's own
-// browser, opened at the server's /api/auth/sso/start with this app's name (which picks the fixed address the answer
-// comes back to: cipherfilm://sso, cipherfilm-test://sso for a test build), a random state and a PKCE-style challenge.
+// Single sign-on through the browser (server/sso.go). The app first sends the server, itself, this app's name (which
+// picks the fixed address the answer comes back to: cipherfilm://sso, cipherfilm-test://sso for a test build), a random
+// state and a PKCE-style challenge (POST /api/auth/sso/app), and gets a one-time start token. The identity provider's
+// sign-in then happens in the phone's own browser, opened at the server's /api/auth/sso/start with that token only, so
+// no web page can start a round trip whose answer comes to this app's address.
 // The server sends back only a one-time code (cipherfilm://sso#s=STATE&c=CODE, or #s=STATE&error=REASON), which
 // +native-intent.ts hands here. The code counts only together with the verifier of the challenge, which never leaves
 // this app's memory until it is sent with the code to POST /api/auth/sso/claim: another app that sees the address
@@ -28,13 +30,24 @@ export async function challengeOf(verifier: string): Promise<string> {
   return s.to_base64(new Sha256().update(s.from_string(verifier)).digest(), s.base64_variants.URLSAFE_NO_PADDING);
 }
 
-/** The address the browser opens: the server's own start, never anything an answer names. https only. */
-export function startUrl(server: string, state: string, challenge: string): string {
+/** What the app sends the server first (POST /api/auth/sso/app): its name, the state and the challenge. */
+export function startBody(state: string, challenge: string): { app: string; state: string; challenge: string } {
+  if (!STATE.test(state) || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new Error(t("Single sign-on didn't work. Try again, or sign in with your password."));
+  return { app: appName(), state, challenge };
+}
+
+/** The address the browser opens: the server's own start with the one-time token of the server's answer, never
+ *  anything else an answer names. https only. */
+export function startUrl(server: string, answer: unknown): string {
   const base = server.trim().replace(/\/+$/, "");
   if (!/^https:\/\/[^/?#]/i.test(base)) throw new Error(t("Single sign-on needs the server's https address."));
-  if (!STATE.test(state) || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new Error(t("Single sign-on didn't work. Try again, or sign in with your password."));
-  return `${base}/api/auth/sso/start?app=${appName()}&s=${state}&c=${challenge}`;
+  const tok = (answer as { t?: unknown } | null)?.t;
+  if (typeof tok !== "string" || !/^[A-Za-z0-9_-]{16,100}$/.test(tok)) throw new Error(t("Single sign-on didn't work. Try again, or sign in with your password."));
+  return `${base}/api/auth/sso/start?t=${tok}`;
 }
+
+/** Sends the start request to the server (sso.ts: the app's own request to the configured server). */
+export type SsoBegin = (body: { app: string; state: string; challenge: string }) => Promise<unknown>;
 
 /** Whether an address that opened the app is single sign-on's answer (cipherfilm://sso#…). */
 export const isSsoReturn = (url: string): boolean => new RegExp(`^${scheme().replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&")}://sso(?:[/?#]|$)`, "i").test(url);
@@ -105,10 +118,12 @@ export interface SsoCode { code: string; verifier: string }
 /** Opens the server's single sign-on in the browser and waits for its answer. A newer request replaces an older one
  *  (which fails as "left"); coming back to the app without an answer fails it after a short grace; after WAIT_MS it
  *  fails as "timeout". */
-export async function viaBrowserSso(server: string, p: Platform = phone()): Promise<SsoCode> {
+export async function viaBrowserSso(server: string, begin: SsoBegin, p: Platform = phone()): Promise<SsoCode> {
+  const base = server.trim().replace(/\/+$/, "");
+  if (!/^https:\/\/[^/?#]/i.test(base)) throw new Error(t("Single sign-on needs the server's https address."));
   const state = await newState();
   let verifier = await newVerifier();
-  const url = startUrl(server, state, await challengeOf(verifier));
+  const url = startUrl(server, await begin(startBody(state, await challengeOf(verifier))));
   waiting?.done(null);
   return new Promise<SsoCode>((resolve, reject) => {
     let left = false;

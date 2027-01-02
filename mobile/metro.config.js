@@ -21,8 +21,10 @@ const webMemories = path.resolve(__dirname, "../web/src/memories");
 const webSearch = path.resolve(__dirname, "../web/src/search");
 // motion photos and Live Photos: finding the video, pairing and linking (web/src/motion, plain TypeScript)
 const webMotion = path.resolve(__dirname, "../web/src/motion");
+// plain TypeScript both apps use the same way (web/src/shared: list sync, thumbnail batches, formats, API types)
+const webShared = path.resolve(__dirname, "../web/src/shared");
 
-config.watchFolders = [webCrypto, vectors, server, webPlaces, webMemories, webCleanup, webEdit, webSearch, webMotion];
+config.watchFolders = [webCrypto, vectors, server, webPlaces, webMemories, webCleanup, webEdit, webSearch, webMotion, webShared];
 config.resolver.assetExts = [...config.resolver.assetExts, "bin"];
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, "node_modules")];
 const resolve = config.resolver.resolveRequest;

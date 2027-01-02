@@ -8,7 +8,7 @@ import { api, ApiError } from "./api";
 import { b64, getSodium, type Sodium } from "./crypto/sodium";
 import { cleanCommentText, commentKey, encryptComment, signComment, type CommentPlace } from "./crypto/comment";
 import {
-  applyCommentsPage, emptyCommentState, heartsOn, newCommentId, openComments, unreadOf, type CommentState, type CommentView, type CommentsPage,
+  emptyCommentState, fetchComments, heartsOn, inAlbumNow, newCommentId, openComments, unreadOf, type CommentState, type CommentView, type CommentsPage,
 } from "./crypto/commentview";
 import { deviceName, pinnedIdentity } from "./contacts";
 import { ownSigning } from "./sigkey";
@@ -55,24 +55,17 @@ export function loadComments(share: Share): Promise<void> {
     if (!standingNow()) await loadStanding().catch(() => {});
     const bk = blockKey(blockedIds());
     let st = bk === entry.blockedKey ? entry.st : emptyCommentState();
-    for (let pages = 0, resets = 0; pages < 1000; pages++) {
-      let page: CommentsPage;
-      try {
-        page = await api<CommentsPage>("GET", `/api/shares/${share.id}/comments${st.cursor ? `?since=${encodeURIComponent(st.cursor)}` : ""}`);
-      } catch (err) {
-        // an older server without comments (or the album is gone, which the albums' next load shows): nothing offered
-        if (err instanceof ApiError && (err.status === 404 || err.status === 405)) { entry.unsupported = true; changed(); return; }
-        throw err;
-      }
-      if (mem.masterKey !== master) return;
-      if (page.reset) {
-        if (++resets > 2) throw new Error("The comments couldn't be loaded. Try again later.");
-        st = emptyCommentState();
-        continue;
-      }
-      st = applyCommentsPage(st, page);
-      if (!page.more) break;
-    }
+    // every page (crypto/commentview.ts fetchComments, as on the phone); locked or signed out meanwhile: nothing kept
+    const got = await fetchComments(share.id, st, (path) => api<CommentsPage>("GET", path), {
+      failed: "The comments couldn't be loaded. Try again later.", badId: () => new Error("bad share id"), stopped: () => mem.masterKey !== master,
+    }).catch((err) => {
+      // an older server without comments (or the album is gone, which the albums' next load shows): nothing offered
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) return "unsupported" as const;
+      throw err;
+    });
+    if (got === "unsupported") { entry.unsupported = true; changed(); return; }
+    if (!got) return;
+    st = got;
     // the keys of former members who wrote here, from the pins (looked up now: the check on display is synchronous)
     for (const c of st.comments.values()) {
       if (c.author_id !== mem.me?.user.id && !pinned.has(c.author_id) && !knownKey(share, c.author_id)) pinned.set(c.author_id, (await pinnedIdentity(c.author_id).catch(() => null))?.sigPubkey ?? null);
@@ -110,7 +103,7 @@ export async function commentsOf(share: Share): Promise<{ views: CommentView[]; 
   const s = await getSodium();
   let key: Uint8Array;
   try { key = shareKeyOf(share); } catch { return { views: [], state: e.st }; }
-  const views = openComments(s, e.st, { shareId: share.id, epoch: share.epoch, shareKey: key, authorKey: (id) => authorKey(s, share, id), blocked });
+  const views = openComments(s, e.st, { shareId: share.id, epoch: share.epoch, shareKey: key, authorKey: (id) => authorKey(s, share, id), blocked, current: inAlbumNow(share.owner.userId, share.members) });
   e.shown = { st: e.st, epoch: share.epoch, blocked: bk, views };
   return { views, state: e.st };
 }

@@ -24,7 +24,7 @@ import { emptyContacts, markCompared, pin, verifyIdentity, type ContactsDoc, typ
 import { compareStep, personOf, verifyStatusOf } from "./contacts";
 import { linkKey, linkKeyFrom, newLinkKdf, openLinkKey, openLinkOwnerKeys, wrapLinkKey, wrapLinkOwnerCopy } from "@crypto/link";
 import { openShare, signRoster, baseOf, type Ctx, type RawShare } from "./shares";
-import { fileHasPlace, planAdd, shareRow } from "./shareAdd";
+import { albumPhotos, fileHasPlace, keepPicked, planAdd, shareRow } from "./shareAdd";
 import { openShareItem, toItemMeta, type RawShareItem } from "./shareItems";
 import { nextEpochParts, nextSharedMeta, unkeptLinksOf } from "./sharesUpkeep";
 import { openOwnerCopy, wrapOwnerCopy } from "./linkOwnerCopy";
@@ -56,14 +56,14 @@ const ctxOf = (a: Account, doc: ContactsDoc = emptyContacts(), seen = 0): Ctx =>
 });
 
 /** A share as the server would list it to `to`, the owner having invited `member` with `role` (seq 2). */
-function invitedShare(owner: Account, member: Account, role: "view" | "add", key: Uint8Array, epoch = 1) {
+function invitedShare(owner: Account, member: Account, role: "view" | "add", key: Uint8Array, epoch = 1, kind: "album" | "partner" = "album") {
   const nameEnc = encryptShareName(s, "Summer", key, SHARE, epoch);
   const grant = sealGrant(s, key, unb64(s, member.keys.kem_pubkey), SHARE, member.id, epoch);
-  const r = signRoster(s, owner.unlock, { id: SHARE, kind: "album" }, {
+  const r = signRoster(s, owner.unlock, { id: SHARE, kind }, {
     seq: 2, epoch, nameEnc, members: [{ userId: member.id, fp: member.fp, grantHash: hash32(s, grant), role: role === "view" ? ROLE.view : ROLE.add }], links: [],
   });
   const raw: RawShare = {
-    id: SHARE, kind: "album", owner: owner.keys, state: "invited", role, can_add: true, epoch, next_epoch: null, seq: 2, rev: 1,
+    id: SHARE, kind, owner: owner.keys, state: "invited", role, can_add: true, epoch, next_epoch: null, seq: 2, rev: 1,
     name_enc: b64(s, nameEnc), key: b64(s, grant), roster: r.roster, roster_sig: r.roster_sig,
     members: [{ ...member.keys, state: "invited", role }], item_count: 3, created_at: 1,
   };
@@ -92,6 +92,14 @@ describe("a share's checks before anything is shown (section 2.7, the accept flo
     const { share } = openShare(ctxOf(member), { ...raw, role: "add", state: "joined" });
     expect(share.role).toBe("view");
     expect(share.canAdd).toBe(false);
+  });
+
+  it("a shared library never offers adding, the owner's neither: the owner's devices fill it (as on the web)", () => {
+    const owner = account(1, "o@example.test"), member = account(2, "m@example.test");
+    const key = newShareKey(s);
+    const lib = invitedShare(owner, member, "view", key, 1, "partner");
+    const { share } = openShare(ctxOf(owner), { ...lib, state: "owner", key: b64(s, wrapOwnShareKey(s, key, owner.master, SHARE, 1)) });
+    expect([share.problem, share.role, share.canAdd]).toEqual([undefined, "owner", false]);
   });
 
   it("a roster the owner didn't sign, a rollback, another grant or a changed owner key: never opened", () => {
@@ -242,6 +250,16 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     expect(on.ask).toEqual([]);
   });
 
+  it("places off: a photo or video without a file type (shown as other) goes without its original too", () => {
+    const list = [item(1, "other", meta({ mime: "application/octet-stream", name: "IMG_1.jpg" })), item(2, "other", meta({ mime: "application/octet-stream", name: "a.png" })),
+      item(3, "other", meta({ mime: "", name: "a.dng" })), item(4, "other", meta({ mime: "", name: "clip.webm" })),
+      item(5, "other", meta({ mime: "", name: "b.jpg", gps_read: true })), item(6, "other", meta({ mime: "application/pdf", name: "doc.pdf" }))];
+    const p = planAdd(list, false, () => true);
+    expect(p.rows.map((r) => [r.item.id, r.orig])).toEqual([[hexId(1), 0], [hexId(2), 0], [hexId(3), 0], [hexId(5), 1], [hexId(6), 1]]);
+    expect(p.ask.map((i) => i.id)).toEqual([hexId(4)]);
+    expect(planAdd(list, true, () => true).rows.every((r) => r.orig === 1)).toBe(true);
+  });
+
   it("a place removed in the app still counts: the file keeps it", () => {
     expect(fileHasPlace(meta({ orig: { gps: { lat: 1, lon: 2 } } }) as unknown as Item["meta"])).toBe(true);
     expect(fileHasPlace(meta({ orig: { gps: null } }) as unknown as Item["meta"])).toBe(false);
@@ -263,6 +281,28 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     const p = planAdd(list, false, (it) => it.id !== hexId(4), new Set([hexId(5)]));
     expect(p.rows).toEqual([]);
     expect(p.skipped).toBe(6);
+  });
+
+  it("a change of the offered list keeps what was left out and never selects a photo new to it", () => {
+    expect([...keepPicked(new Set(["a", "c"]), ["a", "b", "d"])]).toEqual(["a"]);
+    expect(keepPicked(new Set(), ["a", "b"]).size).toBe(0);
+  });
+
+  it("never adds a photo in the trash", () => {
+    expect(planAdd([item(1, "image", meta(), { trashed_at: 5 })], false, () => true)).toMatchObject({ rows: [], skipped: 1 });
+  });
+
+  it("offers of an album's photos as the server lists them leave out archived, trashed, locked, shared copies and those in the share", () => {
+    const listed = item(1, "image", meta());
+    const archived = item(2, "image", meta({ archived: true }));
+    const trashed = item(3, "image", meta(), { trashed_at: 5 });
+    const locked = item(4, "image", meta({ locked: true }));
+    const copy = item(5, "image", meta(), { share: { id: SHARE, orig: true, addedBy: "", addedAt: 0, own: false, metaEnc: "" } });
+    const inShare = item(6, "image", meta());
+    const lib = [listed, archived, trashed, locked, copy, inShare];
+    const ids = [listed.id, archived.id, trashed.id, locked.id, copy.id, inShare.id, hexId(9), listed.id];
+    expect(albumPhotos(ids, lib, new Set([inShare.id]))).toEqual([listed]);
+    expect(albumPhotos(ids, lib).map((i) => i.id)).toEqual([listed.id, inShare.id]);
   });
 
   it("the row: the item key under the share's key, the shared metadata without the place, the camera or the hash", () => {
@@ -288,7 +328,30 @@ describe("adding photos (sections 3.4 and 3.6)", () => {
     expect(seen.share).toMatchObject({ id: SHARE, orig: false, own: false, addedBy: hexId(1) });
     expect(openShareItem(s, key, SHARE, 2, hexId(2), raw).broken).toBe(true);
     expect(openShareItem(s, key, "b".repeat(32), 1, hexId(2), raw).broken).toBe(true);
-    expect(toItemMeta({ name: 5 as unknown as string, mime: "x", size: NaN, lastModified: 0, capture_ts: 1.6 })).toMatchObject({ name: "", size: 0, capture_ts: 2 });
+    expect(toItemMeta({ name: 5 as unknown as string, mime: "x", size: NaN, lastModified: 0, capture_ts: 1.6 })).toMatchObject({ name: "item", size: 0, capture_ts: 2 });
+  });
+
+  it("a shared photo whose plain record doesn't match its metadata is broken, its kind from the metadata only", () => {
+    const key = newShareKey(s);
+    const it = item(9, "image", meta());
+    const row = shareRow(s, key, SHARE, 1, it, 0, false);
+    const raw: RawShareItem = { id: it.id, kind: "video", size: 10, segment_count: 1, has_thumb: true, has_preview: true, created_at: 1, added_by: hexId(1), added_at: 5, key_wrap: row.key_wrap, meta_enc: row.meta_enc, orig: true };
+    // the server says video: the metadata says a JPEG
+    const ok = openShareItem(s, key, SHARE, 1, hexId(2), raw);
+    expect([ok.broken, ok.kind]).toEqual([undefined, "image"]);
+    // another size, another number of segments (fewer parts of a video, or more): never trusted
+    for (const bad of [{ size: 9 }, { size: 4 * 1024 * 1024 + 1, segment_count: 2 }, { segment_count: 0 }, { segment_count: 2 }, { size: "10" as unknown as number }]) {
+      const b = openShareItem(s, key, SHARE, 1, hexId(2), { ...raw, ...bad });
+      expect([b.broken, b.kind, b.itemKey, b.meta], JSON.stringify(bad)).toEqual([true, "other", undefined, undefined]);
+    }
+    // an id not of the server's form never goes into a path
+    expect(openShareItem(s, key, SHARE, 1, hexId(2), { ...raw, id: "../" + it.id.slice(3) }).broken).toBe(true);
+  });
+
+  it("a shared copy's date is one a Date can hold, else the file's, else when it was added", () => {
+    expect(toItemMeta({ name: "a", mime: "image/jpeg", size: 1, lastModified: 5, capture_ts: 1e300 }).capture_ts).toBe(5);
+    expect(toItemMeta({ name: "a", mime: "image/jpeg", size: 1, lastModified: Infinity, capture_ts: "x" as unknown as number }, 7).capture_ts).toBe(7000);
+    expect(() => toItemMeta(null as never)).toThrow();
   });
 
   it("shared metadata is written again only when the item's version is newer, keeping the places choice", () => {
@@ -369,7 +432,7 @@ describe("a new epoch (section 3.8) and links (section 4.2)", () => {
   });
 
   it("the owner copy is the web's bytes: f || K_L read by the shared opener, and the web's copy read here", () => {
-    const master = s.randombytes_buf(32), f = s.randombytes_buf(32), kl = linkKeyFrom(s, f), nonce = s.randombytes_buf(24);
+    const master = s.randombytes_buf(32), f = s.randombytes_buf(32), kl = linkKeyFrom(s, f);
     // made here with K_L (a password link's form; kl stands in for its key): the shared opener reads it
     const mine = wrapOwnerCopy(s, f, kl, master, hexId(1));
     const web = openLinkOwnerKeys(s, mine, master, hexId(1), true);

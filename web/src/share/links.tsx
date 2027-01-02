@@ -2,6 +2,7 @@
 // the library, with an optional expiry and password; the album's links with Copy and Revoke; and the list of all of
 // the account's links for Account › Shared links. The one Share dialog (share/sharedlg.tsx, and a shared album's in
 // share/ui.tsx) shows AlbumLinksPanel for an album and SelectionLinkPanel for photos.
+import { errMsg as msg, plural, shortDate } from "../shared/format";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { Loader, Loading } from "../loader";
@@ -12,17 +13,18 @@ import {
   createAlbumLink, createSelectionLink, EXPIRY_CHOICES, linkAddress, loadMyLinks, MIN_LINK_PASSWORD, revokeLink, shareable,
   type LinkOptions, type MyLink,
 } from "./linkowner";
+import { PickPhotos, usePicked } from "./ui";
 
-export type LinkTarget =
+type LinkTarget =
   | { kind: "album"; album: { id: string; name: string }; items: Item[] }
   | { kind: "selection"; items: Item[] };
 
-const msg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
-const fmtDate = (sec: number) => new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric" }).format(sec * 1000);
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const NONE: Item[] = [];
+
+const fmtDate = (sec: number) => shortDate.format(sec * 1000);
 
 /** One line about a link: expiry, password, use. */
-export function linkFacts(l: MyLink, now = Date.now()): string {
+function linkFacts(l: MyLink, now = Date.now()): string {
   const parts = [l.expiresAt ? (l.expiresAt * 1000 > now ? `Works until ${fmtDate(l.expiresAt)}` : "Expired") : "No expiry"];
   if (l.hasPassword) parts.push("password");
   parts.push(l.opens ? `opened ${plural(l.opens, "time", "times")}` : "not opened yet");
@@ -43,7 +45,7 @@ function CopyButton({ get, label = "Copy link" }: { get: () => Promise<string>; 
 }
 
 /** The links of one album (or all of the account's), each with Copy and Revoke. */
-export function LinkList(p: { shareId?: string; refresh?: number; empty?: string; onChanged?: () => void }) {
+function LinkList(p: { shareId?: string; refresh?: number; empty?: string; onChanged?: () => void }) {
   const [links, setLinks] = useState<MyLink[] | null>(null);
   const [error, setError] = useState("");
   const [asking, setAsking] = useState("");
@@ -97,7 +99,7 @@ export function LinkList(p: { shareId?: string; refresh?: number; empty?: string
 }
 
 /** The form that makes a link. */
-export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => void }) {
+function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => void }) {
   const [days, setDays] = useState<LinkOptions["days"]>(7);
   const [withPw, setWithPw] = useState(false);
   const [pw, setPw] = useState("");
@@ -105,7 +107,11 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
   const [name, setName] = useState("Shared photos");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const usable = shareable(p.target.items);
+  // an album's first link shares the album: its photos as the server lists them are shown first, all selected, and
+  // only those still selected go behind the link (the list isn't authenticated, docs/SHARING.md §4.1)
+  const first = p.target.kind === "album" && p.target.items.length > 0;
+  const pick = usePicked(first ? p.target.items : NONE);
+  const usable = shareable(first ? pick.chosen : p.target.items);
   // the photos the "Include places" choice changes something for: a place, or a video that may hold one in its file
   const placeMatters = (i: Item) => !!i.meta && origFor(i.meta, false, i.kind) !== origFor(i.meta, true, i.kind);
   const withPlace = usable.filter(placeMatters).length;
@@ -120,7 +126,7 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
     try {
       const target = p.target;
       const r = target.kind === "album"
-        ? await createAlbumLink(target.album, target.items, o, setBusy)
+        ? await createAlbumLink(target.album, first ? pick.chosen : [], o, setBusy)
         : await createSelectionLink(usable, name, o);
       p.onMade(r.url);
     } catch (x) { setError(msg(x)); } finally { setBusy(""); }
@@ -133,6 +139,12 @@ export function NewLinkForm(p: { target: LinkTarget; onMade: (url: string) => vo
           <input id="link-name" type="text" value={name} maxLength={100} autocomplete="off" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           <p class="hint">Shown to the people you send the link to.</p>
         </div>
+      )}
+      {first && pick.choosable.length > 0 && (
+        <>
+          <p class="small">Making this link shares the album. Only the photos selected go in; photos you add to the album later go in too.</p>
+          <PickPhotos items={pick.choosable} picked={pick.picked} onPicked={pick.setPicked} label="Photos behind the link" />
+        </>
       )}
       <fieldset class="idle">
         <legend>Link works for</legend>

@@ -8,28 +8,29 @@
 // after an unlock, is bound to the account and model, and goes with the rest of the account's cache at sign-out or
 // when another account signs in (library.ts). At unlock that copy is loaded first, with only the text model; then
 // only entries that changed since are opened, and the image models load only when there is something to index.
-import { useSyncExternalStore } from "react";
+import { emitter } from "../emitter";
 import { Directory, File, Paths } from "expo-file-system";
+import { cacheFile, fetchEntries, readCache, writeCache, type Cache } from "./indexCache";
 import { getSodium, b64, unb64, type Sodium } from "@crypto/sodium";
 import { accountKeyPair, type KeyPair } from "@crypto/item";
 import { normEmail } from "@crypto/account";
-import { decryptPeople, entryText, OCR_TAG, openIndexEntry, textSlot, type IndexEntry } from "@crypto/search";
+import { decryptPeople, entryText, indexAuthKey, indexEntryVouched, OCR_TAG, openIndexEntry, textSlot, vouchIndexEntry, type IndexEntry } from "@crypto/search";
 import { kemKeyPair, type KemPair } from "@crypto/sealed";
 import { sealIndexEntryTo, SEALED_V2, serverHasKem, type SealTo } from "../crypto/sealed3";
-import N, { type Analysis, type Hit } from "../../modules/cf-native/src/CfNativeModule";
+import N, { type Analysis } from "../../modules/cf-native/src/CfNativeModule";
 import { api, ApiError } from "../api";
 import { onWipe, refreshMe, session, type Me } from "../session";
 import { imageBytes, type Item } from "../library";
 import { fingerprint } from "../prints";
 import { matchable } from "../ownUploads";
-import { CLIP, downloadModels, downloadOcr, downloadSize, dropOtherModels, family, haveModels, haveOcr, LEGACY_FAMILY, legacyFaces, modelPath, modelTag, NeedsConsent, ocrSize, ocrUnagreed, tokenizerFile, toCompute, unagreed, type Clip } from "./models";
+import { CLIP, downloadModels, downloadOcr, downloadSize, dropOtherModels, family, haveModels, haveOcr, LEGACY_FAMILY, legacyFaces, modelPath, modelTag, NeedsConsent, ocrSize, ocrUnagreed, toCompute, unagreed, type Clip } from "./models";
 import { textMatch } from "@websearch/parse";
-import { conceptData, IMAGE_THRESHOLD, queryBlocked, unfiltered } from "@websearch/explicit";
+import { conceptData, IMAGE_THRESHOLD, unfiltered } from "@websearch/explicit";
 import { loadSettings, saveSettings, settingsDir, type SearchSettings } from "./settings";
 import { keepRunning, letGo, onlyHolder } from "../keepAlive";
-import { Tokenizer } from "./tokenizer";
 import { explicitSearchOffered } from "../store";
 import { t } from "../i18n";
+import { fmtMB } from "@shared/format";
 
 /** consent: the models (or some of them) aren't here and the person hasn't agreed to download them yet (models.ts);
  *  total is the download's size. Nothing is fetched until they do. */
@@ -37,11 +38,11 @@ export type Phase = "off" | "consent" | "waitWifi" | "download" | "loading" | "i
 export interface Progress { phase: Phase; done: number; total: number; message?: string }
 
 let progress: Progress = { phase: "off", done: 0, total: 0 };
-const subs = new Set<() => void>();
+const subs = emitter();
 /** Why nothing is indexed while search still works: the server can't take post-quantum (version 3) entries. */
 export const INDEX_PAUSED = () => t("Indexing paused: the server doesn't support the newer encryption.");
-const set = (p: Partial<Progress>) => { progress = { ...progress, ...p }; subs.forEach((f) => f()); };
-export const useSearchProgress = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => progress);
+const set = (p: Partial<Progress>) => { progress = { ...progress, ...p }; subs.emit(); };
+export const useSearchProgress = () => subs.use(() => progress);
 export const searchProgress = () => progress;
 
 /** Which model made each item's entry: those from another model (or without faces, when faces are on) are redone. */
@@ -52,8 +53,27 @@ const seen = new Map<string, string>();
  *  text found (only where there is some). In memory while unlocked, and in the encrypted copy (saveCopy). */
 const readBy = new Map<string, string>();
 const texts = new Map<string, string>();
+/** Vouched faces (docs/SEARCH.md): the items whose entry carries a good tag of this account's unlocked devices, and
+ *  those whose entry has faces (as put into the index). Only vouched faces decide what a partner share limited to
+ *  people adds (people.ts photosOfPeople). In memory while unlocked, and in the encrypted copy (saveCopy). */
+const vouched = new Set<string>();
+const faced = new Set<string>();
 const stamp = (enc: string) => enc.slice(-24);
-const forgetTags = () => { tags.clear(); seen.clear(); readBy.clear(); texts.clear(); };
+const forgetTags = () => { tags.clear(); seen.clear(); readBy.clear(); texts.clear(); vouched.clear(); faced.clear(); };
+/** An item out of what is known here (its entry is gone, or the item is). */
+const forgetItem = (id: string) => { tags.delete(id); seen.delete(id); readBy.delete(id); texts.delete(id); vouched.delete(id); faced.delete(id); N.indexRemove(id); };
+
+/** The library items that have faces here, and whether all of those are vouched: null when one isn't (photosOfPeople
+ *  can't tell then, and the phone that indexes computes its faces again, vouchFaces). */
+export function vouchedFaced(ids: Iterable<string>): string[] | null {
+  const out: string[] = [];
+  for (const id of ids) {
+    if (!faced.has(id)) continue;
+    if (!vouched.has(id)) return null;
+    out.push(id);
+  }
+  return out;
+}
 
 /** The text found in a photo ("" when none, or not read yet). */
 export const photoText = (id: string) => texts.get(id) ?? "";
@@ -75,15 +95,16 @@ export function textHits(ids: Iterable<string>, q: string): { id: string; snippe
 export type TextPhase = "off" | "consent" | "waitWifi" | "download" | "reading" | "ready" | "error";
 export interface TextProgress { phase: TextPhase; done: number; total: number; message?: string }
 let textProgress: TextProgress = { phase: "off", done: 0, total: 0 };
-const textSubs = new Set<() => void>();
-const setText = (p: Partial<TextProgress>) => { textProgress = { ...textProgress, ...p }; textSubs.forEach((f) => f()); };
-export const useTextProgress = () => useSyncExternalStore((f) => { textSubs.add(f); return () => textSubs.delete(f); }, () => textProgress);
-export const textProgressNow = () => textProgress;
+const textSubs = emitter();
+const setText = (p: Partial<TextProgress>) => { textProgress = { ...textProgress, ...p }; textSubs.emit(); };
+export const useTextProgress = () => textSubs.use(() => textProgress);
 let wipes = 0; // counts locks: a copy still loading when the library locks is dropped
 let pair: KeyPair | null = null;
 /** the account's X-Wing pair (docs/CRYPTO.md section 3), computed from the master key: entries made here are sealed
  *  with version 3, and version 3 entries are opened with it */
 let kem: KemPair | null = null;
+/** the key of the entries' tags (@crypto/search indexAuthKey), from the master key while unlocked */
+let authKey: Uint8Array | null = null;
 const pairNow = () => pair!;
 const kemNow = () => kem!;
 let run: { cancelled: boolean } | null = null;
@@ -102,7 +123,6 @@ let indexes = true;
 export const thisPhoneIndexes = () => indexes;
 // the model: one for everyone (docs/SEARCH.md "One model"); entries an older app made with MobileCLIP are made again
 const clip: Clip = CLIP;
-export const activeClip = () => clip;
 const good = (tag: string | undefined, faces: boolean) => tag === modelTag(clip, true) || (!faces && tag === modelTag(clip, false));
 /** What this phone still computes for an item: nothing on a phone that only searches. */
 const missing = (id: string, faces: boolean) => (indexes ? toCompute(tags.get(id), faces, clip) : []);
@@ -136,51 +156,10 @@ const giveConcepts = () => {
   return concepts;
 };
 
-// ---- the server's entries, kept encrypted in the cache folder so a start needs only what changed ----
-
-// one per model family: the server keeps them apart (MobileCLIP's, left from before, are read for their faces only)
-const cacheFile = (fam: string) => {
-  const id = session().me?.user.id;
-  return id && /^[0-9A-Za-z_-]{1,64}$/.test(id) ? new File(new Directory(Paths.cache, "cf-ct"), id, `index-${fam}.json`) : null;
-};
-interface Cache { since: number; entries: Record<string, string> }
-async function readCache(fam = family(clip)): Promise<Cache> {
-  const f = cacheFile(fam);
-  try {
-    // only a cache: anything else in the file (cut short, "null", an older shape) starts over
-    const c = f?.exists ? JSON.parse(await f.text()) : null;
-    if (c && typeof c.since === "number" && c.entries && typeof c.entries === "object" && !Array.isArray(c.entries)) return c;
-  } catch { /* start over */ }
-  return { since: 0, entries: {} };
-}
-async function writeCache(c: Cache, fam = family(clip)) {
-  const f = cacheFile(fam);
-  if (!f) return;
-  try { f.parentDirectory.create({ intermediates: true, idempotent: true }); await f.write(JSON.stringify(c)); } catch { /* only a cache */ }
-}
-
-/** Adds what the server has for a family since the cache's last visit. When it has fewer entries than the cache, some
- *  were deleted there (MobileCLIP's go as the new ones are made): the cache starts over. True when the cache now holds all of the server's entries and nothing else (it started from none).
- *  A server that doesn't count yet is taken at its word. */
-async function fetchEntries(cache: Cache, fam: string): Promise<boolean> {
-  if (cache.since === 0) cache.entries = {}; // from none: the server sends them all, and nothing stays that it lost
-  for (let again = cache.since === 0; ; again = true) {
-    let after = "", count: number | undefined;
-    for (;;) {
-      const q = (after ? `after=${encodeURIComponent(after)}` : `since=${cache.since}`) + `&model=${fam}`;
-      const page = await api<{ entries: { item_id: string; data_enc: string; updated_at: number }[]; next: string; now: number; count?: number }>("GET", `/api/index?${q}`);
-      if (!after) count = page.count;
-      for (const e of page.entries) { cache.entries[e.item_id] = e.data_enc; cache.since = Math.max(cache.since, e.updated_at); }
-      if (!page.next) break;
-      after = page.next;
-    }
-    if (again || count === undefined || Object.keys(cache.entries).length <= count) return again;
-    cache.since = 0; cache.entries = {};
-  }
-}
-
 function put(s: Sodium, id: string, e: IndexEntry, faces: boolean, enc: string) {
   const fs = faces ? e.faces ?? [] : [];
+  if (authKey && indexEntryVouched(s, e, authKey, id)) vouched.add(id); else vouched.delete(id);
+  if (fs.length) faced.add(id); else faced.delete(id);
   const embs = new Uint8Array(fs.length * 256);
   fs.forEach((f, i) => embs.set(unb64(s, f.emb).subarray(0, 256), i * 256));
   tags.set(id, e.m);
@@ -222,14 +201,14 @@ function saveCopy(master: Uint8Array): Promise<void> {
     const at = await copyPlace(master);
     if (!at) return;
     if (session().masterKey !== master || !ready) { at.key.fill(0); return; } // locked meanwhile: its key was zeroed
-    // per item: the entry's tag and stamp, then (v 2) the text reader's tag and the text, where there are any; an
-    // older app reads the first two and ignores the rest
+    // per item: the entry's tag and stamp, then (v 2) the text reader's tag and the text, where there are any, then (v 3)
+    // "v" for a vouched entry and "f" for one with faces; an older app reads the first ones and ignores the rest
     const items: Record<string, string[]> = {};
     for (const [id, tag] of tags) {
-      const o = readBy.get(id), text = texts.get(id);
-      items[id] = o || text ? [tag, seen.get(id) ?? "", o ?? "", text ?? ""] : [tag, seen.get(id) ?? ""];
+      const o = readBy.get(id), text = texts.get(id), marks = (vouched.has(id) ? "v" : "") + (faced.has(id) ? "f" : "");
+      items[id] = o || text || marks ? [tag, seen.get(id) ?? "", o ?? "", text ?? "", marks] : [tag, seen.get(id) ?? ""];
     }
-    try { await N.indexSave(at.path, at.key, at.ad, JSON.stringify({ v: 2, items })); } catch { /* only a cache */ } finally { at.key.fill(0); }
+    try { await N.indexSave(at.path, at.key, at.ad, JSON.stringify({ v: 3, items })); } catch { /* only a cache */ } finally { at.key.fill(0); }
   });
   return saving.catch(() => {});
 }
@@ -246,12 +225,15 @@ async function loadCopy(master: Uint8Array, faces: boolean): Promise<boolean> {
   try {
     const c = JSON.parse(extra) as { v: number; items: Record<string, string[]> };
     forgetTags();
-    // a copy from before text in photos (v 1) has no text: its entries are opened again (startSearch), once, for the
-    // text other devices may have put in them; search works from the copy meanwhile
-    const old = c.v !== 2;
-    for (const [id, [tag, st, o, text]] of Object.entries(c.items)) {
+    // a copy from before text in photos (v 1) has no text, one from before vouched faces (v 2) doesn't say which
+    // entries are vouched or have faces: their entries are opened again (startSearch), once; search works from the
+    // copy meanwhile
+    const old = c.v !== 3;
+    for (const [id, [tag, st, o, text, marks]] of Object.entries(c.items)) {
       tags.set(id, tag); seen.set(id, old ? "" : st);
       keepText(id, o || undefined, typeof text === "string" ? text : "");
+      if (typeof marks === "string" && marks.includes("v")) vouched.add(id);
+      if (typeof marks === "string" && marks.includes("f")) faced.add(id);
     }
     return true;
   } catch {
@@ -276,6 +258,13 @@ async function openNow(st: SearchSettings, all: boolean) {
   // a phone that indexes opens everything at once; text only closes the image side, so only when it isn't open
   const image = all || (same && v.image);
   await N.visionOpen(modelPath(), st.faces, clip, image);
+}
+
+/** Before a query: the text model open (the background closes the models when it ran while the app was away) and the
+ *  filter's concepts given. */
+export async function openTextModel() {
+  await openVision(await loadSettings(), false);
+  await giveConcepts();
 }
 
 let syncing = false;
@@ -334,7 +323,6 @@ function release() {
   held = false;
   letGo("search");
 }
-const mbs = (n: number) => `${Math.round(n / 1e6)} MB`;
 
 /** Starts (or restarts) search for the unlocked library: models, the server's entries, then what is missing. */
 export async function startSearch(library: Item[]) {
@@ -374,7 +362,7 @@ export async function startSearch(library: Item[]) {
       downloading = true;
       try {
         await downloadModels(st.faces, clip, (done, total) => {
-          show(t("Downloading the search model"), t("{done} of {total}", { done: mbs(done), total: mbs(total) }), done, total);
+          show(t("Downloading the search model"), t("{done} of {total}", { done: fmtMB(done), total: fmtMB(total) }), done, total);
           if (live()) set({ phase: "download", done, total });
         }, indexes);
       } finally {
@@ -393,6 +381,7 @@ export async function startSearch(library: Item[]) {
     if (!live()) return; // the X-Wing pair below is computed from the master key: never from one a lock zeroed
     pair ??= accountKeyPair(s, unb64(s, me.wrapped_privkey), master, normEmail(me.user.email));
     kem ??= kemKeyPair(s, master);
+    authKey ??= indexAuthKey(s, master);
     if (!live()) return;
     if (!ready) set({ phase: "loading", done: 0, total: 0, message: t("Getting the index from the server") });
 
@@ -403,7 +392,7 @@ export async function startSearch(library: Item[]) {
     const ids = new Set(library.map((i) => i.id));
     let n = 0, touched = false;
     // entries deleted on the server meanwhile: out of the index, and made again by the phone that indexes
-    if (anew) for (const id of [...tags.keys()]) if (!cache.entries[id]) { tags.delete(id); seen.delete(id); readBy.delete(id); texts.delete(id); N.indexRemove(id); touched = true; }
+    if (anew) for (const id of [...tags.keys()]) if (!cache.entries[id]) { forgetItem(id); touched = true; }
     // only what isn't in the index yet, or changed since (the copy from the last unlock has the rest)
     const open = Object.entries(cache.entries).filter(([id, enc]) => ids.has(id) && !(seen.get(id) === stamp(enc) && good(tags.get(id), st.faces)));
     for (const [id, enc] of open) {
@@ -411,7 +400,7 @@ export async function startSearch(library: Item[]) {
       try { await put(s, id, openIndexEntry(s, unb64(s, enc), pairNow, id, kemNow), st.faces, enc); touched = true; } catch { delete cache.entries[id]; /* damaged or not for this item: made again */ }
       if (++n % BATCH === 0) { await pause(); if (!ready) set({ phase: "loading", done: n, total: open.length, message: undefined }); }
     }
-    for (const id of [...tags.keys()]) if (!ids.has(id)) { tags.delete(id); seen.delete(id); N.indexRemove(id); touched = true; }
+    for (const id of [...tags.keys()]) if (!ids.has(id)) { forgetItem(id); touched = true; }
     ready = true; changed++;
     if (!live()) return;
     if (touched) await saveCopy(master);
@@ -518,6 +507,18 @@ export async function startSearch(library: Item[]) {
         indexes = false; stopOcr(); await saveSettings({ indexes: false }); dropOtherModels(clip, false); N.visionOpen(modelPath(), st.faces, clip, false).catch(() => {});
       }
     }
+    // and the faces of entries that aren't vouched (the background's, an older app's) computed again here, so the
+    // partner share's people can be told (docs/SEARCH.md "Vouched faces")
+    if (live() && indexes && !refuse && !queued && st.faces) {
+      const list = needsVouching(lib, st.faces, cache.entries);
+      if (list.length) {
+        await openVision(st, true);
+        const r = await vouchFaces(s, list, cache, sealTo, live, master);
+        if (r === "notIndexer") {
+          indexes = false; stopOcr(); await saveSettings({ indexes: false }); dropOtherModels(clip, false); N.visionOpen(modelPath(), st.faces, clip, false).catch(() => {});
+        }
+      }
+    }
   } catch (e) {
     failed = true;
     if (e instanceof NeedsConsent) { if (live()) set({ phase: "consent", done: 0, total: e.bytes, message: undefined }); }
@@ -586,7 +587,10 @@ async function analyzeItem(s: Sodium, it: Item, faces: boolean, want: Clip[], le
     if (old) { const e = openIndexEntry(s, unb64(s, old), pairNow, it.id, kemNow); if (legacyFaces(e.m)) known = e.faces ?? []; }
   } catch { /* found again */ }
   if (ocr && !N.ocrState()) await N.ocrOpen(modelPath()).catch(() => {}); // the background closes the models when done
-  return analyzeBytes(await imageBytes(it), faces, want, known, ocr);
+  const entries = await analyzeBytes(await imageBytes(it), faces, want, known, ocr);
+  // vouched only for what this phone computed itself: faces taken over from an old entry it received are not (they
+  // are computed again later, vouchFaces)
+  return known || !authKey ? entries : entries.map((e) => vouchIndexEntry(s, e, authKey!, it.id));
 }
 
 /** The entries for one picture, one per model in models (the bytes are wiped); faces are found once and go into each,
@@ -707,6 +711,88 @@ async function rereadText(s: Sodium, list: Item[], cache: Cache, sealTo: SealTo,
   return result;
 }
 
+// ---- vouched faces (docs/SEARCH.md "Vouched faces") ----
+
+/** The photos whose current entry has faces but isn't vouched (made by the background indexer, an app before vouched
+ *  faces, or anyone else holding the public key): their faces are computed again here, newest first as given. */
+export function needsVouching(items: Item[], faces: boolean, entries: Record<string, string>, tagOf: Map<string, string> = tags): Item[] {
+  return items.filter((i) => eligible(i) && !!entries[i.id] && good(tagOf.get(i.id), faces) && faced.has(i.id) && !vouched.has(i.id) && !vouchFailed.has(i.id));
+}
+
+/** Photos whose faces couldn't be computed again in this unlock: tried again next time. */
+const vouchFailed = new Set<string>();
+
+/** The faces found now, in the order of the entry's faces (the people document names faces by their place in an
+ *  entry): each old face takes the new one whose box overlaps it most (at least half); new faces left over go after
+ *  them. Null when not every old face is found again (or the picture gave none): the places can't be kept then, and
+ *  renumbered faces would give the people document's names and "not this person" to other faces. */
+export function sameOrder(old: NonNullable<IndexEntry["faces"]>, fresh: NonNullable<IndexEntry["faces"]>): NonNullable<IndexEntry["faces"]> | null {
+  const iou = (a: number[], b: number[]) => {
+    const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]), h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+    const i = w > 0 && h > 0 ? w * h : 0;
+    const u = a[2] * a[3] + b[2] * b[3] - i;
+    return u > 0 ? i / u : 0;
+  };
+  const used = new Set<number>();
+  const out: NonNullable<IndexEntry["faces"]> = [];
+  for (const f of old) {
+    let best = -1, bestV = 0.5;
+    fresh.forEach((g, k) => {
+      if (used.has(k) || !Array.isArray(f?.box) || f.box.length !== 4) return;
+      const v = iou(f.box, g.box);
+      if (v >= bestV) { bestV = v; best = k; }
+    });
+    if (best < 0) return null;
+    used.add(best);
+    out.push(fresh[best]);
+  }
+  fresh.forEach((g, k) => { if (!used.has(k)) out.push(g); });
+  return out;
+}
+
+/**
+ * Computes again, from the photo, the image vector and faces of entries that aren't vouched, and stores them vouched
+ * (the text read in the photo stays as it was: it isn't covered, and only search uses it). Never vouches for what it
+ * didn't compute: the entry's old faces only give their order, and where that order can't be kept (sameOrder) the
+ * entry stays unvouched. On the phone that indexes, well behind everything else;
+ * stops at once when the library changed, on a lock, offline, or when another device became the indexer.
+ */
+async function vouchFaces(s: Sodium, list: Item[], cache: Cache, sealTo: SealTo, live: () => boolean, master: Uint8Array): Promise<"done" | "stopped" | "notIndexer"> {
+  let n = 0, result: "done" | "stopped" | "notIndexer" = "done";
+  for (const it of list) {
+    await new Promise((r) => setTimeout(r, 25)); // lowest priority
+    if (!live() || queued || !authKey) { result = "stopped"; break; }
+    const enc = cache.entries[it.id];
+    if (!enc) continue;
+    try {
+      const old = openIndexEntry(s, unb64(s, enc), pairNow, it.id, kemNow);
+      const [fresh] = await analyzeBytes(await imageBytes(it), true, [clip]);
+      if (!live() || !authKey) { result = "stopped"; break; }
+      // the old faces' places can't be kept (one not found again, or an unusable picture that gave none): the entry
+      // stays as it is, not vouched, and is tried again at the next unlock
+      const faces = sameOrder(old.faces ?? [], fresh.faces ?? []);
+      if (!faces) { vouchFailed.add(it.id); continue; }
+      const entry = vouchIndexEntry(s, { ...fresh, faces, ...(old.o !== undefined ? { o: old.o, t: old.t } : {}) }, authKey, it.id);
+      const sealed = b64(s, sealIndexEntryTo(s, entry, sealTo, it.id));
+      await api("PUT", `/api/items/${it.id}/index`, { data_enc: sealed, model: entry.m }); // the same tag
+      if (!live()) { result = "stopped"; break; }
+      cache.entries[it.id] = sealed;
+      await put(s, it.id, entry, true, sealed);
+      changed++;
+      n++;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "not_indexer") { result = "notIndexer"; break; }
+      if ((e as { status?: number }).status === 0) { result = "stopped"; break; } // offline: next time
+      if ((e as { status?: number }).status === 413) { result = "stopped"; break; } // the account is full: next unlock
+      vouchFailed.add(it.id);
+    }
+    if (n && n % 50 === 0) await writeCache(cache);
+    if (n && n % 200 === 0) await saveCopy(master);
+  }
+  if (n) { await writeCache(cache); await saveCopy(master); }
+  return result;
+}
+
 /** The items whose index entry is still sealed with version 2 (X25519 only), to be sealed again with version 3. */
 export function v2Entries(items: Item[], entries: Record<string, string>, failed: Set<string> = resealFailed): Item[] {
   return items.filter((i) => {
@@ -789,72 +875,11 @@ export async function rememberForBackground(library: Item[], st: SearchSettings,
   try { settingsDir().create({ intermediates: true, idempotent: true }); await localFile().write(JSON.stringify({ v: LOCAL_V, userId, prints, done })); } catch { /* next time */ }
 }
 
-// ---- queries ----
-
-let tokenizer: Tokenizer | null = null;
-
-/** Every indexed item, best match for the words first, nothing cut off here: search/query.ts narrows it by the
- *  filters and keeps the close matches as results, the rest as similar photos (docs/SEARCH.md "Close matches"). Filtered (docs/SEARCH.md "Explicit
- *  content"): words close to explicit content find nothing, and photos that look explicit are left out. */
-export async function textSearch(q: string, limit = 100_000): Promise<Hit[]> {
-  if (!ready) return [];
-  const vec = await textVector(q);
-  const f = filtered;
-  if (f && queryBlocked(floats(vec))) return [];
-  return N.indexSearch(vec, limit, -1, f);
-}
-
-/** The text model's vector of some words (the models opened first if the background closed them). */
-async function textVector(q: string) {
-  await openVision(await loadSettings(), false); // (the background closes the models when it ran while the app was away)
-  await giveConcepts();
-  tokenizer ??= new Tokenizer(JSON.parse(await tokenizerFile().text()));
-  return N.visionText(tokenizer.encode(q));
-}
-
-/** Whether words are explicit by the filter search uses (queryBlocked), whatever this account chose: the Play build's
- *  check of a custom review's search and name (reviews.ts). undefined when it can't be checked on this phone (search
- *  isn't set up or ready here). */
-export async function wordsBlocked(q: string): Promise<boolean | undefined> {
-  if (!ready || !q.trim()) return ready ? false : undefined;
-  try {
-    // the words together, and each word on its own: an explicit word among harmless ones mustn't get through
-    const words = [...new Set(q.trim().toLowerCase().split(/\s+/).filter((w) => w.length >= 3))];
-    for (const w of [q, ...(words.length > 1 ? words : [])]) if (queryBlocked(floats(await textVector(w)))) return true;
-    return false;
-  } catch { return undefined; }
-}
-
-/** Which of these items look explicit (search's photo filter), while this account's search is filtered: a custom
- *  review leaves them out also when a filter, a name or the text in a photo found them, not the image model (search
- *  does that only for the image model's hits). Empty when search isn't filtered or not ready here. */
-export async function explicitAmong(ids: string[]): Promise<Set<string>> {
-  if (!ready || !filtered || !ids.length) return new Set();
-  const kept = new Set((await N.indexSearch(await textVector("a photo"), 1_000_000, -1, true)).map((h) => h.id));
-  const indexed = await indexedAmong(ids);
-  return new Set(ids.filter((id) => indexed.has(id) && !kept.has(id)));
-}
-
-/** little-endian float32 bytes (the native text vector) as numbers */
-const floats = (b: Uint8Array) => new Float32Array(Uint8Array.from(b).buffer);
-
-/** Duplicates and similar photos (app/duplicates.tsx): which items have a vector of the model in use, and the cosine
- *  of pairs (NaN where one has none). Nothing while search isn't ready on this phone. */
-export const indexedAmong = async (ids: string[]): Promise<Set<string>> => {
-  if (!ready) return new Set();
-  const has = await N.indexHasAll(ids);
-  return new Set(ids.filter((_, k) => has[k]));
-};
-export const pairScores = async (a: string[], b: string[]): Promise<number[]> =>
-  (ready ? (await N.indexScores(a, b)).map((s) => (s < -1.5 ? NaN : s)) : a.map(() => NaN));
-
-export const similarTo = (id: string) => (ready ? N.indexSimilar(id, 60, 0.6) : Promise.resolve([]));
-
 /** Turns search off on this phone; with clear also the index on the server (entries of every device). */
 export async function forgetSearch(clear: boolean) {
   stopSearch();
   try { await api("DELETE", "/api/me/indexer"); } catch { /* the next device that indexes takes over anyway once this one signs out */ }
-  N.indexClear(); forgetTags(); ready = false; changed++;
+  N.indexClear(); forgetTags(); vouchFailed.clear(); ready = false; changed++;
   setText({ phase: "off", done: 0, total: 0, message: undefined });
   try { const d = new Directory(Paths.cache, "cf-ct"); if (d.exists) d.delete(); } catch { /* best effort */ }
   try { if (localFile().exists) localFile().delete(); } catch { /* best effort */ }
@@ -868,11 +893,12 @@ onWipe((how) => {
   filtered = true; // until the (next) account's choice is known again (accountFiltered)
   if (how !== "locked" || !downloading) release(); // a download goes on while locked (above)
   wipes++;
-  N.indexClear?.();
+  N.indexClear();
   forgetTags();
   if (pair) { pair.sk.fill(0); pair = null; }
   if (kem) { kem.sk.fill(0); kem = null; }
-  resealFailed.clear();
+  if (authKey) { authKey.fill(0); authKey = null; }
+  resealFailed.clear(); vouchFailed.clear();
   ready = false; changed++;
   set({ phase: "off", done: 0, total: 0, message: undefined });
 });

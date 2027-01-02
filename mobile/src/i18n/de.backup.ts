@@ -35,10 +35,8 @@ export const deBackup: Record<string, string> = {
   "Allowed, without battery limits": "Erlaubt, ohne Akku-Beschränkung",
   "Android stops the backup when the app is closed. In the app settings, open Battery and allow background usage.": "Android stoppt das Backup, wenn die App geschlossen ist. Öffnen Sie in den App-Einstellungen „Akku“ und erlauben Sie die Hintergrundnutzung.",
   "On this phone: app settings › Battery saver › No restrictions. This box stays unticked, because Android can't see that setting.": "Auf diesem Handy: App-Einstellungen › Energiesparmodus › Keine Einschränkungen. Dieses Feld bleibt leer, weil Android diese Einstellung nicht sieht.",
-  "Allowed. Android may wait a little with a backup while the phone is idle.": "Erlaubt. Android wartet mit einem Backup eventuell etwas, während das Handy ruht.",
   "Shows backup progress": "Zeigt den Fortschritt des Backups",
   "Shows progress and tells you when to sign in again": "Zeigt den Fortschritt und meldet, wenn Sie sich erneut anmelden müssen",
-  "Some phone makers have their own battery rules: in the app settings, open Battery and choose \"Unrestricted\" or \"Allow background activity\".": "Manche Hersteller haben eigene Akku-Regeln: Öffnen Sie in den App-Einstellungen „Akku“ und wählen Sie „Nicht eingeschränkt“ oder „Hintergrundaktivität zulassen“.",
   "Open app settings": "App-Einstellungen öffnen",
   "Battery saver is on. Android delays the backup until it's off.": "Der Energiesparmodus ist an. Android verschiebt das Backup, bis er aus ist.",
   "Folders to back up": "Zu sichernde Ordner",
@@ -51,7 +49,6 @@ export const deBackup: Record<string, string> = {
   "No mobile data is used": "Es werden keine mobilen Daten genutzt",
   "Only while charging": "Nur beim Laden",
   "Couldn't be backed up": "Konnte nicht gesichert werden",
-  "Photos are encrypted on this phone before upload. The server only stores encrypted data. The background backup only holds your public key: it can add photos but can't open any. It runs a few seconds after you take a photo, about every 15 minutes when Android allows, and when you open the app.": "Fotos werden vor dem Hochladen auf diesem Handy verschlüsselt. Der Server speichert nur verschlüsselte Daten. Das Backup im Hintergrund kennt nur Ihren öffentlichen Schlüssel: Es kann Fotos hinzufügen, aber keines öffnen. Es läuft einige Sekunden nach einer Aufnahme, etwa alle 15 Minuten, wenn Android es zulässt, und wenn Sie die App öffnen.",
 
   // Backup screen wording (backupText.ts)
   "{n} photo or video": "{n} Foto oder Video",
@@ -144,9 +141,6 @@ export const deBackup: Record<string, string> = {
   "Moved {n} ({size}) to the phone's trash. You can restore them in your gallery app for 30 days.": "{n} ({size}) in den Papierkorb des Handys verschoben. Sie können sie 30 Tage lang in Ihrer Galerie-App wiederherstellen.",
   "Which ones": "Welche",
   "Only photos and videos fully uploaded to your library (same name and size) are offered. They stay in Cipherfilm. Android asks you to confirm, then keeps them in its trash for 30 days.": "Angeboten werden nur Fotos und Videos, die vollständig in Ihre Bibliothek hochgeladen sind (gleicher Name und gleiche Größe). Sie bleiben in Cipherfilm. Android fragt nach einer Bestätigung und behält sie dann 30 Tage im Papierkorb.",
-  "Remove {n} from this phone?": "{n} von diesem Handy entfernen?",
-  "They stay in Cipherfilm. Android asks you to confirm, then moves them to the phone's trash.": "Sie bleiben in Cipherfilm. Android fragt nach einer Bestätigung und verschiebt sie dann in den Papierkorb des Handys.",
-  "Remove {size}": "{size} entfernen",
 
   // uploads (upload.ts)
   "{n} file ({size}) to encrypt and upload to {email}.": "{n} Datei ({size}) zum Verschlüsseln und Hochladen in das Konto {email}.",
@@ -175,7 +169,6 @@ export const deBackup: Record<string, string> = {
   "Moved {n} item to the phone's trash.": "{n} Element in den Papierkorb des Handys verschoben.",
   "Moved {n} items to the phone's trash.": "{n} Elemente in den Papierkorb des Handys verschoben.",
   "Kept on this phone.": "Auf diesem Handy behalten.",
-  "Stop and close": "Anhalten und schließen",
   "Couldn't upload": "Hochladen fehlgeschlagen",
   "Upload to Cipherfilm?": "In Cipherfilm hochladen?",
   "Some didn't upload": "Einige wurden nicht hochgeladen",
@@ -184,8 +177,11 @@ export const deBackup: Record<string, string> = {
   "this account": "dieses Konto",
   "{done} of {n} uploaded, {failed} failed.": "{done} von {n} hochgeladen, {failed} fehlgeschlagen.",
   "{done} of {n} uploaded.": "{done} von {n} hochgeladen.",
-  "Encrypting and uploading {n} file. Keep the app open.": "{n} Datei wird verschlüsselt und hochgeladen. Lassen Sie die App geöffnet.",
-  "Encrypting and uploading {n} files. Keep the app open.": "{n} Dateien werden verschlüsselt und hochgeladen. Lassen Sie die App geöffnet.",
+  "Encrypting and uploading {n} file. You can use the app meanwhile.": "{n} Datei wird verschlüsselt und hochgeladen. Sie können die App währenddessen weiter benutzen.",
+  "Encrypting and uploading {n} files. You can use the app meanwhile.": "{n} Dateien werden verschlüsselt und hochgeladen. Sie können die App währenddessen weiter benutzen.",
+  "Nothing is uploading.": "Es wird nichts hochgeladen.",
+  // the line on Photos while uploads run (UploadLine.tsx)
+  "Shows the uploads": "Zeigt die Uploads",
   "Reading shared files…": "Geteilte Dateien werden gelesen…",
   "Upload": "Hochladen",
   "Remove from phone": "Vom Handy entfernen",
@@ -202,4 +198,9 @@ export const deBackup: Record<string, string> = {
   "After 1 minute": "Nach 1 Minute",
   "After 5 minutes": "Nach 5 Minuten",
   "After 15 minutes": "Nach 15 Minuten",
+
+  // "Not while roaming" (backup.ts blocker, app/backup.tsx)
+  "Not while roaming": "Nicht beim Roaming",
+  "No mobile data is used abroad": "Im Ausland werden keine mobilen Daten genutzt",
+  "Waiting until you're no longer roaming.": "Warten, bis Sie nicht mehr im Roaming sind.",
 };

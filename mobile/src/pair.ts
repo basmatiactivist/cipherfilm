@@ -144,18 +144,9 @@ export async function join(link: PairLink, io: PairIO): Promise<Joined> {
   };
 }
 
-// ---- the address, when the phone's own camera app opened it ----
+// ---- the old address, when something opened the app with it ----
 
-/** Whether an address that opened the app is the web's QR code (the camera app, or a tap on the code's link). */
+/** Whether an address that opened the app is the QR code of web versions up to 2.18 (cipherfilm://pair?…, read by the
+ *  phone's camera app). +native-intent.ts opens the scanner for it and drops the address: any app can register the
+ *  scheme, so the secret in it is never used; the code is scanned in the app. */
 export const isPairAddress = (url: string): boolean => /^cipherfilm(?:-test)?:\/\/pair(?:[/?#]|$)/i.test(url.trim());
-
-let held: string | null = null;
-const arrivals = new Set<() => void>();
-/** +native-intent.ts: keeps the address for the pairing screen, which asks before it uses it; it never goes into the
- *  navigation's state (where its secret would stay). A screen already open hears of it (onAddress). */
-export function holdAddress(url: string) { held = url; for (const f of arrivals) f(); }
-/** The open pairing screen: told when an address arrives while it shows (the camera app read the code meanwhile, and
- *  the navigation stays where it is). Returns the unsubscribe. */
-export function onAddress(f: () => void): () => void { arrivals.add(f); return () => { arrivals.delete(f); }; }
-/** The pairing screen takes it, once. */
-export function takeAddress(): string | null { const u = held; held = null; return u; }

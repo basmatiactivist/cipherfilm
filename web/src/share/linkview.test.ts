@@ -2,7 +2,7 @@
 // The link page never touches the account (docs/SHARING.md section 4.5): it doesn't load the account's modules (their
 // start-up reads and clears the browser's storage), it reads and writes no localStorage, sessionStorage, IndexedDB,
 // Cache Storage or cookies while it opens a link and shows it, never calls /api/me, and sends no cookie.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -29,7 +29,7 @@ function graph(entry: string, seen = new Set<string>()): Set<string> {
     const spec = m[1] ?? m[2] ?? m[3];
     if (!spec.startsWith(".") || spec.endsWith(".css")) continue;
     const base = resolve(dirname(entry), spec);
-    const file = [base, base + ".ts", base + ".tsx", base + "/index.ts"].find((f) => existsSync(f) && !f.endsWith("/"));
+    const file = [base, base + ".ts", base + ".tsx", base + "/index.ts"].find((f) => existsSync(f) && statSync(f).isFile()); // a file before a folder of the same name, as the bundler does
     if (file && !/\.(ts|tsx)$/.test(file)) continue;
     if (file) graph(file, seen);
   }
@@ -38,8 +38,9 @@ function graph(entry: string, seen = new Set<string>()): Set<string> {
 const rel = (set: Set<string>) => [...set].map((f) => f.slice(SRC.length + 1)).sort();
 
 // the account's modules: session, keys kept for a reload, upload notes, caches, notices, the tabs' sign-out signal
-const ACCOUNT = ["api.ts", "state.ts", "auth.ts", "keep.ts", "items.ts", "cache.ts", "tabs.ts", "main.tsx", "library.tsx", "player.ts",
-  "notices.ts", "noticeAlerts.ts", "components.tsx", "albums.ts", "sync.ts", "live.ts", "kem.ts"];
+const ACCOUNT = ["api.ts", "state.ts", "auth.ts", "auth/session.ts", "auth/signup.ts", "auth/signin.ts", "auth/account.ts",
+  "auth/recovery.ts", "auth/passkey.ts", "keep.ts", "items.ts", "cache.ts", "tabs.ts", "main.tsx", "library.tsx", "player.ts",
+  "notices.ts", "noticeAlerts.ts", "components.tsx", "albums.ts", "shared/sync.ts", "live.ts", "kem.ts"];
 
 describe("what the link page loads", () => {
   test("the entry picks the link page before any of the app is loaded", () => {

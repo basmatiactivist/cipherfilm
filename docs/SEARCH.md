@@ -219,7 +219,7 @@ list. A new sign-in also leaves a notice for the devices signed in before it (`G
 `POST /api/me/notices/{id}/dismiss`, live topic `notices`; server/notices.go); the apps list notices behind a bell
 next to the account button (web) or Account (Android), with a count of unread ones.
 
-## Pipeline (`mobile/modules/cf-native/.../Vision.kt`)
+## Pipeline (`mobile/modules/cf-native/android/src/main/java/app/cipherfilm/cfnative/Vision.kt`)
 
 - **Image vector:** the decrypted preview (2048 px) is scaled so its short side is 224 px, centre-cropped to
   224 × 224, RGB normalised with CLIP's mean and std (above), through the image encoder; L2-normalised 512 numbers.
@@ -269,7 +269,7 @@ from the decrypted thumbnail or preview in the browser.
 
 | What | Where | Encryption |
 |---|---|---|
-| Index entry per item: model tag, image vector (float16), faces (box, score, float16 vector), text read in the photo (fixed 1022 bytes) | server, `item_index` | sealed to the account's public key: `0x02 ‖ crypto_box_seal(item id (16 bytes) ‖ pad₅₁₂(JSON))` |
+| Index entry per item: model tag, image vector (float16), faces (box, score, float16 vector), text read in the photo (fixed 1022 bytes), the unlocked device's tag (Vouched faces) | server, `item_index` | sealed to the account's X-Wing key (version 3, label `sealed/index`, docs/CRYPTO.md §3): `0x03 ‖ ct ‖ nonce ‖ AEAD(item id (16 bytes) ‖ pad₅₁₂(JSON))`; version 2 (`0x02 ‖ crypto_box_seal`) is only read, refused for new writes and sealed again by the indexing phone |
 | People: names, anchor faces, taken-out faces, hidden | server, `user_blobs` "people" | XChaCha20-Poly1305 under `kdf(master, "PEOPLEST")`, AD `blob/people \0 user id`, padded to 1024 bytes |
 | Custom reviews: saved searches, names, what each showed (docs/MEMORIES.md) | server, `user_blobs` "reviews" | XChaCha20-Poly1305 under `kdf(master, "REVIEWST")`, AD `blob/reviews \0 user id`, padded to steps of 4096 bytes |
 | Favorites | server, `items.favorite` | plain flag, like album membership |
@@ -281,6 +281,32 @@ Entries are sealed to the public key (like the background backup's item keys) so
 background without the master key. The item id inside the sealed box ties an entry to its item; the server cannot move
 one to another photo. As with sealed item keys, anyone holding the public key (also a malicious server) could insert
 made-up entries, which could make a photo show up in a search where it doesn't belong; it can't read any.
+
+### Vouched faces
+
+Search may be misled by such an entry; what is shared may not. A partner share limited to chosen people (docs/SHARING.md
+§19) adds photos by their faces, so those faces must be the owner's devices' own:
+
+- An unlocked device (it has the master key) puts a tag in every entry whose image vector and faces it computed itself:
+  `a = BLAKE2b-256(key = kdf(master, "IDXAUTH1", 1), "cipherfilm/index-auth/v1" ‖ 0 ‖ item id (16 bytes) ‖
+  JSON([m, clip, faces as [box, score, emb]]))`, base64url, inside the sealed JSON (`@crypto/search`
+  `vouchIndexEntry`, `indexEntryVouched`). The text read in the photo (`o`, `t`) isn't covered: only search uses it.
+  Nobody without the master key can make a tag, and the server can't even see one (the entry is sealed).
+- Entries without a good tag (the background indexer's, which has no master key; those of apps before this; anything
+  inserted) still open and are searched as before, but their faces don't count for the partner share.
+- A device never tags what it only received: faces taken over from a MobileCLIP entry, or an entry it re-seals or whose
+  text it reads, keep whatever tag they had (an entry with a good tag keeps it when its text is added). The phone that
+  indexes, while unlocked, computes again from the photo the image vector and faces of every entry with faces that
+  isn't vouched (after everything else, like the text of older photos), keeps the text as it was, and stores the entry
+  tagged, with every old face's place kept (the people document names faces by their place; new faces go after). When
+  an old face isn't found again, or the picture can't be used, nothing is written: renumbered faces would give the
+  people document's names and "not this person" to other faces, so the entry stays unvouched and is tried again at the
+  next unlock (that photo holds the partner share's people-based changes until then).
+- For the partner share the faces are grouped again with only the vouched items (`SearchIndex.cluster` / `FaceIndex.cluster`
+  with `only`), and while any photo of the library has faces only in an entry that isn't vouched, the device can't tell
+  who is in the library: the catch-up then adds nothing and takes nothing out for the people (as when the faces aren't
+  ready). Android: `people.ts photosOfPeople`; web: `people.ts vouchedPeopleItems`. The Android copy of the opened
+  index notes per item whether its entry is vouched and has faces (`v: 3`); a copy from before opens every entry once.
 
 ## When it runs
 
@@ -381,7 +407,8 @@ Don't ask again is a switch at the bottom of Free up space ("Suggest after a bac
 space, which decides on the server's list as it is then what may be removed (above); the card's number is a count
 of what was uploaded since, nothing more. What the phone keeps for it (`free-space-offer.json` in the app's private
 files) is that count, the account's id and two times, no names; a sign-out deletes all of it except Don't ask again.
-After an upload that can still remove its files ("Remove from phone"), the upload screen gives the same reason.
+After an upload that can still remove its files ("Remove from phone"), the same reason is given where that button
+is: on the upload screen, and since 2.19 also in the dialog shown when an upload finishes (`mobile/src/UploadDone.tsx`).
 
 ## Duplicates and similar photos
 
@@ -406,8 +433,10 @@ already decrypted; nothing new is stored or sent, apart from the usual trash req
   similar photos whether search is off (with the way to turn it on: Account › Search and people on Android; on the
   web, which can't index, the Android app), how many of the photos are indexed ("X of Y"), or that all were
   compared. With search off or only part indexed it says "No exact copies found", never "No duplicates found".
-- **Which to keep:** the highest resolution, then the largest file, then one with a location, then the earliest
-  upload. All others in a group are chosen for the trash; the person can change that. Items that couldn't be verified
+- **Which to keep:** one the person's own devices made (its key wrapped with the master key, or on Android this
+  phone's own upload) before one whose key is only sealed to the public key, which anyone holding that key could have
+  added with any details; then the highest resolution, then the largest file, then one with a location, then the
+  earliest upload. All others in a group are chosen for the trash; the person can change that. Items that couldn't be verified
   and the trash are never included.
 
 The grouping is one module shared by both apps (`web/src/cleanup/duplicates.ts`, `@cleanup` on Android). The web app

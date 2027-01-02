@@ -5,7 +5,7 @@
 export const IDLE_CHOICES = [7, 14, 30] as const;
 export const IDLE_DEFAULT = 30;
 
-export interface SessionLike { current: boolean; last_seen: number }
+interface SessionLike { current: boolean; last_seen: number }
 
 /** The account's choice as the server sent it, or the default for anything else (an older server sends none). */
 export const idleDaysOf = (v: unknown): number => (IDLE_CHOICES as readonly number[]).includes(v as number) ? (v as number) : IDLE_DEFAULT;

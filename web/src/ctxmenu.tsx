@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon, IconName } from "./icons";
+import { restoreFocus } from "./focus";
 
 export interface MenuItem { label: string; icon: IconName; run?: () => void; danger?: boolean; sub?: MenuItem[] }
 
@@ -19,7 +20,7 @@ export function ContextMenu(p: { x: number; y: number; title?: string; items: Me
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    return () => setTimeout(() => { if (!document.querySelector("dialog[open]")) (opener?.isConnected && opener !== document.body ? opener : document.getElementById("main"))?.focus(); });
+    return () => setTimeout(() => { if (!document.querySelector("dialog[open]")) restoreFocus(opener?.isConnected && opener !== document.body ? opener : document.getElementById("main")); });
   }, []);
   useEffect(() => {
     const away = (e: Event) => { if (!ref.current?.contains(e.target as Node)) p.onClose(); };

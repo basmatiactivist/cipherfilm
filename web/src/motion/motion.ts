@@ -33,9 +33,11 @@ const printable = (b: Uint8Array, at: number) => {
  * last well-formed box) when the first box is `ftyp` with a video brand and a `moov` box was seen; else -1. A
  * trailer after the video (Samsung's SEFT block) isn't a box and ends the walk.
  */
-export function mp4End(b: Uint8Array, at: number, limit = b.length): number {
+export function mp4End(b: Uint8Array, at: number, limit = b.length, budget?: Budget, seen?: Set<number>): number {
   let pos = at, first = true, moov = false;
   while (pos + 8 <= limit) {
+    if (budget && budget.boxes-- <= 0) return -1;
+    if (seen && !first) seen.add(pos);
     let size = u32(b, pos);
     if (!printable(b, pos + 4)) break;
     const type = ascii(b, pos + 4, 4);
@@ -118,14 +120,27 @@ function lastIndex(b: Uint8Array, needle: string): number {
   return -1;
 }
 
+/** What a search may still spend: box reads over all its walks. */
+type Budget = { boxes: number };
+
+// searchTail looks at this many "ftyp" candidates and reads this many boxes in all: a crafted tail of many tiny ftyp
+// boxes would otherwise cost a walk to the end of the buffer for each one.
+const SEARCH_MAX_CANDS = 64;
+const SEARCH_MAX_BOXES = 200_000;
+
 /** In bytes from the end of a file (`tail` starts at file offset `base`, `size` in all): the earliest MP4 whose box
  *  walk checks out and ends within 64 KiB of the end. Never one that starts the file (a HEIC is itself one). */
 export function searchTail(tail: Uint8Array, base: number, size: number): Found | null {
+  // A box start that an earlier walk (past its first box) went over can't begin a video that passes: its walk would
+  // end where that one did, having seen at most the moov boxes that one saw, so it is skipped without a walk.
+  const budget: Budget = { boxes: SEARCH_MAX_BOXES }, over = new Set<number>();
+  let cands = 0;
   for (let p = 4; p + 12 <= tail.length; p++) {
     if (tail[p] !== 0x66 || tail[p + 1] !== 0x74 || tail[p + 2] !== 0x79 || tail[p + 3] !== 0x70) continue; // "ftyp"
     const at = p - 4;
-    if (base + at === 0) continue;
-    const end = mp4End(tail, at);
+    if (base + at === 0 || over.has(at)) continue;
+    if (++cands > SEARCH_MAX_CANDS || budget.boxes <= 0) return null;
+    const end = mp4End(tail, at, tail.length, budget, over);
     if (end > 0 && base + end >= size - 64 * 1024) return { offset: base + at, length: end - at };
   }
   return null;

@@ -6,7 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SystemUI from "expo-system-ui";
 import { Image } from "expo-image";
 import { dark, light, paperTheme } from "../theme";
-import { Icon, type IconName } from "../icons";
+import { Icon } from "../icons";
 import { onWipe, start, useSession } from "../session";
 import { clearOutbox, tidyOutbox } from "../outbox";
 import { runBackup, scheduleBackground } from "../backup";
@@ -21,6 +21,7 @@ import { refreshLang, useLang } from "../i18n";
 import { onNoticeOpen, takeNoticeOpen } from "../noticeOpen";
 import { mustLeave, routeNames } from "../privateRoutes";
 import { ExitDialog } from "../ExitDialog";
+import { UploadDone } from "../UploadDone";
 
 // expo-image keeps decoded pictures (the viewer's previews, faces) in its memory cache beyond the
 // session that decrypted them: dropped at every lock and sign-out, and once more after the screens that showed them
@@ -81,6 +82,8 @@ export default function Root() {
           <Stack.Screen name="search" options={{ animation: "none" }} />
         </Stack>
         <ExitDialog />
+        {/* uploads from the app that finished with the upload screen closed: what now with the originals */}
+        <UploadDone />
       </PaperProvider>
     </SafeAreaProvider>
   );

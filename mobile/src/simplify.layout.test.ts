@@ -14,7 +14,7 @@ describe("Admin: the disk's free space only under Storage", () => {
 
 describe("one Share, one Add to album", () => {
   it("has no second share path (Share by link…, Add to shared album…) in the viewer or the grid", () => {
-    for (const f of ["./app/photo/[id].tsx", "./Gallery.tsx", "./ShareFromViewer.tsx"]) {
+    for (const f of ["./app/photo/[id].tsx", "./viewer/Page.tsx", "./viewer/Info.tsx", "./Gallery.tsx", "./ShareFromViewer.tsx"]) {
       expect(src(f)).not.toMatch(/Share by link…|Add to shared album…|SharedAlbumPicker/);
     }
   });
@@ -31,6 +31,25 @@ describe("one Share, one Add to album", () => {
   });
   it("asks the video-place question in the same dialog, never as a second step", () => {
     expect(src("./ShareAddDialog.tsx")).not.toMatch(/setStep|"ask"\)/);
+  });
+});
+
+describe("photos go into a share only as the person selects them on screen", () => {
+  it("shows each photo in the add dialog, all selected, and plans only those still selected", () => {
+    const dlg = src("./ShareAddDialog.tsx");
+    expect(dlg).toMatch(/<PickGrid items=\{choosable\} picked=\{picked\} onPicked=\{setPicked\}/);
+    expect(dlg).toMatch(/planAdd\(chosen, places/);
+    expect(dlg).not.toMatch(/planAdd\(items, places/);
+    // a change of the list while shown keeps what was left out and selects nothing new; all only when it opens
+    const hook = dlg.slice(dlg.indexOf("export function usePicked("), dlg.indexOf("export function ShareAddDialog("));
+    expect(hook).toMatch(/setPicked\(\(prev\) => keepPicked\(prev, choosable\.map\(\(i\) => i\.id\)\)\)/);
+    expect(hook).not.toMatch(/setPicked\(new Set\(choosable/);
+    expect(dlg).toMatch(/if \(visible\) \{[^}]*setPicked\(new Set\(choosable\.map/);
+  });
+  it("offers an album's photos as the server lists them only through albumPhotos (archived ones left out)", () => {
+    expect(src("./app/shared/[id].tsx")).toMatch(/const notShared = useMemo\(\(\) => \(album && list \? albumPhotos\(album\.itemIds, lib \?\? \[\], inShare\)/);
+    expect(src("./app/shared/people.tsx")).toMatch(/const albumItems = useMemo\(\(\) => \(album && items \? albumPhotos\(album\.itemIds, items\)/);
+    for (const f of ["./app/shared/[id].tsx", "./app/shared/people.tsx"]) expect(src(f)).not.toMatch(/filter\(\(i\) => album\.itemIds\.includes\(i\.id\)|new Set\(album\.itemIds\)/);
   });
 });
 

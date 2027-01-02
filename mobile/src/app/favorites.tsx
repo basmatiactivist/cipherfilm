@@ -8,6 +8,8 @@ import { refreshLibrary, useLibrary } from "../libraryStore";
 import { useAppTheme } from "../ui";
 import { text } from "../tokens";
 import { t } from "../i18n";
+import { KindEmpty, KindFilter, useKindFilter } from "../KindFilter";
+import { byKind } from "../kinds";
 
 /** The photos marked with the heart, newest first. */
 export default function Favorites() {
@@ -15,16 +17,21 @@ export default function Favorites() {
   const { items, error, loading } = useLibrary();
   useEffect(() => { if (!items) refreshLibrary(); }, []);
   const favs = useMemo(() => (items ? items.filter((i) => i.favorite && !i.broken) : null), [items]);
+  const [kind, setKind] = useKindFilter("favorites");
+  const shown = useMemo(() => byKind(favs, kind), [favs, kind]);
   return (
     <Gallery
-      items={favs} error={error} loading={loading} onRefresh={refreshLibrary} within="favorites"
+      items={shown} error={error} loading={loading} onRefresh={refreshLibrary} within="favorites"
       header={
-        <Appbar.Header style={{ backgroundColor: th.colors.background }}>
-          <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
-          <Appbar.Content title={t("Favorites")} titleStyle={text.page} />
-        </Appbar.Header>
+        <View>
+          <Appbar.Header style={{ backgroundColor: th.colors.background }}>
+            <Appbar.Action icon="back" accessibilityLabel={t("Back")} onPress={() => router.back()} />
+            <Appbar.Content title={t("Favorites")} titleStyle={text.page} />
+          </Appbar.Header>
+          {favs?.length ? <KindFilter value={kind} onChange={setKind} /> : null}
+        </View>
       }
-      empty={
+      empty={kind !== "all" && favs?.length ? <KindEmpty kind={kind} onAll={() => setKind("all")} /> : (
         <View style={st.empty}>
           <View style={[st.disc, { backgroundColor: th.colors.primaryContainer }]}><Icon name="heart" size={30} color={th.colors.primary} /></View>
           <Text variant="headlineSmall" style={{ textAlign: "center", marginBottom: 8 }}>{t("No favorites yet")}</Text>
@@ -32,7 +39,7 @@ export default function Favorites() {
             {t("Tap the heart on a photo to add it here. Favorites sync across your devices.")}
           </Text>
         </View>
-      }
+      )}
     />
   );
 }

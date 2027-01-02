@@ -1,6 +1,7 @@
 // Account › Sharing › Share your library (docs/SHARING.md §19): the owner's partner share, its settings and its
 // people. Inviting goes through the people panel of any shared album (look the person up, Verify encryption, invite),
 // always "can view".
+import { plural } from "../shared/format";
 import { useEffect, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { ErrorLine, KeepButton, useAction } from "../components";
@@ -12,7 +13,6 @@ import {
 import { loadShares, onShares, sharesNow } from "../shares";
 import { PeoplePanel } from "./ui";
 
-const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const dayOf = (ms: number) => (ms > 0 ? new Date(ms).toISOString().slice(0, 10) : "");
 /** A date field's day as the start of that day here. */
 const msOf = (day: string) => { if (!day) return 0; const [y, m, d] = day.split("-").map(Number); const t = new Date(y, m - 1, d).getTime(); return Number.isFinite(t) ? t : 0; };

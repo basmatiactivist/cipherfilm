@@ -11,8 +11,8 @@ import { t, tn } from "../../i18n";
 import { refreshShares, shareItemsNow, useShares } from "../../sharesStore";
 import { useAlbums, refreshAlbums } from "../../albumsStore";
 import { useLibrary } from "../../libraryStore";
-import { createShare, freshShare, invite, leave, lookupPerson, removeMember, setRole, ShareNeedsCheck, stopSharing, type Found, type MemberView, type Share } from "../../shares";
-import { addRows } from "../../shareAdd";
+import { createShare, freshShare, invite, leave, lookupPerson, removeMember, setRole, ShareNeedsCheck, type Found, type MemberView, type Share } from "../../shares";
+import { addRows, albumPhotos } from "../../shareAdd";
 import { rotate } from "../../sharesUpkeep";
 import { VerifyButton } from "../../VerifyButton";
 import { ShareAddDialog } from "../../ShareAddDialog";
@@ -21,6 +21,7 @@ import { sharingAllowed } from "../../sigkey";
 import { useSession } from "../../session";
 import { isAlbumId } from "../../albums";
 import { BlockDialog, ReportDialog, reportSentNote } from "../../SafetyDialogs";
+import { errText } from "../../errText";
 
 type Who = { userId: string; email: string };
 
@@ -66,16 +67,14 @@ export default function People() {
   // just blocked from here: blocking takes no one out of the album; the owner can remove them, a member can leave
   const [afterBlock, setAfterBlock] = useState<Who | null>(null);
   const [removeFirst, setRemoveFirst] = useState(false);
-  const albumItems = useMemo(() => {
-    if (!album || !items) return [];
-    const ids = new Set(album.itemIds);
-    return items.filter((i) => ids.has(i.id));
-  }, [album, items]);
+  // the album's photos as the server lists them, archived ones left out: offered in the add dialog, each shown to keep
+  // or leave out, before the album is first shared
+  const albumItems = useMemo(() => (album && items ? albumPhotos(album.itemIds, items) : []), [album, items]);
 
   const task = async (name: string, f: () => Promise<string | void>) => {
     setBusy(name); setProblem(undefined);
     try { const m = await f(); if (m) setNote(m); await refreshShares(); }
-    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : e instanceof Error ? e.message : t("That didn't work.")); }
+    catch (e) { setProblem(e instanceof ShareNeedsCheck ? e.message : errText(e)); }
     finally { setBusy(""); }
   };
   const look = () => task("look", async () => { setFound(await lookupPerson(email)); setRoleChoice("view"); });
@@ -187,7 +186,7 @@ export default function People() {
         <ShareAddDialog visible={starting} share={null} items={albumItems} onDismiss={() => { setStarting(false); setThen(null); }}
           run={async (rows, places, progress) => addRows(await made(), rows, places, progress)}
           onDone={() => { setStarting(false); const next = then; if (next) task(next === "link" ? "start" : "invite", () => afterShared(next)); else refreshShares().catch(() => {}); }} />
-        {sh ? <LinkDialog visible={linking} onDismiss={() => setLinking(false)} albumShare={sh} onNote={setNote} /> : null}
+        {sh ? <LinkDialog visible={linking} onDismiss={() => setLinking(false)} albumShare={sh} /> : null}
         <BlockDialog person={blocking} onDismiss={() => setBlocking(null)}
           onBlocked={() => { const who = blocking!; setBlocking(null); setNote(t("Blocked {email}", { email: who.email })); setAfterBlock(who); }} />
         <ReportDialog person={reporting} shareId={sh?.id} onDismiss={() => setReporting(null)}
@@ -284,7 +283,7 @@ function AfterBlock({ sh, who, myId, onClose, onRemove }: { sh: Share; who: Who;
   const doLeave = async () => {
     setBusy(true); setError(undefined);
     try { await leave(sh, myId); await refreshShares(); onClose(); router.dismissTo("/albums"); }
-    catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   return (
     <Dialog visible onDismiss={busy ? undefined : onClose} dismissable={!busy}>

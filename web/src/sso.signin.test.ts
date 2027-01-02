@@ -21,8 +21,8 @@ vi.mock("./api", async () => {
     dropRequests: () => {},
     api: async (method: string, path: string, body: any) => {
       server.calls.push({ method, path, body });
-      const me = () => ({ csrf: "c", session_id: "s", user: { id: "u", email: "a@x.org", role: "user" }, kdf: { ops: 3, mem: 64 << 20, salt: "x" }, wrapped_master_pw: "m7" });
-      if (path.startsWith("/api/auth/params")) return { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "x" };
+      const me = () => ({ csrf: "c", session_id: "s", user: { id: "u", email: "a@x.org", role: "user" }, kdf: { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" }, wrapped_master_pw: "m7" });
+      if (path.startsWith("/api/auth/params")) return { alg: "argon2id13", v: 1, ops: 3, mem: 64 << 20, salt: "AAAAAAAAAAAAAAAAAAAAAA" };
       if (path === "/api/auth/login") {
         if (body.auth !== server.auth) throw new E(401, "Wrong e-mail or password.");
         if (body.sso !== undefined) {

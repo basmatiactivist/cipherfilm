@@ -1,6 +1,7 @@
 // Trips and year recaps on the web (trips.ts, recap.ts): worked out in this browser from the decrypted dates and
 // coordinates, kept in memory only. Trips are suggested albums in Albums; a trip is saved as an ordinary encrypted
 // album only when the person chooses to. Year recaps (and the newest trips) are cards in the memories row on the timeline (ui.tsx).
+import { monthName as monthFmt, monthYear as monthYearFmt, shortDate as dayFmt } from "../shared/format";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { Item } from "../items";
 import type { Album } from "../albums";
@@ -10,12 +11,9 @@ import { Loading } from "../loader";
 import { loadPlaces } from "../map/locations";
 import type { Places } from "../places/places";
 import { findTrips, savedAs, tripDates, whereText, type Lookup, type Trip } from "./trips";
-import { highlights, recapYears, yearRecap } from "./recap";
+import { highlights, yearRecap } from "./recap";
 import type { Cover } from "../people/faces";
 
-const monthFmt = new Intl.DateTimeFormat("en", { month: "long" });
-const monthYearFmt = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
-const dayFmt = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric" });
 const n = (k: number, one: string, many: string) => `${k.toLocaleString("en")} ${k === 1 ? one : many}`;
 
 /** "Rome, May 2026"; "Italy and France, June – July 2025". */

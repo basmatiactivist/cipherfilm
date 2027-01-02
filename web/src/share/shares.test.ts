@@ -7,7 +7,7 @@ import type { Item } from "../items";
 import type { ItemMeta } from "../media";
 import { checkIdentity, contactList, ensureContacts, loadContacts, notedRosterSeq, pinContact } from "../contacts";
 import {
-  accept, addPlanned, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById, withoutLocked,
+  accept, addPlanned, albumPhotos, keepPicked, createShare, invite, KeyRenewing, leave, loadShareItems, loadShares, missingFromShare, planAdd, removeMember, renameShare, rotate, setRole, shareById, withoutLocked,
   forgetShareDevice, forgetShares, noteSeq, rosterSeqsNoted, seenSeq, shareKeyOf, ShareError, updateSharedCopies, upkeep,
 } from "../shares";
 import { decryptSharedMeta, openGrant } from "../crypto/share";
@@ -469,7 +469,7 @@ describe("planning what goes in (§3.6)", () => {
       meta_enc: b64(s, encryptSharedMeta(s, sharedMetaOf({ ...secret.meta!, name: "x", gps: { lat: 0, lon: 0 }, mv: 0 } as never, true), fake, ALBUM, secret.id)), orig: true,
     } as never);
     await updateSharedCopies(secret, { ...secret.meta!, name: "still-private.jpg", mv: 3 } as ItemMeta);
-    await upkeep([{ ...secret, meta: { ...secret.meta!, mv: 3 } as ItemMeta }], []);
+    await upkeep([{ ...secret, meta: { ...secret.meta!, mv: 3 } as ItemMeta }]);
     expect(srv.metaPuts.filter((x) => x.item === secret.id)).toEqual([]);
   });
 
@@ -517,9 +517,22 @@ describe("planning what goes in (§3.6)", () => {
     await loadShares();
     const sh = shareById(ALBUM)!;
     const listed = photo(9), archived = photo(10, { archived: true });
-    await upkeep([listed, archived], [{ id: ALBUM, itemIds: [listed.id, archived.id] }]);
+    await upkeep([listed, archived]);
     expect(srv.shares.get(ALBUM)!.rows.size).toBe(0);
     expect(missingFromShare(sh, { itemIds: [listed.id, archived.id] }, [listed, archived], [])).toEqual([listed]);
+  });
+
+  it("an album's photos as the server lists them are offered without archived, trashed, locked or others' photos", () => {
+    const listed = photo(11), archived = photo(12, { archived: true }), locked = photo(13, { locked: true });
+    const trashed = { ...photo(14), trashed_at: 5 }, copy: Item = { ...photo(15), src: {} as Item["src"] };
+    const lib = [listed, archived, locked, trashed, copy];
+    expect(albumPhotos([listed.id, archived.id, locked.id, trashed.id, copy.id, "00".repeat(16), listed.id], lib)).toEqual([listed]);
+  });
+
+  it("a change of the offered list keeps what was left out and never selects a photo new to it", () => {
+    // a, b, c shown; the person left b out; a refresh drops c and adds d, and lists b again
+    expect([...keepPicked(new Set(["a", "c"]), ["a", "b", "d"])]).toEqual(["a"]);
+    expect(keepPicked(new Set(), ["a", "b"]).size).toBe(0);
   });
 
   it("an edit updates the shared copy, keeping the place out when it was left out", async () => {
@@ -605,8 +618,8 @@ describe("a new key without the server's word (§3.8)", () => {
     srv.hidden.add(member.id);
     await loadShares();
     expect(shareById(ALBUM)!.keyDue).toBe(true);
-    // a rename signs a roster at epoch 1 without the member: the reason for the new key is noted, not lost
-    await renameShare(shareById(ALBUM)!, "Holidays 2");
+    // a role change signs a roster at epoch 1 without the member: the reason for the new key is noted, not lost
+    await setRole(shareById(ALBUM)!, other.id, ROLE.add);
     expect(decodeRoster(unb64(s, srv.shares.get(ALBUM)!.roster)).members.map((m) => m.userId)).toEqual([other.id]);
     expect(shareById(ALBUM)!.keyDue).toBe(true);
     // the owner's next add makes the new key first; nothing goes in under the old one

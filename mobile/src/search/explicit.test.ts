@@ -74,6 +74,9 @@ vi.mock("../../modules/cf-native/src/CfNativeModule", () => ({
 }));
 vi.mock("@crypto/item", () => ({ accountKeyPair: () => ({ pk: new Uint8Array(32), sk: new Uint8Array(32) }) }));
 vi.mock("@crypto/search", () => ({
+  indexAuthKey: () => new Uint8Array(32),
+  indexEntryVouched: (_s: unknown, e: { a?: string }) => e.a === "ok",
+  vouchIndexEntry: (_s: unknown, e: object) => ({ ...e, a: "ok" }),
   openIndexEntry: (_s: unknown, blob: Uint8Array) => dec(blob[0] === 2 ? blob.subarray(1) : blob), // 2: a version 2 entry
   decryptPeople: () => (st.explicit ? { explicit: true } : {}),
   entryText: (e: { t?: string }) => (e.t ?? "").trim(),
@@ -130,10 +133,12 @@ vi.mock("./models", async (orig) => ({ ...(await orig<typeof import("./models")>
 vi.mock("./tokenizer", () => ({ Tokenizer: class { encode() { return [1]; } } }));
 
 const engine = await import("./engine");
+const lookup = await import("./lookup");
 const { conceptData, halfs } = await import("@websearch/explicit");
 const lib = (ids: string[]) => ids.map((id) => ({ id, kind: "image", size: 1, segment_count: 1, created_at: 0, has_thumb: true, has_preview: true, itemKey: new Uint8Array(32) })) as never[];
 const A = "a".repeat(32), B = "b".repeat(32), C = "c".repeat(32);
-const FACE = { box: [0.2, 0.2, 0.3, 0.3], score: 0.97, emb: "AAAA" };
+// where the stand-in's face detector finds its one face, so a face found again keeps its place (engine.ts sameOrder)
+const FACE = { box: [0.05, 0.05, 0.9, 0.9], score: 0.97, emb: "AAAA" };
 const L = "laionb32+yunet23+sface21/1", M = "mcs2+yunet23+sface21/2";
 /** a concept's text vector as the native text model hands it over: little-endian float32 */
 const textOf = (k: number) => new Uint8Array(halfs(conceptData().vecs.slice(k * 1024, (k + 1) * 1024)).buffer);
@@ -158,10 +163,12 @@ describe("moving to one model", () => {
       expect(engine.searchProgress()).toMatchObject({ phase: "ready" });
       expect(st.opens.at(-1)).toEqual({ clip: "clip-b32", indexes: true });
       expect(st.concepts).toBeGreaterThan(0);
-      // a: only the image model, its face kept (the people document names it "a:0"); b and c: faces looked for
-      expect(st.analyzed).toEqual([{ faces: false, clips: ["clip-b32"] }, { faces: true, clips: ["clip-b32"] }, { faces: true, clips: ["clip-b32"] }]);
-      expect(st.puts.map((p) => [p.id, p.model])).toEqual([[A, L], [B, L], [C, L]]);
+      // a: only the image model, its face kept (the people document names it "a:0"); b and c: faces looked for; then
+      // a's face found again here, last: the one taken over isn't vouched (docs/SEARCH.md "Vouched faces")
+      expect(st.analyzed).toEqual([{ faces: false, clips: ["clip-b32"] }, { faces: true, clips: ["clip-b32"] }, { faces: true, clips: ["clip-b32"] }, { faces: true, clips: ["clip-b32"] }]);
+      expect(st.puts.map((p) => [p.id, p.model])).toEqual([[A, L], [B, L], [C, L], [A, L]]);
       expect(st.puts[0].faces).toEqual([FACE]);
+      expect(st.puts[3].faces).toEqual([{ box: [0, 0, 1, 1], score: 0.9, emb: "CQ" }]);
       expect(st.deletes).toEqual(["/api/index?model=mcs2"]);
       expect(st.server.mcs2).toEqual([]);
 
@@ -176,13 +183,45 @@ describe("moving to one model", () => {
   }
 
   it("an account whose index explicit search made with LAION keeps it: nothing is indexed again", async () => {
-    st.server.laionb32 = [A, B].map((id, i) => ({ item_id: id, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [FACE] }), updated_at: 1 + i }));
+    st.server.laionb32 = [A, B].map((id, i) => ({ item_id: id, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [FACE], a: "ok" }), updated_at: 1 + i }));
     st.clock = 5;
     await engine.startSearch(lib([A, B]));
     expect(st.analyzed).toEqual([]);
     expect(st.puts).toEqual([]);
     expect(st.gets).toEqual(["laionb32"]);
     expect(st.deletes).toEqual([]);
+  });
+
+  it("entries with faces that aren't vouched (the background's, an older app's, or inserted) get their faces computed here, once", async () => {
+    const T = "ppocr3det+ppocr5latin/1";
+    st.server.laionb32 = [
+      { item_id: A, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [{ box: [0, 0, 0.9, 0.9], score: 0.8, emb: "AAAA" }], o: T, t: "menu" }), updated_at: 1 },
+      { item_id: B, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [] }), updated_at: 2 }, // no faces: nothing to vouch for
+      { item_id: C, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [FACE], a: "ok" }), updated_at: 3 }, // vouched already
+    ];
+    st.clock = 5;
+    await engine.startSearch(lib([A, B, C]));
+    expect(st.analyzed).toEqual([{ faces: true, clips: ["clip-b32"] }]);
+    expect(st.puts.map((p) => p.id)).toEqual([A]);
+    const sent = JSON.parse(new TextDecoder().decode(unb64u(st.server.laionb32.find((e) => e.item_id === A)!.data_enc)));
+    // what this phone found (never the entry's own faces), vouched; the text read before stays
+    expect(sent).toEqual({ v: 1, m: L, clip: "AQ", faces: [{ box: [0, 0, 1, 1], score: 0.9, emb: "CQ" }], o: T, t: "menu", a: "ok" });
+    expect(engine.vouchedFaced([A, B, C])).toEqual([A, C]);
+    st.analyzed = []; st.puts = [];
+    await engine.startSearch(lib([A, B, C]));
+    expect(st.analyzed).toEqual([]);
+    expect(st.puts).toEqual([]);
+  });
+
+  it("an entry whose faces aren't all found again (or whose picture is unusable) stays as it is, not vouched", async () => {
+    st.server.laionb32 = [
+      { item_id: A, data_enc: enc({ v: 1, m: L, clip: "AQ", faces: [FACE, { box: [0.6, 0.6, 0.2, 0.2], score: 0.9, emb: "AAAA" }] }), updated_at: 1 },
+    ];
+    st.clock = 5;
+    await engine.startSearch(lib([A]));
+    expect(st.analyzed).toEqual([{ faces: true, clips: ["clip-b32"] }]);
+    expect(st.puts).toEqual([]); // renumbered faces would give the people document's names to other faces
+    expect(engine.vouchedFaced([A])).toBeNull();
   });
 
   it("MobileCLIP's entries left for photos it can't index stay until everything is done", async () => {
@@ -205,9 +244,10 @@ describe("index entries of version 2", () => {
     ];
     st.clock = 5;
     await engine.startSearch(lib([A, B]));
-    expect(st.analyzed).toEqual([]); // nothing computed again
-    expect(st.puts).toEqual([{ id: A, model: L, faces: [FACE] }]);
-    expect(st.sealed).toEqual([3]);
+    // sealed again as it is; then, being not vouched, its faces found again here (docs/SEARCH.md "Vouched faces")
+    expect(st.analyzed).toEqual([{ faces: true, clips: ["clip-b32"] }]);
+    expect(st.puts).toEqual([{ id: A, model: L, faces: [FACE] }, { id: A, model: L, faces: [{ box: [0, 0, 1, 1], score: 0.9, emb: "CQ" }] }]);
+    expect(st.sealed).toEqual([3, 3]);
     st.puts = [];
     await engine.startSearch(lib([A, B]));
     expect(st.puts).toEqual([]);
@@ -266,9 +306,9 @@ describe("explicit content in search", () => {
     await engine.startSearch(lib([A]));
     expect(engine.searchFiltered()).toBe(true);
     st.text = textOf(neutral);
-    expect(await engine.textSearch("a photo of a person")).toEqual([{ id: "x", score: 0.3 }]);
+    expect(await lookup.textSearch("a photo of a person")).toEqual([{ id: "x", score: 0.3 }]);
     st.text = textOf(blocked);
-    expect(await engine.textSearch("naked")).toEqual([]);
+    expect(await lookup.textSearch("naked")).toEqual([]);
     expect(st.searches).toEqual([true]); // the blocked words never reached the index
   });
 
@@ -277,7 +317,7 @@ describe("explicit content in search", () => {
     await engine.startSearch(lib([A]));
     expect(engine.searchFiltered()).toBe(false);
     st.text = textOf(blocked);
-    expect(await engine.textSearch("naked")).toHaveLength(1);
+    expect(await lookup.textSearch("naked")).toHaveLength(1);
     expect(st.searches).toEqual([false]);
   });
 
@@ -286,6 +326,6 @@ describe("explicit content in search", () => {
     await engine.startSearch(lib([A]));
     expect(engine.searchFiltered()).toBe(true);
     st.text = textOf(blocked);
-    expect(await engine.textSearch("naked")).toEqual([]);
+    expect(await lookup.textSearch("naked")).toEqual([]);
   });
 });

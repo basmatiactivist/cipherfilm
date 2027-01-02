@@ -6,29 +6,9 @@ import { api } from "./api";
 import { t, tn } from "./i18n";
 import { size, usageLine } from "./admin";
 import { deviceLabel, lastActive } from "./notices";
+import { daysSince, type AccountStorage, type ServerStorage, type StorageDevice, type StorageSplit } from "@shared/storage";
 
-export interface StorageSplit { photos: number; videos: number; other: number; thumbs: number; index: number }
-export interface StorageDevice {
-  id: string; device: string; last_seen: number;
-  /** the server gave only the day the device was last used (another person's device in Administration): last_seen is
-   *  that day's midnight, UTC */
-  last_seen_day_only?: boolean;
-  /** 0: none recorded yet (the server notes it only since the overview came) */
-  last_upload_at: number;
-  /** a phone app that backs up on its own */
-  auto_backup: boolean;
-  /** the phone is in use, but hasn't uploaded for more than 7 days */
-  backup_stale: boolean;
-  current?: boolean;
-}
-export interface AccountStorage {
-  id: string; email: string; role: string; status: string; quota_bytes: number; unlimited: boolean; used_bytes: number;
-  item_count: number; split: StorageSplit; devices: StorageDevice[];
-}
-export interface ServerStorage {
-  accounts: AccountStorage[]; used_bytes: number; item_count: number; stale_devices: number;
-  disk_free_bytes: number; disk_total_bytes: number;
-}
+export { daysSince, DEVICES_SHOWN, foldDevices, type AccountStorage, type ServerStorage, type StorageDevice, type StorageSplit } from "@shared/storage";
 
 /** The person's own overview (any signed-in account). */
 export const loadMyStorage = () => api<AccountStorage>("GET", "/api/me/storage");
@@ -48,9 +28,6 @@ export function splitParts(s: StorageSplit): { key: keyof StorageSplit; label: s
   ];
   return parts.filter(([k]) => (s[k] ?? 0) > 0).map(([key, label]) => ({ key, label, bytes: s[key], text: size(s[key]) }));
 }
-
-/** Whole days since a time (0 = less than a day ago). */
-export const daysSince = (sec: number, now = Date.now() / 1000): number => Math.max(0, Math.floor((now - sec) / 86400));
 
 /** When a device was last used: minutes or hours when the server gives the time, else today, yesterday or days ago. */
 export function lastSeenText(d: Pick<StorageDevice, "last_seen" | "last_seen_day_only">, now = Date.now() / 1000): string {
@@ -101,14 +78,3 @@ export const staleSummary = (n: number): string | undefined =>
 /** The disk the server stores on: used share for the bar, null when it couldn't be read. */
 export const diskShare = (s: Pick<ServerStorage, "disk_free_bytes" | "disk_total_bytes">): number | null =>
   (s.disk_total_bytes > 0 ? Math.min(1, Math.max(0, (s.disk_total_bytes - s.disk_free_bytes) / s.disk_total_bytes)) : null);
-
-/** Devices shown before "Show all": this phone, any whose backup seems stuck, then the most recent uploaders. */
-export const DEVICES_SHOWN = 3;
-/** The devices to show folded (DEVICES_SHOWN at most, the important ones first) and how many are left out. */
-export function foldDevices<D extends Pick<StorageDevice, "last_seen" | "last_upload_at" | "backup_stale" | "current">>(devices: readonly D[], open: boolean): { shown: D[]; hidden: number } {
-  if (open || devices.length <= DEVICES_SHOWN) return { shown: [...devices], hidden: 0 };
-  const rank = (d: D) => (d.current ? 0 : d.backup_stale ? 1 : d.last_upload_at > 0 ? 2 : 3);
-  const order = [...devices].sort((a, b) => rank(a) - rank(b) || b.last_upload_at - a.last_upload_at || b.last_seen - a.last_seen);
-  const shown = order.slice(0, Math.max(DEVICES_SHOWN, order.filter((d) => rank(d) <= 1).length));
-  return { shown: devices.filter((d) => shown.includes(d)), hidden: devices.length - shown.length };
-}

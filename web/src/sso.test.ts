@@ -29,8 +29,8 @@ describe("where the round trip ends", () => {
   });
   it("sends an app's round trip on to the app's fixed address only", () => {
     const s = "0123456789abcdef0123456789abcdef", c = "A".repeat(43);
-    expect(sso.parseReturn(`#to=android&s=${s}&c=${c}`)).toEqual({ t: "app", to: `cipherfilm://sso#s=${s}&c=${c}` });
-    expect(sso.parseReturn(`#to=android-test&s=${s}&error=not_allowed`)).toEqual({ t: "app", to: `cipherfilm-test://sso#s=${s}&error=not_allowed` });
+    expect(sso.parseReturn(`#to=android&s=${s}&c=${c}`)).toEqual({ t: "app", to: `cipherfilm://sso#s=${s}&c=${c}`, code: c });
+    expect(sso.parseReturn(`#to=android-test&s=${s}&error=not_allowed`)).toEqual({ t: "app", to: `cipherfilm-test://sso#s=${s}&error=not_allowed`, error: "not_allowed" });
     for (const h of [`#to=evil&s=${s}&c=${c}`, `#to=android&s=short&c=${c}`, `#to=android&s=${s}&c=${c}&x=1`, `#to=android&s=${s}`,
       `#to=https://x.org&s=${s}&c=${c}`, `#to=android&s=${s}&c=a/b${c}`]) expect(sso.parseReturn(h), h).toEqual({ t: "none" });
   });
@@ -194,5 +194,34 @@ describe("the /sso address", () => {
     const branch = main.slice(main.indexOf('if (path === "/sso")'), main.indexOf("loadSession()"));
     expect(branch).toContain("parseReturn(location.hash)");
     expect(branch).toContain('history.replaceState(null, "", "/sso")');
+  });
+});
+
+describe("an Android app's result on the /sso page", () => {
+  const ui = import.meta.glob<string>("./ssoui.tsx", { query: "?raw", import: "default", eager: true })["./ssoui.tsx"];
+  const toApp = ui.slice(ui.indexOf("function SsoToApp"), ui.indexOf("const back = (nav: Nav"));
+
+  it("asks which account it is, and drops it on the server when the person cancels", async () => {
+    answers.next = { kind: "signup", email: "a@x.org", display_name: "Company login" };
+    expect(await sso.appCheck("C".repeat(43))).toMatchObject({ email: "a@x.org" });
+    expect(calls[0]).toEqual({ method: "POST", path: "/api/auth/sso/app/check", body: { code: "C".repeat(43) } });
+    answers.next = new ApiError(401, "expired", { code: "sso_expired" });
+    await expect(sso.appCheck("C".repeat(43))).rejects.toBeInstanceOf(sso.SsoEnded);
+    answers.next = { kind: "other", email: "a@x.org" };
+    await expect(sso.appCheck("C".repeat(43))).rejects.toThrow();
+    answers.next = { ok: true };
+    await sso.appCancel("C".repeat(43));
+    expect(calls[calls.length - 1]).toEqual({ method: "POST", path: "/api/auth/sso/app/cancel", body: { code: "C".repeat(43) } });
+  });
+
+  it("goes to the app only on a tap after the question, never by itself", () => {
+    expect(toApp).not.toMatch(/location\.(href|assign|replace)/);
+    expect(toApp).not.toMatch(/setTimeout|setInterval/);
+    expect(toApp).toContain("Only continue if you just started signing in from the Cipherfilm app on this phone.");
+    expect(toApp).toContain("sso.appCheck(code)");
+    expect(toApp).toContain("sso.appCancel(code)");
+    // the one link to the app's address with the code is the Continue button, shown after the check
+    const ask = toApp.slice(toApp.indexOf("if (!who)"));
+    expect(ask).toContain('<a class="btn" href={ret.to} onClick={() => setState("gone")}>Continue</a>');
   });
 });

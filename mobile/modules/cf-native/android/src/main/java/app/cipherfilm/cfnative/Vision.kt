@@ -4,7 +4,6 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -294,14 +293,7 @@ internal object Vision {
   // ---- helpers ----
 
   /** Decodes a JPEG at a power-of-two reduction that keeps its long side at least maxPx/2, upright as stored. */
-  internal fun decode(jpeg: ByteArray, maxPx: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
-    return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
-  }
+  internal fun decode(jpeg: ByteArray, maxPx: Int): Bitmap? = decodeSampled(jpeg, 0, jpeg.size, maxPx)
 
   /** Downscaling in halving steps, so a large image doesn't alias into the small model input. */
   private fun smooth(src: Bitmap, w: Int, h: Int): Bitmap {

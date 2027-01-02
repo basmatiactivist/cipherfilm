@@ -3,7 +3,7 @@
 // proves who someone is: the account's own password still unlocks the library, so every SSO sign-in is the normal
 // password sign-in with the claim's token added (session.ts login).
 import { api, ApiError, remote, setServer } from "./api";
-import { viaBrowserSso, type SsoCode } from "./ssoHandoff";
+import { SsoFailed, viaBrowserSso, type SsoCode } from "./ssoHandoff";
 import type { Platform } from "./passkeyHandoff";
 import { t } from "./i18n";
 
@@ -59,7 +59,14 @@ export async function claim(got: SsoCode): Promise<SsoClaim> {
 /** The whole round trip for the sign-in screen: the browser, then the claim, on the configured server. */
 export async function startSso(server: string, p?: Platform): Promise<SsoClaim> {
   setServer(server);
-  return claim(await viaBrowserSso(server, p));
+  let got: SsoCode;
+  try {
+    got = await viaBrowserSso(server, (body) => api("POST", "/api/auth/sso/app", body), p);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) throw new SsoFailed("disabled"); // off, or a server without this start
+    throw ssoProblem(e);
+  }
+  return claim(got);
 }
 
 /** A password (or passkey) sign-in of an account that signs in through the identity provider only: its name, or

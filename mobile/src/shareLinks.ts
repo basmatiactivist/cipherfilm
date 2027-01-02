@@ -106,9 +106,12 @@ export async function revokeLinkOnly(sh: Share, linkId: string): Promise<void> {
 }
 
 /** Revokes a link, then makes the album's new key (its holders had the old one): noted as due before the revoke goes,
- *  whatever the server says, and also when it no longer lists a link the owner signed (it may still serve it); made
- *  at the next unlock if it can't be made now. */
-export async function revokeLink(shareId: string, linkId: string): Promise<void> {
+ *  from the share as this phone last checked it (`known`), before it is loaded again, whatever the server says, and
+ *  also when it no longer lists a link the owner signed (it may still serve it); made at the next unlock if it can't
+ *  be made now. An album the server leaves out of the list fails the revoke (freshShare), its new key still due. */
+export async function revokeLink(known: Pick<Share, "id" | "kind" | "epoch" | "state" | "problem">, linkId: string): Promise<void> {
+  const shareId = known.id;
+  if (known.kind === "album" && known.state === "owner" && !known.problem) markKeyDue(shareId, known.epoch);
   const sh = await freshShare(shareId);
   if (sh.state !== "owner" || !sh.roster) throw new Error(t("This shared album couldn't be verified."));
   const listed = (sh.raw.links ?? []).some((l) => l.id === linkId);
@@ -126,14 +129,4 @@ export async function revokeLink(shareId: string, linkId: string): Promise<void>
 export function linksOf(shares: Share[]): { share: Share; link: LinkView }[] {
   return shares.filter((s) => s.state === "owner" && !s.problem).flatMap((share) => share.links.map((link) => ({ share, link })))
     .sort((a, b) => b.link.createdAt - a.link.createdAt);
-}
-
-/** Makes the share of an album first when it isn't shared yet (an album link before any member). */
-export async function ensureAlbumShared(albumId: string, name: string, items: Item[], includePlaces: boolean, videos: Item[] = []): Promise<Share> {
-  try { return await freshShare(albumId); } catch { /* not shared yet */ }
-  await createShare(albumId, "album", name);
-  const sh = await freshShare(albumId);
-  const plan = planAdd(items, includePlaces, () => true);
-  await addRows(sh, [...plan.rows, ...videos.map((item) => ({ item, orig: 1 as const }))], includePlaces);
-  return freshShare(albumId);
 }

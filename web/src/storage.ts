@@ -1,24 +1,11 @@
 /** The storage and backup overview (server/storage.go): what an account takes, of what kind, and when each of its
  *  devices last uploaded. Only sizes, counts, device labels and times: nothing about what a photo shows. */
+import { api } from "./api";
+import { daysSince, type AccountStorage, type StorageDevice, type StorageSplit } from "./shared/storage";
 
-export interface StorageSplit { photos: number; videos: number; other: number; thumbs: number; index: number }
-export interface StorageDevice {
-  id: string; device: string; last_seen: number;
-  /** 0: none recorded (the server notes it only since the overview came) */
-  last_upload_at: number;
-  auto_backup: boolean; backup_stale: boolean; current?: boolean;
-}
-export interface AccountStorage {
-  id: string; email: string; role: string; status: string;
-  quota_bytes: number; unlimited: boolean; used_bytes: number; item_count: number;
-  split: StorageSplit; devices: StorageDevice[];
-}
-export interface ServerStorage {
-  accounts: AccountStorage[]; used_bytes: number; item_count: number; stale_devices: number;
-  disk_free_bytes: number; disk_total_bytes: number;
-}
+export { DEVICES_SHOWN, foldDevices, type AccountStorage, type ServerStorage, type StorageDevice, type StorageSplit } from "./shared/storage";
 
-export const SPLIT_LABELS: [keyof StorageSplit, string][] = [
+const SPLIT_LABELS: [keyof StorageSplit, string][] = [
   ["photos", "Photos"], ["videos", "Videos"], ["other", "Other files"], ["thumbs", "Thumbnails and previews"], ["index", "Search and settings"],
 ];
 
@@ -37,8 +24,6 @@ export function quotaPct(a: Pick<AccountStorage, "unlimited" | "quota_bytes" | "
   if (a.unlimited || a.quota_bytes <= 0) return null;
   return Math.min(100, Math.round((a.used_bytes / a.quota_bytes) * 100));
 }
-
-export const daysSince = (sec: number, now = Date.now() / 1000) => Math.max(0, Math.floor((now - sec) / 86400));
 
 /** "Last upload today", "… 3 days ago", or that none is recorded. */
 export function lastUploadText(d: Pick<StorageDevice, "last_upload_at">, now = Date.now() / 1000): string {
@@ -65,13 +50,5 @@ export function uploadLine(d: Pick<StorageDevice, "last_upload_at" | "auto_backu
 }
 
 export const staleCount = (accounts: AccountStorage[]) => accounts.reduce((n, a) => n + a.devices.filter((d) => d.backup_stale).length, 0);
-/** Devices shown before "Show all": this phone, any whose backup seems stuck, then the most recent uploaders. */
-export const DEVICES_SHOWN = 3;
-/** The devices to show folded (DEVICES_SHOWN at most, the important ones first) and how many are left out. */
-export function foldDevices<D extends Pick<StorageDevice, "last_seen" | "last_upload_at" | "backup_stale" | "current">>(devices: readonly D[], open: boolean): { shown: D[]; hidden: number } {
-  if (open || devices.length <= DEVICES_SHOWN) return { shown: [...devices], hidden: 0 };
-  const rank = (d: D) => (d.current ? 0 : d.backup_stale ? 1 : d.last_upload_at > 0 ? 2 : 3);
-  const order = [...devices].sort((a, b) => rank(a) - rank(b) || b.last_upload_at - a.last_upload_at || b.last_seen - a.last_seen);
-  const shown = order.slice(0, Math.max(DEVICES_SHOWN, order.filter((d) => rank(d) <= 1).length));
-  return { shown: devices.filter((d) => shown.includes(d)), hidden: devices.length - shown.length };
-}
+/** The account's used space and quota (the library's storage line). */
+export const loadUsage = () => api<{ used_bytes: number; quota_bytes: number; unlimited: boolean }>("GET", "/api/me/usage");

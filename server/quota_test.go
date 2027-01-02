@@ -136,16 +136,16 @@ func TestOrphanBlobDirectoriesAreSwept(t *testing.T) {
 	e.setupAdmin("admin@x.org")
 	oldID, newID := randID(), randID()
 	for _, id := range []string{oldID, newID} {
-		os.MkdirAll(e.app.itemDir(id), 0o700)
-		os.WriteFile(filepath.Join(e.app.itemDir(id), "seg000000"), []byte("x"), 0o600)
+		os.MkdirAll(e.app.testItemDir(id), 0o700)
+		os.WriteFile(filepath.Join(e.app.testItemDir(id), "seg000000"), []byte("x"), 0o600)
 	}
 	past := time.Now().Add(-time.Hour)
-	os.Chtimes(e.app.itemDir(oldID), past, past)
+	os.Chtimes(e.app.testItemDir(oldID), past, past)
 	e.app.sweepOrphans()
-	if _, err := os.Stat(e.app.itemDir(oldID)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(oldID)); !os.IsNotExist(err) {
 		t.Fatal("old orphan directory not removed")
 	}
-	if _, err := os.Stat(e.app.itemDir(newID)); err != nil {
+	if _, err := os.Stat(e.app.testItemDir(newID)); err != nil {
 		t.Fatal("a recent directory (possibly an upload in progress) was removed")
 	}
 }
@@ -154,10 +154,10 @@ func TestCleanupAfterDeleteRacedWithWrite(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin("admin@x.org")
 	id := randID() // no items row: the item was deleted while a write was in flight
-	os.MkdirAll(e.app.itemDir(id), 0o700)
-	os.WriteFile(filepath.Join(e.app.itemDir(id), "seg000000"), []byte("x"), 0o600)
+	os.MkdirAll(e.app.testItemDir(id), 0o700)
+	os.WriteFile(filepath.Join(e.app.testItemDir(id), "seg000000"), []byte("x"), 0o600)
 	e.app.cleanupIfGone(id)
-	if _, err := os.Stat(e.app.itemDir(id)); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.app.testItemDir(id)); !os.IsNotExist(err) {
 		t.Fatal("blob directory of a deleted item survived cleanup")
 	}
 }
@@ -321,7 +321,7 @@ func TestResentSegmentIsReservedInFull(t *testing.T) {
 	}()
 	pw.Write(part[:5])
 	time.Sleep(time.Second)
-	entries, _ := os.ReadDir(e.app.itemDir(id))
+	entries, _ := os.ReadDir(e.app.testItemDir(id))
 	for _, en := range entries {
 		if strings.HasPrefix(en.Name(), ".tmp") {
 			t.Fatalf("a re-send was staged beyond the quota: %s", en.Name())
@@ -332,7 +332,7 @@ func TestResentSegmentIsReservedInFull(t *testing.T) {
 	if code := <-done; code != 200 {
 		t.Fatalf("re-send with a full quota: %d", code)
 	}
-	got, _ := os.ReadFile(filepath.Join(e.app.itemDir(id), "seg000000"))
+	got, _ := os.ReadFile(filepath.Join(e.app.testItemDir(id), "seg000000"))
 	if !bytes.Equal(got, part) {
 		t.Fatal("stored copy changed")
 	}

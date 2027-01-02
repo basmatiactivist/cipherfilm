@@ -16,6 +16,7 @@ import { radius, text } from "../tokens";
 import { useMediaDisclosure } from "../disclosure";
 import { busyIcon, Loading } from "../Loader";
 import { locale, t, tn } from "../i18n";
+import { errText } from "../errText";
 
 const DAY = 86400_000;
 const AGES = [{ key: "0", label: () => t("All of them"), days: 0 }, { key: "30", label: () => t("Older than 30 days"), days: 30 }, { key: "90", label: () => t("Older than 3 months"), days: 90 }, { key: "365", label: () => t("Older than a year"), days: 365 }];
@@ -101,7 +102,7 @@ export default function FreeSpace() {
       if (n) setDone({ n, bytes: b });
       await scan();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("That didn't work."));
+      setError(errText(e));
     } finally {
       setBusy(false);
     }

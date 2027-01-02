@@ -4,7 +4,10 @@ import { NativeModule, requireNativeModule, requireNativeView } from "expo";
 type Bytes = Uint8Array;
 
 export interface BackupState {
-  online: boolean; unmetered: boolean; charging: boolean; battery: number; batteryExempt: boolean; powerSave: boolean;
+  online: boolean; unmetered: boolean;
+  /** on mobile data abroad (the network isn't "not roaming"; before Android 9, the network info's own flag) */
+  roaming: boolean;
+  charging: boolean; battery: number; batteryExempt: boolean; powerSave: boolean;
   /** the person chose "Restricted" for the app's battery use (Android 9+): Android stops its background work */
   backgroundRestricted: boolean;
   media: "full" | "partial" | "none"; location: boolean; notifications: boolean; sdk: number;
@@ -111,7 +114,8 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   /** Android ended the service before letGo (its time limit). */
   keepRunningLost(): boolean;
   /** Runs the background task seconds after a new photo or video appears (NewMedia.kt), or stops watching. */
-  watchNewMedia(on: boolean): void;
+  /** notRoaming: the jobs wait for a network that isn't roaming (the backup's "Not while roaming") */
+  watchNewMedia(on: boolean, notRoaming?: boolean): void;
   /** Runs the background task once more in a few minutes (after the server couldn't be reached). */
   retryBackupSoon(minutes: number): void;
   /** The installed app's version (versionName) and build number (versionCode). */
@@ -152,8 +156,6 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   animation(blob: Bytes, lengths: number[], src: number[][], size: [number, number], frameMs: number, bitRate: number, out: string): Promise<{ width: number; height: number; size: number }>;
   indexPut(item: string, clip: Bytes | null, boxes: number[][], scores: number[], embs: Bytes): Promise<void>;
   indexRemove(item: string): void;
-  indexHas(item: string): boolean;
-  indexCount(): { items: number; faces: number };
   indexClear(): void;
   /** Writes the index to path, encrypted under key (32 bytes, derived from the master key) and bound to ad; extra goes
    *  inside. Keeps nothing of the key. */
@@ -172,22 +174,22 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   indexHasAll(items: string[]): Promise<boolean[]>;
   /** the cosine of the image vectors of a[k] and b[k]; -2 where either has none */
   indexScores(a: string[], b: string[]): Promise<number[]>;
-  indexCluster(threshold: number, anchors: Record<string, string[]>, rejects: Record<string, string[]>, minFaces: number): Promise<FaceGroup[]>;
+  /** only: group just the faces of these items (null: all of them) */
+  indexCluster(threshold: number, anchors: Record<string, string[]>, rejects: Record<string, string[]>, minFaces: number, only: string[] | null): Promise<FaceGroup[]>;
   phoneMedia(): Promise<PhoneMedia[]>;
 
   // videos: the player decrypts in memory, see android/.../VideoVault.kt
   videoSource(server: string, id: string, key: Bytes, size: number, count: number): void;
-  /** a shared album's video (segments through /api/shares/{share}/items/…); absent in an app built before sharing */
-  videoSourceShared?(server: string, share: string, id: string, key: Bytes, size: number, count: number): void;
+  /** a shared album's video (segments through /api/shares/{share}/items/…) */
+  videoSourceShared(server: string, share: string, id: string, key: Bytes, size: number, count: number): void;
   forgetVideos(): void;
   // thumbnails: fetched, decrypted and shown natively, see android/.../Thumbs.kt; JS names only the item
   thumbsSetup(server: string, csrf: string, dir: string | null): void;
   /** the item keys, 32 bytes each in the order of `ids` (zeroed by the caller after) */
   thumbKeys(ids: string[], keys: Bytes): void;
   thumbsPrefetch(ids: string[]): void;
-  /** These items have new thumbnails (an edit): the bitmaps and cached copies go, the views load the new ones. Optional:
-   *  an app with an older native module simply shows the old ones until the next lock. */
-  thumbsForget?(ids: string[]): void;
+  /** These items have new thumbnails (an edit): the bitmaps and cached copies go, the views load the new ones. */
+  thumbsForget(ids: string[]): void;
   thumbsClearImages(): void;
   forgetThumbs(): void;
   /** an https page in the browser, never an app that claims the address; false when nothing could open it */
@@ -206,7 +208,7 @@ declare class CfNativeModule extends NativeModule<{ onModelProgress: (e: { path:
   countryNames(codes: string[], lang: string): Record<string, string>;
   /** The language the app shows now (BCP 47): the per-app language from Android 13, else the phone's. It changes
    *  while the app runs: the activity handles locale changes itself (plugins/withConfigChanges.js). */
-  appLocale?(): string | null;
+  appLocale(): string | null;
   trashFromLibrary(uris: string[]): Promise<boolean>;
 }
 

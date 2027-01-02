@@ -19,9 +19,11 @@ import { loadSettings, onSettingsChange, pinAccount, saveSettings, type SearchSe
 import { Problem, SwitchItem, useAppTheme } from "../ui";
 import { radius, text } from "../tokens";
 import { Loader } from "../Loader";
-import { locale, t, tn } from "../i18n";
+import { locale, localNum, t, tn } from "../i18n";
+import { fmtMB } from "@shared/format";
+import { errText } from "../errText";
 
-const mb = (n: number) => `${Math.round(n / 1e6).toLocaleString(locale())} MB`;
+const mb = (n: number) => fmtMB(n, localNum);
 const num = (n: number) => n.toLocaleString(locale());
 
 /** Search and people: on or off, faces or not, when the phone works on it, and what it keeps. */
@@ -72,7 +74,7 @@ export default function SearchSettingsScreen() {
       await saveSettings(patch);
       await scheduleBackground();
       if (again) restart();
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); }
+    } catch (e) { setError(errText(e)); }
   };
 
   const turnOn = async (agreed = false) => {
@@ -84,7 +86,7 @@ export default function SearchSettingsScreen() {
       await saveSettings({ enabled: true, asked: true, ...(await pinAccount(me, server(), masterKey)) });
       await scheduleBackground();
       restart();
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   const turnOff = async (clear: boolean) => {
     setOff(false); setBusy(true);
@@ -94,7 +96,7 @@ export default function SearchSettingsScreen() {
       await scheduleBackground();
       await forgetSearch(clear);
       deleteModels();
-    } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
 
   const header = (
@@ -126,12 +128,12 @@ export default function SearchSettingsScreen() {
     : t("Finds words in signs, documents and screenshots.");
   const moveHereNow = async () => {
     setBusy(true); setError(undefined);
-    try { await indexHere(libraryItems()); } catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    try { await indexHere(libraryItems()); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
   const switchExplicit = async (on: boolean) => {
     setBusy(true); setError(undefined);
     try { await setExplicit(on); setExplicitState(on); restart(); }
-    catch (e) { setError(e instanceof Error ? e.message : t("That didn't work.")); } finally { setBusy(false); }
+    catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
 
   return (

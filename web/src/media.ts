@@ -1,9 +1,11 @@
+import { kindOf as kindOfMime } from "./shared/kind";
 import { stripJpegMeta } from "./jpegmeta";
 import type { Edit, Orig } from "./edit/edit";
 import type { Created } from "./edit/create";
 import { fileVideoLocation } from "./places/videoLocation";
 import { captureDate, exifCapture, videoDate } from "./places/captureDate";
-import { gpsFromTags, HEAD_BYTES, heifMetaReachable, imageFormat, scanFile, WEB_READS } from "./places/fileLocation";
+import { heifExifrBounded } from "./heifBoxes";
+import { exifMayPointElsewhere, gpsFromTags, HEAD_BYTES, heifMetaReachable, imageFormat, scanFile, WEB_READS } from "./places/fileLocation";
 
 export const THUMB_PX = 640; // sharp enough for a wide photo stretched across a row on a 2x screen
 export const PREVIEW_PX = 2048;
@@ -47,12 +49,16 @@ export interface ItemMeta {
   motion_of?: string;
 }
 
-export const isHeic = (f: Pick<File, "type" | "name">): boolean => /^image\/hei[cf]/.test(f.type) || /\.(heic|heif)$/i.test(f.name);
-export const kindOf = (f: Pick<File, "type" | "name">): "image" | "video" | "other" =>
-  f.type.startsWith("video/") || /\.(mp4|mov|m4v)$/i.test(f.name) ? "video" : f.type.startsWith("image/") || isHeic(f) ? "image" : "other";
+const isHeic = (f: Pick<File, "type" | "name">): boolean => /^image\/hei[cf]/.test(f.type) || /\.(heic|heif)$/i.test(f.name);
+/** A file's kind by its type and name (shared/kind.ts, the phone's rule too). */
+export const kindOf = (f: Pick<File, "type" | "name">): "image" | "video" | "other" => kindOfMime({ mime: f.type, name: f.name });
 /** The kind of an item as its encrypted, authenticated metadata says, by the same rule as at upload: never the
  *  server's plain `kind`, which a malicious server could change to route a photo's bytes to the video player. */
-export const kindOfMeta = (m: Pick<ItemMeta, "mime" | "name">): "image" | "video" | "other" => kindOf({ type: m.mime, name: m.name });
+export const kindOfMeta = (m: Pick<ItemMeta, "mime" | "name">): "image" | "video" | "other" => kindOfMime(m);
+
+/** What the upload asks exifr for (exported for the tests): the tags as written, the GPS tags, and with sanitize off
+ *  IFD0's pointer to the GPS block (GpsIFD), which exifr reads as a dependency of the GPS tags. */
+export const EXIF_OPTIONS = { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model", "GPSLatitudeRef", "GPSLatitude", "GPSLongitudeRef", "GPSLongitude", "Orientation"], reviveValues: false, chunked: false, sanitize: false };
 
 export async function readMeta(f: File, dims?: { width: number; height: number; duration?: number }): Promise<ItemMeta> {
   const meta: ItemMeta = { name: f.name, mime: f.type || "application/octet-stream", size: f.size, lastModified: f.lastModified, capture_ts: 0, ...dims };
@@ -63,26 +69,30 @@ export async function readMeta(f: File, dims?: { width: number; height: number; 
     const head = await read(0, HEAD_BYTES);
     // exifr takes a file whose first two bytes are 0 as HEIF, and its box walk never ends on some crafted ones (it
     // would freeze the page): only one whose walk reaches the meta box is given to it
-    const readable = head.length < 2 || head[0] !== 0 || head[1] !== 0 || (await heifMetaReachable(f.size, read).catch(() => false));
+    const readable = head.length < 2 || head[0] !== 0 || head[1] !== 0 || (await heifMetaReachable(f.size, read).catch(() => false) && await heifExifrBounded(f.size, read).catch(() => false));
     if (readable) try {
       // as written (no revived Dates): the offsets are applied here, the same way as on Android
-      // the GPS tags too, so a GPS block exifr couldn't read shows in its (otherwise silent) errors, and the place is
-      // taken from them. The whole file: read in chunks, exifr looks only in the first one for EXIF, which a large
-      // segment before it (a thumbnail, a color profile) can push past
-      const x = await exifr.parse(f, { pick: ["DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTimeDigitized", "OffsetTime", "Make", "Model", "GPSLatitudeRef", "GPSLatitude", "GPSLongitudeRef", "GPSLongitude", "Orientation"], reviveValues: false, chunked: false });
+      // the GPS tags too, and with sanitize off IFD0's pointer to the GPS block (GpsIFD) stays in the result: exifr
+      // drops errors in the GPS block itself (they never reach `errors`), so a file that points to a GPS block from
+      // which no place came out holds one that wasn't read. The whole file: read in chunks, exifr looks only in the
+      // first one for EXIF, which a large segment before it (a thumbnail, a color profile) can push past
+      const x = await exifr.parse(f, EXIF_OPTIONS);
       own = exifCapture(x);
       if (x?.Make) meta.make = String(x.Make);
       if (x?.Model) meta.model = String(x.Model);
       const g = gpsFromTags(x);
       if (g) meta.gps = g;
-      // read for its place in a format exifr finds it in, without errors (exifr keeps them in `errors`), with no XMP
-      // packet (exifr doesn't read a place there) and at most one EXIF block, which exifr then read (it found tags in
-      // it): without gps the file holds none (shares may then give the original without places; any other image
-      // doesn't go with its original then: crypto/share.ts origFor)
+      // read for its place in a format exifr finds it in, without errors (exifr keeps some in `errors`), with no GPS
+      // block it couldn't read, no XMP packet (exifr doesn't read a place there), at most one EXIF block, which exifr
+      // then read (it found tags in it), and no GPS block pointed to from where exifr doesn't look (a later IFD: a
+      // TIFF's further pages, a JPEG's thumbnail IFD): without gps the file holds none (shares may then give the
+      // original without places; any other image doesn't go with its original then: crypto/share.ts origFor)
       const clean = !(Array.isArray(x?.errors) && x.errors.length > 0);
-      if (clean && WEB_READS.has(imageFormat(head))) {
+      const unreadGps = !g && (x?.GpsIFD !== undefined || x?.[0x8825] !== undefined);
+      const format = imageFormat(head);
+      if (clean && !unreadGps && WEB_READS.has(format)) {
         const scan = await scanFile(f.size, read);
-        if (!scan.xmp && (scan.exifBlocks === 0 || (scan.exifBlocks === 1 && x != null))) meta.gps_read = true;
+        if (!scan.xmp && (scan.exifBlocks === 0 || (scan.exifBlocks === 1 && x != null)) && !(await exifMayPointElsewhere(format, f.size, read, scan, !g))) meta.gps_read = true;
       }
     } catch {
       /* no readable EXIF: the file's date stays */
@@ -129,7 +139,7 @@ async function decodeHeic(f: File): Promise<Decoded> {
 }
 
 /** Browsers decode JPEG/PNG/WebP natively (EXIF orientation applied); HEIC goes through the WASM decoder. */
-export const MAX_PIXELS = 256_000_000; // refuse decompression bombs instead of crashing the tab
+const MAX_PIXELS = 256_000_000; // refuse decompression bombs instead of crashing the tab
 
 export async function decodeImage(f: File): Promise<Decoded> {
   if (isHeic(f)) return decodeHeic(f);

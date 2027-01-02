@@ -53,7 +53,7 @@ function LinkList(p: { shareId?: string; refresh?: number; empty?: string; onCha
   const revoke = async (l: MyLink) => {
     setBusy(l.id); setError(""); setNote("");
     try {
-      const r = await revokeLink(l.shareId, l.id, (t) => setNote(t), { kind: l.shareKind, epoch: l.shareEpoch });
+      const r = await revokeLink(l.shareId, l.id, (t) => setNote(t));
       setNote(r.rotated ? (r.droppedLinks ? `Link revoked. The album has a new key; ${plural(r.droppedLinks, "link with a password", "links with a password")} had to go too. Make them again if needed.` : "Link revoked.")
         : `Link revoked. The album's new key couldn't be made yet${r.error ? ` (${r.error.replace(/\.$/, "")})` : ""}; it is tried again at your next unlock.`);
       setAsking("");
